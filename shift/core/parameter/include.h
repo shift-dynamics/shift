@@ -94,8 +94,10 @@ private:
  * model_parameters that the model's overrides.
  *
  * An override, laid out as the file is, replaces the file's values: objects
- * key by key, arrays of objects element by element by position, anything
- * else whole; it is applied after the file's own includes are expanded.
+ * key by key, arrays of objects element by element by position (elements
+ * past the file's are added), anything else whole; an object given another
+ * "type" is replaced whole. It is applied after the file's own includes are
+ * expanded.
  * A file included more than once is placed by overriding its frames (and,
  * names being unique, their names and the names that refer to them).
  *
@@ -121,7 +123,8 @@ public:
    * name, an include object or an array of them, an include object with a
    * key it does not take, an included file that does not exist or that
    * includes itself, an included file that does not hold an object, an
-   * and an override that does not fit the file.
+   * an override that does not fit the file, and an override that changes
+   * the type of a named object without giving its name.
    */
   static Json::Value ReadFile(const std::string& filename,
                               std::vector<std::string>* files = nullptr,
@@ -203,6 +206,16 @@ private:
                        const Json::Value& origin,
                        const std::filesystem::path& file,
                        const std::string& where);
+
+  /* whether given, an override of value, gives it another "type" */
+  static bool ChangesType(const Json::Value& value, const Json::Value& given);
+
+  /* value, of the included file, replaced whole by given, from the override
+  at origin (an element of another type, or one added past the file's) */
+  static void Replace(Json::Value& value, const Json::Value& given,
+                      const Json::Value& origin,
+                      const std::filesystem::path& file,
+                      const std::string& where);
 
   static void CheckNoInclude(const Json::Value& value,
                              const std::filesystem::path& file);

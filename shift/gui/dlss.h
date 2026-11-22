@@ -58,6 +58,15 @@ public:
   /*! \brief true if the viewer was built with the DLSS SDK */
   static bool is_built();
 
+  /*! \brief whether the NVIDIA NGX runtime logs verbosely (the viewer's
+   * --dlss-log); set before the first Dlss is made */
+  static void set_logging(bool logging) {
+    logging_ = logging;
+  }
+  static bool get_logging() {
+    return logging_;
+  }
+
   /*! \brief the instance extensions DLSS needs that instance supports, to
    * enable before it is created */
   static QByteArrayList InstanceExtensions(QVulkanInstance& instance);
@@ -118,6 +127,8 @@ public:
                 bool reset);
 
 private:
+  static bool logging_;
+
   struct State;
   std::unique_ptr<State> state_; /*!< NGX objects, in dlss.cc */
   bool available_ = false;

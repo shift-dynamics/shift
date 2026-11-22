@@ -2649,7 +2649,8 @@ static void FreeCoordinates(const ksl_SE3_t& d, const ksl_screw_t& v,
 
 void shift::core::Context::SetToInitialConditions() {
   // std::cout << "setting initial conditions:" << std::endl;
-  assert(dq_);
+  /* none for a model without bodies, such as an environment on its own */
+  assert(dq_ || get_state_count() == 0);
   unsigned int q_offset = 0;
   unsigned int dq_offset = 0;
   for(unsigned int i = 0; i < active_joints_.size(); i++) {
@@ -4142,6 +4143,10 @@ void shift::core::Context::Simulate() {
   if(active_integrators_.size() == 0 || active_solvers_.size() == 0) {
     throw shift::core::Exception(
       "Error: no active integrators or solvers have been created");
+  }
+  /* such as an environment on its own: nothing moves */
+  if(get_state_count() == 0) {
+    throw shift::core::Exception("The model has no bodies to simulate");
   }
   assert(active_integrators_.size());
   assert(active_solvers_.size());

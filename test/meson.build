@@ -5,6 +5,7 @@ endif
 
 test_sources = [
   'main.cc',
+  'options.cc',
   'test_bitfield.cc',
   'test_examples.cc',
   'test_frame_orientation.cc',
@@ -104,7 +105,8 @@ if gpu_found
               '-o', '@OUTPUT@', '@INPUT@'],
   )
 endif
-test_deps = [shift_core_dep, gtest_dep]
+# argagg_dep (shift/main): shift-test's own options (test/options.h)
+test_deps = [shift_core_dep, gtest_dep, argagg_dep]
 
 # tests of the viewer library, when it is built (option gui)
 if not is_disabler(shift_gui_dep)
@@ -243,10 +245,12 @@ if gpu_found
     endforeach
   endforeach
   if lavapipe_icd != ''
-    test('gpu-lavapipe', shift_test, args: ['--gtest_filter=Gpu.*'],
+    # the Vulkan loader reads which drivers to load from the environment
+    test('gpu-lavapipe', shift_test,
+         args: ['--gtest_filter=Gpu.*', '--gpu-device', 'llvmpipe',
+                '--gpu-required'],
          env: ['VK_DRIVER_FILES=' + lavapipe_icd,
-               'VK_ICD_FILENAMES=' + lavapipe_icd,
-               'SHIFT_GPU_DEVICE=llvmpipe', 'SHIFT_GPU_REQUIRED=1'],
+               'VK_ICD_FILENAMES=' + lavapipe_icd],
          timeout: 600)
   else
     message('lavapipe (Mesa\'s software Vulkan driver) not found: no '
@@ -323,8 +327,7 @@ foreach model_path : example_models
     test(
       model,
       shift_test,
-      args: args,
-      env: ['SHIFT_TEST_TIME_SPAN=0.1'],
+      args: args + ['--time-span', '0.1'],
       suite: 'examples',
       should_fail: known_failures.has_key(model),
       timeout: 600,

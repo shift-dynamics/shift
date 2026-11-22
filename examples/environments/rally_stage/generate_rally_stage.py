@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Writes rally_stage.tiff, the elevation map of vehicle_terrain.json.
+"""Writes rally_stage.tiff, the elevation map of rally_stage.json (the stage
+of examples/vehicle/vehicle_terrain.json).
 
 A 220 m x 80 m stretch of gravel road: crests and dips along the road, a
 camber across it, and small bumps, flat around the start of the vehicle at

@@ -32,6 +32,7 @@ is set. */
 #include "shift/core/dem/gpu_solver.h"
 #include "shift/core/exception.h"
 #include "shift/core/gpu/device.h"
+#include "test/options.h"
 
 static const double kPi = 3.14159265358979323846;
 
@@ -73,7 +74,7 @@ static std::unique_ptr<shift::core::gpu::Device> TestDevice() {
   try {
     return std::make_unique<shift::core::gpu::Device>();
   } catch(const shift::core::Exception& e) {
-    if(std::getenv("SHIFT_GPU_REQUIRED")) {
+    if(shift::test::Options::is_gpu_required()) {
       ADD_FAILURE() << e.what();
     }
     return nullptr;

@@ -620,26 +620,69 @@ void shift::core::parameter::Include::Override(
                                                    : "a value"));
     }
     if(value.isObject()) {
-      Override(value, given, given_origin, file, at);
-    } else if(value.isArray() && !value.empty() && IsObjectArray(value)) {
-      /* element by element, by position; {} leaves one as it is */
-      if(given.size() > value.size()) {
-        throw mismatch("it gives " + std::to_string(given.size()) +
-                       " elements where the file has " +
-                       std::to_string(value.size()));
+      if(ChangesType(value, given)) {
+        Replace(value, given, given_origin, file, at);
+      } else {
+        Override(value, given, given_origin, file, at);
       }
+    } else if(value.isArray() && !value.empty() && IsObjectArray(value)) {
+      /* element by element, by position: {} leaves one as it is, one of
+      another type replaces it, and those past the file's are added */
       for(Json::ArrayIndex i = 0; i < given.size(); i++) {
+        const std::string element = at + "[" + std::to_string(i) + "]";
         if(!given[i].isObject()) {
           throw mismatch("element " + std::to_string(i) +
-                         " must be an object, as the file's is");
+                         " must be an object, as the file's are");
         }
-        Override(value[i], given[i], At(given_origin, i), file,
-                 at + "[" + std::to_string(i) + "]");
+        if(i >= value.size()) {
+          if(given[i].empty()) {
+            throw shift::core::Exception(
+              "The override of '" + file.string() + "' at " + element +
+              ": an element added past the file's must give the whole "
+              "object, not {}");
+          }
+          value.append(Json::Value(Json::objectValue));
+          Replace(value[i], given[i], At(given_origin, i), file, element);
+        } else if(ChangesType(value[i], given[i])) {
+          Replace(value[i], given[i], At(given_origin, i), file, element);
+        } else {
+          Override(value[i], given[i], At(given_origin, i), file, element);
+        }
       }
     } else {
       value = given;
       SetOrigin(target, member, given_origin);
     }
+  }
+}
+
+bool shift::core::parameter::Include::ChangesType(const Json::Value& value,
+                                                  const Json::Value& given) {
+  return value.isMember("type") && given.isMember("type") &&
+         given["type"] != value["type"];
+}
+
+void shift::core::parameter::Include::Replace(Json::Value& value,
+                                              const Json::Value& given,
+                                              const Json::Value& origin,
+                                              const std::filesystem::path& file,
+                                              const std::string& where) {
+  /* a new object: none of the file's keys are kept, so its name must be
+  given again */
+  if(value.isMember("name") && !given.isMember("name")) {
+    throw shift::core::Exception(
+      "The override of '" + file.string() + "' at " + where +
+      " changes the type of '" + value["name"].asString() + "' from '" +
+      value["type"].asString() + "' to '" + given["type"].asString() +
+      "', which replaces it whole: give all of its keys, its name among "
+      "them");
+  }
+  value = given;
+  if(!origin.isNull()) {
+    Json::Value source = origin;
+    const Json::Value path = source["path"];
+    source.removeMember("path");
+    Mark(value, source, path);
   }
 }
 

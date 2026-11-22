@@ -71,8 +71,16 @@ void shift::core::parameter::List::ReadParameters(Json::Value& json_value) {
   for(auto& parameter : parameters_) {
     if(!json_value.isMember(parameter.first) &&
        parameter.second.is_required()) {
-      std::cout << "  error: " << parameter.first << std::endl;
-      throw "JSON parsing error, required key not found";
+      /* named as the JSON names it: its own name may not be read yet */
+      std::string what = NameForMessages();
+      if(json_value["name"].isString()) {
+        what = "'" + json_value["name"].asString() + "'";
+      }
+      if(json_value["type"].isString()) {
+        what += " (type '" + json_value["type"].asString() + "')";
+      }
+      throw shift::core::Exception(what + ": the required key '" +
+                                   parameter.first + "' is missing");
     }
     if(json_value.isMember(parameter.first)) {
       if(parameter.second.is_output()) {

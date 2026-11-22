@@ -21,11 +21,11 @@ namespace test {
 @brief records what the contact tests compute, for the figures of
 test/contact/README.md
 
-With the environment variable SHIFT_CONTACT_RECORD set to a directory, each test
+With shift-test --contact-record <directory> (test/options.h), each test
 leaves there a file <suite>.<test>.json: the surfaces of the geometry in its
 contact with the most points, the last of those, and the contact points computed.
 A test that sweeps a pose keeps its last pose if nothing touched.
-Without the variable these functions only run the test. See
+Without the option these functions only run the test. See
 test/contact/make_figures.py.
 */
 

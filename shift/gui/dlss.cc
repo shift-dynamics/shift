@@ -51,6 +51,8 @@ QString shift::gui::Dlss::get_quality_name(Quality quality) {
   return QString();
 }
 
+bool shift::gui::Dlss::logging_ = false;
+
 bool shift::gui::Dlss::is_built() {
 #ifdef SHIFT_HAVE_DLSS
   return true;
@@ -162,7 +164,7 @@ static const NVSDK_NGX_FeatureCommonInfo* CommonInfo() {
     common.PathListInfo.Path = path_pointers.data();
     common.PathListInfo.Length = static_cast<unsigned int>(path_pointers.size());
     common.LoggingInfo.MinimumLoggingLevel =
-      qEnvironmentVariableIntValue("SHIFT_DLSS_LOG")
+      shift::gui::Dlss::get_logging()
         ? NVSDK_NGX_LOGGING_LEVEL_VERBOSE
         : NVSDK_NGX_LOGGING_LEVEL_OFF;
     return common;

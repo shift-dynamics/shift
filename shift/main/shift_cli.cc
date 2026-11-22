@@ -1,5 +1,7 @@
 #include "argagg/argagg.hpp"
 
+#include "shift/core/gpu/device.h"
+#include "shift/main/help.h"
 #include "shift/config.h"
 #include "shift/core/context.h"
 #include "shift/core/integrator/base.h"
@@ -65,41 +67,58 @@ static struct sigaction InstallThrowingHandler(int signum,
 int main(int argc, char* argv[]) {
 
   argagg::parser argparser{
-    {{"help", {"-h", "--help"}, "show this help message and exit", 0},
-     {"digraph",
-      {"-d", "--digraph"},
-      "create a directed body graph and exit; boolean (default: false)",
-      0},
-      {"frame_digraph",
-      {"-f", "--frame-digraph"},
-      "create a directed frame graph and exit; boolean (default: false)",
-      0},
+    {{"help", {"-h", "--help"}, "show this help and exit", 0},
      {"verbosity",
       {"-v", "--verbosity"},
-      "verbosity level ['fatal', 'warning', 'info', 'debug', 'trace'];\n"
-      "                        "
-      "string (default: 'info')",
+      "the messages to print: fatal, error, warning, info, debug or trace, "
+      "each including those before it (default: the level shift was built "
+      "with, meson option log_level)",
       1},
      {"validate",
       {"-V", "--validate"},
-      "validate input file only, do not run simulation (default: false)",
+      "load the model, print it as read, with every parameter's value, and "
+      "exit without simulating",
       0},
+     {"time_span",
+      {"-t", "--time-span"},
+      "simulate at most this long, and at least three time steps, instead of "
+      "the model's whole time span (e.g. to check that it runs)",
+      1},
      {"linearize",
       {"-l", "--linearize"},
-      "simulate to this time (s), linearize the model there and print its\n"
-      "                        "
+      "simulate to this time, linearize the model there and print its "
       "fastest modes, with the coordinates that take part in them",
       1},
      {"modes",
       {"-m", "--modes"},
       "with --linearize: the number of modes to print (default: 10)",
       1},
+     {"digraph",
+      {"-d", "--digraph"},
+      "draw the graph of the bodies and joints to <model>.png in the current "
+      "directory and exit",
+      0},
+     {"frame_digraph",
+      {"-f", "--frame-digraph"},
+      "draw the graph of the frames to <model>.png in the current directory "
+      "and exit",
+      0},
      {"scenery",
       {"-s", "--scenery"},
-      "write the items of the scenery, as placed on the terrain, to this\n"
-      "                        "
-      "CSV file (scenery, variant, mesh, x, y, z, scale) and exit",
-      1}}};
+      "write the items of the scenery, as placed on the terrain, to this CSV "
+      "file (scenery, variant, mesh, x, y, z, scale) and exit",
+      1},
+     {"gpu_device",
+      {"--gpu-device"},
+      "the Vulkan device for GPU computation (SPH soil, DEM particles): the "
+      "first whose name contains this, e.g. llvmpipe (default: a discrete "
+      "GPU, else an integrated one, else any)",
+      1},
+     {"vulkan_validation",
+      {"--vulkan-validation"},
+      "enable the Khronos Vulkan validation layer for GPU computation; its "
+      "messages are logged as warnings",
+      0}}};
 
   argagg::parser_results args;
   try {
@@ -140,26 +159,17 @@ int main(int argc, char* argv[]) {
             << std::endl;
 
   if(args["help"]) {
-    std::cout << "usage: shift-cli <input.json | input.yaml>" << std::endl;
-    for(const auto& definition : argparser.definitions) {
-      std::stringstream s;
-      s << "  ";
-      for(const auto& flag : definition.flags) {
-        s << flag << ", ";
-      }
-      std::string str = s.str();
-      if(str.size() > 0) {
-        str.resize(str.size() - 2);
-      }
-      size_t size = str.size();
-      if(size < 24) {
-        str.resize(24, ' ');
-        std::cout << str << definition.help << std::endl;
-      } else {
-        std::cout << str << std::endl;
-        std::cout << "                        " << definition.help << std::endl;
-      }
-    }
+    std::cout << "usage: shift-cli [options] <model.json | model.yaml | "
+                 "model.yml>\n\n"
+                 "Loads a Shift model file and simulates it, writing what its "
+                 "loggers record.\n\noptions:\n";
+    shift::main::PrintOptions(std::cout, argparser,
+                              {{"verbosity", "<level>"},
+                               {"time_span", "<seconds>"},
+                               {"linearize", "<seconds>"},
+                               {"modes", "<count>"},
+                               {"scenery", "<file.csv>"},
+                               {"gpu_device", "<name>"}});
     return EXIT_SUCCESS;
   }
 
@@ -209,9 +219,26 @@ int main(int argc, char* argv[]) {
     nullptr, [&](void*) { sigaction(SIGSEGV, &previous_sigsegv, nullptr); });
 #endif
 
+  shift::core::gpu::Device::set_validation(bool(args["vulkan_validation"]));
+  if(args["gpu_device"]) {
+    shift::core::gpu::Device::set_default_name(
+      args["gpu_device"].as<std::string>());
+  }
+
   try {
     shift::core::Context context;
     context.LoadJSON(args.pos[0]);
+
+    if(args["time_span"]) {
+      if(context.get_active_integrators().empty()) {
+        throw shift::core::Exception("--time-span: the model has no "
+                                     "integrator");
+      }
+      auto* integrator = context.get_active_integrators()[0];
+      const double span = std::max(args["time_span"].as<double>(),
+                                   3.0 * integrator->get_time_step());
+      integrator->set_time_span(std::min(integrator->get_time_span(), span));
+    }
 
     if(args["digraph"]) {
       context.Digraph();

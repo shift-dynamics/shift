@@ -3,7 +3,7 @@
 tests computed.
 
   mkdir -p /tmp/contact
-  SHIFT_CONTACT_RECORD=/tmp/contact build-release/test/shift-test \\
+  build-release/test/shift-test --contact-record /tmp/contact \\
       --gtest_filter='<the suites of the README>'
   python3 test/contact/make_figures.py /tmp/contact test/contact/images
 

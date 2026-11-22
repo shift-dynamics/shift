@@ -25,6 +25,7 @@ These run the SPH on the CPU, so they need no GPU. */
 #include "shift/core/gpu/device.h"
 #include "shift/core/terrain/scm.h"
 #include "shift/core/terrain/sph.h"
+#include "test/options.h"
 
 /* a model with terrain on the frame "terrain" of the fixed body, run for
 time_span */
@@ -300,7 +301,7 @@ TEST(SphTerrain, ChecksTheRegions) {
 }
 
 /* as StaysAtRest, on the GPU of the context (Context::GetGpuDevice); skipped
-without one unless SHIFT_GPU_REQUIRED is set */
+without one unless --gpu-required is given */
 TEST(SphTerrain, StaysAtRestOnTheGpu) {
   if(!shift::core::gpu::Device::is_built()) {
     GTEST_SKIP() << "built without Vulkan";
@@ -315,7 +316,7 @@ TEST(SphTerrain, StaysAtRestOnTheGpu) {
   try {
     context.GetGpuDevice();
   } catch(const shift::core::Exception& e) {
-    if(std::getenv("SHIFT_GPU_REQUIRED")) {
+    if(shift::test::Options::is_gpu_required()) {
       FAIL() << e.what();
     }
     GTEST_SKIP() << "no GPU device: " << e.what();
@@ -438,7 +439,7 @@ TEST(SphTerrain, PlateSettlesOnTheSoil) {
   try {
     context.GetGpuDevice();
   } catch(const shift::core::Exception& e) {
-    if(std::getenv("SHIFT_GPU_REQUIRED")) {
+    if(shift::test::Options::is_gpu_required()) {
       FAIL() << e.what();
     }
     GTEST_SKIP() << "no GPU device: " << e.what();

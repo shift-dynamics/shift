@@ -122,13 +122,13 @@ Vulkan compute layer in ``shift/core/gpu``. It needs no window, so
 GPU stops with an error saying so.
 
 The layer picks a discrete GPU if there is one, then an integrated one, then
-any other device, such as a software driver. Two environment variables
-change that:
+any other device, such as a software driver. Two options of ``shift-cli``,
+of the viewer ``shift`` and of ``shift-test`` change that:
 
-* ``SHIFT_GPU_DEVICE=<name>`` picks the first device whose name contains
+* ``--gpu-device <name>`` picks the first device whose name contains
   ``<name>``, e.g. ``llvmpipe`` for Mesa's software driver lavapipe.
-* ``SHIFT_VULKAN_VALIDATION=1`` turns on the Khronos validation layer, whose
-  messages go to the log, as in the viewer.
+* ``--vulkan-validation`` turns on the Khronos validation layer, whose
+  messages go to the log.
 
 ``meson test`` runs the GPU tests on the default device, and skips them if
 there is none. When lavapipe is installed (on Arch Linux, the

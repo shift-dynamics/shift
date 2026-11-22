@@ -605,10 +605,95 @@ TEST_F(IncludeTest, AnOverrideIsLaidOutAsTheFile) {
   EXPECT_EQ(shift::core::parameter::Include::ReadFile(file), edited);
 }
 
+TEST_F(IncludeTest, AnOverrideOfAnotherTypeReplacesAndOnePastTheFileAdds) {
+  shift::core::parameter::Origins origins;
+  const std::string file = Model("{" + Parameters() + R"(,
+    "assemblies": [{"name": "left", "include": {
+      "file": "../left/arm.json",
+      "override": {"assemblies": [{
+        "bodies": [{}, {"name": "link2", "center_of_mass": [0.0, 1.5, 0.0],
+                        "inertia": {"mass": 1.0, "Ixx": 1.0, "Iyy": 1.0,
+                                    "Izz": 1.0, "Ixy": 0.0, "Iyz": 0.0,
+                                    "Izx": 0.0}}],
+        "joints": [{"name": "slider", "type": "prismatic",
+                    "parent": [["fixed"], "origin"],
+                    "child": [["link1"], "origin"], "axis": [0, 0, 1]},
+                   {"name": "hinge", "type": "revolute",
+                    "parent": [["link1"], "origin"],
+                    "child": [["link2"], "origin"],
+                    "initial_displacement": 0.5, "axis": [1, 0, 0]}]}]}}}]
+  })");
+  const Json::Value model =
+    shift::core::parameter::Include::ReadFile(file, nullptr, &origins);
+  const Json::Value& arm = model["assemblies"][0]["assemblies"][0];
+  // the joint of another type is the override's alone: none of the
+  // revolute's keys are kept
+  const Json::Value& slider = arm["joints"][0];
+  EXPECT_EQ(slider["name"].asString(), "slider");
+  EXPECT_EQ(slider["type"].asString(), "prismatic");
+  EXPECT_FALSE(slider.isMember("initial_displacement"));
+  // the elements past the file's are added
+  ASSERT_EQ(arm["bodies"].size(), 2u);
+  ASSERT_EQ(arm["joints"].size(), 2u);
+  EXPECT_EQ(arm["joints"][1]["name"].asString(), "hinge");
+  // all of them written in the override
+  for(const char* pointer : {"/assemblies/0/assemblies/0/joints/0",
+                             "/assemblies/0/assemblies/0/joints/1",
+                             "/assemblies/0/assemblies/0/bodies/1"}) {
+    const shift::core::parameter::Origin* origin = origins.At(pointer);
+    ASSERT_NE(origin, nullptr) << pointer;
+    EXPECT_TRUE(origin->patch) << pointer;
+    EXPECT_EQ(origin->file, Path("models/model.json")) << pointer;
+  }
+  // the model loads with them
+  shift::core::Context context;
+  context.LoadJSON(file);
+  EXPECT_EQ(context.get_active_joints().size(), 2u);
+  // an edit to an added joint is saved to the override
+  Json::Value edited = context.get_model_json();
+  edited["assemblies"][0]["assemblies"][0]["joints"][1]
+        ["initial_displacement"] = 0.75;
+  shift::core::parameter::ModelWriter::SaveInPlace(
+    context.get_model_json(), edited, file, context.get_origins());
+  const Json::Value saved = shift::core::parameter::Include::Parse(file);
+  EXPECT_DOUBLE_EQ(saved["assemblies"][0]["include"]["override"]["assemblies"]
+                        [0]["joints"][1]["initial_displacement"]
+                          .asDouble(),
+                   0.75);
+  const Json::Value saved_arm =
+    shift::core::parameter::Include::Parse(root_ / "left/arm.json");
+  EXPECT_EQ(saved_arm["assemblies"][0]["joints"].size(), 1u);
+  EXPECT_EQ(saved_arm["assemblies"][0]["joints"][0]["type"].asString(),
+            "revolute");
+}
+
+TEST_F(IncludeTest, AReplacementMissingAKeyOfItsTypeSaysWhich) {
+  // a prismatic joint without its child, which the revolute gave
+  const std::string file = Model("{" + Parameters() + R"(,
+    "assemblies": [{"name": "left", "include": {
+      "file": "../left/arm.json",
+      "override": {"assemblies": [{"joints": [{"name": "slider",
+        "type": "prismatic", "parent": [["fixed"], "origin"],
+        "axis": [0, 0, 1]}]}]}}}]
+  })");
+  shift::core::Context context;
+  try {
+    context.LoadJSON(file);
+    ADD_FAILURE() << "loaded";
+  } catch(const shift::core::Exception& e) {
+    const std::string message = e.what();
+    EXPECT_NE(message.find("'slider'"), std::string::npos) << message;
+    EXPECT_NE(message.find("'child' is missing"), std::string::npos)
+      << message;
+  }
+}
+
 TEST_F(IncludeTest, AnOverrideThatDoesNotFitTheFileIsAnError) {
   for(const char* override :
-      {R"({"assemblies": [{}, {}]})",           /* more than the file has */
+      {R"({"assemblies": [{}, {}]})", /* {} added past the file's */
        R"({"assemblies": [{"bodies": {"name": "x"}}]})", /* not an array */
+       /* another type, without the name of the one it replaces */
+       R"({"assemblies": [{"joints": [{"type": "prismatic"}]}]})",
        R"({"assemblies": [{"name": {"x": 1}}]})",        /* not an object */
        R"({"assemblies": ["arm"]})",                     /* not an object */
        R"({"model_parameters": {"include_directories": ["."]}})"}) {

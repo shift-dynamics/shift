@@ -1,5 +1,6 @@
 #include "shift/gui/viewport.h"
 
+#include "shift/core/gpu/device.h"
 #include "shift/core/log.h"
 #include "shift/gui/opacity_micromap.h"
 
@@ -474,9 +475,9 @@ static QVulkanInstance* GetVulkanInstance() {
     created->setApiVersion(created->supportedApiVersion());
     created->setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions() +
                            shift::gui::Dlss::InstanceExtensions(*created));
-    // SHIFT_VULKAN_VALIDATION=1 enables the Khronos validation layer; its
-    // messages are logged as warnings
-    if(qEnvironmentVariableIntValue("SHIFT_VULKAN_VALIDATION")) {
+    // the Khronos validation layer (--vulkan-validation); its messages are
+    // logged as warnings
+    if(shift::core::gpu::Device::get_validation()) {
       created->setLayers({"VK_LAYER_KHRONOS_validation"});
     }
     if(!created->create()) {
@@ -1142,7 +1143,7 @@ void shift::gui::Viewport::InitializeRhi() {
   swapchain_->setRenderPassDescriptor(swapchain_render_pass_.get());
 }
 
-/* SHIFT_GPU_PROFILE: the mean GPU time of each pass of the ray traced
+/* --gpu-profile: the mean GPU time of each pass of the ray traced
 frames, to the standard error */
 void shift::gui::Viewport::PrintGpuProfile() {
   if(hardware_ && hardware_->is_profiling()) {
@@ -4543,7 +4544,7 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
       }
       cb->endComputePass();
       if(profile) {
-        // SHIFT_GPU_PROFILE: the GPU time of each pass
+        // --gpu-profile: the GPU time of each pass
         cb->beginExternal();
         hardware_->Stamp(
           static_cast<const QRhiVulkanCommandBufferNativeHandles*>(

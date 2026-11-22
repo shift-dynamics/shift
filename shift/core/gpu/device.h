@@ -24,10 +24,10 @@ A Device creates its own Vulkan instance with no surface, or uses one it is
 given (DeviceOptions::instance), so that the viewer can later share its
 instance and device. It picks the first device with a compute queue and push
 descriptors, preferring a discrete GPU, then an integrated one, then any
-other; the environment variable SHIFT_GPU_DEVICE, or DeviceOptions::name,
+other; DeviceOptions::name, or set_default_name (the programs' --gpu-device),
 picks the first whose name contains it instead (e.g. "llvmpipe", Mesa's
-software driver lavapipe). SHIFT_VULKAN_VALIDATION=1 enables the Khronos
-validation layer, whose messages go to the log, as in the viewer.
+software driver lavapipe). set_validation (--vulkan-validation) enables the
+Khronos validation layer, whose messages go to the log, as in the viewer.
 
 Work is recorded in Commands and runs on Submit, which waits for it. Each
 dispatch waits for the writes of the commands before it, so kernels can be
@@ -55,7 +55,7 @@ struct DeviceOptions {
    * the viewer needs to import the device */
   std::vector<std::string> extensions;
   /*! pick the first device whose name contains this; empty for
-   * SHIFT_GPU_DEVICE, or if that is unset the best device */
+   * Device::get_default_name, or if that is empty the best device */
   std::string name;
 };
 
@@ -68,6 +68,26 @@ public:
 
   /*! \brief whether shift was built with Vulkan (meson option gpu) */
   static bool is_built();
+
+  /*! \brief whether the devices made from now on, and the viewer's Vulkan
+   * instance, enable the Khronos validation layer, whose messages are
+   * logged as warnings (the --vulkan-validation option of the programs) */
+  static void set_validation(bool validation) {
+    validation_ = validation;
+  }
+  static bool get_validation() {
+    return validation_;
+  }
+
+  /*! \brief the device to pick, by part of its name, when DeviceOptions
+   * gives none (the --gpu-device option of the programs); empty for the
+   * best device */
+  static void set_default_name(const std::string& name) {
+    default_name_ = name;
+  }
+  static const std::string& get_default_name() {
+    return default_name_;
+  }
 
   /*! \brief the name of the physical device, e.g. "NVIDIA GeForce RTX 5060
    * Ti" or "llvmpipe (LLVM 19.1.7, 256 bits)" */
@@ -89,6 +109,8 @@ public:
   }
 
 private:
+  static bool validation_;
+  static std::string default_name_;
   std::unique_ptr<Impl> impl_;
 };
 

@@ -179,13 +179,33 @@ among them, replaces the file's whole:
           "joints": [{"initial_displacement": 0.5}]}],  // its first joint
         "lights": [{"name": "headlamp", "intensity": 200}]}}}
 
+Two rules let an override add and replace whole objects:
+
+* An element past the end of the file's array is added: an override of
+  ``controllers`` with one more element than the file has gives the model one
+  more controller. An added element is a whole object, so ``{}`` past the end
+  is an error.
+* An object given another ``"type"`` than the file's is replaced whole: none
+  of the file's keys are kept, so the override gives every key that the new
+  type needs, its ``name`` among them. A key the new type requires and the
+  override leaves out is an error that names the object and the key.
+
+.. code:: javascript
+
+   "override": {"assemblies": [{
+     "force_modules": [{"name": "left_front_tire", "type": "tire", ...}],
+     "controllers": [
+       {"name": "throttle", "type": "map", ...},   // replaces a schedule
+       {}, {},
+       {"name": "driver", "type": "driver", ...}]}]}   // added past the file's three
+
 An override is applied after the included file's own includes are expanded,
 so it reaches into the files that the file includes through their
 subassemblies, and before the file's ``model_parameters`` are folded into the
-model's, whose own values still win. An override that gives more elements
-than the file has, an object or an array where the file has something else,
-or ``include_directories`` (which are the file's own) is an error. The file
-names that an override gives are found as the included file's are.
+model's, whose own values still win. An object or an array where the file has
+something else, and ``include_directories`` (which are the file's own), are
+errors. The file names that an override gives are found as the included
+file's are.
 
 Elements are matched by position, so an override follows the file it is
 written for: when that file gains, loses or reorders elements of an array the
