@@ -3399,6 +3399,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
             terrain.z.data() + size_t(k) * size * size,
             quint32(size_t(size) * size * sizeof(float)));
           points.setDestinationTopLeft(QPoint((k % row) * size, (k / row) * size));
+          points.setSourceSize(QSize(size, size));
           entries.emplace_back(0, 0, points);
         }
         upload.setEntries(entries.begin(), entries.end());
