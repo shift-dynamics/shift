@@ -346,7 +346,7 @@ the coordinates and internal states that take part in it most:
 
 .. code:: bash
 
-   build/shift/main/shift-cli --linearize 8 --modes 5 examples/polo_r_wrc/polo_r_wrc.json
+   build/shift/main/shift-cli --linearize 8 --modes 5 examples/vehicle/vehicle_terrain.json
 
 A model with closed loops is linearized without Baumgarte stabilization, so
 the motions that would break a loop show up as eigenvalues of 0 and do not
@@ -1024,20 +1024,21 @@ draws them all. Meshes of foliage are cut out by the alpha of their textures
       "density": 0.06, "spacing": 3.5, "scale": [0.75, 1.15], "depth": 0.25,
       "seed": 1, "draw_distance": 250.0,
       "geometry": [
-        {"type": "mesh", "filename": ["../../assets/scenery/fir_a.glb"]},
-        {"type": "mesh", "filename": ["../../assets/scenery/pine_a.glb"]}]},
+        {"type": "mesh", "filename": ["../scenery/fir_a.glb"]},
+        {"type": "mesh", "filename": ["../scenery/pine_a.glb"]}]},
      {"name": "verge_grass", "terrain": "forest_stage",
       "materials": ["verge"], "density": 6.0, "spacing": 0.3,
       "scale": [1.4, 2.4], "tilt": 1.0, "seed": 4, "draw_distance": 45.0,
       "geometry": [
-        {"type": "mesh", "filename": ["../../assets/scenery/grass_a.glb"]}]}]
+        {"type": "mesh", "filename": ["../scenery/grass_a.glb"]}]}]
 
 .. shift-parameters:: shift/core/environment/scenery.cc
    :function: Scenery::DeclareParameters
 
-:source:`assets/scenery` holds trees, saplings, shrubs, ferns, grass and
-rocks to strew (CC0, from Poly Haven), and :source:`assets/environments`
-a beach and a forest rally stage built with them, to use in any model. Tests:
+The `environments <https://github.com/shift-dynamics/environments>`__
+repository holds trees, saplings, shrubs, ferns, grass and rocks to strew
+(CC0, from Poly Haven, in ``scenery/``), and a beach and a forest rally stage
+built with them, to include in any model. Tests:
 :source:`test/test_scenery.cc`.
 
 Environment

@@ -103,7 +103,7 @@ static void Evaluate(shift::core::Context& context,
 TEST(Map, SetsALightFromAScheduleThroughItsCurve) {
   shift::core::Context context;
   // full brightness 8 once the pedal passes 0.05, as the brake lamps of the
-  // polo_r_wrc example
+  // Polo R WRC of the vehicles repository
   Load(context, Model(Map(R"(, "points": [0, 0, 0.05, 8])")));
   shift::core::controller::Map* map = FindMap(context);
   ASSERT_NE(map, nullptr);

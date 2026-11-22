@@ -52,7 +52,7 @@ struct Vertex {
  * the rasterizer in its place where the mesh covers few pixels */
 struct SceneMeshLod {
   /*! \brief the pixels across the screen that the error of a level spans
-   * where it is drawn at max_pixels: in the forest (examples/forest) the
+   * where it is drawn at max_pixels: in the forest scene of shift-pkg the
    * levels cannot be told from the meshes at 8, and shrubs turn to blobs at
    * 32. The viewer's level of detail tolerance scales max_pixels by its
    * ratio to this. */

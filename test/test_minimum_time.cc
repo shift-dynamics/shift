@@ -10,7 +10,7 @@ first run, and through a bend it keeps the car's outline on the road */
 
 #include "shift/core/controller/minimum_time.h"
 
-/* the Polo R WRC of examples/polo_r_wrc on gravel (test_slide_equilibrium) */
+/* the Polo R WRC of the vehicles repository on gravel (test_slide_equilibrium) */
 static shift::core::controller::MinimumTime Polo() {
   shift::core::controller::MinimumTime plan;
   auto& car = plan.car;

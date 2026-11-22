@@ -303,12 +303,6 @@ stress_models = [
   'cad/nut_on_bolt.json',
   'terramechanics/track_frame_scm.json',
   'terramechanics/track_frame_scm_fine.json',
-  # the M1A2 tank: two tracks of 78 links each
-  'm1a2/m1a2.json',
-  'm1a2/m1a2_step.json',
-  # the Polo R WRC without its body shell, for the viewer: the same
-  # simulation as polo_r_wrc/polo_r_wrc.json
-  'polo_r_wrc/polo_r_wrc_suspension.json',
   # SPH soil on the GPU
   'terramechanics/sph_blade.json',
   # the excavator driving on its tracks of STEP links over dry sand

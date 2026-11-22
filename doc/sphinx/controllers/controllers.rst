@@ -285,8 +285,8 @@ When it is evaluated
 ^^^^^^^^^^^^^^^^^^^^
 
 A schedule sets its targets every time the equations of motion are evaluated,
-with the time of that evaluation, and does so before all other controllers and
-the force modules, wherever it is in the file. A PID controller or a force module
+with the time of that evaluation, and does so before the components it sets,
+wherever it is in the file (see `Order of evaluation`_). A PID controller or a force module
 that reads a scheduled parameter therefore always uses the value for the
 time it is evaluating, and not the value from the step before. The value is
 not recorded in the logs by the schedule; log the quantity that depends on it
@@ -346,13 +346,14 @@ value of the nearest point. Without ``points`` the value is the output
 itself. The targets are given, and checked, as a schedule's (see
 :ref:`schedule`).
 
-A map is evaluated with the other controllers, in the order of the model
-file, after the schedules. It reads the output of a schedule, a sensor or a
-force module as it is at that evaluation; the output of another controller
-that is not a schedule is the one that controller left, so put the map after
-it in the file. Its own ``value`` is an output, which the loggers record.
+A map is evaluated after the component whose output it reads and before
+the components it sets, wherever they are in the file (see `Order of
+evaluation`_), so it reads the output as it is at that evaluation. Its own
+``value`` is an output, which the loggers record.
 
-The stop lamps of :source:`examples/polo_r_wrc/polo_r_wrc.json` are lights of
+The stop lamps of the Polo R WRC of the
+`vehicles <https://github.com/shift-dynamics/vehicles>`__ repository
+(``offroad/polo_r_wrc/polo_r_wrc.json``) are lights of
 the chassis that start dark; this map lights them, at full brightness (an
 intensity of 8) once the brake pedal is pressed 5 %:
 
@@ -427,15 +428,17 @@ path the target is 0 and the brake full. The gear is 1 plus the number of
 ``shift_speeds`` below the speed.
 
 The driver sets nothing itself. Its outputs, ``steering``, ``throttle``,
-``brake`` and ``gear``, are read by :ref:`maps <map>` after it in the model
-file, which set the inputs of the vehicle through a curve: the steering angle
+``brake`` and ``gear``, are read by :ref:`maps <map>`, which set the inputs
+of the vehicle through a curve: the steering angle
 to the target of the steering rack's controller, by the steering ratio; the
 throttle to the engine; the brake to the pressures of the brakes; the gear
 to the transmission. Its other outputs, ``target_speed``, ``vehicle_speed``,
 ``station`` (the distance along the path) and ``lateral_error`` (the
 distance of the frame to the right of the path), are for the loggers.
 
-:source:`examples/forest/polo_r_wrc_forest.json` drives the Polo R WRC along
+The forest scene of
+`shift-pkg <https://github.com/shift-dynamics/shift-pkg>`__
+(``scenes/forest/polo_r_wrc_forest.json``) drives the Polo R WRC along
 the middle of a gravel road through a forest; the steering map turns the
 angle into the rack's travel, 0.135 m per radian of the front wheels, a
 positive rack position turning the car left:

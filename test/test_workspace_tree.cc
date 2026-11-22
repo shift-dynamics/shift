@@ -496,7 +496,7 @@ TEST(WorkspaceTree, SavedModelKeepsTheOrderOfArrays) {
     shift::gui::Workspace workspace;
     QString error;
     const std::string original =
-      std::string(SHIFT_EXAMPLES_DIR) + "/raptor/raptor.json";
+      std::string(SHIFT_EXAMPLES_DIR) + "/excavator/excavator_drive.json";
     const auto time = std::filesystem::last_write_time(original);
     ASSERT_TRUE(workspace.Open(QString::fromStdString(original), &error))
       << error.toStdString();
