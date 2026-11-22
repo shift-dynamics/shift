@@ -150,13 +150,20 @@ bool shift::core::parameter::List::has_output(const std::string& key) const {
 }
 
 void shift::core::parameter::List::ConnectInput(const std::string& key,
-                                                const std::string& driver) {
+                                                const std::string& driver,
+                                                const List* writer) {
   FindRole(key, Value::INPUT);
   try {
-    parameters_[key].ConnectDriver(driver);
+    parameters_[key].ConnectDriver(driver, writer);
   } catch(const shift::core::Exception& e) {
     throw shift::core::Exception(NameForMessages() + ": " + e.what());
   }
+}
+
+void shift::core::parameter::List::ConnectOutput(const std::string& key,
+                                                 const List* reader) {
+  FindRole(key, Value::OUTPUT);
+  parameters_[key].ConnectReader(reader);
 }
 
 void shift::core::parameter::List::SetInput(const std::string& key,

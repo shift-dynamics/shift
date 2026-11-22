@@ -7,11 +7,29 @@ Controllers
 A controller reads signals from :ref:`sensors` and drives actuators, for
 example a PID controller that applies a torque to a joint to hold a measured
 speed. Controllers are listed in the ``controllers`` array of an assembly
-and are evaluated each time the equations of motion are set up, after the
-sensors are updated and before the force modules (a schedule, below, before
-the other controllers too). A controller may have
+and are evaluated each time the equations of motion are set up. A controller may have
 internal states, such as the integral of a PID controller's error, which are
 integrated with the joint coordinates.
+
+Order of evaluation
+-------------------
+
+Sensors, controllers and force modules form a signal graph, as bodies and
+joints form the kinematic graph. A component that sets an input or a
+parameter of another (a schedule, a map or a PID controller), or whose
+output another reads (the ``component`` and ``output`` of a map), is the
+parent of that component and is evaluated before it, whatever their order
+in the model file. A component's level is one more than the highest level of
+its parents. Where the connections leave the order free, it is that of the
+model file: sensors, then controllers, then force modules.
+
+An output that depends only on the state, such as the head and rod
+pressures and the extension of a hydraulic cylinder, makes no edge: the
+component computes it from the state before anything else is evaluated, so
+a controller may read it and set an input of the same component. An output
+that depends on the inputs of its component, such as the force of a
+hydraulic cylinder, makes an edge, and connections that close a loop of
+such outputs are an error that names the components in the loop.
 
 Keys of every controller:
 

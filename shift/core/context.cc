@@ -63,6 +63,7 @@
 #include "shift/core/gpu/device.h"
 #include "shift/core/terrain/base.h"
 #include "shift/core/parameter/include.h"
+#include "shift/core/parameter/array_base.h"
 
 #include "shift/core/log.h"
 
@@ -595,17 +596,9 @@ void shift::core::Context::AppendActiveObject(
         return;
       }
     }
-    /* controllers that run first, in the order they come, go before the
-    others, which keep theirs */
-    if(controller->runs_first()) {
-      auto position = active_controllers_.begin();
-      while(position != active_controllers_.end() && (*position)->runs_first()) {
-        ++position;
-      }
-      active_controllers_.insert(position, controller);
-    } else {
-      active_controllers_.push_back(controller);
-    }
+    /* in the order of the model file; SortSignalChain orders them by their
+    connections */
+    active_controllers_.push_back(controller);
   }
 }
 
@@ -1059,6 +1052,8 @@ void shift::core::Context::Connect() {
   for(auto& logger : active_loggers_) {
     logger->Connect();
   }
+  /* every connection between the components is known now */
+  SortSignalChain();
   if(active_integrators_.size() == 0) {
     throw shift::core::Exception(
       "No integrators were specified in the model input file");
@@ -1078,6 +1073,212 @@ void shift::core::Context::Connect() {
 /* with CAD geometry in the model, the exact shapes of the other geometry, once
 it is all loaded, so that contact threads only read them. Geometry fitted to the
 same mesh shares its hull, and so its shape */
+std::string shift::core::Context::SignalNode::get_name() const {
+  const shift::core::parameter::List* list =
+    sensor ? static_cast<const shift::core::parameter::List*>(sensor)
+    : controller ? static_cast<const shift::core::parameter::List*>(controller)
+                 : force_module;
+  const std::string name = sensor       ? sensor->get_name()
+                           : controller ? controller->get_name()
+                                        : force_module->get_name();
+  return list->FullyQualifiedName(name);
+}
+
+/* the values of list and of the lists and arrays in it, to the bottom */
+static void CollectValues(shift::core::parameter::List& list,
+                          std::set<const shift::core::parameter::List*>& seen,
+                          std::vector<shift::core::parameter::Value*>& values) {
+  if(!seen.insert(&list).second) {
+    return;
+  }
+  for(auto& entry : list.get_parameters()) {
+    auto& value = const_cast<shift::core::parameter::Value&>(entry.second);
+    if(!value.has_data()) {
+      continue;
+    }
+    if(value.is_list()) {
+      CollectValues(*value.get_data<shift::core::parameter::List>(), seen,
+                    values);
+    } else if(value.is_array()) {
+      auto* array = value.get_data<shift::core::parameter::ArrayBase>();
+      for(unsigned int k = 0; k < array->get_size(); k++) {
+        shift::core::parameter::Value& element = (*array)[k];
+        if(element.has_data() && element.is_list()) {
+          CollectValues(*element.get_data<shift::core::parameter::List>(),
+                        seen, values);
+        }
+      }
+    } else {
+      values.push_back(&value);
+    }
+  }
+}
+
+void shift::core::Context::SortSignalChain() {
+  using shift::core::parameter::List;
+  using shift::core::parameter::Value;
+  /* the nodes, in the order of the model file */
+  std::vector<SignalNode> nodes;
+  std::vector<List*> lists;
+  for(auto sensor : active_sensors_) {
+    nodes.push_back({sensor, nullptr, nullptr});
+    lists.push_back(sensor);
+  }
+  for(auto controller : active_controllers_) {
+    nodes.push_back({nullptr, controller, nullptr});
+    lists.push_back(controller);
+  }
+  for(auto force_module : active_force_modules_) {
+    nodes.push_back({nullptr, nullptr, force_module});
+    lists.push_back(force_module);
+  }
+  const size_t n = nodes.size();
+  std::unordered_map<const List*, size_t> index;
+  for(size_t i = 0; i < n; i++) {
+    index[lists[i]] = i;
+  }
+  /* the edges: from the component that sets a value of another, and from a
+  component to those that read an output of it that depends on its inputs */
+  std::vector<std::set<size_t>> children(n), parents(n);
+  std::vector<bool> state_outputs(n, false);
+  auto connect = [&](size_t from, size_t to) {
+    if(from != to) {
+      children[from].insert(to);
+      parents[to].insert(from);
+    }
+  };
+  for(size_t j = 0; j < n; j++) {
+    std::set<const List*> seen;
+    std::vector<Value*> values;
+    CollectValues(*lists[j], seen, values);
+    for(Value* value : values) {
+      if(value->get_driver_list() != nullptr) {
+        auto writer = index.find(value->get_driver_list());
+        if(writer != index.end()) {
+          connect(writer->second, j);
+        }
+      }
+      if(value->is_output()) {
+        for(const List* reader : value->get_readers()) {
+          auto found = index.find(reader);
+          if(found == index.end() || found->second == j) {
+            continue;
+          }
+          if(value->is_feedthrough()) {
+            connect(j, found->second);
+          } else {
+            state_outputs[j] = true;
+          }
+        }
+      }
+    }
+  }
+  /* the order: the first node, in the order of the model file, whose
+  parents are all serviced, so that the file's order holds wherever the
+  connections allow */
+  std::vector<size_t> waiting(n);
+  std::priority_queue<size_t, std::vector<size_t>, std::greater<size_t>> ready;
+  for(size_t i = 0; i < n; i++) {
+    waiting[i] = parents[i].size();
+    if(waiting[i] == 0) {
+      ready.push(i);
+    }
+  }
+  std::vector<size_t> order;
+  std::vector<int> level(n, 0);
+  while(!ready.empty()) {
+    const size_t i = ready.top();
+    ready.pop();
+    order.push_back(i);
+    for(size_t child : children[i]) {
+      level[child] = std::max(level[child], level[i] + 1);
+      if(--waiting[child] == 0) {
+        ready.push(child);
+      }
+    }
+  }
+  if(order.size() < n) {
+    /* a loop among the nodes left: follow parents that are left, from one
+    of them, until a node comes again */
+    size_t at = 0;
+    while(waiting[at] == 0) {
+      at++;
+    }
+    std::vector<size_t> path;
+    std::vector<int> position(n, -1);
+    while(position[at] < 0) {
+      position[at] = static_cast<int>(path.size());
+      path.push_back(at);
+      for(size_t parent : parents[at]) {
+        if(waiting[parent] > 0) {
+          at = parent;
+          break;
+        }
+      }
+    }
+    /* the loop, from the parent to the child */
+    std::vector<size_t> loop(path.begin() + position[at], path.end());
+    std::reverse(loop.begin(), loop.end());
+    std::string names;
+    for(size_t i : loop) {
+      names += nodes[i].get_name() + " -> ";
+    }
+    names += nodes[loop.front()].get_name();
+    throw shift::core::Exception(
+      "The connections of these components form a loop: " + names +
+      ". Each sets an input of the next, or the next reads an output of it "
+      "that depends on its inputs, so each would need the other's result of "
+      "the same evaluation. Remove one of the connections, or read an "
+      "output that depends only on the state (a sensor's signal, or an "
+      "output its component marks so)");
+  }
+  signal_chain_.clear();
+  /* the outputs that depend only on the state first, so that any component
+  may read them */
+  for(size_t i = 0; i < n; i++) {
+    if(state_outputs[i] && !nodes[i].sensor) {
+      SignalNode node = nodes[i];
+      node.state_outputs = true;
+      signal_chain_.push_back(node);
+    }
+  }
+  std::string described;
+  for(size_t i : order) {
+    nodes[i].level = level[i];
+    signal_chain_.push_back(nodes[i]);
+    described += "\n  " + std::to_string(level[i]) + "  " + nodes[i].get_name();
+  }
+  SHIFT_DEBUG("Signal chain (level, component):" + described);
+  signal_chain_sources_.clear();
+  for(List* list : lists) {
+    signal_chain_sources_.push_back(list);
+  }
+}
+
+void shift::core::Context::EnsureSignalChain() {
+  size_t k = 0;
+  bool same = signal_chain_sources_.size() == active_sensors_.size() +
+                                                active_controllers_.size() +
+                                                active_force_modules_.size();
+  auto check = [&](const shift::core::parameter::List* list) {
+    same = same && signal_chain_sources_[k++] == list;
+  };
+  if(same) {
+    for(auto sensor : active_sensors_) {
+      check(sensor);
+    }
+    for(auto controller : active_controllers_) {
+      check(controller);
+    }
+    for(auto force_module : active_force_modules_) {
+      check(force_module);
+    }
+  }
+  if(!same) {
+    SortSignalChain();
+  }
+}
+
 void shift::core::Context::LoadExactShapes() {
   bool cad = false;
   for(auto geometry : active_collision_geometry_) {
@@ -4026,15 +4227,20 @@ void shift::core::Context::SetForces(const double t,
     joint->Service(y);
   }
   /* signal chain: sensors measure the state, controllers read the sensors
-  and drive joints, force modules (e.g. tires) apply forces */
-  for(auto& sensor : active_sensors_) {
-    sensor->Update(y.data());
-  }
-  for(auto& controller : active_controllers_) {
-    controller->Service(y.data(), dy.data());
-  }
-  for(auto& force_module : active_force_modules_) {
-    force_module->Service(y.data(), dy.data());
+  and drive joints, force modules (e.g. tires) apply forces, each after the
+  components it reads from or is set by (SortSignalChain) */
+  EnsureSignalChain();
+  for(const auto& node : signal_chain_) {
+    if(node.state_outputs) {
+      node.controller ? node.controller->UpdateStateOutputs(y.data())
+                      : node.force_module->UpdateStateOutputs(y.data());
+    } else if(node.sensor) {
+      node.sensor->Update(y.data());
+    } else if(node.controller) {
+      node.controller->Service(y.data(), dy.data());
+    } else {
+      node.force_module->Service(y.data(), dy.data());
+    }
   }
   /* the free bodies move under the loads applied above */
   EvaluateFreeBodies(y.data(), dy.data());
@@ -4335,18 +4541,22 @@ void shift::core::Context::get_current_time(double& time, double& delta_time) {
 
 void shift::core::Context::WriteStates(const double time,
                                        const std::vector<double>& y) {
-  /* the outputs of this state: the sensors' signals, then the controllers',
-  which read them and set the inputs they drive, then the force modules'
-  (pressures, forces), then the sensors' other outputs, which may report the
-  forces */
-  for(auto& sensor : active_sensors_) {
-    sensor->Update(y.data());
-  }
-  for(auto& controller : active_controllers_) {
-    controller->UpdateOutputs(time, y.data());
-  }
-  for(auto& force_module : active_force_modules_) {
-    force_module->UpdateOutputs(time, y.data());
+  /* the outputs of this state, in the order of the signal chain: the
+  sensors' signals, the controllers', which read them and set the inputs
+  they drive, and the force modules' (pressures, forces); then the sensors'
+  other outputs, which may report the forces */
+  EnsureSignalChain();
+  for(const auto& node : signal_chain_) {
+    if(node.state_outputs) {
+      node.controller ? node.controller->UpdateStateOutputs(y.data())
+                      : node.force_module->UpdateStateOutputs(y.data());
+    } else if(node.sensor) {
+      node.sensor->Update(y.data());
+    } else if(node.controller) {
+      node.controller->UpdateOutputs(time, y.data());
+    } else {
+      node.force_module->UpdateOutputs(time, y.data());
+    }
   }
   for(auto& sensor : active_sensors_) {
     sensor->UpdateOutputs(time, y.data());

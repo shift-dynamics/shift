@@ -83,6 +83,8 @@ void shift::core::controller::Map::Connect() {
   }
   try {
     output_ = component->GetOutputAddress(output_name_);
+    /* the component is serviced before this map (Context::SortSignalChain) */
+    component->ConnectOutput(output_name_, this);
   } catch(const shift::core::Exception& e) {
     throw shift::core::Exception(prefix + "component '" + component_name_ +
                                  "': " + e.what());

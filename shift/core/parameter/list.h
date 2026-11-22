@@ -309,8 +309,10 @@ public:
    * DeclareParameters, or, when they depend on the model (one per pulley of
    * a belt, say), in its Load or Connect, pointing into storage that does
    * not move after that; the loggers connect to them after every Load. The
-   * outputs are logged in the order they are declared. Throws if key is a
-   * parameter or an input of the component. */
+   * outputs are logged in the order they are declared. An output depends on
+   * the component's inputs in the same evaluation unless it is marked
+   * otherwise (Value::set_feedthrough). Throws if key is a parameter or an
+   * input of the component. */
   Value& DeclareOutput(const std::string key, double* data,
                        const std::string description);
 
@@ -334,11 +336,19 @@ public:
   bool has_input(const std::string& key) const;
   bool has_output(const std::string& key) const;
 
-  /*! \brief record driver, the fully qualified name of a component, as the
-   * one that sets the input key of this component. Called once, when the
+  /*! \brief record driver, the fully qualified name of a component (writer,
+   * when given), as the one that sets the input key of this component: the
+   * parent of this component in the signal graph. Called once, when the
    * driver connects (in its Connect); throws if there is no such input, or
    * another component sets it already. */
-  void ConnectInput(const std::string& key, const std::string& driver);
+  void ConnectInput(const std::string& key, const std::string& driver,
+                    const List* writer = nullptr);
+
+  /*! \brief record reader as a component that reads the output key of this
+   * component as the model runs (a map, say): a child of this component in
+   * the signal graph, unless the output depends only on the state. Called
+   * when the reader connects; throws if there is no such output. */
+  void ConnectOutput(const std::string& key, const List* reader);
 
   /*! \brief set the input key to value; throws if there is no such input */
   void SetInput(const std::string& key, double value);

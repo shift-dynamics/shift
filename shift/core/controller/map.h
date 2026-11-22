@@ -65,11 +65,6 @@ public:
   void Service(const double* y, double* dy) override;
   void UpdateOutputs(double t, const double* y) override;
 
-  /*! \brief evaluated with the other controllers, not before them */
-  bool runs_first() const override {
-    return false;
-  }
-
   /*! \brief the value of the curve at x, the output it reads */
   double Curve(double x) const;
 

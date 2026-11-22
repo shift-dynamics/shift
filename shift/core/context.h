@@ -182,6 +182,46 @@ public:
     return active_controllers_;
   }
 
+  /*!
+  @brief an entry of the signal chain: a sensor, controller or force module to
+  service, or the outputs of one that depend only on the state (state_outputs,
+  UpdateStateOutputs), and its level in the signal graph
+  */
+  struct SignalNode {
+    shift::core::sensor::Base* sensor = nullptr;
+    shift::core::controller::Base* controller = nullptr;
+    shift::core::force_module::Base* force_module = nullptr;
+    bool state_outputs = false;
+    int level = 0;
+    /*! \brief the fully qualified name of the component */
+    std::string get_name() const;
+  };
+
+  /*!
+  @brief order the active sensors, controllers and force modules by the
+  signal graph, as the bodies are ordered by the joints (LevelOrderSort)
+
+  The components are the nodes. A component that sets an input (or a
+  parameter changeable at run time) of another, or whose output another
+  reads, is its parent and is serviced first; an output that depends only on
+  the state (Value::set_feedthrough(false)) makes no edge, and its component
+  computes it from the state (UpdateStateOutputs) before anything is
+  serviced. A component's level is one more than the highest of its
+  parents'. The order is that of the model file (sensors, then controllers,
+  then force modules) wherever the graph leaves it free, so that a model
+  whose order already respects its connections is serviced as it was.
+  Connect calls it, and the evaluation of the equations of motion again when
+  the active components change. Throws if the connections form a loop of
+  outputs that depend on inputs (an algebraic loop), naming the components
+  in it.
+  */
+  void SortSignalChain();
+
+  /*! \brief the components in the order they are serviced (SortSignalChain) */
+  const std::vector<SignalNode>& get_signal_chain() const {
+    return signal_chain_;
+  }
+
   const std::vector<int>& get_pcl() const {
     return pcl_;
   }
@@ -1296,6 +1336,12 @@ private:
   std::vector<joint::Base*> active_joints_ = {};
   std::vector<light::Base*> active_lights_ = {};
   std::vector<sensor::Base*> active_sensors_ = {};
+  std::vector<SignalNode> signal_chain_ = {}; /*!< SortSignalChain */
+  /*! the active sensors, controllers and force modules the chain was sorted
+   * from; the chain is sorted again when they change */
+  std::vector<const void*> signal_chain_sources_ = {};
+  /*! \brief sort the signal chain if the active components changed */
+  void EnsureSignalChain();
   std::vector<terrain::Base*> active_terrain_ = {};
   std::shared_ptr<gpu::Device> gpu_device_;
 

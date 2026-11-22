@@ -76,6 +76,7 @@ test_sources = [
   'test_load_progress.cc',
   'test_linearization.cc',
   'test_component_io.cc',
+  'test_signal_chain.cc',
   'test_electric_motor.cc',
   'test_logger_outputs.cc',
   'test_lead_screw.cc',

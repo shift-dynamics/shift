@@ -104,10 +104,15 @@ void shift::core::force_module::HydraulicCylinder::DeclareParameters() {
                    "the tank pressure",
                    false)
     .set_row_dim(2);
-  DeclareOutput("head_pressure", &p_head_, "pressure in the head chamber");
-  DeclareOutput("rod_pressure", &p_rod_, "pressure in the rod chamber");
+  /* the pressures are states, and the extension follows the joint: none
+  depends on the command, so a controller that reads them may set it */
+  DeclareOutput("head_pressure", &p_head_, "pressure in the head chamber")
+    .set_feedthrough(false);
+  DeclareOutput("rod_pressure", &p_rod_, "pressure in the rod chamber")
+    .set_feedthrough(false);
   DeclareOutput("force", &force_, "force of the cylinder along its extension");
-  DeclareOutput("extension", &extension_, "extension of the cylinder");
+  DeclareOutput("extension", &extension_, "extension of the cylinder")
+    .set_feedthrough(false);
   DeclareOutput("opening", &opening_, "opening of the valve, -1 to 1");
   DeclareOutput("head_flow", &q_head_, "flow into the head chamber");
   DeclareOutput("rod_flow", &q_rod_, "flow into the rod chamber");
@@ -217,6 +222,14 @@ void shift::core::force_module::HydraulicCylinder::Service(const double* y,
   Evaluate(y, dy);
   context_->get_joint_working_forces()[joint_->get_dq_index()] +=
     direction_ * force_;
+}
+
+void shift::core::force_module::HydraulicCylinder::UpdateStateOutputs(
+  const double* y) {
+  assert(joint_);
+  p_head_ = y[state_offset_];
+  p_rod_ = y[state_offset_ + 1];
+  extension_ = direction_ * (y[joint_->get_q_index()] - retracted_position_);
 }
 
 void shift::core::force_module::HydraulicCylinder::UpdateOutputs(

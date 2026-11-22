@@ -378,15 +378,45 @@ public:
   bool is_output() const {
     return role_ == OUTPUT;
   }
-  /*! \brief the fully qualified name of the component that sets this input,
-   * empty if none does */
+  /*! \brief the fully qualified name of the component that sets this input
+   * (or parameter changeable at run time), empty if none does */
   const std::string& get_driver() const {
     return driver_;
   }
-  /*! \brief record driver (a fully qualified name) as the component that sets
-   * this input; throws if the value is not an input, or if another component
-   * already sets it. Connecting the same driver again does nothing. */
-  void ConnectDriver(const std::string& driver);
+  /*! \brief the component that sets this input, or null: the parent of the
+   * component that holds the value in the signal graph (see
+   * Context::SortSignalChain) */
+  const List* get_driver_list() const {
+    return driver_list_;
+  }
+  /*! \brief record driver (a fully qualified name), the component list, as
+   * the one that sets this input or parameter changeable at run time; throws
+   * if the value is neither, or if another component already sets it.
+   * Connecting the same driver again does nothing. */
+  void ConnectDriver(const std::string& driver, const List* list = nullptr);
+
+  /*! \brief record reader as a component that reads this output as the model
+   * runs: the child of the component that holds the output in the signal
+   * graph, when the output depends on that component's inputs (see
+   * set_feedthrough); throws if the value is not an output */
+  void ConnectReader(const List* reader);
+  const std::vector<const List*>& get_readers() const {
+    return readers_;
+  }
+
+  /*! \brief whether the output depends on the inputs of its component in
+   * the same evaluation (direct feedthrough), the default; an output that
+   * depends only on the state y (a pressure or a speed integrated as a
+   * state, say) is set false, and its component computes it from y in
+   * UpdateStateOutputs, before any component that reads it is serviced, so
+   * that a reader that sets the component's inputs makes no loop */
+  Value& set_feedthrough(bool feedthrough) {
+    feedthrough_ = feedthrough;
+    return *this;
+  }
+  bool is_feedthrough() const {
+    return feedthrough_;
+  }
   /*! \brief whether the value was read from the model file, rather than
    * left at its default */
   bool is_loaded_from_file() const {
@@ -497,6 +527,9 @@ private:
   bool runtime_ = false;                //!< may be changed as the model runs
   Role role_ = PARAMETER;               //!< parameter, input or output
   std::string driver_; //!< the component that sets this input, if any
+  const List* driver_list_ = nullptr; //!< that component, if it gave itself
+  std::vector<const List*> readers_; //!< the components reading this output
+  bool feedthrough_ = true; //!< output: depends on its component's inputs
   std::any data_;                       //!< contains pointer to value
   std::string description_;
   bool required_;

@@ -289,19 +289,22 @@ TEST(ComponentIo, TheKindSettlesAComponentNameThatTwoKindsShare) {
 }
 
 /* a schedule and a PID controller cannot both set the valve command, in
-either order in the file (schedules connect first, as they run first) */
+either order in the file; the one that comes first in the file connects
+first */
 TEST(ComponentIo, ScheduleAndPidCannotShareAnInput) {
   const std::string schedule =
     R"({"type": "schedule", "name": "valve", "points": [0, 0, 1, 1],
         "targets": ["force_modules/cylinder/command"]})";
-  for(const std::string& controllers :
-      {std::string(kPositionControl) + ", " + schedule,
-       schedule + ", " + kPositionControl}) {
+  const std::vector<std::pair<std::string, std::string>> cases = {
+    {std::string(kPositionControl) + ", " + schedule,
+     "input 'command' is set by a__position already, so a__valve cannot set "
+     "it too"},
+    {schedule + ", " + kPositionControl,
+     "input 'command' is set by a__valve already, so a__position cannot set "
+     "it too"}};
+  for(const auto& [controllers, expected] : cases) {
     const std::string message = LoadError(controllers);
-    EXPECT_NE(message.find("input 'command' is set by a__valve already, so "
-                           "a__position cannot set it too"),
-              std::string::npos)
-      << message;
+    EXPECT_NE(message.find(expected), std::string::npos) << message;
   }
   /* a schedule alone still sets it, and the PID's target is an input that
   a schedule can set */
