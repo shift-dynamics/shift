@@ -170,8 +170,10 @@ struct GroundMaterialData {
 };
 struct GroundMapData {
   float world_to_map[16];
-  float scale[4];  // x, y = 1 / spacing of the samples, z = blend width
-  int32_t size[4]; // samples along x, y; first index byte, first material
+  float scale[4];  // x, y = 1 / spacing of the samples, z = blend width,
+                   // w = side of the tiles of a sparse map, 0 if not
+  int32_t size[4]; // samples along x, y; first index byte (of a sparse
+                   // map, of its table of tiles), first material
 };
 struct GroundBuffer {
   int32_t counts[4];
@@ -181,6 +183,55 @@ struct GroundBuffer {
 static_assert(sizeof(GroundMaterialData) == 48);
 static_assert(sizeof(GroundMapData) == 96);
 static_assert(sizeof(GroundBuffer) == 16 + 8 * 96 + 64 * 48);
+
+/*! the patches of cells a side of a sparse terrain (SceneTerrain::
+ * tile_size) with the surface whole under them, as terrain::Basic::LocalZ
+ * sees it: the bilinear surface needs the corners of each cell, the bicubic
+ * the 4 x 4 control points around it. Each is its index along x | along y
+ * << 16, in patches. */
+static std::vector<int32_t>
+SparseTerrainPatches(const shift::gui::SceneTerrain& terrain, int cells) {
+  const int size = terrain.tile_size;
+  const int tiles_x = (terrain.width + size - 1) / size;
+  auto missing = [&](int i, int j) {
+    i = std::clamp(i, 0, terrain.width - 1);
+    j = std::clamp(j, 0, terrain.height - 1);
+    const int index = terrain.tile_table[size_t(j / size) * size_t(tiles_x) +
+                                         size_t(i / size)];
+    if(index < 0) {
+      return true;
+    }
+    const float z =
+      terrain.z[size_t(index) * size * size + size_t(j % size) * size +
+                size_t(i % size)];
+    return z >= shift::gui::SceneTerrain::kMissingZ;
+  };
+  const int ring = terrain.bicubic ? 1 : 0;
+  const int patches_x = (terrain.width - 1 + cells - 1) / cells;
+  const int patches_y = (terrain.height - 1 + cells - 1) / cells;
+  std::vector<int32_t> patches;
+  for(int pj = 0; pj < patches_y; pj++) {
+    for(int pi = 0; pi < patches_x; pi++) {
+      const int i0 = pi * cells, j0 = pj * cells;
+      if(terrain.tile_table[size_t(j0 / size) * size_t(tiles_x) +
+                            size_t(i0 / size)] < 0) {
+        continue; // a patch is within a tile
+      }
+      const int i1 = std::min(i0 + cells, terrain.width - 1);
+      const int j1 = std::min(j0 + cells, terrain.height - 1);
+      bool whole = true;
+      for(int j = j0 - ring; j <= j1 + ring && whole; j++) {
+        for(int i = i0 - ring; i <= i1 + ring && whole; i++) {
+          whole = !missing(i, j);
+        }
+      }
+      if(whole) {
+        patches.push_back(int32_t(pi) | (int32_t(pj) << 16));
+      }
+    }
+  }
+  return patches;
+}
 
 /*! the contents of the ground buffer for the material maps of a scene,
  * which keeps to Scene::kMaxMaterialMaps and kMaxGroundMaterials */
@@ -204,9 +255,28 @@ static QByteArray GroundContents(const shift::gui::Scene& scene) {
     m.scale[2] = map.blend_width;
     m.size[0] = map.width;
     m.size[1] = map.height;
-    m.size[2] = int32_t(bytes.size());
     m.size[3] = materials;
-    bytes.insert(bytes.end(), map.indices.begin(), map.indices.end());
+    if(map.tile_size > 0) {
+      /* a sparse map: its table of tiles, a word each, the byte of the
+      tile's first index in the buffer or -1, then the tiles */
+      bytes.resize((bytes.size() + 3) / 4 * 4, 0);
+      m.size[2] = int32_t(bytes.size());
+      m.scale[3] = float(map.tile_size);
+      const size_t table = bytes.size();
+      const size_t tile_bytes = size_t(map.tile_size) * size_t(map.tile_size);
+      bytes.resize(table + 4 * map.tile_table.size(), 0);
+      const size_t data = bytes.size();
+      for(size_t k = 0; k < map.tile_table.size(); k++) {
+        const int32_t index = map.tile_table[k];
+        const int32_t start =
+          index < 0 ? -1 : int32_t(data + size_t(index) * tile_bytes);
+        std::memcpy(&bytes[table + 4 * k], &start, 4);
+      }
+      bytes.insert(bytes.end(), map.indices.begin(), map.indices.end());
+    } else {
+      m.size[2] = int32_t(bytes.size());
+      bytes.insert(bytes.end(), map.indices.begin(), map.indices.end());
+    }
     for(const auto& g : map.materials) {
       GroundMaterialData& d = header.materials[materials++];
       d.color[0] = g.color.x;
@@ -2133,6 +2203,8 @@ void shift::gui::Viewport::CreatePipelines() {
                                 gpu.uniforms.get()),
          Binding::sampledTexture(7, tessellation, gpu.control_points.get(),
                                  sampler_.get()),
+         Binding::bufferLoad(10, Binding::VertexStage | tessellation,
+                             gpu.tiles.get()),
          Binding::uniformBuffer(8, Binding::FragmentStage, lights_ubo_.get()),
          Binding::sampledTexture(9, Binding::FragmentStage,
                                  ies_texture_.get(), linear_sampler_.get()),
@@ -2959,8 +3031,10 @@ void shift::gui::Viewport::UploadTerrainUpdates(
   }
   for(const auto& update : terrain_updates_) {
     for(auto& gpu : gpu_terrains_) {
-      if(gpu.terrain_index != update.terrain || update.z.empty()) {
-        continue;
+      if(gpu.terrain_index != update.terrain || update.z.empty() ||
+         simulation_->get_scene().terrains[size_t(gpu.terrain_index)]
+             .tile_size > 0) {
+        continue; // a deformable terrain is never sparse
       }
       QRhiTextureSubresourceUploadDescription points(
         update.z.data(), quint32(update.z.size() * sizeof(float)));
@@ -3295,25 +3369,72 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
   // terrain control points, read exactly by the tessellation shaders
   gpu_terrains_.clear();
   if(tessellation_supported_) {
+    const int texture_size_max = rhi_->resourceLimit(QRhi::TextureSizeMax);
     for(size_t t = 0; t < scene.terrains.size(); t++) {
       const SceneTerrain& terrain = scene.terrains[t];
       GpuTerrain gpu;
       gpu.terrain_index = static_cast<int>(t);
-      gpu.control_points.reset(rhi_->newTexture(
-        QRhiTexture::R32F, QSize(terrain.width, terrain.height)));
-      gpu.control_points->create();
-      QRhiTextureSubresourceUploadDescription points(
-        terrain.z.data(), quint32(terrain.z.size() * sizeof(float)));
-      batch->uploadTexture(gpu.control_points.get(),
-                           QRhiTextureUploadEntry(0, 0, points));
+      std::vector<int32_t> tiles(4, 0); // TerrainTiles
+      if(terrain.tile_size > 0) {
+        // the tiles side by side, row tiles a row, and the patches with
+        // the surface whole under them
+        const int size = terrain.tile_size;
+        const int count = int(terrain.z.size() / (size_t(size) * size));
+        const int row = std::max(
+          1, int(std::ceil(std::sqrt(double(std::max(count, 1))))));
+        const int rows = std::max(1, (count + row - 1) / row);
+        if(row * size > texture_size_max || rows * size > texture_size_max) {
+          qWarning("A terrain has more tiles (%d) than fit in a texture of "
+                   "%d a side; drawn without tessellation",
+                   count, texture_size_max);
+          continue;
+        }
+        gpu.control_points.reset(rhi_->newTexture(
+          QRhiTexture::R32F, QSize(row * size, rows * size)));
+        gpu.control_points->create();
+        QRhiTextureUploadDescription upload;
+        std::vector<QRhiTextureUploadEntry> entries;
+        for(int k = 0; k < count; k++) {
+          QRhiTextureSubresourceUploadDescription points(
+            terrain.z.data() + size_t(k) * size * size,
+            quint32(size_t(size) * size * sizeof(float)));
+          points.setDestinationTopLeft(QPoint((k % row) * size, (k / row) * size));
+          entries.emplace_back(0, 0, points);
+        }
+        upload.setEntries(entries.begin(), entries.end());
+        batch->uploadTexture(gpu.control_points.get(), upload);
+        const int tiles_x = (terrain.width + size - 1) / size;
+        const int tiles_y = (terrain.height + size - 1) / size;
+        const std::vector<int32_t> patches =
+          SparseTerrainPatches(terrain, kTerrainPatchCells);
+        tiles = {tiles_x, tiles_y, int32_t(patches.size()), row};
+        tiles.insert(tiles.end(), terrain.tile_table.begin(),
+                     terrain.tile_table.end());
+        tiles.insert(tiles.end(), patches.begin(), patches.end());
+        gpu.patch_count = int(patches.size());
+      } else {
+        gpu.control_points.reset(rhi_->newTexture(
+          QRhiTexture::R32F, QSize(terrain.width, terrain.height)));
+        gpu.control_points->create();
+        QRhiTextureSubresourceUploadDescription points(
+          terrain.z.data(), quint32(terrain.z.size() * sizeof(float)));
+        batch->uploadTexture(gpu.control_points.get(),
+                             QRhiTextureUploadEntry(0, 0, points));
+        gpu.patches_x = std::max(
+          1, (terrain.width - 1 + kTerrainPatchCells - 1) / kTerrainPatchCells);
+        gpu.patches_y = std::max(
+          1, (terrain.height - 1 + kTerrainPatchCells - 1) / kTerrainPatchCells);
+        gpu.patch_count = gpu.patches_x * gpu.patches_y;
+      }
+      gpu.tiles.reset(rhi_->newBuffer(QRhiBuffer::Immutable,
+                                      QRhiBuffer::StorageBuffer,
+                                      quint32(tiles.size() * sizeof(int32_t))));
+      gpu.tiles->create();
+      batch->uploadStaticBuffer(gpu.tiles.get(), tiles.data());
       gpu.uniforms.reset(rhi_->newBuffer(QRhiBuffer::Dynamic,
                                          QRhiBuffer::UniformBuffer,
                                          sizeof(TerrainUniforms)));
       gpu.uniforms->create();
-      gpu.patches_x = std::max(1, (terrain.width - 1 + kTerrainPatchCells - 1) /
-                                    kTerrainPatchCells);
-      gpu.patches_y = std::max(
-        1, (terrain.height - 1 + kTerrainPatchCells - 1) / kTerrainPatchCells);
       gpu_terrains_.push_back(std::move(gpu));
     }
   }
@@ -3933,6 +4054,8 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       u.samples[2] = terrain.bicubic                            ? 1
                      : terrain.deformable && smooth_terrain_ ? 2
                                                              : 0;
+      u.samples[3] = terrain.tile_size;
+      u.tessellation[3] = float(kTerrainPatchCells);
       batch->updateDynamicBuffer(gpu.uniforms.get(), 0, sizeof(u), &u);
     }
   }
@@ -3962,7 +4085,11 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     for(size_t i = 0; i < gpu_meshes_.size(); i++) {
       const GpuMesh& gpu = gpu_meshes_[i];
       if(gpu.drawn_count == 0 ||
-         (tessellate && scene.meshes[i].terrain >= 0) ||
+         (tessellate && scene.meshes[i].terrain >= 0 &&
+          std::any_of(gpu_terrains_.begin(), gpu_terrains_.end(),
+                      [&](const GpuTerrain& t) {
+                        return t.terrain_index == scene.meshes[i].terrain;
+                      })) ||
          (scene.meshes[i].opacity < 1.f) != transparent) {
         continue; // terrains are tessellated below
       }
@@ -4064,7 +4191,9 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       const QRhiCommandBuffer::DynamicOffset offset(1, quint32(mesh_index) *
                                                          material_stride_);
       cb->setShaderResources(gpu.bindings.get(), 1, &offset);
-      cb->draw(4, quint32(gpu.patches_x * gpu.patches_y));
+      if(gpu.patch_count > 0) {
+        cb->draw(4, quint32(gpu.patch_count));
+      }
     }
   }
 

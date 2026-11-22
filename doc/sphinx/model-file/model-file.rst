@@ -606,6 +606,23 @@ Terrains lie on frames of the fixed body. Tires drive on terrain (see
 
 .. shift-parameters:: shift/core/terrain/base.cc shift/core/terrain/basic.cc
 
+The image may be tiled, and may leave out the tiles that hold no samples, as
+GDAL writes a GeoTIFF with the options ``TILED=YES`` and ``SPARSE_OK=TRUE``.
+Only the tiles with samples are kept in memory, so that an elevation map of
+the ground along a winding road takes the memory of that ground, not of the
+rectangle around it. The samples left out, the samples equal to the image's
+no-data value (its ``GDAL_NODATA`` tag) and NaN samples are missing: the
+terrain has no surface over a cell that needs one of them, and a tire there
+finds no ground. The bilinear surface over a cell needs its four corners,
+the bicubic surface the 4 by 4 samples around it. The viewer draws only the
+tiles with samples. From a map with no-data samples, GDAL writes such an
+image as
+
+.. code-block:: bash
+
+   gdal_translate -co TILED=YES -co SPARSE_OK=TRUE -co COMPRESS=DEFLATE \
+     -co PREDICTOR=3 -a_nodata nan road_dense.tif road.tif
+
 A texture tiled over a large terrain repeats, and the eye picks out the
 pattern. With ``texture_variation`` the viewer shifts the tiles by random
 amounts in small patches, blending between them, and varies the brightness
@@ -782,7 +799,8 @@ the material of the nearest sample, or the terrain's ``soil`` where the
 material has none. The samples are ``x_scale`` by ``y_scale`` apart from the
 origin of the terrain frame, laid out as the elevation map's
 (``coordinate_type``), and a region takes the map of the terrain that holds
-it.
+it. A material map may be tiled and leave out tiles as an elevation map may;
+where it has no sample, the ground has no material and no soil.
 
 The viewer and the ray tracer blend neighboring materials over
 ``blend_width`` on either side of a boundary. Where a material has a

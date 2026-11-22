@@ -8,6 +8,7 @@
 #include "shift/core/terrain/material_map.h"
 #include "shift/core/terrain/soil_map.h"
 #include "shift/core/terrain/surface_texture.h"
+#include "shift/core/terrain/tile_grid.h"
 
 namespace shift {
 namespace core {
@@ -41,6 +42,22 @@ interpolation_type:
 Beyond the map the bilinear surface continues with the samples of its edges.
 The bicubic surface continues along its slope at the edges for about a cell,
 and then levels off.
+
+The map may be a tiled TIFF, and a sparse one, as GDAL writes with
+TILED=YES and SPARSE_OK=TRUE: only its tiles with samples are stored, so
+that a map of the ground along a winding road costs that ground, not its
+bounding rectangle. The samples that the map leaves out, those of its
+GDAL_NODATA value and NaN samples are missing, and the terrain has no surface
+over a cell that needs one (Query returns false, LocalZ NaN): the bilinear
+surface over a cell needs its four samples, the bicubic the 4 x 4 control
+points around it. The control points of the bicubic surface are solved for
+along each row and then each column of samples, a run of samples between
+missing ones at a time, each run ending as the map does at its edge. The
+surface is one B-spline, C2 continuous wherever it is defined, and passes
+through every sample except within a few samples of an inner corner of the
+missing samples, where the runs along x and along y end differently: there
+it passes close to the samples, not through them. A plane is reproduced
+exactly everywhere.
 
 texture_variation (optional) breaks up the repetition of the texture: the
 viewer shifts the tiles by random amounts in patches a few tiles across,
@@ -128,7 +145,7 @@ public:
   /*! \brief whether an elevation map was loaded; without one (a flat
    * deformable terrain) the surface is the xy plane of the terrain frame */
   bool has_elevation_map() const {
-    return !z_.empty();
+    return nx_ > 0;
   }
 
   /*! \brief z of the elevation map (terrain frame, z down) at x, y of the
@@ -143,16 +160,12 @@ public:
   double get_x_extent() const;
   double get_y_extent() const;
   /*! \brief the control points of the surface as z (down) of the terrain
-   * frame, get_x_samples() along x by get_y_samples() along y, x fastest:
-   * the B-spline control points that interpolate the samples for the bicubic
-   * surface, the samples themselves for the bilinear */
-  const std::vector<double>& get_control_points() const {
-    return bicubic_ ? control_ : z_;
-  }
-  /*! \brief the samples of the map as z (down) of the terrain frame, laid
-   * out as get_control_points(); the surface passes through them */
-  const std::vector<double>& get_samples() const {
-    return z_;
+   * frame, get_x_samples() along x by get_y_samples() along y, NaN where
+   * the map has no sample: the B-spline control points that interpolate the
+   * samples for the bicubic surface, the samples themselves for the
+   * bilinear */
+  const TileGrid<double>& get_control_points() const {
+    return points_;
   }
   /*! \brief spacing of the control points along x and y (m) */
   double get_x_scale() const {
@@ -239,9 +252,9 @@ private:
    * the samples */
   void SolveControlPoints();
   /*! \brief control point (i, j) along the x and y axes of the terrain
-   * frame as z (down): beyond the map, the sample of its edge for the
-   * bilinear surface, and for the bicubic the control point extrapolated
-   * linearly by one more along each axis */
+   * frame as z (down), NaN if missing: beyond the map, the sample of its
+   * edge for the bilinear surface, and for the bicubic the control point
+   * extrapolated linearly by one more along each axis */
   double ControlZ(long i, long j) const;
 
   std::string texture_filename_;
@@ -257,11 +270,8 @@ private:
   std::string coordinate_type_ = "sae";
   std::string interpolation_type_ = "bicubic";
 
-  /* the samples of the map as z (down) of the terrain frame, nx along x by
-  ny along y, x fastest */
-  std::vector<double> z_;
-  /* the control points of the bicubic surface, laid out as z_ */
-  std::vector<double> control_;
+  /* the control points (get_control_points), nx along x by ny along y */
+  TileGrid<double> points_;
   long nx_ = 0;
   long ny_ = 0;
   bool bicubic_ = true;

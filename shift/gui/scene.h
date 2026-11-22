@@ -200,8 +200,19 @@ struct SceneTerrain {
   int mesh_index = -1; /*!< its SceneMesh, for the material */
   int width = 0;       /*!< control points along x */
   int height = 0;      /*!< control points along y */
-  /*! control points as z (down) of the terrain frame, x fastest */
+  /*! control points as z (down) of the terrain frame: width by height, x
+   * fastest, or with tile_size the tiles of tile_table one after the
+   * other, each tile_size by tile_size, x fastest; kMissingZ where the
+   * terrain has none */
   std::vector<float> z;
+  /*! 0: z holds every control point; else the side of the square tiles
+   * of a sparse terrain, which holds only the tiles with control points */
+  int tile_size = 0;
+  /*! of a sparse terrain, its tiles along x by along y, x fastest: the
+   * index of each tile in z, -1 for one with no control points */
+  std::vector<int32_t> tile_table;
+  /*! the z of a missing control point */
+  static constexpr float kMissingZ = 3.0e38f;
   float x_scale = 1.f; /*!< spacing of the control points (m) */
   float y_scale = 1.f;
   bool bicubic = true;
@@ -253,8 +264,14 @@ struct SceneMaterialMap {
   float x_scale = 1.f;     /*!< spacing of the samples (m) */
   float y_scale = 1.f;
   float blend_width = 0.5f; /*!< m, on either side of a boundary */
-  /*! index in materials of each sample, x fastest */
+  /*! index in materials of each sample, x fastest, or with tile_size the
+   * tiles of tile_table one after the other as SceneTerrain::z;
+   * kMissing where the map has none */
   std::vector<uint8_t> indices;
+  int tile_size = 0; /*!< as SceneTerrain::tile_size */
+  std::vector<int32_t> tile_table; /*!< as SceneTerrain::tile_table */
+  /*! the index of a sample with no material */
+  static constexpr uint8_t kMissing = 0xff;
   std::vector<SceneGroundMaterial> materials;
 };
 

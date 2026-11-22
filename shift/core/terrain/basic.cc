@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 #include "ksl/vec3.h"
 #include "shift/core/body/base.h"
@@ -133,8 +134,7 @@ void shift::core::terrain::Basic::Load() {
   /* a region: the terrain that holds it, loaded first; its surface and
   soils are the region's, which an Scm caches as it loads */
   parent_basic_ = dynamic_cast<const Basic*>(get_parent_terrain());
-  z_.clear();
-  control_.clear();
+  points_.Clear();
   nx_ = ny_ = 0;
   if(filename_.empty()) {
     if(requires_elevation_map() && !parent_basic_) {
@@ -143,25 +143,41 @@ void shift::core::terrain::Basic::Load() {
     }
   } else {
     const std::string path = FindFile(filename_);
-    TiffImage image;
+    TiffReader reader;
     std::string error;
-    if(!ReadTiff(path, image, error)) {
+    if(!reader.Open(path, error)) {
       throw shift::core::Exception(prefix + path + ": " + error);
     }
     /* integer samples normalized to 0..1, then to z (down) on the x, y
-    grid of the terrain frame */
-    const double range = image.Range();
-    nx_ = sae ? image.width : image.height;
-    ny_ = sae ? image.height : image.width;
-    z_.resize(size_t(nx_) * ny_);
-    for(long row = 0; row < image.height; row++) {
-      for(long column = 0; column < image.width; column++) {
-        const double value =
-          z_scale_ * image.samples[size_t(row) * image.width + column] / range;
-        const long i = sae ? column : row; // along x
-        const long j = sae ? row : column; // along y
-        z_[size_t(j) * nx_ + i] = sae ? value : -value;
-      }
+    grid of the terrain frame; only the tiles with samples are stored */
+    const double range =
+      reader.is_float() ? 1.0 : std::ldexp(1.0, reader.get_bits()) - 1.0;
+    nx_ = sae ? reader.get_width() : reader.get_height();
+    ny_ = sae ? reader.get_height() : reader.get_width();
+    points_.Reset(nx_, ny_);
+    const bool read = reader.ForEachBlock(
+      [&](long column0, long row0, long width, long height,
+          const std::vector<double>& samples) {
+        for(long r = 0; r < height; r++) {
+          for(long c = 0; c < width; c++) {
+            const double sample = samples[size_t(r) * size_t(width) + c];
+            if(std::isnan(sample)) {
+              continue; // missing
+            }
+            const double value = z_scale_ * sample / range;
+            const long row = row0 + r, column = column0 + c;
+            const long i = sae ? column : row; // along x
+            const long j = sae ? row : column; // along y
+            points_.Set(i, j, sae ? value : -value);
+          }
+        }
+      },
+      error);
+    if(!read) {
+      throw shift::core::Exception(prefix + path + ": " + error);
+    }
+    if(points_.StoredTiles() == 0) {
+      throw shift::core::Exception(prefix + path + " has no samples");
     }
     if(bicubic_) {
       SolveControlPoints();
@@ -316,33 +332,80 @@ along each column, since the surface is a tensor product. Samples on a plane
 give control points on the same plane, so a plane is reproduced exactly.
 */
 void shift::core::terrain::Basic::SolveControlPoints() {
-  control_ = z_;
-  auto solve = [](std::vector<double>& c, size_t start, size_t stride,
-                  long n) {
+  /* c holds the samples of a run, and is solved for its control points */
+  std::vector<double> c, upper, right;
+  auto solve = [&]() {
+    const long n = long(c.size());
     if(n < 3) {
       return; // c = z
     }
-    auto at = [&](long k) -> double& { return c[start + size_t(k) * stride]; };
     /* the interior rows times 6, [1 4 1], with c[0] and c[n - 1] known:
     forward elimination of k = 1 .. n - 2, then back substitution */
-    std::vector<double> upper(n, 0.0), right(n, 0.0);
-    right[0] = at(0);
+    upper.assign(size_t(n), 0.0);
+    right.assign(size_t(n), 0.0);
+    right[0] = c[0];
     for(long k = 1; k <= n - 2; k++) {
       const double denominator = 4.0 - upper[k - 1];
       upper[k] = 1.0 / denominator;
-      right[k] = (6.0 * at(k) - right[k - 1]) / denominator;
+      right[k] = (6.0 * c[k] - right[k - 1]) / denominator;
     }
     /* the last interior row also has c[n - 1] on its right */
     for(long k = n - 2; k >= 1; k--) {
-      const double next = at(k + 1);
-      at(k) = right[k] - upper[k] * next;
+      const double next = c[k + 1];
+      c[k] = right[k] - upper[k] * next;
     }
   };
+  /* each run of samples along the line of n points at(k), k = 0 .. n - 1,
+  solved and stored; tiles that are not stored are skipped whole */
+  auto lines = [&](long n, const std::function<bool(long)>& stored,
+                   const std::function<double&(long)>& at) {
+    long k = 0;
+    while(k < n) {
+      if(!stored(k)) {
+        k = ((k >> TileGrid<double>::kBits) + 1) << TileGrid<double>::kBits;
+        continue;
+      }
+      if(std::isnan(at(k))) {
+        k++;
+        continue;
+      }
+      const long start = k;
+      c.clear();
+      while(k < n && stored(k) && !std::isnan(at(k))) {
+        c.push_back(at(k));
+        k++;
+      }
+      solve();
+      for(long m = 0; m < long(c.size()); m++) {
+        at(start + m) = c[size_t(m)];
+      }
+    }
+  };
+  auto ref = [this](long i, long j) -> double& {
+    return points_.Tile(i >> TileGrid<double>::kBits,
+                        j >> TileGrid<double>::kBits)
+      [size_t(((j & TileGrid<double>::kMask) << TileGrid<double>::kBits) |
+              (i & TileGrid<double>::kMask))];
+  };
   for(long j = 0; j < ny_; j++) {
-    solve(control_, size_t(j) * nx_, 1, nx_);
+    lines(
+      nx_,
+      [&](long i) {
+        return !points_.Tile(i >> TileGrid<double>::kBits,
+                             j >> TileGrid<double>::kBits)
+                  .empty();
+      },
+      [&](long i) -> double& { return ref(i, j); });
   }
   for(long i = 0; i < nx_; i++) {
-    solve(control_, size_t(i), size_t(nx_), ny_);
+    lines(
+      ny_,
+      [&](long j) {
+        return !points_.Tile(i >> TileGrid<double>::kBits,
+                             j >> TileGrid<double>::kBits)
+                  .empty();
+      },
+      [&](long j) -> double& { return ref(i, j); });
   }
 }
 
@@ -354,11 +417,11 @@ surface continues along its slope at the edge for about a cell and then levels
 off.
 */
 double shift::core::terrain::Basic::ControlZ(long i, long j) const {
-  const std::vector<double>& c = get_control_points();
+  const TileGrid<double>& c = points_;
   if(!bicubic_) {
     i = std::clamp(i, 0L, nx_ - 1);
     j = std::clamp(j, 0L, ny_ - 1);
-    return c[size_t(j) * nx_ + i];
+    return c.At(i, j);
   }
   /* the indices and weights of the control points of the map that give
   index k along an axis of n */
@@ -387,7 +450,7 @@ double shift::core::terrain::Basic::ControlZ(long i, long j) const {
   for(int b = 0; b < 2; b++) {
     for(int a = 0; a < 2; a++) {
       if(wi[a] != 0.0 && wj[b] != 0.0) {
-        z += wi[a] * wj[b] * c[size_t(jj[b]) * nx_ + ii[a]];
+        z += wi[a] * wj[b] * c.At(ii[a], jj[b]);
       }
     }
   }
@@ -396,7 +459,7 @@ double shift::core::terrain::Basic::ControlZ(long i, long j) const {
 
 double shift::core::terrain::Basic::LocalZ(double x, double y, double& z_x,
                                            double& z_y) const {
-  if(z_.empty()) {
+  if(nx_ == 0) {
     if(parent_basic_) {
       return parent_basic_->LocalZ(x, y, z_x, z_y);
     }
@@ -465,7 +528,7 @@ bool shift::core::terrain::Basic::QuerySurface(const ksl_vec3_t& point,
                                                ksl_vec3_t& surface,
                                                ksl_vec3_t& normal) const {
   if(!frame_ ||
-     (z_.empty() && requires_elevation_map() && !parent_basic_)) {
+     (nx_ == 0 && requires_elevation_map() && !parent_basic_)) {
     return false;
   }
   double x, y, z_point;
@@ -479,6 +542,9 @@ bool shift::core::terrain::Basic::QuerySurface(const ksl_vec3_t& point,
   double z_x, z_y;
   const double z =
     deformed ? SurfaceZ(x, y, z_x, z_y) : LocalZ(x, y, z_x, z_y);
+  if(std::isnan(z)) {
+    return false; // missing from the map
+  }
   /* the solid is at z > z(x, y) (z down); into it, (-z_x, -z_y, 1) */
   const double length = std::sqrt(z_x * z_x + z_y * z_y + 1.0);
   const double local_normal[3] = {-z_x / length, -z_y / length, 1.0 / length};

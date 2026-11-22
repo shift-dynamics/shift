@@ -431,12 +431,18 @@ private:
   /*! the control points of a terrain (SceneTerrain) for the tessellation
    * pipeline */
   struct GpuTerrain {
-    std::unique_ptr<QRhiTexture> control_points; /*!< R32F */
+    /*! R32F: every control point, or of a sparse terrain its tiles side by
+     * side */
+    std::unique_ptr<QRhiTexture> control_points;
+    /*! of a sparse terrain, its table of tiles and the patches drawn
+     * (terrain_common.glsl, TerrainTiles); a placeholder otherwise */
+    std::unique_ptr<QRhiBuffer> tiles;
     std::unique_ptr<QRhiBuffer> uniforms;
     std::unique_ptr<QRhiShaderResourceBindings> bindings;
     int terrain_index = 0; /*!< in Scene::terrains */
     int patches_x = 1;
     int patches_y = 1;
+    int patch_count = 0; /*!< patches drawn */
   };
 
   /*! CAD geometry (SceneCad) for the tessellation pipeline: its records

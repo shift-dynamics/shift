@@ -63,6 +63,52 @@ static void WriteHalfTiff(const std::string& path, int width, int height,
   TIFFClose(tiff);
 }
 
+/* a single channel 32 bit float tiled TIFF of tiles of size a side,
+sample(row, column), without the tiles (column, row of tiles) for which
+skip is true; with nodata, the GDAL_NODATA tag */
+static void WriteTiledTiff(const std::string& path, int width, int height,
+                           int size,
+                           const std::function<bool(int, int)>& skip,
+                           const std::function<float(int, int)>& sample,
+                           const char* nodata = nullptr) {
+  TIFF* tiff = TIFFOpen(path.c_str(), "w");
+  ASSERT_NE(tiff, nullptr);
+  TIFFSetField(tiff, TIFFTAG_IMAGEWIDTH, width);
+  TIFFSetField(tiff, TIFFTAG_IMAGELENGTH, height);
+  TIFFSetField(tiff, TIFFTAG_SAMPLESPERPIXEL, 1);
+  TIFFSetField(tiff, TIFFTAG_BITSPERSAMPLE, 32);
+  TIFFSetField(tiff, TIFFTAG_SAMPLEFORMAT, SAMPLEFORMAT_IEEEFP);
+  TIFFSetField(tiff, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK);
+  TIFFSetField(tiff, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+  TIFFSetField(tiff, TIFFTAG_TILEWIDTH, size);
+  TIFFSetField(tiff, TIFFTAG_TILELENGTH, size);
+  if(nodata) {
+    /* the tag as GDAL defines it, unknown to libtiff */
+    static const TIFFFieldInfo info[] = {
+      {TIFFTAG_GDAL_NODATA, -1, -1, TIFF_ASCII, FIELD_CUSTOM, 1, 0,
+       const_cast<char*>("GDALNoDataValue")}};
+    TIFFMergeFieldInfo(tiff, info, 1);
+    TIFFSetField(tiff, TIFFTAG_GDAL_NODATA, nodata);
+  }
+  std::vector<float> tile(size_t(size) * size);
+  for(int row = 0; row < height; row += size) {
+    for(int column = 0; column < width; column += size) {
+      if(skip(column / size, row / size)) {
+        continue; // left out: no bytes
+      }
+      for(int r = 0; r < size; r++) {
+        for(int c = 0; c < size; c++) {
+          const bool inside = row + r < height && column + c < width;
+          tile[size_t(r) * size + c] =
+            inside ? sample(row + r, column + c) : 0.f;
+        }
+      }
+      ASSERT_GE(TIFFWriteTile(tiff, tile.data(), column, row, 0, 0), 0);
+    }
+  }
+  TIFFClose(tiff);
+}
+
 /* an upright wheel on a vertical prismatic joint, with a terrain if terrain
 is not empty. Without forward speed the transient slip of the Fiala model is
 undamped, so the wheel neither moves forward nor spins. */
@@ -216,6 +262,121 @@ TEST(Terrain, BicubicInterpolatesTheSamples) {
   const double left = (slope(x - h) - slope(x - 3.0 * h)) / (2.0 * h);
   const double right = (slope(x + 3.0 * h) - slope(x + h)) / (2.0 * h);
   EXPECT_NEAR(left, right, 1e-4 * (1.0 + std::fabs(left)));
+  std::remove((testing::TempDir() + "/" + file).c_str());
+}
+
+/* a tiled map is the striped map of the same samples, to the last bit,
+whatever its tile size: its tiles need not line up with those Basic stores */
+TEST(Terrain, TiledMatchesStriped) {
+  const int columns = 300, rows = 200;
+  std::vector<float> samples(size_t(columns) * rows);
+  unsigned state = 2468u; // a constant seed
+  for(auto& sample : samples) {
+    state = state * 1664525u + 1013904223u;
+    sample = float(0.4 * (state >> 8) / double(1u << 24));
+  }
+  auto sample = [&](int row, int column) {
+    return samples[size_t(row) * columns + column];
+  };
+  const std::string striped = "terrain_striped.tiff";
+  const std::string tiled = "terrain_tiled.tiff";
+  WriteTiff(testing::TempDir() + "/" + striped, columns, rows, sample);
+  WriteTiledTiff(testing::TempDir() + "/" + tiled, columns, rows, 48,
+                 [](int, int) { return false; }, sample);
+  for(const char* interpolation : {"bilinear", "bicubic"}) {
+    const std::string extra =
+      std::string(R"(, "interpolation_type": ")") + interpolation + "\"";
+    shift::core::Context a, b;
+    LoadWheel(a, "striped", Terrain(striped, extra),
+              R"({"name": "terrain", "T": [0, 0, 0]})", -0.345, 0.0);
+    LoadWheel(b, "tiled", Terrain(tiled, extra),
+              R"({"name": "terrain", "T": [0, 0, 0]})", -0.345, 0.0);
+    const auto* s = dynamic_cast<const shift::core::terrain::Basic*>(
+      a.get_active_terrain()[0]);
+    const auto* t = dynamic_cast<const shift::core::terrain::Basic*>(
+      b.get_active_terrain()[0]);
+    ASSERT_NE(s, nullptr);
+    ASSERT_NE(t, nullptr);
+    for(double x = -0.3; x < 151.0; x += 1.37) {
+      for(double y = -0.2; y < 50.5; y += 0.61) {
+        double sx, sy, tx, ty;
+        EXPECT_EQ(s->LocalZ(x, y, sx, sy), t->LocalZ(x, y, tx, ty))
+          << interpolation << " " << x << " " << y;
+        EXPECT_EQ(sx, tx);
+        EXPECT_EQ(sy, ty);
+      }
+    }
+  }
+  std::remove((testing::TempDir() + "/" + striped).c_str());
+  std::remove((testing::TempDir() + "/" + tiled).c_str());
+}
+
+/* a sparse map stores only its tiles with samples; the terrain has no
+surface over the tile left out, nor over the cells that need its samples,
+and reproduces a plane exactly elsewhere, up to the edges of the tile left
+out and around its corners */
+TEST(Terrain, SparseTiles) {
+  const double a = 0.05, b = -0.08, c = 0.1; // dz/dx, dz/dy, z(0, 0)
+  const std::string file = "terrain_sparse.tiff";
+  /* 3 x 2 tiles of 128, without the middle of the first row */
+  WriteTiledTiff(testing::TempDir() + "/" + file, 384, 256, 128,
+                 [](int column, int row) { return column == 1 && row == 0; },
+                 [&](int row, int column) {
+                   return float(a * 0.5 * column + b * 0.25 * row + c);
+                 });
+  for(const char* interpolation : {"bilinear", "bicubic"}) {
+    shift::core::Context context;
+    LoadWheel(context, std::string("sparse_") + interpolation,
+              Terrain(file, std::string(R"(, "interpolation_type": ")") +
+                              interpolation + "\""),
+              R"({"name": "terrain", "T": [0, 0, 0]})", -0.345, 0.0);
+    const auto* terrain = dynamic_cast<const shift::core::terrain::Basic*>(
+      context.get_active_terrain()[0]);
+    ASSERT_NE(terrain, nullptr);
+    EXPECT_EQ(terrain->get_control_points().StoredTiles(), 5);
+    const bool bicubic = std::string(interpolation) == "bicubic";
+    ksl_vec3_t surface, normal;
+    /* in the tile left out, and in the cell next to it, whose bicubic
+    surface needs its first column of samples */
+    EXPECT_FALSE(terrain->Query({{96.0, 16.0, -5.0}}, surface, normal));
+    EXPECT_EQ(terrain->Query({{127.2 * 0.5, 16.0, -5.0}}, surface, normal),
+              false);
+    EXPECT_EQ(terrain->Query({{126.5 * 0.5, 16.0, -5.0}}, surface, normal),
+              !bicubic);
+    double z_x, z_y;
+    EXPECT_TRUE(std::isnan(terrain->LocalZ(96.0, 16.0, z_x, z_y)));
+    /* the plane elsewhere: far from the tile left out, at its edges, below
+    it, and at its inner corners */
+    for(const auto& p : std::vector<std::pair<double, double>>{
+          {10.3, 5.1}, {125.4 * 0.5, 16.0}, {96.0, 130.6 * 0.25},
+          {125.5 * 0.5, 129.5 * 0.25}, {130.5 * 0.5, 129.6 * 0.25},
+          {258.5 * 0.5, 20.0}, {180.0, 60.0}}) {
+      ASSERT_TRUE(terrain->Query({{p.first, p.second, -5.0}}, surface, normal))
+        << interpolation << " " << p.first << " " << p.second;
+      EXPECT_NEAR(surface.z, a * p.first + b * p.second + c, 1e-6)
+        << interpolation << " " << p.first << " " << p.second;
+    }
+  }
+  std::remove((testing::TempDir() + "/" + file).c_str());
+}
+
+/* samples of the map's GDAL_NODATA value are missing */
+TEST(Terrain, NoDataSamples) {
+  const std::string file = "terrain_nodata.tiff";
+  WriteTiledTiff(testing::TempDir() + "/" + file, 40, 32, 16,
+                 [](int, int) { return false; },
+                 [](int row, int column) {
+                   return row < 6 && column < 8 ? -9999.f : 0.01f * column;
+                 },
+                 "-9999");
+  shift::core::Context context;
+  LoadWheel(context, "nodata", Terrain(file, ""),
+            R"({"name": "terrain", "T": [0, 0, 0]})", -0.345, 0.0);
+  const auto* terrain = context.get_active_terrain()[0];
+  ksl_vec3_t surface, normal;
+  EXPECT_FALSE(terrain->Query({{1.0, 0.5, -5.0}}, surface, normal));
+  ASSERT_TRUE(terrain->Query({{12.0, 5.0, -5.0}}, surface, normal));
+  EXPECT_NEAR(surface.z, 0.01 * 24.0, 1e-6);
   std::remove((testing::TempDir() + "/" + file).c_str());
 }
 

@@ -74,8 +74,11 @@ void shift::core::terrain::SoilMap::Load(
   std::set<long> missing;
   for(long row = 0; row < image.height; row++) {
     for(long column = 0; column < image.width; column++) {
-      const long value =
-        std::lround(image.samples[size_t(row) * image.width + column]);
+      const double sample = image.samples[size_t(row) * image.width + column];
+      if(std::isnan(sample)) {
+        continue; // missing: no soil
+      }
+      const long value = std::lround(sample);
       const auto it = by_value.find(value);
       if(it == by_value.end()) {
         missing.insert(value);

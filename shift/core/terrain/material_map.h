@@ -8,6 +8,7 @@
 #include "shift/core/force_module/soil.h"
 #include "shift/core/parameter/array.h"
 #include "shift/core/parameter/list.h"
+#include "shift/core/terrain/tile_grid.h"
 
 namespace shift {
 namespace core {
@@ -60,7 +61,9 @@ materials with that value. The map is laid out as a soil map (SoilMap): a
 single channel 8 or 16 bit integer TIFF, its first sample at the origin of
 the terrain frame and the samples x_scale by y_scale apart, as those of the
 elevation map; beyond the map, the material is that of the nearest sample of
-its edge.
+its edge. A tiled TIFF may leave tiles out, and samples of its GDAL_NODATA
+value are missing too, as with the elevation map: there the map has no
+material (MaterialIndex is -1), and the terrain no soil.
 
 The soil at a point is the soil of the material of the nearest sample, or
 the terrain's own where that material has none: so a material map takes the
@@ -126,10 +129,13 @@ public:
     const {
     return used_;
   }
-  /*! \brief index in get_materials of each sample, x fastest */
-  const std::vector<uint8_t>& get_indices() const {
+  /*! \brief index in get_materials of each sample, kMissing where the
+   * map has none */
+  const TileGrid<uint8_t>& get_indices() const {
     return material_;
   }
+  /*! \brief the index of a sample with no material */
+  static constexpr uint8_t kMissing = 0xff;
   long get_x_samples() const {
     return nx_;
   }
@@ -162,7 +168,7 @@ private:
   long nx_ = 0;
   long ny_ = 0;
   std::vector<const environment::SurfaceMaterial*> used_;
-  std::vector<uint8_t> material_; //!< index in used_ of each sample
+  TileGrid<uint8_t> material_; //!< index in used_ of each sample
   std::vector<int> soil_;         //!< soil of each material in used_
 };
 

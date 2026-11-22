@@ -52,12 +52,12 @@ void shift::core::terrain::MaterialMap::Load(
     throw shift::core::Exception(prefix + "x_scale and y_scale must be "
                                           "positive, blend_width not negative");
   }
-  TiffImage image;
+  TiffReader reader;
   std::string error;
-  if(!ReadTiff(path, image, error)) {
+  if(!reader.Open(path, error)) {
     throw shift::core::Exception(prefix + path + ": " + error);
   }
-  if(image.is_float || image.bits > 16) {
+  if(reader.is_float() || reader.get_bits() > 16) {
     throw shift::core::Exception(prefix + path + ": the map must be 8 or 16 "
                                  "bit integer samples, each a material's "
                                  "value");
@@ -101,24 +101,36 @@ void shift::core::terrain::MaterialMap::Load(
     }
     by_value[value] = index_of[material];
   }
-  /* the material of each sample, x fastest */
-  nx_ = sae ? image.width : image.height;
-  ny_ = sae ? image.height : image.width;
-  material_.assign(size_t(nx_) * ny_, 0);
+  /* the material of each sample, of the tiles of the map with samples */
+  nx_ = sae ? reader.get_width() : reader.get_height();
+  ny_ = sae ? reader.get_height() : reader.get_width();
+  material_.Reset(nx_, ny_, kMissing);
   std::set<long> missing;
-  for(long row = 0; row < image.height; row++) {
-    for(long column = 0; column < image.width; column++) {
-      const long value =
-        std::lround(image.samples[size_t(row) * image.width + column]);
-      const auto it = by_value.find(value);
-      if(it == by_value.end()) {
-        missing.insert(value);
-        continue;
+  const bool read = reader.ForEachBlock(
+    [&](long column0, long row0, long width, long height,
+        const std::vector<double>& samples) {
+      for(long r = 0; r < height; r++) {
+        for(long c = 0; c < width; c++) {
+          const double sample = samples[size_t(r) * size_t(width) + c];
+          if(std::isnan(sample)) {
+            continue; // missing
+          }
+          const long value = std::lround(sample);
+          const auto it = by_value.find(value);
+          if(it == by_value.end()) {
+            missing.insert(value);
+            continue;
+          }
+          const long row = row0 + r, column = column0 + c;
+          const long i = sae ? column : row; // along x
+          const long j = sae ? row : column; // along y
+          material_.Set(i, j, uint8_t(it->second));
+        }
       }
-      const long i = sae ? column : row; // along x
-      const long j = sae ? row : column; // along y
-      material_[size_t(j) * nx_ + i] = uint8_t(it->second);
-    }
+    },
+    error);
+  if(!read) {
+    throw shift::core::Exception(prefix + path + ": " + error);
   }
   if(!missing.empty()) {
     std::string values;
@@ -139,7 +151,8 @@ int shift::core::terrain::MaterialMap::MaterialIndex(double x,
   /* clamped before rounding, so that a far point cannot overflow a long */
   const long i = std::lround(std::clamp(x / x_scale_, 0.0, double(nx_ - 1)));
   const long j = std::lround(std::clamp(y / y_scale_, 0.0, double(ny_ - 1)));
-  return material_[size_t(j) * nx_ + i];
+  const uint8_t index = material_.At(i, j);
+  return index == kMissing ? -1 : int(index);
 }
 
 int shift::core::terrain::MaterialMap::SoilIndex(double x, double y) const {

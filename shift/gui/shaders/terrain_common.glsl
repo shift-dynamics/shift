@@ -19,14 +19,39 @@ layout(std140, binding = 6) uniform Terrain {
                      // edge, z = maximum level
   vec4 scale;        // x, y spacing of the control points (m)
   ivec4 samples;     // control points along x, y; z = 1 for the cubic
-                     // B-spline, 0 for bilinear, 2 for Catmull-Rom
+                     // B-spline, 0 for bilinear, 2 for Catmull-Rom; w = side
+                     // of the tiles of a sparse terrain, 0 if not
 } terrain;
 
-// the control points: z (down) of the terrain frame, read exactly
+// the control points: z (down) of the terrain frame, read exactly; of a
+// sparse terrain, its tiles side by side, tiles.header.w a row
 layout(binding = 7) uniform sampler2D control_points;
 
+// of a sparse terrain: header = tiles along x, along y, patches drawn, tiles
+// in a row of control_points; then data, the index of each tile (x
+// fastest) in control_points or -1, then each patch drawn, x | y << 16 in
+// patches (those with the surface whole under them)
+layout(std430, binding = 10) readonly buffer TerrainTiles {
+  ivec4 header;
+  int data[];
+} tiles;
+
+// the z of a missing control point (SceneTerrain::kMissingZ)
+const float kMissingZ = 3.0e38;
+
 float Control(int i, int j) {
-  return texelFetch(control_points, ivec2(i, j), 0).x;
+  int size = terrain.samples.w;
+  if(size == 0) {
+    return texelFetch(control_points, ivec2(i, j), 0).x;
+  }
+  ivec2 t = ivec2(i, j) / size;
+  int slot = tiles.data[t.y * tiles.header.x + t.x];
+  if(slot < 0) {
+    return kMissingZ;
+  }
+  int row = tiles.header.w;
+  ivec2 texel = ivec2(slot % row, slot / row) * size + ivec2(i, j) - t * size;
+  return texelFetch(control_points, texel, 0).x;
 }
 
 // the indices and weights of the control points of the map that give index

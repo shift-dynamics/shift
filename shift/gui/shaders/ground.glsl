@@ -15,9 +15,12 @@ struct GroundMaterial {
 
 struct GroundMap {
   mat4 world_to_map;
-  vec4 scale;  // x, y = 1 / spacing of the samples, z = blend width (m)
+  vec4 scale;  // x, y = 1 / spacing of the samples, z = blend width (m),
+               // w = side of the tiles of a sparse map, 0 if not
   ivec4 size;  // x, y = samples along x, y; z = first index (byte) in
-               // ground_indices, w = first material in ground_materials
+               // ground_indices, of a sparse map the first word of its
+               // table of tiles (the byte of each tile's first index, -1
+               // for none); w = first material in ground_materials
 };
 
 layout(std430, binding = GROUND_BINDING) readonly buffer Ground {
@@ -28,13 +31,26 @@ layout(std430, binding = GROUND_BINDING) readonly buffer Ground {
 };
 
 // the material (in ground_materials) of sample (i, j) of map m, clamped to
-// the map
+// the map; the map's first material where it has none
 int GroundSample(GroundMap m, int i, int j) {
   i = clamp(i, 0, m.size.x - 1);
   j = clamp(j, 0, m.size.y - 1);
-  int byte = m.size.z + j * m.size.x + i;
+  int byte;
+  int tile = int(m.scale.w);
+  if(tile > 0) {
+    int tiles_x = (m.size.x + tile - 1) / tile;
+    ivec2 t = ivec2(i, j) / tile;
+    int start = int(ground_indices[(m.size.z >> 2) + t.y * tiles_x + t.x]);
+    if(start < 0) {
+      return m.size.w;
+    }
+    byte = start + (j - t.y * tile) * tile + (i - t.x * tile);
+  } else {
+    byte = m.size.z + j * m.size.x + i;
+  }
   uint word = ground_indices[byte >> 2];
-  return m.size.w + int((word >> (8u * uint(byte & 3))) & 0xffu);
+  uint index = (word >> (8u * uint(byte & 3))) & 0xffu;
+  return m.size.w + (index == 0xffu ? 0 : int(index));
 }
 
 // the materials at world position p of map index and their weights, at most

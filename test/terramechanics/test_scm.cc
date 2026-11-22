@@ -494,9 +494,63 @@ TEST(MaterialMap, NearestSample) {
   ASSERT_EQ(map->get_x_samples(), 4);
   ASSERT_EQ(map->get_y_samples(), 3);
   const std::vector<uint8_t> indices = {1, 1, 2, 2, 1, 0, 2, 2, 1, 1, 1, 1};
-  EXPECT_EQ(map->get_indices(), indices);
+  for(int j = 0; j < 3; j++) {
+    for(int i = 0; i < 4; i++) {
+      EXPECT_EQ(map->get_indices().At(i, j), indices[size_t(j) * 4 + i]);
+    }
+  }
   EXPECT_EQ(map->get_blend_width(), 0.1);
   std::remove((testing::TempDir() + "/" + file).c_str());
+}
+
+/* a tiled map that leaves out a tile: no material and no soil there, the
+materials of the samples elsewhere */
+TEST(MaterialMap, SparseTiles) {
+  const std::string file = "material_map_sparse.tiff";
+  const std::string path = testing::TempDir() + "/" + file;
+  const int width = 256, height = 128, size = 128;
+  {
+    TIFF* tiff = TIFFOpen(path.c_str(), "w");
+    ASSERT_NE(tiff, nullptr);
+    TIFFSetField(tiff, TIFFTAG_IMAGEWIDTH, width);
+    TIFFSetField(tiff, TIFFTAG_IMAGELENGTH, height);
+    TIFFSetField(tiff, TIFFTAG_SAMPLESPERPIXEL, 1);
+    TIFFSetField(tiff, TIFFTAG_BITSPERSAMPLE, 8);
+    TIFFSetField(tiff, TIFFTAG_SAMPLEFORMAT, SAMPLEFORMAT_UINT);
+    TIFFSetField(tiff, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK);
+    TIFFSetField(tiff, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+    TIFFSetField(tiff, TIFFTAG_TILEWIDTH, size);
+    TIFFSetField(tiff, TIFFTAG_TILELENGTH, size);
+    /* only the first tile: rock (2) right of column 2, wet sand (1) left */
+    std::vector<uint8_t> tile(size_t(size) * size);
+    for(int r = 0; r < size; r++) {
+      for(int c = 0; c < size; c++) {
+        tile[size_t(r) * size + c] = c > 2 ? 2 : 1;
+      }
+    }
+    ASSERT_GE(TIFFWriteTile(tiff, tile.data(), 0, 0, 0, 0), 0);
+    TIFFClose(tiff);
+  }
+  shift::core::Context context;
+  LoadTerrain(context, "material_map_sparse",
+              MaterialTerrain(file, kMappedMaterials), kTerrainFrame,
+              kSurfaceMaterials);
+  auto* scm = GetScm(context);
+  ASSERT_NE(scm, nullptr);
+  const auto* map = scm->get_material_map();
+  ASSERT_NE(map, nullptr);
+  EXPECT_EQ(map->get_x_samples(), width);
+  EXPECT_EQ(map->get_indices().StoredTiles(), 1);
+  EXPECT_EQ(map->get_materials()[size_t(map->MaterialIndex(0.0, 0.0))]
+              ->get_name(),
+            "wet_sand");
+  EXPECT_EQ(map->get_materials()[size_t(map->MaterialIndex(2.0, 0.5))]
+              ->get_name(),
+            "rock");
+  /* the tile left out: columns 128 to 255, x = 64 m to 127.5 m */
+  EXPECT_EQ(map->MaterialIndex(80.0, 5.0), -1);
+  EXPECT_EQ(scm->LocalSoil(80.0, 5.0), nullptr);
+  std::remove(path.c_str());
 }
 
 /* every value of the map needs a material, every material a surface

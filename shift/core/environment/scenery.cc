@@ -196,6 +196,9 @@ void shift::core::environment::Scenery::Place(
     }
     double z_x = 0.0, z_y = 0.0;
     const double z = terrain.LocalZ(x, y, z_x, z_y);
+    if(std::isnan(z)) {
+      continue; // missing from the elevation map
+    }
     /* the vertical (-z) leaned toward the upward normal of the surface */
     ksl_vec3_t up = ksl_vec3(z_x, z_y, -1.0);
     ksl_vec3_normalize(&up);

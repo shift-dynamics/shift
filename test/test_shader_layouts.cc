@@ -132,3 +132,35 @@ TEST(ShaderLayouts, GroundRecords) {
   EXPECT_EQ(Fields("ground.glsl", "GroundMap"), map);
   EXPECT_EQ(Fields("ground.glsl", "GroundMaterial"), material);
 }
+
+/* the terrain's uniforms (TerrainUniforms in viewport.cc) and its tiles
+(TerrainTiles), declared by the vertex shader and the tessellation shaders
+(terrain_common.glsl) alike */
+TEST(ShaderLayouts, TerrainBlocksMatch) {
+  const auto uniforms = Block("terrain_common.glsl", "Terrain");
+  /* mat4 and vec4 x 3, ivec4: 128 bytes */
+  ASSERT_EQ(uniforms.size(), 5u);
+  EXPECT_EQ(Block("terrain.vert", "Terrain"), uniforms);
+  auto tiles = [](const std::string& shader) {
+    std::ifstream in(std::string(SHIFT_ROOT_DIR) + "/shift/gui/shaders/" +
+                     shader);
+    std::stringstream text;
+    text << in.rdbuf();
+    const std::string source =
+      std::regex_replace(text.str(), std::regex("//[^\n]*"), "");
+    const size_t start = source.find("buffer TerrainTiles {");
+    EXPECT_NE(start, std::string::npos) << shader;
+    const std::string body =
+      source.substr(start, source.find("}", start) - start);
+    std::vector<std::string> fields;
+    const std::regex field("(\\w+)\\s+(\\w+(?:\\[\\d*\\])?)\\s*;");
+    for(std::sregex_iterator it(body.begin(), body.end(), field), last;
+        it != last; ++it) {
+      fields.push_back((*it)[1].str() + " " + (*it)[2].str());
+    }
+    return fields;
+  };
+  const std::vector<std::string> expected = {"ivec4 header", "int data[]"};
+  EXPECT_EQ(tiles("terrain_common.glsl"), expected);
+  EXPECT_EQ(tiles("terrain.vert"), expected);
+}

@@ -470,6 +470,10 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
                       shift::gui::Scene& scene) {
   constexpr int kMaximumMeshSamples = 513; // per side
   constexpr int kMinimumMeshSamples = 257; // per side
+  /* a terrain of more control points a side, or with some missing, is
+  drawn from its tiles */
+  constexpr int kMaximumDenseSamples = 4096;
+  constexpr long kMaximumSparseMeshVertices = 1L << 21;
   const auto* scm = dynamic_cast<const shift::core::terrain::Scm*>(&terrain);
   double x_extent = terrain.get_x_extent();
   double y_extent = terrain.get_y_extent();
@@ -497,13 +501,46 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
     t.bicubic = false;
     t.deformable = true;
   } else {
+    const auto& points = terrain.get_control_points();
     t.width = static_cast<int>(terrain.get_x_samples());
     t.height = static_cast<int>(terrain.get_y_samples());
-    t.z.assign(terrain.get_control_points().begin(),
-               terrain.get_control_points().end());
     t.x_scale = float(terrain.get_x_scale());
     t.y_scale = float(terrain.get_y_scale());
     t.bicubic = terrain.is_bicubic();
+    auto as_float = [](double z) {
+      return std::isnan(z) ? shift::gui::SceneTerrain::kMissingZ : float(z);
+    };
+    if(points.IsComplete() && t.width <= kMaximumDenseSamples &&
+       t.height <= kMaximumDenseSamples) {
+      /* every control point, in one texture */
+      t.z.resize(size_t(t.width) * size_t(t.height));
+      for(long j = 0; j < t.height; j++) {
+        for(long i = 0; i < t.width; i++) {
+          t.z[size_t(j) * size_t(t.width) + size_t(i)] =
+            as_float(points.At(i, j));
+        }
+      }
+    } else {
+      /* the tiles with control points */
+      using Grid = shift::core::terrain::TileGrid<double>;
+      t.tile_size = int(Grid::kSize);
+      t.tile_table.assign(
+        size_t(points.get_tiles_x()) * size_t(points.get_tiles_y()), -1);
+      int32_t count = 0;
+      for(long ty = 0; ty < points.get_tiles_y(); ty++) {
+        for(long tx = 0; tx < points.get_tiles_x(); tx++) {
+          const std::vector<double>& tile = points.Tile(tx, ty);
+          if(tile.empty()) {
+            continue;
+          }
+          t.tile_table[size_t(ty) * size_t(points.get_tiles_x()) +
+                       size_t(tx)] = count++;
+          for(double z : tile) {
+            t.z.push_back(as_float(z));
+          }
+        }
+      }
+    }
   }
   if(!(x_extent > 0.0) || !(y_extent > 0.0)) {
     return -1;
@@ -570,7 +607,33 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
       m.x_scale = float(map->get_x_scale());
       m.y_scale = float(map->get_y_scale());
       m.blend_width = float(map->get_blend_width());
-      m.indices = map->get_indices();
+      const auto& indices = map->get_indices();
+      if(indices.IsComplete() && m.width <= kMaximumDenseSamples &&
+         m.height <= kMaximumDenseSamples) {
+        m.indices.resize(size_t(m.width) * size_t(m.height));
+        for(long j = 0; j < m.height; j++) {
+          for(long i = 0; i < m.width; i++) {
+            m.indices[size_t(j) * size_t(m.width) + size_t(i)] =
+              indices.At(i, j);
+          }
+        }
+      } else {
+        m.tile_size = int(indices.kSize);
+        m.tile_table.assign(
+          size_t(indices.get_tiles_x()) * size_t(indices.get_tiles_y()), -1);
+        int32_t count = 0;
+        for(long ty = 0; ty < indices.get_tiles_y(); ty++) {
+          for(long tx = 0; tx < indices.get_tiles_x(); tx++) {
+            const std::vector<uint8_t>& tile = indices.Tile(tx, ty);
+            if(tile.empty()) {
+              continue;
+            }
+            m.tile_table[size_t(ty) * size_t(indices.get_tiles_x()) +
+                         size_t(tx)] = count++;
+            m.indices.insert(m.indices.end(), tile.begin(), tile.end());
+          }
+        }
+      }
       for(const auto* material : map->get_materials()) {
         shift::gui::SceneGroundMaterial g;
         g.base_color_layer = textures.Load(material->get_texture_path());
@@ -626,32 +689,27 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
     mesh_y = s * (t.height - 1) + 1;
   }
   EmptyBox(mesh.bounds_min, mesh.bounds_max);
-  for(int j = 0; j < mesh_y; j++) {
-    const double y = y_extent * j / (mesh_y - 1);
-    for(int i = 0; i < mesh_x; i++) {
-      const double x = x_extent * i / (mesh_x - 1);
-      double z_x, z_y;
-      const double z = terrain.LocalZ(x0 + x, y0 + y, z_x, z_y);
-      /* outward, up: (z_x, z_y, -1) normalized */
-      const double length = std::sqrt(z_x * z_x + z_y * z_y + 1.0);
-      const ksl_vec3f_t n = ksl_vec3f(
-        float(z_x / length), float(z_y / length), float(-1.0 / length));
-      const ksl_vec3f_t local = ksl_vec3f(float(x), float(y), float(z));
-      ksl_vec3f_t world, normal;
-      ksl_product_dvf(&pose, &local, &world);
-      ksl_product_drvf(&pose.R, &n, &normal);
-      shift::gui::Vertex v;
-      for(int a = 0; a < 3; a++) {
-        v.position[a] = world.at[a];
-        v.normal[a] = normal.at[a];
-        mesh.bounds_min.at[a] = std::min(mesh.bounds_min.at[a], world.at[a]);
-        mesh.bounds_max.at[a] = std::max(mesh.bounds_max.at[a], world.at[a]);
-      }
-      v.uv[0] = float(x0 + x);
-      v.uv[1] = float(y0 + y);
-      mesh.vertices.push_back(v);
+  /* a vertex of the mesh at x, y of the terrain frame (from x0, y0) */
+  auto vertex = [&](double x, double y) {
+    double z_x, z_y;
+    const double z = terrain.LocalZ(x0 + x, y0 + y, z_x, z_y);
+    /* outward, up: (z_x, z_y, -1) normalized */
+    const double length = std::sqrt(z_x * z_x + z_y * z_y + 1.0);
+    const ksl_vec3f_t n = ksl_vec3f(float(z_x / length), float(z_y / length),
+                                    float(-1.0 / length));
+    const ksl_vec3f_t local = ksl_vec3f(float(x), float(y), float(z));
+    ksl_vec3f_t world, normal;
+    ksl_product_dvf(&pose, &local, &world);
+    ksl_product_drvf(&pose.R, &n, &normal);
+    shift::gui::Vertex v;
+    for(int a = 0; a < 3; a++) {
+      v.position[a] = world.at[a];
+      v.normal[a] = normal.at[a];
     }
-  }
+    v.uv[0] = float(x0 + x);
+    v.uv[1] = float(y0 + y);
+    return v;
+  };
   /* without the triangles inside a hole (the raster shader drops the
   pixels of the rest inside it) */
   auto in_hole = [&mesh](const shift::gui::Vertex& v) {
@@ -663,6 +721,99 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
     }
     return false;
   };
+  if(t.tile_size > 0) {
+    /* a sparse terrain: a grid of vertices over each tile with control
+    points, s squares a side, the triangles of the surface where it has
+    one; at most about kMaximumSparseMeshVertices in all */
+    const auto& points = terrain.get_control_points();
+    const long tiles = points.StoredTiles();
+    const int cells = t.tile_size; // along a side of a tile
+    int s = int(std::floor(std::sqrt(double(kMaximumSparseMeshVertices) /
+                                     double(std::max(tiles, 1L)))) - 1);
+    s = std::clamp(s, 1, 2 * cells);
+    for(long ty = 0; ty < points.get_tiles_y(); ty++) {
+      for(long tx = 0; tx < points.get_tiles_x(); tx++) {
+        if(points.Tile(tx, ty).empty()) {
+          continue;
+        }
+        /* the cells of the tile, to the next tile or the end of the map */
+        const long i0 = tx * cells, j0 = ty * cells;
+        const long i1 = std::min(i0 + cells, long(t.width) - 1);
+        const long j1 = std::min(j0 + cells, long(t.height) - 1);
+        if(i1 <= i0 || j1 <= j0) {
+          continue;
+        }
+        const uint32_t first = uint32_t(mesh.vertices.size());
+        std::vector<bool> valid;
+        for(int b = 0; b <= s; b++) {
+          const double y =
+            terrain.get_y_scale() * (j0 + double(j1 - j0) * b / s);
+          for(int a = 0; a <= s; a++) {
+            const double x =
+              terrain.get_x_scale() * (i0 + double(i1 - i0) * a / s);
+            shift::gui::Vertex v = vertex(x, y);
+            const bool ok = std::isfinite(v.position[0]) &&
+                            std::isfinite(v.position[1]) &&
+                            std::isfinite(v.position[2]);
+            valid.push_back(ok);
+            if(ok) {
+              for(int c = 0; c < 3; c++) {
+                mesh.bounds_min.at[c] =
+                  std::min(mesh.bounds_min.at[c], v.position[c]);
+                mesh.bounds_max.at[c] =
+                  std::max(mesh.bounds_max.at[c], v.position[c]);
+              }
+            } else {
+              for(int c = 0; c < 3; c++) {
+                v.position[c] = 0.f; // unused: no triangle has it
+                v.normal[c] = c == 2 ? -1.f : 0.f;
+              }
+            }
+            mesh.vertices.push_back(v);
+          }
+        }
+        const uint32_t n = uint32_t(s + 1);
+        for(uint32_t b = 0; b < uint32_t(s); b++) {
+          for(uint32_t a = 0; a < uint32_t(s); a++) {
+            const uint32_t k = b * n + a;
+            if(!(valid[k] && valid[k + 1] && valid[k + n] &&
+                 valid[k + n + 1])) {
+              continue;
+            }
+            const uint32_t p = first + k, q = p + 1, r = p + n, e = r + 1;
+            const auto& v = mesh.vertices;
+            if(!(in_hole(v[p]) && in_hole(v[q]) && in_hole(v[e]))) {
+              mesh.indices.insert(mesh.indices.end(), {p, q, e});
+            }
+            if(!(in_hole(v[p]) && in_hole(v[e]) && in_hole(v[r]))) {
+              mesh.indices.insert(mesh.indices.end(), {p, e, r});
+            }
+          }
+        }
+      }
+    }
+    if(mesh.indices.empty()) {
+      return -1;
+    }
+    t.mesh_index = static_cast<int>(scene.meshes.size());
+    mesh.terrain = static_cast<int>(scene.terrains.size());
+    scene.meshes.push_back(std::move(mesh));
+    scene.instances.push_back({t.mesh_index, 0});
+    scene.terrains.push_back(std::move(t));
+    return static_cast<int>(scene.terrains.size()) - 1;
+  }
+  for(int j = 0; j < mesh_y; j++) {
+    const double y = y_extent * j / (mesh_y - 1);
+    for(int i = 0; i < mesh_x; i++) {
+      const double x = x_extent * i / (mesh_x - 1);
+      const shift::gui::Vertex v = vertex(x, y);
+      for(int a = 0; a < 3; a++) {
+        mesh.bounds_min.at[a] = std::min(mesh.bounds_min.at[a], v.position[a]);
+        mesh.bounds_max.at[a] = std::max(mesh.bounds_max.at[a], v.position[a]);
+      }
+      mesh.vertices.push_back(v);
+    }
+  }
   const uint32_t nx = uint32_t(mesh_x);
   for(uint32_t j = 0; j + 1 < uint32_t(mesh_y); j++) {
     for(uint32_t i = 0; i + 1 < nx; i++) {
