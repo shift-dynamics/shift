@@ -152,8 +152,10 @@ public:
     return blend_width_;
   }
 
-  /*! \brief the most materials a map can hold */
-  static constexpr int kMaxMaterials = 16;
+  /*! \brief the most materials a map can hold: as many as the viewer
+   * draws on the ground of a scene (gui::Scene::kMaxGroundMaterials), so
+   * that a map can shade its materials by the colors of aerial images */
+  static constexpr int kMaxMaterials = 64;
 
 protected:
   void DeclareParameters() override;
