@@ -36,13 +36,32 @@ void shift::gui::SceneBounds(const Scene& scene, const Poses& poses,
                              ksl_vec3f_t& box_min, ksl_vec3f_t& box_max) {
   box_min = ksl_vec3f(1e30f, 1e30f, 1e30f);
   box_max = ksl_vec3f(-1e30f, -1e30f, -1e30f);
-  for(const auto& instance : scene.instances) {
-    const SceneMesh& mesh = scene.meshes[instance.mesh_index];
-    if(mesh.terrain >= 0 || instance.is_placed()) {
-      continue; // frame the model, not the ground and scenery about it
+  // frame the model, not the ground and scenery about it: first its moving
+  // bodies, then the fixed body's meshes of about their size, not the land
+  // far larger about them (a backdrop of an environment)
+  for(int pass = 0; pass < 2; pass++) {
+    ksl_vec3f_t size;
+    ksl_subtract_vvf(&box_max, &box_min, &size);
+    const float largest =
+      box_min.x > box_max.x
+        ? 1e30f
+        : kSceneBoundsSurroundings * std::max(ksl_vec3f_l2norm(&size), 1.f);
+    for(const auto& instance : scene.instances) {
+      const SceneMesh& mesh = scene.meshes[instance.mesh_index];
+      if(mesh.terrain >= 0 || instance.is_placed() ||
+         (instance.body_index == 0) != (pass == 1)) {
+        continue;
+      }
+      if(pass == 1) {
+        ksl_vec3f_t side;
+        ksl_subtract_vvf(&mesh.bounds_max, &mesh.bounds_min, &side);
+        if(ksl_vec3f_l2norm(&side) > largest) {
+          continue;
+        }
+      }
+      Grow(poses.bodies.at(instance.body_index), mesh.bounds_min,
+           mesh.bounds_max, box_min, box_max);
     }
-    Grow(poses.bodies.at(instance.body_index), mesh.bounds_min,
-         mesh.bounds_max, box_min, box_max);
   }
   for(const auto& cad : scene.cads) {
     if(cad.patches.empty()) {
@@ -57,6 +76,30 @@ void shift::gui::SceneBounds(const Scene& scene, const Poses& poses,
     box_min = ksl_vec3f(-1.f, -1.f, -1.f);
     box_max = ksl_vec3f(1.f, 1.f, 1.f);
   }
+}
+
+void shift::gui::SceneSphere(const Scene& scene, const Poses& poses,
+                             ksl_vec3f_t& center, float& radius) {
+  ksl_vec3f_t box_min = ksl_vec3f(1e30f, 1e30f, 1e30f);
+  ksl_vec3f_t box_max = ksl_vec3f(-1e30f, -1e30f, -1e30f);
+  for(const auto& instance : scene.instances) {
+    if(instance.is_placed()) {
+      continue; // scenery, on the ground
+    }
+    const SceneMesh& mesh = scene.meshes[instance.mesh_index];
+    Grow(poses.bodies.at(instance.body_index), mesh.bounds_min,
+         mesh.bounds_max, box_min, box_max);
+  }
+  if(box_min.x > box_max.x) {
+    center = ksl_vec3f(0.f, 0.f, 0.f);
+    radius = 0.f;
+    return;
+  }
+  ksl_vec3f_t size;
+  ksl_add_vvf(&box_min, &box_max, &center);
+  ksl_vec3f_scale(&center, 0.5f);
+  ksl_subtract_vvf(&box_max, &box_min, &size);
+  radius = 0.5f * ksl_vec3f_l2norm(&size);
 }
 
 void shift::gui::TextureLoader::AddEmbedded(

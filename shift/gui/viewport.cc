@@ -1364,6 +1364,11 @@ void shift::gui::Viewport::UpdateEnvironment() {
   const float size = std::max(ksl_vec3f_l2norm(&extent), 1e-3f);
   floor_spacing_ = std::pow(10.f, std::floor(std::log10(size / 4.f)));
   floor_extent_ = 100.f * size;
+  // the far plane past all that is drawn
+  ksl_vec3f_t center;
+  float radius;
+  SceneSphere(simulation_->get_scene(), poses_, center, radius);
+  camera_.set_scene_sphere(center, radius);
 }
 
 int shift::gui::Viewport::TakeFrameCount() {

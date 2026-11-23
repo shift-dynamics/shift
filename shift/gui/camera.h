@@ -94,6 +94,14 @@ public:
    * so the whole box is in view */
   void Frame(const ksl_vec3f_t& box_min, const ksl_vec3f_t& box_max);
 
+  /*! \brief the sphere of all that is drawn, the ground and the land about
+   * the model too: the far plane reaches past it from wherever the camera
+   * is */
+  void set_scene_sphere(const ksl_vec3f_t& center, float radius) {
+    scene_center_ = center;
+    scene_radius_ = radius;
+  }
+
 private:
   /* the view direction and its axes, in the coordinates of the turntable */
   ksl_vec3f_t TurntableForward() const;
@@ -111,6 +119,9 @@ private:
   float distance_min_ = 1e-3f;
   float distance_max_ = 1e4f;
   float radius_ = 1.f; /*!< radius of the framed box, see Frame */
+  /*! see set_scene_sphere; a radius of 0: none */
+  ksl_vec3f_t scene_center_ = ksl_vec3f(0.f, 0.f, 0.f);
+  float scene_radius_ = 0.f;
 };
 
 /*! \brief a rigid transform as a 4 by 4 matrix, to combine with a

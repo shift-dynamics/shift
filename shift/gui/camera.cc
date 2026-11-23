@@ -115,10 +115,17 @@ QMatrix4x4 shift::gui::Camera::get_projection_matrix(float aspect) const {
   QMatrix4x4 projection;
   // the near plane follows the distance to the target, which zooming keeps
   // on the surface in view (ZoomTowards); the far plane reaches past the
-  // framed box, so that the rest of the model stays in view up close
+  // framed box, so that the rest of the model stays in view up close, and
+  // past all that is drawn (set_scene_sphere), the land far off too
   const float near_plane = distance_ * 0.01f;
-  const float far_plane =
-    std::max(distance_ * 100.f, distance_ + 4.f * radius_);
+  float far_plane = std::max(distance_ * 100.f, distance_ + 4.f * radius_);
+  if(scene_radius_ > 0.f) {
+    const ksl_vec3f_t eye = get_position();
+    ksl_vec3f_t offset;
+    ksl_subtract_vvf(&scene_center_, &eye, &offset);
+    far_plane =
+      std::max(far_plane, ksl_vec3f_l2norm(&offset) + scene_radius_);
+  }
   projection.perspective(fov_y_, aspect, near_plane, far_plane);
   return projection;
 }

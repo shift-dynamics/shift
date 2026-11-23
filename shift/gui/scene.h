@@ -587,9 +587,22 @@ ksl_vec3f_t FlexCadInterpolate(const SceneCad& cad,
 void ComputeNormals(std::vector<Vertex>& vertices,
                     const std::vector<uint32_t>& indices);
 
-/*! \brief world space bounding box of the scene meshes in the given poses */
+/*! a mesh of the fixed body larger than this many times the box of the
+ * moving bodies is land about the model (SceneBounds) */
+constexpr float kSceneBoundsSurroundings = 10.f;
+
+/*! \brief world space bounding box of the model's meshes in the given
+ * poses, to frame it: those of its moving bodies, and of the fixed body
+ * those no larger than kSceneBoundsSurroundings times them; not the
+ * terrains, the scenery or the land about the model */
 void SceneBounds(const Scene& scene, const Poses& poses, ksl_vec3f_t& box_min,
                  ksl_vec3f_t& box_max);
+
+/*! \brief the bounding sphere of all the meshes drawn in the given poses,
+ * the terrains and the land about the model too, but the scenery; radius 0
+ * if there are none */
+void SceneSphere(const Scene& scene, const Poses& poses, ksl_vec3f_t& center,
+                 float& radius);
 
 } // namespace gui
 } // namespace shift
