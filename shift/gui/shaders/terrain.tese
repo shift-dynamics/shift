@@ -6,7 +6,10 @@
 // derivatives; the outputs are those of mesh.vert, for mesh.frag. The terrain
 // is on the fixed body, so its body coordinates are world coordinates.
 
-layout(quads, fractional_odd_spacing, ccw) in;
+// equal spacing: an edge of level n has its vertices n equal steps apart,
+// so that the edges of a large patch and of the smaller ones along it, of
+// levels in the ratio of their lengths, meet vertex to vertex
+layout(quads, equal_spacing, ccw) in;
 
 layout(location = 0) in vec2 patch_xy[];
 

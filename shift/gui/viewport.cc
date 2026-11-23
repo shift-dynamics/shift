@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -184,13 +185,13 @@ static_assert(sizeof(GroundMaterialData) == 48);
 static_assert(sizeof(GroundMapData) == 96);
 static_assert(sizeof(GroundBuffer) == 16 + 8 * 96 + 64 * 48);
 
-/*! the patches of cells a side of a sparse terrain (SceneTerrain::
- * tile_size) with the surface whole under them, as terrain::Basic::LocalZ
- * sees it: the bilinear surface needs the corners of each cell, the bicubic
- * the 4 x 4 control points around it. Each is its index along x | along y
- * << 16, in patches. */
-static std::vector<int32_t>
-SparseTerrainPatches(const shift::gui::SceneTerrain& terrain, int cells) {
+/*! whether the surface is whole under each patch of cells a side of a
+ * sparse terrain (SceneTerrain::tile_size), as terrain::Basic::LocalZ sees
+ * it: the bilinear surface needs the corners of each cell, the bicubic the
+ * 4 x 4 control points around it. patches_x by patches_y, x fastest. */
+static std::vector<uint8_t>
+WholeTerrainPatches(const shift::gui::SceneTerrain& terrain, int cells,
+                    int& patches_x, int& patches_y) {
   const int size = terrain.tile_size;
   const int tiles_x = (terrain.width + size - 1) / size;
   auto missing = [&](int i, int j) {
@@ -207,9 +208,9 @@ SparseTerrainPatches(const shift::gui::SceneTerrain& terrain, int cells) {
     return z >= shift::gui::SceneTerrain::kMissingZ;
   };
   const int ring = terrain.bicubic ? 1 : 0;
-  const int patches_x = (terrain.width - 1 + cells - 1) / cells;
-  const int patches_y = (terrain.height - 1 + cells - 1) / cells;
-  std::vector<int32_t> patches;
+  patches_x = (terrain.width - 1 + cells - 1) / cells;
+  patches_y = (terrain.height - 1 + cells - 1) / cells;
+  std::vector<uint8_t> whole(size_t(patches_x) * size_t(patches_y), 0);
   for(int pj = 0; pj < patches_y; pj++) {
     for(int pi = 0; pi < patches_x; pi++) {
       const int i0 = pi * cells, j0 = pj * cells;
@@ -219,18 +220,180 @@ SparseTerrainPatches(const shift::gui::SceneTerrain& terrain, int cells) {
       }
       const int i1 = std::min(i0 + cells, terrain.width - 1);
       const int j1 = std::min(j0 + cells, terrain.height - 1);
-      bool whole = true;
-      for(int j = j0 - ring; j <= j1 + ring && whole; j++) {
-        for(int i = i0 - ring; i <= i1 + ring && whole; i++) {
-          whole = !missing(i, j);
+      bool is_whole = true;
+      for(int j = j0 - ring; j <= j1 + ring && is_whole; j++) {
+        for(int i = i0 - ring; i <= i1 + ring && is_whole; i++) {
+          is_whole = !missing(i, j);
         }
       }
-      if(whole) {
-        patches.push_back(int32_t(pi) | (int32_t(pj) << 16));
+      whole[size_t(pj) * size_t(patches_x) + size_t(pi)] = is_whole ? 1 : 0;
+    }
+  }
+  return whole;
+}
+
+void shift::gui::Viewport::SelectTerrainPatches(GpuTerrain& gpu,
+                                                const SceneTerrain& terrain,
+                                                const ksl_vec3f_t& eye,
+                                                const float planes[6][4],
+                                                float pixels_per_angle) {
+  gpu.drawn.clear();
+  const int size = terrain.tile_size;
+  const int levels = int(gpu.whole.size()); // sizes of patch, up to a tile
+  const float sx = terrain.x_scale, sy = terrain.y_scale;
+  // the vertex spacing, log2 of the cells, for a distance (m) from the eye:
+  // a triangle edge about kTerrainPixelsPerEdge pixels on screen, from a
+  // quarter of a cell to a tile
+  const float cells_per_meter =
+    kTerrainPixelsPerEdge / (pixels_per_angle * std::min(sx, sy));
+  const int finest = -2;
+  const int coarsest = levels - 1 + 2; // log2(size / kTerrainPatchCells) + 2
+  auto spacing = [&](float distance) {
+    const float cells = distance * cells_per_meter;
+    const int g = cells > 0.f ? int(std::floor(std::log2(cells))) : finest;
+    return std::clamp(g, finest, coarsest);
+  };
+  // the range of z of the tiles on either side of a line between them, or
+  // of the one tile that a line within it crosses: alike for the patches
+  // on either side
+  auto z_range = [&](int ta, int tb, int other, bool along_x, float& lo,
+                     float& hi) {
+    lo = INFINITY;
+    hi = -INFINITY;
+    for(int t : {ta, tb}) {
+      const size_t index = along_x ? size_t(other) * size_t(gpu.tiles_x) + t
+                                   : size_t(t) * size_t(gpu.tiles_x) + other;
+      if(!std::isnan(gpu.tile_z_min[index])) {
+        lo = std::min(lo, gpu.tile_z_min[index]);
+        hi = std::max(hi, gpu.tile_z_max[index]);
+      }
+    }
+  };
+  auto clamp_z = [](float z, float lo, float hi) {
+    return lo <= hi ? std::clamp(z, lo, hi) : z;
+  };
+  // the spacing along the vertical line i (cells) within tile row ty, and
+  // along the horizontal line j within tile column tx
+  auto vertical = [&](int i, int ty) {
+    const int ta = std::clamp((i - 1) / size, 0, gpu.tiles_x - 1);
+    const int tb = std::clamp(i / size, 0, gpu.tiles_x - 1);
+    float lo, hi;
+    z_range(ta, tb, ty, true, lo, hi);
+    const float y0 = float(ty * size) * sy;
+    const float y1 = float(std::min((ty + 1) * size, terrain.height - 1)) * sy;
+    const float dx = eye.x - float(i) * sx;
+    const float dy = eye.y - std::clamp(eye.y, y0, y1);
+    const float dz = eye.z - clamp_z(eye.z, lo, hi);
+    return spacing(std::sqrt(dx * dx + dy * dy + dz * dz));
+  };
+  auto horizontal = [&](int j, int tx) {
+    const int ta = std::clamp((j - 1) / size, 0, gpu.tiles_y - 1);
+    const int tb = std::clamp(j / size, 0, gpu.tiles_y - 1);
+    float lo, hi;
+    z_range(ta, tb, tx, false, lo, hi);
+    const float x0 = float(tx * size) * sx;
+    const float x1 = float(std::min((tx + 1) * size, terrain.width - 1)) * sx;
+    const float dy = eye.y - float(j) * sy;
+    const float dx = eye.x - std::clamp(eye.x, x0, x1);
+    const float dz = eye.z - clamp_z(eye.z, lo, hi);
+    return spacing(std::sqrt(dx * dx + dy * dy + dz * dz));
+  };
+  // whether the box is (partly) in the view
+  auto visible = [&](float x0, float x1, float y0, float y1, float z0,
+                     float z1) {
+    for(int k = 0; k < 6; k++) {
+      const float* p = planes[k];
+      const float x = p[0] >= 0.f ? x1 : x0;
+      const float y = p[1] >= 0.f ? y1 : y0;
+      const float z = p[2] >= 0.f ? z1 : z0;
+      if(p[0] * x + p[1] * y + p[2] * z + p[3] < 0.f) {
+        return false;
+      }
+    }
+    return true;
+  };
+  // the patches of 4 << k cells at patch (pi, pj) of their size, from the
+  // tiles down: each drawn whole, or as its quarters where it is only
+  // partly whole under it or would need more than 16 segments along an
+  // edge; z0, z1 the range of z of its tile
+  struct Node {
+    int k, pi, pj;
+    float z0, z1;
+  };
+  std::vector<Node> stack;
+  auto patch = [&](const Node& node) {
+    const int k = node.k, pi = node.pi, pj = node.pj;
+    const uint8_t whole =
+      gpu.whole[size_t(k)][size_t(pj) * size_t(gpu.whole_x[size_t(k)]) +
+                           size_t(pi)];
+    if(whole == 0) {
+      return;
+    }
+    const int cells = kTerrainPatchCells << k;
+    const int i0 = pi * cells, j0 = pj * cells;
+    const int i1 = std::min(i0 + cells, terrain.width - 1);
+    const int j1 = std::min(j0 + cells, terrain.height - 1);
+    if(!visible(float(i0) * sx, float(i1) * sx, float(j0) * sy,
+                float(j1) * sy, node.z0, node.z1)) {
+      return;
+    }
+    auto split = [&]() {
+      for(int q = 0; q < 4; q++) {
+        const int ci = 2 * pi + (q & 1), cj = 2 * pj + (q >> 1);
+        if(ci < gpu.whole_x[size_t(k - 1)] &&
+           (ci * (cells / 2) < terrain.width - 1) &&
+           (cj * (cells / 2) < terrain.height - 1)) {
+          stack.push_back({k - 1, ci, cj, node.z0, node.z1});
+        }
+      }
+    };
+    if(whole == 1) { // only partly whole: k > 0
+      split();
+      return;
+    }
+    const int tx = i0 / size, ty = j0 / size;
+    const int g[4] = {vertical(i0, ty), horizontal(j0, tx),
+                      vertical(i0 + cells, ty), horizontal(j0 + cells, tx)};
+    int edge[4];
+    int most = 0;
+    for(int e = 0; e < 4; e++) {
+      // cells / 2^g segments, at least 1 and at most kTerrainMaximumLevel
+      const long segments =
+        g[e] >= 0 ? long(cells) >> g[e] : long(cells) << -g[e];
+      edge[e] = int(std::clamp<long>(segments, 1,
+                                     long(kTerrainMaximumLevel)));
+      most = std::max(most, edge[e]);
+    }
+    if(k > 0 && most > 16) {
+      split();
+      return;
+    }
+    const int scale = 1 << k; // the corner in patches of the finest size
+    gpu.drawn.push_back(int32_t(pi * scale) | (int32_t(pj * scale) << 16));
+    gpu.drawn.push_back(int32_t(uint32_t(k) | uint32_t(edge[0]) << 4 |
+                                uint32_t(edge[1]) << 11 |
+                                uint32_t(edge[2]) << 18 |
+                                uint32_t(edge[3]) << 25));
+  };
+  const int top = levels - 1;
+  for(int ty = 0; ty < gpu.tiles_y; ty++) {
+    for(int tx = 0; tx < gpu.tiles_x; tx++) {
+      const size_t t = size_t(ty) * size_t(gpu.tiles_x) + size_t(tx);
+      if(std::isnan(gpu.tile_z_min[t])) {
+        continue;
+      }
+      // the surface keeps within its control points, and those of the
+      // ring of the next tiles, which a margin stands for
+      const float lo = gpu.tile_z_min[t], hi = gpu.tile_z_max[t];
+      const float margin = 1.f + 0.1f * (hi - lo);
+      stack.push_back({top, tx, ty, lo - margin, hi + margin});
+      while(!stack.empty()) {
+        const Node node = stack.back();
+        stack.pop_back();
+        patch(node);
       }
     }
   }
-  return patches;
 }
 
 /*! the contents of the ground buffer for the material maps of a scene,
@@ -3406,13 +3569,77 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
         batch->uploadTexture(gpu.control_points.get(), upload);
         const int tiles_x = (terrain.width + size - 1) / size;
         const int tiles_y = (terrain.height + size - 1) / size;
-        const std::vector<int32_t> patches =
-          SparseTerrainPatches(terrain, kTerrainPatchCells);
-        tiles = {tiles_x, tiles_y, int32_t(patches.size()), row};
+        gpu.tiles_x = tiles_x;
+        gpu.tiles_y = tiles_y;
+        gpu.atlas_row = row;
+        // the range of z of each tile, to cull those out of the view
+        gpu.tile_z_min.assign(size_t(tiles_x) * size_t(tiles_y), NAN);
+        gpu.tile_z_max.assign(size_t(tiles_x) * size_t(tiles_y), NAN);
+        for(size_t t = 0; t < terrain.tile_table.size(); t++) {
+          const int index = terrain.tile_table[t];
+          if(index < 0) {
+            continue;
+          }
+          float lo = INFINITY, hi = -INFINITY;
+          const float* z = terrain.z.data() + size_t(index) * size * size;
+          for(size_t k = 0; k < size_t(size) * size; k++) {
+            if(z[k] < SceneTerrain::kMissingZ) {
+              lo = std::min(lo, z[k]);
+              hi = std::max(hi, z[k]);
+            }
+          }
+          if(lo <= hi) {
+            gpu.tile_z_min[t] = lo;
+            gpu.tile_z_max[t] = hi;
+          }
+        }
+        // whether the surface is whole under each patch, of each size up
+        // to a tile, 2, partly, 1, or not at all, 0: a patch is whole if
+        // its quarters within the map are
+        gpu.whole.clear();
+        gpu.whole_x.clear();
+        int nx = 0, ny = 0;
+        gpu.whole.push_back(
+          WholeTerrainPatches(terrain, kTerrainPatchCells, nx, ny));
+        gpu.whole_x.push_back(nx);
+        size_t whole_count = 0;
+        for(uint8_t& w : gpu.whole[0]) {
+          whole_count += w;
+          w = w ? 2 : 0;
+        }
+        for(int cells = 2 * kTerrainPatchCells; cells <= size; cells *= 2) {
+          const std::vector<uint8_t>& fine = gpu.whole.back();
+          const int fx = nx, fy = ny;
+          nx = (fx + 1) / 2;
+          ny = (fy + 1) / 2;
+          std::vector<uint8_t> coarse(size_t(nx) * size_t(ny), 0);
+          for(int pj = 0; pj < ny; pj++) {
+            for(int pi = 0; pi < nx; pi++) {
+              bool all = true, some = false;
+              for(int q = 0; q < 4; q++) {
+                const int i = 2 * pi + (q & 1), j = 2 * pj + (q >> 1);
+                if(i >= fx || j >= fy) {
+                  continue;
+                }
+                const uint8_t w = fine[size_t(j) * size_t(fx) + size_t(i)];
+                all = all && w == 2;
+                some = some || w != 0;
+              }
+              coarse[size_t(pj) * size_t(nx) + size_t(pi)] =
+                all ? 2 : some ? 1 : 0;
+            }
+          }
+          gpu.whole.push_back(std::move(coarse));
+          gpu.whole_x.push_back(nx);
+        }
+        // the header and the table; room after them for every patch of
+        // the finest size, each two ints, written for each view
+        tiles = {tiles_x, tiles_y, 0, row};
         tiles.insert(tiles.end(), terrain.tile_table.begin(),
                      terrain.tile_table.end());
-        tiles.insert(tiles.end(), patches.begin(), patches.end());
-        gpu.patch_count = int(patches.size());
+        gpu.table_size = int(tiles.size());
+        tiles.resize(tiles.size() + 2 * std::max<size_t>(whole_count, 1), 0);
+        gpu.patch_count = 0;
       } else {
         gpu.control_points.reset(rhi_->newTexture(
           QRhiTexture::R32F, QSize(terrain.width, terrain.height)));
@@ -3427,7 +3654,10 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
           1, (terrain.height - 1 + kTerrainPatchCells - 1) / kTerrainPatchCells);
         gpu.patch_count = gpu.patches_x * gpu.patches_y;
       }
-      gpu.tiles.reset(rhi_->newBuffer(QRhiBuffer::Immutable,
+      // a sparse terrain's patches are written for each view
+      gpu.tiles.reset(rhi_->newBuffer(terrain.tile_size > 0
+                                        ? QRhiBuffer::Static
+                                        : QRhiBuffer::Immutable,
                                       QRhiBuffer::StorageBuffer,
                                       quint32(tiles.size() * sizeof(int32_t))));
       gpu.tiles->create();
@@ -4037,8 +4267,42 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     // pixels per unit angle at the center of the view
     const float pixels_per_angle =
       0.5f * float(size.height()) * std::fabs(projection(1, 1));
-    for(const auto& gpu : gpu_terrains_) {
+    // the planes of the view, a point p in it where n . p + w >= 0
+    QVector4D view_planes[6];
+    for(int k = 0; k < 3; k++) {
+      view_planes[2 * k] = view_projection.row(3) + view_projection.row(k);
+      view_planes[2 * k + 1] = view_projection.row(3) - view_projection.row(k);
+    }
+    const ksl_vec3f_t eye = camera_.get_position();
+    for(auto& gpu : gpu_terrains_) {
       const SceneTerrain& terrain = scene.terrains[gpu.terrain_index];
+      if(terrain.tile_size > 0 && !gpu.whole.empty()) {
+        // the eye and the planes in the terrain frame, and the patches in
+        // view for them
+        ksl_vec3f_t local_eye;
+        ksl_product_dinvvf(&terrain.pose, &eye, &local_eye);
+        float planes[6][4];
+        for(int k = 0; k < 6; k++) {
+          const ksl_vec3f_t n = ksl_vec3f(
+            view_planes[k].x(), view_planes[k].y(), view_planes[k].z());
+          ksl_vec3f_t local_n;
+          ksl_product_drinvvf(&terrain.pose.R, &n, &local_n);
+          planes[k][0] = local_n.x;
+          planes[k][1] = local_n.y;
+          planes[k][2] = local_n.z;
+          planes[k][3] = ksl_dot_vvf(&n, &terrain.pose.t) + view_planes[k].w();
+        }
+        SelectTerrainPatches(gpu, terrain, local_eye, planes, pixels_per_angle);
+        gpu.patch_count = int(gpu.drawn.size() / 2);
+        const int32_t header[4] = {gpu.tiles_x, gpu.tiles_y, gpu.patch_count,
+                                   gpu.atlas_row};
+        batch->uploadStaticBuffer(gpu.tiles.get(), 0, sizeof(header), header);
+        if(!gpu.drawn.empty()) {
+          batch->uploadStaticBuffer(
+            gpu.tiles.get(), quint32(gpu.table_size * sizeof(int32_t)),
+            quint32(gpu.drawn.size() * sizeof(int32_t)), gpu.drawn.data());
+        }
+      }
       TerrainUniforms u{};
       CopyMatrix(terrain.pose, u.pose);
       u.extent[0] = terrain.x_scale * float(terrain.width - 1);

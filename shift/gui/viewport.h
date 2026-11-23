@@ -443,7 +443,42 @@ private:
     int patches_x = 1;
     int patches_y = 1;
     int patch_count = 0; /*!< patches drawn */
+    /*! of a sparse terrain: the least and greatest z of the control points
+     * of each tile, tiles along x by along y, x fastest; NaN for a tile not
+     * stored */
+    std::vector<float> tile_z_min, tile_z_max;
+    /*! of a sparse terrain: for each size of patch k, of kTerrainPatchCells
+     * << k cells a side up to a tile, whether the surface is whole under
+     * each patch of the grid of that size, x fastest */
+    std::vector<std::vector<uint8_t>> whole;
+    std::vector<int> whole_x; /*!< patches along x of each size */
+    int tiles_x = 0;          /*!< of a sparse terrain */
+    int tiles_y = 0;
+    int atlas_row = 0;   /*!< tiles in a row of control_points */
+    int table_size = 0;  /*!< ints before the patches in tiles: the header
+                          * and the table of tiles */
+    std::vector<int32_t> drawn; /*!< the patches of this view, 2 ints each */
   };
+  /*!
+  @brief the patches of a sparse terrain to draw for the view, into
+  gpu.drawn: those whose box is in the view, each of a size and with levels
+  of tessellation along its edges for its distance from the eye
+
+  Along a grid line, the vertices of the patches on either side are spaced
+  alike, a power of two of the control point spacing that depends only on
+  the distance from the eye of the part of the line within a row (or
+  column) of tiles: patches of different sizes meet without cracks. A patch
+  is two ints: its corner in patches of kTerrainPatchCells, x | y << 16;
+  and k, the log2 of its size in those patches, | the levels of its edges u
+  = 0, v = 0, u = 1, v = 1 (terrain.tesc), 7 bits each from bit 4.
+  @param eye the eye in the terrain frame
+  @param planes the planes of the view in the terrain frame, a point p in
+  the view where planes[k][0..2] . p + planes[k][3] >= 0
+  @param pixels_per_angle pixels per unit angle at the center of the view
+  */
+  void SelectTerrainPatches(GpuTerrain& gpu, const SceneTerrain& terrain,
+                            const ksl_vec3f_t& eye, const float planes[6][4],
+                            float pixels_per_angle);
 
   /*! CAD geometry (SceneCad) for the tessellation pipeline: its records
    * in storage buffers, and the poses of the bodies drawn with it */
