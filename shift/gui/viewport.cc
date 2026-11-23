@@ -3046,6 +3046,86 @@ static float LodPixels(const shift::gui::SceneMesh& mesh,
   return pixels_per_slope * radius / std::max(distance, radius);
 }
 
+/* the center and radius of the bounding sphere of mesh placed by instance,
+in its body */
+static void PlacedSphere(const shift::gui::SceneMesh& mesh,
+                         const shift::gui::SceneInstance& instance,
+                         ksl_vec3f_t* center, float* radius) {
+  ksl_vec3f_t local, side;
+  ksl_add_vvf(&mesh.bounds_min, &mesh.bounds_max, &local);
+  ksl_vec3f_scale(&local, 0.5f * instance.scale);
+  ksl_product_dvf(&instance.placement, &local, center);
+  ksl_subtract_vvf(&mesh.bounds_max, &mesh.bounds_min, &side);
+  *radius = 0.5f * ksl_vec3f_l2norm(&side) * instance.scale;
+}
+
+void shift::gui::Viewport::PlacedCells(const Scene& scene,
+                                       const SceneMesh& mesh,
+                                       GpuMesh& gpu) {
+  gpu.cells.clear();
+  gpu.cell_instances.clear();
+  if(gpu.instance_count < kPlacedCellMinimum) {
+    return; // few enough to test one by one
+  }
+  const uint32_t first = gpu.first_instance;
+  const int body = scene.instances[first].body_index;
+  for(uint32_t i = first; i < first + gpu.instance_count; i++) {
+    if(!scene.instances[i].is_placed() ||
+       scene.instances[i].body_index != body) {
+      return; // a body's own mesh: drawn wherever the body is
+    }
+  }
+  // squares of a quarter of the draw distance, so that those in view
+  // cover little more than the disk drawn
+  const float side =
+    mesh.draw_distance > 0.f
+      ? std::clamp(0.25f * mesh.draw_distance, kPlacedCellMinimumSide,
+                   kPlacedCellMaximumSide)
+      : kPlacedCellMaximumSide;
+  struct Item {
+    int64_t key;
+    uint32_t index;
+    ksl_vec3f_t center;
+    float radius;
+  };
+  std::vector<Item> placed(gpu.instance_count);
+  for(uint32_t k = 0; k < gpu.instance_count; k++) {
+    Item& p = placed[k];
+    p.index = first + k;
+    PlacedSphere(mesh, scene.instances[p.index], &p.center, &p.radius);
+    const int64_t cx = int64_t(std::floor(p.center.x / side));
+    const int64_t cy = int64_t(std::floor(p.center.y / side));
+    p.key = (cx << 32) ^ (cy & 0xffffffff);
+  }
+  std::sort(placed.begin(), placed.end(),
+            [](const Item& a, const Item& b) { return a.key < b.key; });
+  gpu.cell_instances.resize(placed.size());
+  for(size_t k = 0; k < placed.size();) {
+    size_t end = k;
+    ksl_vec3f_t low = placed[k].center, high = placed[k].center;
+    while(end < placed.size() && placed[end].key == placed[k].key) {
+      for(int c = 0; c < 3; c++) {
+        low.at[c] = std::min(low.at[c],
+                             placed[end].center.at[c] - placed[end].radius);
+        high.at[c] = std::max(high.at[c],
+                              placed[end].center.at[c] + placed[end].radius);
+      }
+      gpu.cell_instances[end] = placed[end].index;
+      end++;
+    }
+    GpuMesh::Cell cell;
+    ksl_add_vvf(&low, &high, &cell.center);
+    ksl_vec3f_scale(&cell.center, 0.5f);
+    ksl_vec3f_t half;
+    ksl_subtract_vvf(&high, &low, &half);
+    cell.radius = 0.5f * ksl_vec3f_l2norm(&half);
+    cell.first = uint32_t(k);
+    cell.count = uint32_t(end - k);
+    gpu.cells.push_back(cell);
+    k = end;
+  }
+}
+
 /* the coarsest level of detail of mesh (0 the mesh itself, k
 SceneMeshLod k - 1) made for as few pixels as it spans, with its errors
 allowed to span looseness times the pixels they were made for
@@ -3518,6 +3598,9 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
       gpu.first_instance = quint32(i);
     }
     gpu.instance_count++;
+  }
+  for(size_t m = 0; m < gpu_meshes_.size(); m++) {
+    PlacedCells(scene, scene.meshes[m], gpu_meshes_[m]);
   }
 
   // the particles of the SPH soils, uploaded with the updates
@@ -4119,82 +4202,112 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     // the pixels across the screen of a sphere of radius 1 at distance 1
     const float pixels_per_slope =
       camera_.get_projection_matrix(aspect)(1, 1) * float(size.height());
-    // each instance's level of detail (0 the mesh itself), -1 if not drawn
-    std::vector<int> levels(scene.instances.size(), 0);
-    // each instance's mesh in the world, without its scale
-    std::vector<ksl_SE3f_t> models(scene.instances.size());
-    for(auto& gpu : gpu_meshes_) {
-      std::fill(gpu.level_count.begin(), gpu.level_count.end(), 0u);
-    }
-    for(size_t i = 0; i < scene.instances.size(); i++) {
-      const SceneInstance& instance = scene.instances[i];
-      const SceneMesh& mesh = scene.meshes[instance.mesh_index];
-      GpuMesh& gpu = gpu_meshes_[instance.mesh_index];
-      const int body = instance.body_index;
-      models[i] = Placed(poses_.bodies[body], instance);
-      const bool placed = instance.is_placed();
-      if(placed || !mesh.lods.empty()) {
-        ksl_vec3f_t center;
-        float radius;
-        const float pixels = LodPixels(mesh, models[i], instance.scale, eye,
-                                       pixels_per_slope, &center, &radius);
+    const float looseness = lod_tolerance_ / SceneMeshLod::kPixelError;
+    // whether a sphere is in view and within draw_distance (0: any)
+    auto in_view = [&](const ksl_vec3f_t& center, float radius,
+                       float draw_distance) {
+      if(draw_distance > 0.f) {
         ksl_vec3f_t offset;
         ksl_subtract_vvf(&center, &eye, &offset);
-        const float distance = ksl_vec3f_l2norm(&offset);
-        if(placed) {
-          bool shown =
-            is_body_shown(body) && is_mesh_shown(instance.mesh_index);
-          if(mesh.draw_distance > 0.f) {
-            shown = shown && distance - radius < mesh.draw_distance;
-          }
-          for(const auto& plane : planes) {
-            shown = shown && plane.x() * center.x + plane.y() * center.y +
-                                 plane.z() * center.z + plane.w() >=
-                               -radius;
-          }
-          if(!shown) {
-            levels[i] = -1;
-            continue;
-          }
+        if(ksl_vec3f_l2norm(&offset) - radius >= draw_distance) {
+          return false;
         }
-        levels[i] =
-          LodLevel(mesh, pixels, lod_tolerance_ / SceneMeshLod::kPixelError);
       }
-      gpu.level_count[size_t(levels[i])]++;
-    }
-    // the drawn instances first in each mesh's range, by level; a hidden
-    // body's meshes collapse to a point, and draw nothing
-    for(auto& gpu : gpu_meshes_) {
-      uint32_t first = gpu.first_instance;
-      gpu.drawn_count = 0;
-      for(size_t l = 0; l < gpu.level_count.size(); l++) {
-        gpu.level_first[l] = first;
-        first += gpu.level_count[l];
-        gpu.drawn_count += gpu.level_count[l];
+      for(const auto& plane : planes) {
+        if(plane.x() * center.x + plane.y() * center.y +
+             plane.z() * center.z + plane.w() <
+           -radius) {
+          return false;
+        }
       }
+      return true;
+    };
+    // each mesh's instances drawn, the first of its range by level of
+    // detail (0 the mesh itself); of the instances of the bodies, all, a
+    // hidden body's collapsed to a point; of the placed ones (scenery),
+    // those in view and within the mesh's draw distance, tested square by
+    // square (GpuMesh::cells) where the mesh has them
+    std::vector<InstanceAttributes> instances;
+    for(size_t m = 0; m < gpu_meshes_.size(); m++) {
+      GpuMesh& gpu = gpu_meshes_[m];
+      const SceneMesh& mesh = scene.meshes[m];
       std::fill(gpu.level_count.begin(), gpu.level_count.end(), 0u);
-    }
-    std::vector<InstanceAttributes> instances(scene.instances.size());
-    for(size_t i = 0; i < scene.instances.size(); i++) {
-      if(levels[i] < 0) {
+      gpu.drawn_count = 0;
+      if(gpu.instance_count == 0) {
         continue;
       }
-      const SceneInstance& instance = scene.instances[i];
-      GpuMesh& gpu = gpu_meshes_[instance.mesh_index];
-      const size_t l = size_t(levels[i]);
-      InstanceAttributes& drawn =
-        instances[gpu.level_first[l] + gpu.level_count[l]++];
-      if(is_body_shown(instance.body_index) &&
-         is_mesh_shown(instance.mesh_index)) {
-        CopyPlacedMatrix(poses_.bodies[instance.body_index], instance,
-                         drawn.model);
+      drawn_instances_.clear();
+      drawn_levels_.clear();
+      // the instance i, if drawn, at its level
+      auto test = [&](uint32_t i) {
+        const SceneInstance& instance = scene.instances[i];
+        const int body = instance.body_index;
+        const bool placed = instance.is_placed();
+        int level = 0;
+        if(placed || !mesh.lods.empty()) {
+          ksl_vec3f_t center;
+          float radius;
+          const float pixels =
+            LodPixels(mesh, Placed(poses_.bodies[body], instance),
+                      instance.scale, eye, pixels_per_slope, &center, &radius);
+          if(placed && !(is_body_shown(body) && is_mesh_shown(int(m)) &&
+                         in_view(center, radius, mesh.draw_distance))) {
+            return;
+          }
+          level = LodLevel(mesh, pixels, looseness);
+        }
+        drawn_instances_.push_back(i);
+        drawn_levels_.push_back(level);
+        gpu.level_count[size_t(level)]++;
+      };
+      if(!gpu.cells.empty()) {
+        const int body = scene.instances[gpu.first_instance].body_index;
+        if(is_body_shown(body) && is_mesh_shown(int(m))) {
+          const ksl_SE3f_t& pose = poses_.bodies[body];
+          for(const GpuMesh::Cell& cell : gpu.cells) {
+            ksl_vec3f_t center;
+            ksl_product_dvf(&pose, &cell.center, &center);
+            if(!in_view(center, cell.radius, mesh.draw_distance)) {
+              continue;
+            }
+            for(uint32_t k = cell.first; k < cell.first + cell.count; k++) {
+              test(gpu.cell_instances[k]);
+            }
+          }
+        }
       } else {
-        std::fill(drawn.model, drawn.model + 16, 0.f);
+        for(uint32_t i = gpu.first_instance;
+             i < gpu.first_instance + gpu.instance_count; i++) {
+          test(i);
+        }
       }
-    }
-    if(!instances.empty()) {
+      // by level, one after the other from the first of the range
+      uint32_t first = 0;
+      for(size_t l = 0; l < gpu.level_count.size(); l++) {
+        gpu.level_first[l] = gpu.first_instance + first;
+        first += gpu.level_count[l];
+      }
+      gpu.drawn_count = first;
+      if(first == 0) {
+        continue;
+      }
+      instances.resize(first);
+      std::vector<uint32_t> filled(gpu.level_count.size(), 0u);
+      for(size_t k = 0; k < drawn_instances_.size(); k++) {
+        const SceneInstance& instance = scene.instances[drawn_instances_[k]];
+        const size_t l = size_t(drawn_levels_[k]);
+        InstanceAttributes& drawn =
+          instances[gpu.level_first[l] - gpu.first_instance + filled[l]++];
+        if(is_body_shown(instance.body_index) && is_mesh_shown(int(m))) {
+          CopyPlacedMatrix(poses_.bodies[instance.body_index], instance,
+                           drawn.model);
+        } else {
+          std::fill(drawn.model, drawn.model + 16, 0.f);
+        }
+      }
       batch->updateDynamicBuffer(
-        instance_buffer_.get(), 0,
+        instance_buffer_.get(),
+        quint32(gpu.first_instance * sizeof(InstanceAttributes)),
         quint32(instances.size() * sizeof(InstanceAttributes)),
         instances.data());
     }

@@ -426,6 +426,19 @@ private:
      * many, one after the other from first_instance */
     std::vector<uint32_t> level_first;
     std::vector<uint32_t> level_count;
+    /*! of a mesh placed (scenery), its instances by squares of the
+     * ground of its body (x and y), so that a frame tests those of the
+     * squares in view only: each square's bounding sphere of its
+     * instances, in the body, and its range of cell_instances */
+    struct Cell {
+      ksl_vec3f_t center;
+      float radius = 0.f;
+      uint32_t first = 0;
+      uint32_t count = 0;
+    };
+    std::vector<Cell> cells;
+    /*! indices into Scene::instances, square after square */
+    std::vector<uint32_t> cell_instances;
   };
 
   /*! the control points of a terrain (SceneTerrain) for the tessellation
@@ -476,6 +489,21 @@ private:
   the view where planes[k][0..2] . p + planes[k][3] >= 0
   @param pixels_per_angle pixels per unit angle at the center of the view
   */
+  /*! \brief gpu.cells of a mesh whose instances are all placed on one body
+   * (scenery), at least kPlacedCellMinimum of them: none otherwise */
+  static void PlacedCells(const Scene& scene, const SceneMesh& mesh,
+                          GpuMesh& gpu);
+  /*! fewer placed instances of a mesh are tested one by one */
+  static constexpr uint32_t kPlacedCellMinimum = 256;
+  /*! the sides of the squares of PlacedCells, m: a quarter of the mesh's
+   * draw distance within these */
+  static constexpr float kPlacedCellMinimumSide = 4.f;
+  static constexpr float kPlacedCellMaximumSide = 128.f;
+  /*! scratch of each frame: the instances of a mesh drawn, and their
+   * levels of detail */
+  std::vector<uint32_t> drawn_instances_;
+  std::vector<int> drawn_levels_;
+
   void SelectTerrainPatches(GpuTerrain& gpu, const SceneTerrain& terrain,
                             const ksl_vec3f_t& eye, const float planes[6][4],
                             float pixels_per_angle);
