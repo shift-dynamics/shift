@@ -39,12 +39,13 @@ float FogTransmittance(vec3 c, vec3 p, vec4 params) {
     return 1.0;
   }
   float distance = length(p - c);
-  float hc = -c.z;
-  float dh = -p.z - hc;
-  float density = params.x * exp(-params.y * (hc - params.z));
-  // the mean of exp(-a h) along the ray, from its value at the camera
-  float x = params.y * dh;
-  float mean = abs(x) > 1e-4 ? (1.0 - exp(-x)) / x : 1.0 - 0.5 * x;
+  // the density at the lower end of the ray, and the mean of exp(-a h)
+  // along it from its value there: a factor of at most 1, where from the
+  // end above, far up, it would be huge and the density there vanish
+  float low = min(-c.z, -p.z);
+  float density = params.x * exp(-params.y * (low - params.z));
+  float x = params.y * abs(p.z - c.z);
+  float mean = x > 1e-4 ? (1.0 - exp(-x)) / x : 1.0 - 0.5 * x;
   return exp(-density * distance * mean);
 }
 
@@ -52,11 +53,12 @@ float FogTransmittance(vec3 c, vec3 p, vec4 params) {
 // falls off as exp(-h / scale) with the height h (m, upward, -z) from
 // density at h = 0
 float ExponentialDepth(vec3 c, vec3 p, float density, float scale) {
-  float hc = -c.z;
-  float x = (-p.z - hc) / scale;
-  // the mean of exp(-h / scale) along the segment, from its value at c
-  float mean = abs(x) > 1e-4 ? (1.0 - exp(-x)) / x : 1.0 - 0.5 * x;
-  return density * exp(-hc / scale) * length(p - c) * mean;
+  // the mean of exp(-h / scale) along the segment, from its value at the
+  // lower end (at most 1, as in FogTransmittance)
+  float low = min(-c.z, -p.z);
+  float x = abs(p.z - c.z) / scale;
+  float mean = x > 1e-4 ? (1.0 - exp(-x)) / x : 1.0 - 0.5 * x;
+  return density * exp(-low / scale) * length(p - c) * mean;
 }
 
 // the fraction of the light from p, in red, green and blue, that reaches c
