@@ -451,6 +451,10 @@ std::shared_ptr<shift::core::gpu::Device> shift::core::Context::GetGpuDevice() {
 void shift::core::Context::ActivateObjects(bool) {
   model_parameters_.ActivateObjects(true);
   collision_geometry_.ActivateObjects(true);
+  /* the fixed body's own geometry, given at the top level: drawn with it */
+  for(auto& geometry : get_geometry()) {
+    geometry->ActivateObjects(true);
+  }
   assemblies_.ActivateObjects(true);
   for(auto& light : get_lights()) {
     light->ActivateObjects(true);

@@ -183,3 +183,43 @@ TEST(EmbeddedTexture, SharedAndLarge) {
   EXPECT_EQ(large.pixelColor(100, 100).rgb(), blue);
   EXPECT_EQ(scene.texture_layers[0].width(), shift::gui::Scene::kTextureSize);
 }
+
+/* the geometry of the model's top level is the fixed body's, drawn with it
+(the land about an environment): active once loaded, as a body's is */
+TEST(FixedBodyGeometry, TopLevelMeshIsActive) {
+  const std::string dir = testing::TempDir();
+  const std::string glb = dir + "/fixed_body_geometry.glb";
+  const std::string model = dir + "/fixed_body_geometry.json";
+  WriteGlb(glb, qRgb(90, 120, 60));
+  {
+    std::ofstream file(model);
+    file << R"({"model_parameters": {"version": "0.2",
+  "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+            "time": "seconds"},
+  "gravity": [0.0, 0.0, 9.81], "include_directories": ["."],
+  "solvers": [{"type": "rnca"}],
+  "integrators": [{"type": "ode113", "time_span": 0.0, "time_step": 0.01}]},
+ "geometry": [{"type": "mesh", "name": "land",
+               "filename": ["fixed_body_geometry.glb"]}],
+ "assemblies": [{"name": "a",
+  "bodies": [{"name": "plate",
+              "center_of_mass": [0, 0, 0],
+              "inertia": {"mass": 1.0, "Ixx": 0.1, "Iyy": 0.1, "Izz": 0.1,
+                          "Ixy": 0, "Iyz": 0, "Izx": 0}}],
+  "joints": [{"name": "J", "type": "revolute",
+              "parent": [["fixed"], "origin"], "child": [["plate"], "origin"],
+              "axis": [0, 0, 1]}]}]})";
+  }
+  shift::core::Context context;
+  context.LoadJSON(model);
+  std::remove(model.c_str());
+  std::remove(glb.c_str());
+
+  const auto& geometry = context.get_fixed_body()->get_geometry();
+  ASSERT_EQ(geometry.size(), 1u);
+  auto mesh = dynamic_cast<shift::core::geometry::Mesh*>(geometry[0].get());
+  ASSERT_NE(mesh, nullptr);
+  EXPECT_TRUE(mesh->is_active());
+  ASSERT_NE(mesh->get_asset(), nullptr);
+  EXPECT_EQ(mesh->get_asset()->mesh_data.size(), 1u);
+}
