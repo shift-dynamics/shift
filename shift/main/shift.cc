@@ -115,6 +115,17 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
       return false;
     }
   }
+  if(parser.isSet("frame-times")) {
+    if(request.video) {
+      error = "--frame-times needs --image, not --video";
+      return false;
+    }
+    request.frame_times = parser.value("frame-times").toInt(&ok);
+    if(!ok || request.frame_times < 1) {
+      error = "--frame-times takes a number of frames of at least 1";
+      return false;
+    }
+  }
   request.flex_mesh_surface = parser.isSet("mesh-surface");
   request.flex_mesh_edges = parser.isSet("mesh-edges");
   request.flex_constrained_nodes = parser.isSet("constrained-nodes");
@@ -171,6 +182,10 @@ int main(int argc, char* argv[]) {
      "this many for each frame of the video",
      "n"},
     {"no-floor", "with --image: hide the floor"},
+    {"frame-times",
+     "with --image: render the image this many times more first, and print "
+     "the time each frame takes (ms): the median, least and greatest",
+     "n"},
     {"deformation-scale",
      "with --image: draw the deformation of flexible bodies this many times "
      "as large",

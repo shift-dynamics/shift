@@ -41,6 +41,7 @@
 #include <QComboBox>
 #include <QDial>
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QBuffer>
@@ -1900,6 +1901,26 @@ bool shift::gui::Workspace::AdvanceImage() {
     return true;
   }
   std::vector<uint8_t> rgba;
+  if(request.frame_times > 0) {
+    // each frame waits for the GPU to finish it: its time is that of the
+    // CPU and the GPU together
+    std::vector<double> times;
+    for(int i = 0; i < request.frame_times; i++) {
+      QElapsedTimer timer;
+      timer.start();
+      if(!viewport_->RenderOffscreen(request.samples, rgba)) {
+        viewport_->EndOffscreen();
+        return fail("could not render the image");
+      }
+      times.push_back(double(timer.nsecsElapsed()) * 1e-6);
+    }
+    std::sort(times.begin(), times.end());
+    std::printf("shift: %d frames of %dx%d: median %.2f ms, least %.2f ms, "
+                "greatest %.2f ms\n",
+                request.frame_times, request.size.width(),
+                request.size.height(), times[times.size() / 2], times.front(),
+                times.back());
+  }
   const bool rendered = viewport_->RenderOffscreen(request.samples, rgba);
   viewport_->EndOffscreen();
   if(!rendered) {

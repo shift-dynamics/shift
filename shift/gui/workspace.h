@@ -151,6 +151,10 @@ public:
     ksl_vec3f_t frame_center =
       ksl_vec3f(0.f, 0.f, 0.f); /*!< of the sphere, inertial frame */
     float frame_radius = 1.f;  /*!< of the sphere */
+    /*! render the image this many times more before saving it, and print
+     * how long each frame takes to render, CPU and GPU, to measure the
+     * viewer's speed */
+    int frame_times = 0;
   };
 
   /*! \brief render the open model at request.time to an image file, or
