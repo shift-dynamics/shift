@@ -22,7 +22,10 @@ is set. */
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -1944,3 +1947,308 @@ TEST(DemHull, NscThrows) {
     shift::core::Exception);
 }
 
+
+/* a sphere of radius big among 100 spheres of kRadius on a shell around it,
+just apart, all moving toward its center at speed, gravity off: the big
+sphere has some 100 neighbors, more than the 64 a sphere could list on the
+GPU before */
+static void BigAmongSmall(float speed,
+                          std::vector<shift::core::dem::Template>& templates,
+                          std::vector<shift::core::dem::Material>& materials,
+                          shift::core::dem::Settings& settings,
+                          shift::core::dem::State& state) {
+  const float big = 6.0f * kRadius;
+  templates = {shift::core::dem::Template::SingleSphere(big, kDensity, 0),
+               shift::core::dem::Template::SingleSphere(kRadius, kDensity, 0)};
+  materials = {Glass(0.5f, 0.5f)};
+  settings = NoGravity();
+  settings.max_neighbors = 128;
+  state = shift::core::dem::State();
+  state.AddGrain(0, {0.0, 0.0, 0.0});
+  const int count = 100;
+  const double shell = big + 1.05 * kRadius;
+  const double golden = kPi * (3.0 - std::sqrt(5.0));
+  for(int k = 0; k < count; k++) {
+    const double z = 1.0 - 2.0 * (k + 0.5) / count;
+    const double ring = std::sqrt(1.0 - z * z);
+    const double u[3] = {ring * std::cos(golden * k),
+                         ring * std::sin(golden * k), z};
+    state.AddGrain(1, {shell * u[0], shell * u[1], shell * u[2]});
+    state.velocity.back() = {static_cast<float>(-speed * u[0]),
+                             static_cast<float>(-speed * u[1]),
+                             static_cast<float>(-speed * u[2])};
+  }
+}
+
+/* the big sphere lists all its neighbors with room for them, more than 64;
+with less room than it needs, or more than kMaxNeighbors, the solver throws */
+TEST(Dem, LargeGrainListsManyNeighbors) {
+  std::vector<shift::core::dem::Template> templates;
+  std::vector<shift::core::dem::Material> materials;
+  shift::core::dem::Settings settings;
+  shift::core::dem::State state;
+  BigAmongSmall(0.2f, templates, materials, settings, state);
+  {
+    shift::core::dem::CpuSolver solver(settings, materials, templates, state);
+    solver.Step(1e-6f);
+    const auto statistics = solver.GetStatistics();
+    std::printf("the big sphere has %u neighbors\n",
+                statistics.most_neighbors);
+    EXPECT_EQ(statistics.most_neighbors, 100u);
+  }
+  settings.max_neighbors = 64;
+  {
+    shift::core::dem::CpuSolver solver(settings, materials, templates, state);
+    EXPECT_THROW(solver.Step(1e-6f), shift::core::Exception);
+  }
+  settings.max_neighbors = shift::core::dem::kMaxNeighbors + 1;
+  EXPECT_THROW(
+    shift::core::dem::CpuSolver(settings, materials, templates, state),
+    shift::core::Exception);
+}
+
+/* the small spheres strike the big one together and rebound; the GPU,
+listing 100 neighbors of the big sphere, does what the CPU does, and keeps
+the histories of the pairs over the searches as the CPU does */
+TEST(Dem, LargeGrainGpuMatchesCpu) {
+  REQUIRE_DEVICE(device);
+  std::vector<shift::core::dem::Template> templates;
+  std::vector<shift::core::dem::Material> materials;
+  shift::core::dem::Settings settings;
+  shift::core::dem::State state;
+  BigAmongSmall(0.2f, templates, materials, settings, state);
+  /* spin the big sphere, so that friction acts and the histories matter */
+  state.angular_velocity[0] = {0.0f, 0.0f, 20.0f};
+  const float dt =
+    static_cast<float>(shift::core::dem::StableStep(templates, materials, 1.0));
+  shift::core::dem::CpuSolver cpu(settings, materials, templates, state);
+  shift::core::dem::GpuSolver gpu(*device, settings, materials, templates,
+                                  state);
+  cpu.Steps(dt, 1500);
+  gpu.Steps(dt, 1500);
+  shift::core::dem::State a, b;
+  cpu.GetState(a);
+  gpu.GetState(b);
+  double moved = 0.0, difference = 0.0, spin = 0.0;
+  for(size_t g = 0; g < state.size(); g++) {
+    for(int k = 0; k < 3; k++) {
+      moved =
+        std::max(moved, std::abs(a.position[g][k] - state.position[g][k]));
+      difference =
+        std::max(difference, std::abs(a.position[g][k] - b.position[g][k]));
+      spin = std::max(spin, double(std::abs(a.angular_velocity[g][k] -
+                                            b.angular_velocity[g][k])));
+    }
+  }
+  const auto sa = cpu.GetStatistics(), sb = gpu.GetStatistics();
+  std::printf("moved %.3g m, CPU and GPU differ by %.3g m and %.3g rad/s; "
+              "searches %llu and %llu, most neighbors %u and %u\n",
+              moved, difference, spin, (unsigned long long)sa.searches,
+              (unsigned long long)sb.searches, sa.most_neighbors,
+              sb.most_neighbors);
+  EXPECT_GT(moved, 1e-3);
+  EXPECT_LT(difference, 1e-3 * moved);
+  EXPECT_LT(spin, 1e-2);
+  EXPECT_GT(sa.searches, 1u);
+  EXPECT_EQ(sa.searches, sb.searches);
+  EXPECT_EQ(sb.most_neighbors, 100u);
+}
+
+/* a sphere striking a frozen sphere head on rebounds with its restitution,
+as from a wall: the frozen sphere is of infinite mass, and stays where it
+is */
+TEST(Dem, ReboundsFromFrozenGrainAsFromWall) {
+  const auto sphere =
+    shift::core::dem::Template::SingleSphere(kRadius, kDensity, 0);
+  for(float e : {0.3f, 0.6f}) {
+    const std::vector<shift::core::dem::Material> materials = {Glass(e)};
+    const shift::core::dem::Settings settings = NoGravity();
+    shift::core::dem::State state;
+    state.AddGrain(0, {0.0, 0.0, 0.0});
+    state.frozen[0] = 1;
+    state.AddGrain(0, {0.0, 0.0, -2.0 * kRadius - 1e-4});
+    const double speed = 0.2;
+    state.velocity[1] = {0.0f, 0.0f, static_cast<float>(speed)};
+    shift::core::dem::CpuSolver solver(settings, materials, {sphere}, state);
+    const float dt = static_cast<float>(
+      shift::core::dem::StableStep({sphere}, materials, speed, 0.05));
+    double rebound = 0.0;
+    shift::core::dem::State now;
+    for(int k = 0; k < 200000; k++) {
+      solver.Step(dt);
+      solver.GetState(now);
+      if(now.velocity[1][2] < 0.0f && now.position[1][2] < -2.0 * kRadius) {
+        rebound = -now.velocity[1][2];
+        break;
+      }
+    }
+    const double wall = Rebound(e, speed);
+    std::printf("restitution %.2f: rebounds from the frozen sphere at %.4f, "
+                "from a wall at %.4f\n",
+                e, rebound / speed, wall / speed);
+    EXPECT_NEAR(rebound / speed, e, 0.03);
+    EXPECT_NEAR(rebound, wall, 0.02 * speed);
+    EXPECT_TRUE(now.IsFrozen(0));
+    EXPECT_FALSE(now.IsFrozen(1));
+    EXPECT_EQ(now.position[0], state.position[0]);
+    EXPECT_EQ(now.velocity[0], (std::array<float, 3>{0.0f, 0.0f, 0.0f}));
+  }
+}
+
+/* the grains of the box fall onto its bottom layer, frozen, whose grains,
+given velocities, stay where they are, at rest; the GPU does what the CPU
+does */
+TEST(Dem, FrozenGrainsGpuMatchesCpu) {
+  std::vector<shift::core::dem::Template> templates;
+  std::vector<shift::core::dem::Material> materials;
+  shift::core::dem::Settings settings;
+  shift::core::dem::State state;
+  const int n = 4;
+  Box(n, templates, materials, settings, state);
+  for(int g = 0; g < n * n; g++) {
+    state.frozen[g] = 1; // the bottom layer, k = 0
+  }
+  const float dt =
+    static_cast<float>(shift::core::dem::StableStep(templates, materials, 1.0));
+  /* the frozen grains where the first step leaves them: where they were
+  given, to the precision of the anchored offsets */
+  shift::core::dem::CpuSolver cpu(settings, materials, templates, state);
+  cpu.Step(dt);
+  shift::core::dem::State first;
+  cpu.GetState(first);
+  cpu.Steps(dt, 999);
+  shift::core::dem::State a;
+  cpu.GetState(a);
+  double moved = 0.0;
+  for(size_t g = 0; g < state.size(); g++) {
+    EXPECT_EQ(a.IsFrozen(g), state.IsFrozen(g));
+    if(state.IsFrozen(g)) {
+      for(int k = 0; k < 3; k++) {
+        EXPECT_NEAR(first.position[g][k], state.position[g][k], 1e-8);
+      }
+      EXPECT_EQ(a.position[g], first.position[g]);
+      EXPECT_EQ(a.orientation[g], state.orientation[g]);
+      EXPECT_EQ(a.velocity[g], (std::array<float, 3>{0.0f, 0.0f, 0.0f}));
+      EXPECT_EQ(a.angular_velocity[g],
+                (std::array<float, 3>{0.0f, 0.0f, 0.0f}));
+      continue;
+    }
+    for(int k = 0; k < 3; k++) {
+      moved =
+        std::max(moved, std::abs(a.position[g][k] - state.position[g][k]));
+    }
+  }
+  EXPECT_GT(moved, 1e-3);
+  auto device = TestDevice();
+  if(!device) {
+    GTEST_SKIP() << "no GPU device";
+  }
+  shift::core::dem::GpuSolver gpu(*device, settings, materials, templates,
+                                  state);
+  gpu.Steps(dt, 1000);
+  shift::core::dem::State b;
+  gpu.GetState(b);
+  double difference = 0.0;
+  for(size_t g = 0; g < state.size(); g++) {
+    EXPECT_EQ(b.IsFrozen(g), state.IsFrozen(g));
+    if(state.IsFrozen(g)) {
+      EXPECT_EQ(b.position[g], first.position[g]);
+      EXPECT_EQ(b.velocity[g], (std::array<float, 3>{0.0f, 0.0f, 0.0f}));
+    }
+    for(int k = 0; k < 3; k++) {
+      difference =
+        std::max(difference, std::abs(a.position[g][k] - b.position[g][k]));
+    }
+  }
+  std::printf("moved %.3g m, CPU and GPU differ by %.3g m\n", moved,
+              difference);
+  EXPECT_LT(difference, 1e-3 * moved);
+}
+
+/* frozen grains take the smooth method only */
+TEST(DemNsc, FrozenThrows) {
+  const auto sphere =
+    shift::core::dem::Template::SingleSphere(kRadius, kDensity, 0);
+  shift::core::dem::State state;
+  state.AddGrain(0, {0.0, 0.0, -kRadius});
+  state.frozen[0] = 1;
+  shift::core::dem::Settings settings;
+  settings.method = shift::core::dem::ContactMethod::kNsc;
+  EXPECT_THROW(shift::core::dem::CpuSolver(settings, {Glass()}, {sphere},
+                                           state),
+               shift::core::Exception);
+}
+
+/* the frozen grains are written to a file and read back; a file with no
+frozen grain has no frozen column, and its grains read back not frozen */
+TEST(Dem, WritesAndReadsFrozenGrains) {
+  const std::vector<std::string> names = {"bead"};
+  const std::string path = testing::TempDir() + "/dem_frozen_grains.csv";
+  shift::core::dem::State state;
+  for(int g = 0; g < 4; g++) {
+    state.AddGrain(0, {0.01 * g, 0.0, -0.005});
+  }
+  for(bool any : {true, false}) {
+    state.frozen = {uint8_t(any ? 1 : 0), 0, uint8_t(any ? 1 : 0), 0};
+    shift::core::dem::WriteGrains(path, state, names);
+    std::ifstream file(path);
+    std::string text((std::istreambuf_iterator<char>(file)),
+                     std::istreambuf_iterator<char>());
+    EXPECT_EQ(text.find(",frozen") != std::string::npos, any);
+    shift::core::dem::State read;
+    shift::core::dem::ReadGrains(path, names, read);
+    ASSERT_EQ(read.size(), state.size());
+    EXPECT_EQ(read.frozen, state.frozen);
+    EXPECT_EQ(read.position, state.position);
+  }
+  std::remove(path.c_str());
+}
+
+/* the points of a rock on an ellipsoid of given semi-axes: count of them,
+each on the ellipsoid within the jitter; a seed gives the same rock, another
+seed another; their hull is a template, whose principal moments, over 20
+rocks, are near the proportions of the ellipsoid's: the hull of 14 to 18
+points is somewhat rounder than the ellipsoid (0.54 and 0.86 of the largest
+moment, for the ellipsoid's 0.49 and 0.82) */
+TEST(DemHull, RockPointsOnEllipsoid) {
+  const std::array<float, 3> axes = {0.01f, 0.0071f, 0.0048f};
+  const float jitter = 0.15f;
+  const auto points = shift::core::dem::RockPoints(3, axes, 16, jitter);
+  ASSERT_EQ(points.size(), 16u);
+  for(const auto& p : points) {
+    double sum = 0.0;
+    for(int k = 0; k < 3; k++) {
+      sum += std::pow(p[k] / axes[k], 2);
+    }
+    EXPECT_GE(std::sqrt(sum), 1.0 - jitter - 1e-5);
+    EXPECT_LE(std::sqrt(sum), 1.0 + jitter + 1e-5);
+  }
+  EXPECT_EQ(points, shift::core::dem::RockPoints(3, axes, 16, jitter));
+  EXPECT_NE(points, shift::core::dem::RockPoints(4, axes, 16, jitter));
+  /* the solid ellipsoid's moments, smallest first: m/5 (b^2 + c^2) ... */
+  double ellipsoid[3] = {axes[1] * axes[1] + axes[2] * axes[2],
+                         axes[0] * axes[0] + axes[2] * axes[2],
+                         axes[0] * axes[0] + axes[1] * axes[1]};
+  std::sort(ellipsoid, ellipsoid + 3);
+  double mean[3] = {0.0, 0.0, 0.0};
+  const int rocks = 20;
+  for(int r = 0; r < rocks; r++) {
+    const auto t = shift::core::dem::Template::OfHull(
+      shift::core::dem::RockPoints(100 + r, axes, 14 + r % 5, jitter),
+      kDensity, 0);
+    EXPECT_LE(t.hull.vertices.size(), shift::core::dem::kMaxHullVertices);
+    double moments[3] = {t.inertia[0], t.inertia[1], t.inertia[2]};
+    std::sort(moments, moments + 3);
+    for(int k = 0; k < 3; k++) {
+      mean[k] += moments[k] / moments[2] / rocks;
+    }
+  }
+  std::printf("principal moments over the largest: rocks %.3f %.3f, "
+              "ellipsoid %.3f %.3f\n",
+              mean[0], mean[1], ellipsoid[0] / ellipsoid[2],
+              ellipsoid[1] / ellipsoid[2]);
+  for(int k = 0; k < 2; k++) {
+    EXPECT_NEAR(mean[k], ellipsoid[k] / ellipsoid[2],
+                0.15 * ellipsoid[k] / ellipsoid[2]);
+  }
+}

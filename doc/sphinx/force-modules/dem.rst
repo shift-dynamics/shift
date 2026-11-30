@@ -105,7 +105,10 @@ clump or a hull. To make them, ``shift::core::dem::Template::OfHull`` in C++
 takes the points of a hull and a density and returns the hull in its
 principal axes with its mass and inertia; ``Template::ClumpOfHull`` fills
 such a hull with spheres; and ``RockPoints`` generates the points of a
-random rock from a seed (see :source:`shift/core/dem/dem.h`). The benchmark
+random rock from a seed, either of a mean size or on an ellipsoid of given
+semi-axes, each point moved radially by up to a given fraction (see
+:source:`shift/core/dem/dem.h`). The hull of a few such points, 14 to 18,
+is somewhat rounder than its ellipsoid. The benchmark
 ``dem_rocks`` (:source:`test/dem/test_dem_model.cc`) uses them to write a
 model of 16 rocks.
 
@@ -222,6 +225,35 @@ that follow from them:
   :ref:`dem_nsc`). The same :math:`\mu_r` therefore holds grains more
   firmly with NSC.
 
+Grains of many sizes
+--------------------
+
+Grains of a wide range of sizes need room for more neighbors: a sphere lists
+every grain within the margin of it, so a large grain among small ones lists
+as many as fit around it, some 200 for a grain 20 mm in radius among grains
+of 3 mm, where a grain among others of its own size lists 12 to 16. Raise
+``max_neighbors`` (at most 1024) to the most the largest grain needs; a
+sphere with more than ``max_neighbors`` stops the simulation with an error
+that gives the number. Each sphere is given that much room, 40 bytes a
+neighbor on the GPU, so 100,000 grains with room for 256 take 1 GB of the
+GPU's memory.
+
+Frozen grains
+-------------
+
+``frozen`` lists boxes, each a ``min`` and a ``max`` corner in the inertial
+frame. Grains whose centers are in a box at the start are frozen: they stay
+where they are, at rest, and the grains that touch them meet a grain of
+infinite mass, as at a wall. A layer of frozen grains is a rough floor or
+wall, of the grains' own shapes and material. A file written by ``save``
+names the frozen grains in a last column, ``frozen``, and a ``fill`` from
+the file freezes them again, so the boxes need not be repeated. Frozen
+grains take ``"contact_method": "smc"`` only.
+
+.. code:: javascript
+
+   "frozen": [{"min": [-0.15, -0.25, -0.01], "max": [0.15, 0.25, 0.0]}]
+
 Settling and filling
 --------------------
 
@@ -277,10 +309,13 @@ Each of ``grains``, a sphere, a clump of ``spheres`` or a ``hull``:
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemSphere::DeclareParameters
 
-Each of ``fill``, ``walls`` and ``bodies``:
+Each of ``fill``, ``frozen``, ``walls`` and ``bodies``:
 
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemFill::DeclareParameters
+
+.. shift-parameters:: shift/core/force_module/dem.cc
+   :function: DemFrozen::DeclareParameters
 
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemWall::DeclareParameters

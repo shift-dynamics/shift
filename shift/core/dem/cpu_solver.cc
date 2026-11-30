@@ -120,6 +120,21 @@ static Vec3 Rocking(Vec3 n, float d, float r, float m, Vec3 w,
   return moment;
 }
 
+/* the effective mass of a pair of spheres of grains of masses ma and mb, a
+frozen grain's negative (Layout::template_mass): the other's for a pair with
+one frozen grain, as for a wall */
+static float EffectiveMass(float ma, float mb) {
+  if(ma < 0.0f && mb < 0.0f) {
+    ma = -ma;
+    mb = -mb;
+  } else if(ma < 0.0f) {
+    return mb;
+  } else if(mb < 0.0f) {
+    return ma;
+  }
+  return ma * mb / (ma + mb);
+}
+
 static void Law(Vec3 n, float d, float r, float m, Vec3 u, Vec3 w,
                 const std::array<float, 8>& p, float dt,
                 std::array<float, 4>& xi, Vec3& force, Vec3& rolling) {
@@ -549,9 +564,10 @@ shift::core::dem::CpuSolver::CpuSolver(const Settings& settings,
   omega_.resize(grains);
   quaternion_.resize(grains);
   for(size_t g = 0; g < grains; g++) {
+    const bool frozen = state.IsFrozen(g);
     for(int k = 0; k < 3; k++) {
-      velocity_[g][k] = state.velocity[g][k];
-      omega_[g][k] = state.angular_velocity[g][k];
+      velocity_[g][k] = frozen ? 0.0f : state.velocity[g][k];
+      omega_[g][k] = frozen ? 0.0f : state.angular_velocity[g][k];
     }
     velocity_[g][3] = omega_[g][3] = 0.0f;
     quaternion_[g] = state.orientation[g];
@@ -794,8 +810,8 @@ void shift::core::dem::CpuSolver::TriangleForces(uint32_t s, float dt,
     const Vec3 u = (V(va) + Cross(wa, la)) - vb;
     const uint32_t pair = sphere_material_[s] * l.materials + Bits(v1[3]);
     Vec3 f, rolling;
-    Law(n, d, x[3], va[3], u, V(row[6]) - wa, l.pairs[pair], dt, xi, f,
-        rolling);
+    Law(n, d, x[3], std::abs(va[3]), u, V(row[6]) - wa, l.pairs[pair], dt,
+        xi, f, rolling);
     triangle_history_[base + k] = xi;
     force = force + f;
     torque = torque + (Cross(la, f) + rolling);
@@ -932,11 +948,11 @@ void shift::core::dem::CpuSolver::HullTriangleForces(uint32_t s, float dt,
                           Bits(triangle_vertex_[3 * t + 1][3]);
     std::array<float, 4> xi = patch.history;
     Vec3 f, rolling;
-    Law(n, d, shape.radius, va[3], u, V(row[6]) - wa, l.pairs[pair], dt, xi,
-        f, rolling);
+    Law(n, d, shape.radius, std::abs(va[3]), u, V(row[6]) - wa,
+        l.pairs[pair], dt, xi, f, rolling);
     if(spread > 0.0f) {
-      rolling = rolling + Rocking(n, d, shape.radius, va[3], V(row[6]) - wa,
-                                  l.pairs[pair], spread);
+      rolling = rolling + Rocking(n, d, shape.radius, std::abs(va[3]),
+                                  V(row[6]) - wa, l.pairs[pair], spread);
     }
     triangle_history_[patch.slot] = xi;
     force = force + f;
@@ -1146,7 +1162,7 @@ void shift::core::dem::CpuSolver::Forces(float dt) {
       const Vec3 ra = Cross(wa, la), rb = Cross(wb, lb);
       const Vec3 u = (V(va) + ra) - (V(vb) + rb);
       const float r = ra_star * rb_star / (ra_star + rb_star);
-      const float m = va[3] * vb[3] / (va[3] + vb[3]);
+      const float m = EffectiveMass(va[3], vb[3]);
       const uint32_t pair =
         sphere_material_[lo] * l.materials + sphere_material_[hi];
       Vec3 f, rolling;
@@ -1218,11 +1234,11 @@ void shift::core::dem::CpuSolver::Forces(float dt) {
       std::memcpy(&material, &l.wall_normal[w][3], 4);
       const uint32_t pair = sphere_material_[s] * l.materials + material;
       Vec3 f, rolling;
-      Law(n, d, radius, va[3], V(va) + ra, -wa, l.pairs[pair], dt, xi, f,
-          rolling);
+      Law(n, d, radius, std::abs(va[3]), V(va) + ra, -wa, l.pairs[pair], dt,
+          xi, f, rolling);
       if(spread > 0.0f) {
-        rolling = rolling + Rocking(n, d, radius, va[3], -wa, l.pairs[pair],
-                                    spread);
+        rolling = rolling + Rocking(n, d, radius, std::abs(va[3]), -wa,
+                                    l.pairs[pair], spread);
       }
       wall_history_[slot] = xi;
       force = force + f;
@@ -1247,6 +1263,9 @@ void shift::core::dem::CpuSolver::Grains(float dt) {
   for(size_t g = 0; g < l.anchor.size(); g++) {
     std::array<int32_t, 4>& a = l.anchor[g];
     const std::array<float, 4>& mass = l.template_mass[a[3]];
+    if(mass[0] < 0.0f) {
+      continue; // frozen
+    }
     const uint32_t first = l.first_sphere[g],
                    count = l.template_spheres[a[3]][1];
     Vec3 force = {0.0f, 0.0f, 0.0f}, torque = {0.0f, 0.0f, 0.0f};

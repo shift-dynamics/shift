@@ -28,7 +28,11 @@ layout(std430, binding = 14) buffer TriangleCount { uint triangle_count[]; };
 layout(std430, binding = 15) buffer TriangleList { uint triangle_list[]; };
 layout(std430, binding = 16) buffer TriangleHistory { vec4 triangle_history[]; };
 
-const uint kMost = 64u;
+layout(std430, binding = 17) buffer NeighborScratch { uint found[]; };
+layout(std430, binding = 18) buffer HistoryScratch { vec4 kept[]; };
+
+// the most triangles a sphere lists (Settings::max_triangles is at most 32)
+const uint kMostTriangles = 32u;
 
 void main() {
   const uint s = gl_GlobalInvocationID.x;
@@ -37,7 +41,9 @@ void main() {
   }
   const ivec4 a = sphere_anchor[s];
   const vec4 x = sphere_offset[s];
-  uint found[kMost];
+  /* the new list is built in the sphere's slots of found and kept, since
+  the old one, in neighbor and history, is read while it is built */
+  const uint base = s * max_neighbors;
   uint n = 0u, total = 0u;
   uint hashes[27];
   const int cells = NeighborCells(Cell(a.xyz, x.xyz), hashes);
@@ -55,7 +61,7 @@ void main() {
                              : Relative(b.xyz, y.xyz, a.xyz, x.xyz);
       if(length(rel) < x.w + y.w + margin) {
         if(n < max_neighbors) {
-          found[n++] = t;
+          found[base + n++] = t;
         }
         total++;
       }
@@ -63,34 +69,35 @@ void main() {
   }
   /* by index */
   for(uint k = 1u; k < n; k++) {
-    const uint moving = found[k];
+    const uint moving = found[base + k];
     uint m = k;
-    while(m > 0u && found[m - 1u] > moving) {
-      found[m] = found[m - 1u];
+    while(m > 0u && found[base + m - 1u] > moving) {
+      found[base + m] = found[base + m - 1u];
       m--;
     }
-    found[m] = moving;
+    found[base + m] = moving;
   }
   /* the histories of the pairs already listed (both lists by index) */
-  const uint base = s * max_neighbors;
   const uint old = neighbor_count[s];
-  vec4 kept[kMost];
   uint j = 0u;
   for(uint k = 0u; k < n; k++) {
-    while(j < old && neighbor[base + j] < found[k]) {
+    const uint t = found[base + k];
+    while(j < old && neighbor[base + j] < t) {
       j++;
     }
-    kept[k] = (j < old && neighbor[base + j] == found[k])
-                ? history[base + j] : vec4(0.0);
+    kept[base + k] =
+      (j < old && neighbor[base + j] == t) ? history[base + j] : vec4(0.0);
   }
   for(uint k = 0u; k < n; k++) {
-    neighbor[base + k] = found[k];
-    history[base + k] = kept[k];
+    neighbor[base + k] = found[base + k];
+    history[base + k] = kept[base + k];
   }
   neighbor_count[s] = n;
   /* the triangles: within the margin of the sphere, each once (a triangle
   is in up to 8 cells) */
   if(triangles > 0u) {
+    uint found_triangle[kMostTriangles];
+    vec4 kept_triangle[kMostTriangles];
     uint m = 0u, triangle_total = 0u;
     const int triangle_cells =
       NeighborCellsIn(Cell(a.xyz, x.xyz), triangle_mask, hashes);
@@ -101,7 +108,7 @@ void main() {
         const uint t = triangle_order[k] / 8u;
         bool seen = false;
         for(uint j = 0u; j < m; j++) {
-          seen = seen || found[j] == t;
+          seen = seen || found_triangle[j] == t;
         }
         if(seen) {
           continue;
@@ -112,7 +119,7 @@ void main() {
           triangle_vertex[3u * t + 2u].xyz);
         if(length(p - q) < x.w + margin) {
           if(m < max_triangles) {
-            found[m++] = t;
+            found_triangle[m++] = t;
           } else {
             atomicOr(flags[1], kTooManyTriangles);
           }
@@ -121,27 +128,29 @@ void main() {
       }
     }
     for(uint k = 1u; k < m; k++) {
-      const uint moving = found[k];
+      const uint moving = found_triangle[k];
       uint i = k;
-      while(i > 0u && found[i - 1u] > moving) {
-        found[i] = found[i - 1u];
+      while(i > 0u && found_triangle[i - 1u] > moving) {
+        found_triangle[i] = found_triangle[i - 1u];
         i--;
       }
-      found[i] = moving;
+      found_triangle[i] = moving;
     }
     const uint triangle_base = s * max_triangles;
     const uint triangle_old = triangle_count[s];
     j = 0u;
     for(uint k = 0u; k < m; k++) {
-      while(j < triangle_old && triangle_list[triangle_base + j] < found[k]) {
+      while(j < triangle_old &&
+            triangle_list[triangle_base + j] < found_triangle[k]) {
         j++;
       }
-      kept[k] = (j < triangle_old && triangle_list[triangle_base + j] == found[k])
-                  ? triangle_history[triangle_base + j] : vec4(0.0);
+      kept_triangle[k] =
+        (j < triangle_old && triangle_list[triangle_base + j] == found_triangle[k])
+          ? triangle_history[triangle_base + j] : vec4(0.0);
     }
     for(uint k = 0u; k < m; k++) {
-      triangle_list[triangle_base + k] = found[k];
-      triangle_history[triangle_base + k] = kept[k];
+      triangle_list[triangle_base + k] = found_triangle[k];
+      triangle_history[triangle_base + k] = kept_triangle[k];
     }
     triangle_count[s] = m;
     atomicMax(flags[4], triangle_total);

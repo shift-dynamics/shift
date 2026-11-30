@@ -169,6 +169,10 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
   /* the grains */
   std::vector<std::array<float, 4>> velocity(grains_), omega(grains_);
   for(size_t g = 0; g < grains_; g++) {
+    if(state.IsFrozen(g)) {
+      velocity[g] = omega[g] = {0.0f, 0.0f, 0.0f, 0.0f};
+      continue;
+    }
     velocity[g] = {state.velocity[g][0], state.velocity[g][1],
                    state.velocity[g][2], 0.0f};
     omega[g] = {state.angular_velocity[g][0], state.angular_velocity[g][1],
@@ -213,6 +217,9 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
   neighbor_count_ = std::make_unique<gpu::Buffer>(device, S * 4);
   neighbor_ = std::make_unique<gpu::Buffer>(device, S * K * 4);
   history_ = std::make_unique<gpu::Buffer>(device, S * K * 16);
+  /* where a search builds each sphere's new list while it reads the old */
+  neighbor_scratch_ = std::make_unique<gpu::Buffer>(device, S * K * 4);
+  history_scratch_ = std::make_unique<gpu::Buffer>(device, S * K * 16);
   wall_history_ = std::make_unique<gpu::Buffer>(device, S * kMaxWalls * 16);
   /* the grid: a count per cell and one more, 0, so that the scan gives the
   end of the last cell */
@@ -267,7 +274,7 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
   cell_sort_ =
     std::make_unique<gpu::Kernel>(device, kCellSort, sizeof(kCellSort), 3, c);
   neighbors_ = std::make_unique<gpu::Kernel>(device, kNeighbors,
-                                             sizeof(kNeighbors), 17, c);
+                                             sizeof(kNeighbors), 19, c);
   flags_kernel_ =
     std::make_unique<gpu::Kernel>(device, kFlags, sizeof(kFlags), 1, c);
   forces_ =
@@ -449,7 +456,8 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
                      triangle_start_.get(), triangle_order_.get(),
                      triangle_anchor_.get(), triangle_vertex_.get(),
                      triangle_count_.get(), triangle_list_.get(),
-                     triangle_history_.get()},
+                     triangle_history_.get(), neighbor_scratch_.get(),
+                     history_scratch_.get()},
                     p, size, groups);
   commands.Dispatch(*flags_kernel_, {flags_.get()}, p, size, 1);
   if(nsc_) {

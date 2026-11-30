@@ -28,6 +28,9 @@ void main() {
   ivec4 a = grain_anchor[g];
   const uint t = uint(a.w);
   const vec4 mass = template_mass[t];
+  if(mass.x < 0.0) {
+    return; // frozen
+  }
   const uint first = first_sphere[g], count = template_spheres[t].y;
   vec3 force = vec3(0.0), torque = vec3(0.0);
   for(uint k = 0u; k < count; k++) {

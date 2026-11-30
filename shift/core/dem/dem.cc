@@ -342,6 +342,31 @@ std::vector<std::array<float, 3>> shift::core::dem::RockPoints(uint32_t seed,
   return points;
 }
 
+std::vector<std::array<float, 3>> shift::core::dem::RockPoints(
+  uint32_t seed, const std::array<float, 3>& semi_axes, uint32_t count,
+  float jitter) {
+  std::mt19937 generator(seed);
+  std::uniform_real_distribution<float> uniform(0.0f, 1.0f);
+  std::vector<std::array<float, 3>> points;
+  for(uint32_t k = 0; k < count; k++) {
+    /* a direction uniform over the sphere: z uniform, and the angle about
+    z (Archimedes) */
+    const float z = 1.0f - 2.0f * uniform(generator);
+    const float angle = static_cast<float>(2.0 * kPi) * uniform(generator);
+    const float ring = std::sqrt(std::max(0.0f, 1.0f - z * z));
+    const float u[3] = {ring * std::cos(angle), ring * std::sin(angle), z};
+    /* the ellipsoid along u: t u with sum (t u_i / a_i)^2 = 1 */
+    float sum = 0.0f;
+    for(int i = 0; i < 3; i++) {
+      sum += (u[i] / semi_axes[i]) * (u[i] / semi_axes[i]);
+    }
+    const float scale = (1.0f + jitter * (2.0f * uniform(generator) - 1.0f)) /
+                        std::sqrt(sum);
+    points.push_back({scale * u[0], scale * u[1], scale * u[2]});
+  }
+  return points;
+}
+
 /* the spheres of a template as the contact law, the step and the margin
 see it: its spheres, or for a hull the sphere of its volume */
 static std::vector<shift::core::dem::Sphere> ContactSpheres(
@@ -357,6 +382,7 @@ static std::vector<shift::core::dem::Sphere> ContactSpheres(
 
 void shift::core::dem::State::resize(size_t n) {
   template_index.resize(n);
+  frozen.resize(n, 0);
   position.resize(n);
   orientation.resize(n);
   velocity.resize(n);
@@ -365,7 +391,11 @@ void shift::core::dem::State::resize(size_t n) {
 
 void shift::core::dem::State::AddGrain(uint32_t index,
                                        const std::array<double, 3>& x) {
+  if(frozen.size() < template_index.size()) {
+    frozen.resize(template_index.size(), 0);
+  }
   template_index.push_back(index);
+  frozen.push_back(0);
   position.push_back(x);
   orientation.push_back({0.0f, 0.0f, 0.0f, 1.0f});
   velocity.push_back({0.0f, 0.0f, 0.0f});
@@ -374,6 +404,9 @@ void shift::core::dem::State::AddGrain(uint32_t index,
 
 static const char* kGrainColumns =
   "grain,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz";
+/* the columns with the frozen column, written when a grain is frozen */
+static const char* kFrozenGrainColumns =
+  "grain,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz,frozen";
 
 void shift::core::dem::WriteGrains(const std::string& path,
                                    const State& state,
@@ -382,10 +415,15 @@ void shift::core::dem::WriteGrains(const std::string& path,
   if(!file) {
     throw shift::core::Exception("DEM: can't write the grains to " + path);
   }
+  bool any_frozen = false;
+  for(size_t g = 0; g < state.size(); g++) {
+    any_frozen = any_frozen || state.IsFrozen(g);
+  }
   file << "# grains of the DEM: shape, position (m), orientation (unit "
           "quaternion, scalar last), velocity (m/s), angular velocity in "
-          "principal axes (rad/s)\n"
-       << kGrainColumns << "\n";
+          "principal axes (rad/s)"
+       << (any_frozen ? ", frozen (1) or not (0)" : "") << "\n"
+       << (any_frozen ? kFrozenGrainColumns : kGrainColumns) << "\n";
   char line[512];
   for(size_t g = 0; g < state.size(); g++) {
     const uint32_t t = state.template_index[g];
@@ -399,11 +437,15 @@ void shift::core::dem::WriteGrains(const std::string& path,
     /* 17 digits read a double back exactly, 9 a float */
     std::snprintf(line, sizeof(line),
                   ",%.17g,%.17g,%.17g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,"
-                  "%.9g,%.9g,%.9g\n",
+                  "%.9g,%.9g,%.9g",
                   p[0], p[1], p[2], double(q[0]), double(q[1]), double(q[2]),
                   double(q[3]), double(v[0]), double(v[1]), double(v[2]),
                   double(w[0]), double(w[1]), double(w[2]));
     file << names[t] << line;
+    if(any_frozen) {
+      file << (state.IsFrozen(g) ? ",1" : ",0");
+    }
+    file << "\n";
   }
   file.close();
   if(!file) {
@@ -420,7 +462,7 @@ void shift::core::dem::ReadGrains(const std::string& path,
   }
   std::string line;
   size_t number = 0;
-  bool header = false;
+  bool header = false, with_frozen = false;
   while(std::getline(file, line)) {
     number++;
     if(!line.empty() && line.back() == '\r') {
@@ -432,9 +474,10 @@ void shift::core::dem::ReadGrains(const std::string& path,
     const std::string where =
       "DEM: grains " + path + ", line " + std::to_string(number) + ": ";
     if(!header) {
-      if(line != kGrainColumns) {
+      with_frozen = line == kFrozenGrainColumns;
+      if(line != kGrainColumns && !with_frozen) {
         throw shift::core::Exception(where + "the columns are not " +
-                                     kGrainColumns);
+                                     kGrainColumns + " (or with frozen)");
       }
       header = true;
       continue;
@@ -447,18 +490,24 @@ void shift::core::dem::ReadGrains(const std::string& path,
       throw shift::core::Exception(where + "shape '" + name +
                                    "' is not among the model's grains");
     }
-    double value[13];
-    for(int k = 0; k < 13; k++) {
+    const int numbers = with_frozen ? 14 : 13;
+    double value[14];
+    for(int k = 0; k < numbers; k++) {
       char* end = nullptr;
       if(!std::getline(fields, field, ',') ||
          (value[k] = std::strtod(field.c_str(), &end), end == field.c_str()) ||
          *end != '\0' || !std::isfinite(value[k])) {
-        throw shift::core::Exception(where + "needs 13 numbers after the "
-                                             "shape");
+        throw shift::core::Exception(where + "needs " +
+                                     std::to_string(numbers) +
+                                     " numbers after the shape");
       }
+    }
+    if(with_frozen && value[13] != 0.0 && value[13] != 1.0) {
+      throw shift::core::Exception(where + "frozen is 1 or 0");
     }
     state.AddGrain(static_cast<uint32_t>(found - names.begin()),
                    {value[0], value[1], value[2]});
+    state.frozen.back() = with_frozen && value[13] == 1.0 ? 1 : 0;
     for(int k = 0; k < 4; k++) {
       state.orientation.back()[k] = static_cast<float>(value[3 + k]);
     }
@@ -800,8 +849,9 @@ shift::core::dem::Solver::Solver(const Settings& settings,
   if(settings.walls.size() > 8) {
     throw shift::core::Exception("DEM: more than 8 walls");
   }
-  if(settings.max_neighbors == 0 || settings.max_neighbors > 64) {
-    throw shift::core::Exception("DEM: max_neighbors must be 1 to 64");
+  if(settings.max_neighbors == 0 || settings.max_neighbors > kMaxNeighbors) {
+    throw shift::core::Exception("DEM: max_neighbors must be 1 to " +
+                                 std::to_string(kMaxNeighbors));
   }
   if(settings.max_triangles == 0 || settings.max_triangles > 32) {
     throw shift::core::Exception("DEM: max_triangles must be 1 to 32");
@@ -889,6 +939,14 @@ shift::core::dem::Solver::Solver(const Settings& settings,
     throw shift::core::Exception(
       "DEM: grains of convex hulls take the smooth method (smc) only");
   }
+  /* the twins, for frozen grains */
+  l.templates = static_cast<uint32_t>(templates.size());
+  for(uint32_t t = 0; t < l.templates; t++) {
+    const std::array<float, 4> mass = l.template_mass[t];
+    l.template_mass.push_back({-mass[0], mass[1], mass[2], mass[3]});
+    const std::array<uint32_t, 4> spheres = l.template_spheres[t];
+    l.template_spheres.push_back(spheres);
+  }
   l.cell = CellWidth(settings, templates);
   l.margin = Margin(settings, templates);
   size_t spheres = 0;
@@ -902,7 +960,11 @@ shift::core::dem::Solver::Solver(const Settings& settings,
     for(int k = 0; k < 3; k++) {
       ToAnchor(state.position[g][k], l.cell, anchor[k], offset[k]);
     }
-    anchor[3] = static_cast<int32_t>(t);
+    if(state.IsFrozen(g) && settings.method != ContactMethod::kSmc) {
+      throw shift::core::Exception(
+        "DEM: frozen grains take the smooth method (smc) only");
+    }
+    anchor[3] = static_cast<int32_t>(state.IsFrozen(g) ? t + l.templates : t);
     offset[3] = 0.0f;
     l.anchor.push_back(anchor);
     l.offset.push_back(offset);
@@ -973,7 +1035,10 @@ void shift::core::dem::Solver::FromLayout(
   const std::vector<std::array<float, 4>>& offset, State& state) const {
   state.resize(anchor.size());
   for(size_t g = 0; g < anchor.size(); g++) {
-    state.template_index[g] = static_cast<uint32_t>(anchor[g][3]);
+    const uint32_t t = static_cast<uint32_t>(anchor[g][3]);
+    const bool frozen = t >= layout_.templates;
+    state.template_index[g] = frozen ? t - layout_.templates : t;
+    state.frozen[g] = frozen ? 1 : 0;
     for(int k = 0; k < 3; k++) {
       state.position[g][k] =
         FromAnchor(anchor[g][k], offset[g][k], layout_.cell);

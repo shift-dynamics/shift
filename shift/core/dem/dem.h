@@ -52,6 +52,10 @@ for the pair (PairProperties), as in DEM-Engine.
 Walls are fixed planes: a sphere touches one when it crosses it, with the
 wall's radius and mass infinite.
 
+A grain can be frozen (State::frozen): it stays where it is, at rest, and
+grains touch it as a grain of infinite mass, such as the grains of a rough
+floor. Frozen grains take the smooth method (SMC) only.
+
 Bodies are triangle meshes fixed in moving bodies (Body), whose motion is
 given (SetBodyPaths): a sphere touches a triangle where it overlaps it, at
 the point of the triangle nearest its center, with the body's radius and
@@ -194,6 +198,14 @@ struct Template {
 std::vector<std::array<float, 3>> RockPoints(uint32_t seed, float size,
                                              uint32_t count = 24,
                                              float jitter = 0.15f);
+/*! \brief count points (m) of a rock on the ellipsoid of semi_axes (along
+ * x, y and z), for Template::OfHull: each at a direction drawn uniformly
+ * over the sphere, on the ellipsoid along it, then moved radially by a
+ * factor drawn uniformly from 1 - jitter to 1 + jitter, all of the
+ * generator seeded with seed, so that a seed always gives the same rock */
+std::vector<std::array<float, 3>> RockPoints(
+  uint32_t seed, const std::array<float, 3>& semi_axes, uint32_t count,
+  float jitter);
 
 /*! \brief a fixed plane: the solid is n . p <= offset, with the unit normal
  * n pointing out of it */
@@ -308,6 +320,11 @@ inline bool SplitsMasses(const Nsc& nsc) {
   return nsc.solver == NscSolver::kJacobi && nsc.mass_splitting;
 }
 
+/*! \brief the most neighbors Settings::max_neighbors may give each sphere:
+ * the solvers keep that many slots of neighbors and their histories (20
+ * bytes each, twice on the GPU) for every sphere */
+const uint32_t kMaxNeighbors = 1024;
+
 struct Settings {
   ContactMethod method = ContactMethod::kSmc;
   Nsc nsc; //!< for ContactMethod::kNsc
@@ -316,7 +333,9 @@ struct Settings {
    * a fifth of the smallest radius */
   float margin = 0.0f;
   /*! the most neighbors a sphere lists: spheres within the margin; walls
-   * and triangles are not counted against it */
+   * and triangles are not counted against it. At most kMaxNeighbors; a
+   * large grain among many small ones needs room for more than a grain
+   * among its own size */
   uint32_t max_neighbors = 16;
   /*! the most triangles of bodies within the margin a sphere lists, at
    * most 32: on a flat part a sphere is near 6 to 12 (the triangles are
@@ -364,9 +383,15 @@ struct State {
   std::vector<std::array<float, 3>> velocity;
   /*! the angular velocity, in the grain's principal axes (rad/s) */
   std::vector<std::array<float, 3>> angular_velocity;
+  /*! 1 for a grain that is frozen: fixed where it is, at rest, of infinite
+   * mass to the grains it touches; a grain past the end is not frozen */
+  std::vector<uint8_t> frozen;
 
   size_t size() const {
     return position.size();
+  }
+  bool IsFrozen(size_t g) const {
+    return g < frozen.size() && frozen[g] != 0;
   }
   void resize(size_t n);
   /*! \brief add a grain of template at position, at rest, not rotated */
@@ -377,8 +402,9 @@ struct State {
  * of the names of the columns, then a line a grain: the name of its shape
  * (names[template_index]), its position x, y, z (m), orientation qx, qy, qz,
  * qw, velocity vx, vy, vz (m/s) and angular velocity wx, wy, wz (rad/s, in
- * its principal axes), with as many digits as read back exactly; lines
- * starting with # are comments. Throws if the file can't be written */
+ * its principal axes), with as many digits as read back exactly, and, when
+ * a grain is frozen, a last column frozen, 1 or 0; lines starting with # are
+ * comments. Throws if the file can't be written */
 void WriteGrains(const std::string& path, const State& state,
                  const std::vector<std::string>& names);
 /*! \brief append the grains of a file of WriteGrains to state, each of the
@@ -521,9 +547,12 @@ protected:
     std::vector<std::array<uint32_t, 4>> hull_face;
     bool hulls = false; //!< a template is a hull
     /* per template: mass and the principal moments; first sphere and
-    count */
+    count. The templates are followed by a twin of each, the template of its
+    frozen grains (the grain's anchor names template t + templates): the
+    same spheres, and the mass negated, which the solvers read as frozen */
     std::vector<std::array<float, 4>> template_mass;
     std::vector<std::array<uint32_t, 4>> template_spheres;
+    uint32_t templates = 0; //!< the templates given, without the twins
     /* per wall: its anchor (a point on it), offset and normal (material
     in w, as bits) */
     std::vector<std::array<int32_t, 4>> wall_anchor;

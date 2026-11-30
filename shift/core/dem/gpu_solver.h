@@ -22,7 +22,9 @@ one submission. Whether a step searches for neighbors is decided on the
 device: the search passes run every step and return at once unless a
 sphere has moved half the margin. After each submission the solver reads
 the flags back, and throws if a sphere had more neighbors than
-Settings::max_neighbors.
+Settings::max_neighbors. A search builds each sphere's new list in its slots
+of a second pair of buffers, merging in the histories of the old list, and
+copies it back.
 
 The bodies' poses at each step of a submission are recorded into it, and the
 impulses on the bodies, which stay on the device per sphere, are summed
@@ -93,9 +95,10 @@ private:
   std::unique_ptr<gpu::Buffer> sphere_info_, sphere_anchor_, sphere_offset_,
     sphere_arm_, sphere_velocity_, sphere_omega_, reference_anchor_,
     reference_offset_, sphere_force_, sphere_torque_;
-  /* the neighbors and the walls' histories */
+  /* the neighbors and the walls' histories; the room a search builds the
+  new lists in */
   std::unique_ptr<gpu::Buffer> neighbor_count_, neighbor_, history_,
-    wall_history_;
+    wall_history_, neighbor_scratch_, history_scratch_;
   /* the grid, and the flags: search wanted, too many neighbors, the most
   neighbors, the searches run */
   std::unique_ptr<gpu::Buffer> hashes_, counts_, start_, cursor_, order_,

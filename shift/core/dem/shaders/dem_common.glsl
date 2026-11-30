@@ -139,6 +139,21 @@ vec3 RotateBack(vec4 q, vec3 v) {
   return Rotate(vec4(-q.xyz, q.w), v);
 }
 
+// the effective mass of a pair of spheres of grains of masses ma and mb, a
+// frozen grain's negative: the other's for a pair with one frozen grain, as
+// for a wall (EffectiveMass in cpu_solver.cc)
+float EffectiveMass(float ma, float mb) {
+  if(ma < 0.0 && mb < 0.0) {
+    ma = -ma;
+    mb = -mb;
+  } else if(ma < 0.0) {
+    return mb;
+  } else if(mb < 0.0) {
+    return ma;
+  }
+  return ma * mb / (ma + mb);
+}
+
 // the damping coefficient c_n of Law at overlap d
 float NormalDamping(vec4 p0, float r, float d, float m) {
   return -2.0 * sqrt(5.0 / 6.0) * p0.z * sqrt(2.0 * p0.x * sqrt(r * d) * m);

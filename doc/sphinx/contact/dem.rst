@@ -170,8 +170,11 @@ effective radius, mass, Young's modulus and shear modulus
 with :math:`e_a`, :math:`\nu_a` the Young's modulus and Poisson's ratio of
 the material of :math:`s` (the masses are those of the whole grains, not of
 the spheres). For a sphere on a body, the radius and mass of the body are
-infinite, so that :math:`r^* = r_s` on a plane and :math:`m^* = m_a`. The
-radius of the circle of contact, :math:`r_c = \sqrt{r^* d}`, sets the
+infinite, so that :math:`r^* = r_s` on a plane and :math:`m^* = m_a`. A
+frozen grain (``frozen``, see :doc:`../force-modules/dem`) is fixed, and its
+mass is infinite to the grains it touches: with :math:`b` frozen,
+:math:`m^* = m_a`, as at a wall, while :math:`r^*` keeps the radii of both.
+The radius of the circle of contact, :math:`r_c = \sqrt{r^* d}`, sets the
 stiffnesses of the contact.
 
 Normal force
@@ -646,7 +649,12 @@ Each sphere keeps a list of its *neighbors*: the spheres of other grains whose
 distance is less than :math:`r_s + r_t + m`, in the order of their indices,
 up to ``max_neighbors`` of them (a sphere with more is an error, rather than
 a contact silently lost), as Chrono::GPU keeps the spheres each sphere
-touches. A pair is in the lists of both its spheres. Because the margin admits
+touches. A pair is in the lists of both its spheres. Among grains of one
+size a sphere has 12 to 16 neighbors, but a large grain among small ones has
+as many as fit around it: a hull's sphere, its bounding sphere, 20 mm in
+radius in a bed of grains of 3 mm has some 200. Each sphere has room for
+``max_neighbors``, at most 1024, so the room for the largest sets the memory
+of all. Because the margin admits
 pairs that are not yet in contact, the lists stay complete for as many steps
 as it takes any two spheres to close the margin. With :math:`\Delta_{\max}`
 the largest displacement of any sphere since the lists were made, measured

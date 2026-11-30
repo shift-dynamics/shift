@@ -139,10 +139,10 @@ void HullTriangles(uint s, ivec4 a, vec4 x, Shape shape, inout vec3 force,
       Material(s) * materials + floatBitsToUint(triangle_vertex[3u * t + 1u].w);
     vec4 xi = patch_history[i];
     vec3 f, rolling;
-    Law(n, d, shape.radius, va.w, u, wb - wa, pairs[2u * pair],
+    Law(n, d, shape.radius, abs(va.w), u, wb - wa, pairs[2u * pair],
         pairs[2u * pair + 1u], xi, f, rolling);
     if(spread > 0.0) {
-      rolling = rolling + Rocking(n, d, shape.radius, va.w, wb - wa,
+      rolling = rolling + Rocking(n, d, shape.radius, abs(va.w), wb - wa,
                                   pairs[2u * pair], spread);
     }
     triangle_history[patch_slot[i]] = xi;
@@ -207,7 +207,7 @@ void main() {
     const vec3 ra = cross(wa, la), rb = cross(wb, lb);
     const vec3 u = (va.xyz + ra) - (vb.xyz + rb);
     const float r = ra_star * rb_star / (ra_star + rb_star);
-    const float m = va.w * vb.w / (va.w + vb.w);
+    const float m = EffectiveMass(va.w, vb.w);
     const uint pair = Material(lo) * materials + Material(hi);
     vec3 f, rolling;
     Law(n, d, r, m, u, wb - wa, pairs[2u * pair], pairs[2u * pair + 1u], xi,
@@ -278,11 +278,11 @@ void main() {
     const uint pair =
       Material(s) * materials + floatBitsToUint(wall_normal[w].w);
     vec3 f, rolling;
-    Law(n, d, radius, va.w, va.xyz + ra, -wa, pairs[2u * pair],
+    Law(n, d, radius, abs(va.w), va.xyz + ra, -wa, pairs[2u * pair],
         pairs[2u * pair + 1u], xi, f, rolling);
     if(spread > 0.0) {
-      rolling = rolling + Rocking(n, d, radius, va.w, -wa, pairs[2u * pair],
-                                  spread);
+      rolling = rolling + Rocking(n, d, radius, abs(va.w), -wa,
+                                  pairs[2u * pair], spread);
     }
     wall_history[slot] = xi;
     force = force + f;
@@ -335,7 +335,7 @@ void main() {
     const vec3 u = (va.xyz + cross(wa, la)) - vb;
     const uint pair = Material(s) * materials + floatBitsToUint(v1.w);
     vec3 f, rolling;
-    Law(n, d, x.w, va.w, u, poses[row + 6u].xyz - wa, pairs[2u * pair],
+    Law(n, d, x.w, abs(va.w), u, poses[row + 6u].xyz - wa, pairs[2u * pair],
         pairs[2u * pair + 1u], xi, f, rolling);
     triangle_history[triangle_base + k] = xi;
     force = force + f;

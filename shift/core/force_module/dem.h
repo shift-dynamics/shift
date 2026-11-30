@@ -139,6 +139,25 @@ protected:
   virtual void DeclareParameters() override;
 };
 
+/*! \brief a box whose grains are frozen, see Dem */
+class DemFrozen : public parameter::List {
+public:
+  DemFrozen() {
+    DeclareParameters();
+  }
+  virtual ~DemFrozen() {}
+
+  static const std::string get_array_key() {
+    return "frozen";
+  }
+
+  ksl_vec3_t min = {{0.0, 0.0, 0.0}};
+  ksl_vec3_t max = {{0.0, 0.0, 0.0}};
+
+protected:
+  virtual void DeclareParameters() override;
+};
+
 /*! \brief a fixed plane the grains rest on, see Dem */
 class DemWall : public parameter::List {
 public:
@@ -194,6 +213,9 @@ spacing from min to max (inertial frame), moved by up to jitter spacings at
 random (seed), at an initial velocity; or a fill names a file of grains
 written by save (dem::WriteGrains), such as grains settled in another
 simulation, which are placed as they were saved, with their velocities.
+The grains whose centers are in a box of frozen at the start, and those a
+file names as frozen, are frozen: fixed, of infinite mass to the grains
+that touch them, such as the grains of a rough floor (smooth contact only).
 Walls are fixed planes, the solid
 where normal . p <= offset. Values are in SI units, in the inertial frame,
 with the model's gravity.
@@ -285,7 +307,8 @@ public:
    * (Context::Simulate, which starts from time 0): the solver is made again
    * at the first accepted step, without the history of the contacts, and
    * the loads and impulses on the bodies start from zero. state holds the
-   * grains of get_initial_grains, in their order, with their templates;
+   * grains of get_initial_grains, in their order, with their templates and
+   * the same grains frozen;
    * throws otherwise */
   void SetGrains(const shift::core::dem::State& state);
   /*! \brief the shapes of the grains, in the order of grains */
@@ -361,6 +384,7 @@ private:
   parameter::Array<DemMaterialPair> pairs_parameter_;
   parameter::Array<DemGrain> grains_parameter_;
   parameter::Array<DemFill> fill_parameter_;
+  parameter::Array<DemFrozen> frozen_parameter_;
   parameter::Array<DemWall> walls_parameter_;
   parameter::Array<DemBody> bodies_parameter_;
 
