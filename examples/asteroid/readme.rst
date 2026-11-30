@@ -80,8 +80,12 @@ center heads down along x at 45° from the vertical at 10 cm/s, and its
 lowest corner starts 1 cm above the bed's nominal surface, over the middle
 of the floor. The integrator's steps are at most two of the rocks'
 substeps, so that the rocks' load on the probe is little behind it. The
-probe's motion is logged to ``impact_probe.csv`` every 0.01 s, and the rocks
-at the end saved to ``impact.csv``. ``--probe-speed``, ``--probe-angle``,
+probe's motion is logged to ``impact_probe.csv`` every 0.01 s, the whole
+run, the rocks too, to ``impact.h5``, and the rocks at the end saved to
+``impact.csv``. The viewer plays the impact back from the log without
+simulating it again::
+
+  ../shift/build-release/shift/main/shift impact.h5 ``--probe-speed``, ``--probe-angle``,
 ``--probe-spin``, ``--probe-restitution`` (0.6, between the probe and the
 rocks) and ``--impact-time`` (2 s) set the impact.
 

@@ -118,7 +118,8 @@ struct Probe {
 /* a model of the bed's grains: gravity g (m/s^2, down), filled from fill,
 saving the grains at the end to save, frozen below the floor's frozen_depth
 if frozen, run for time_span with the fastest collisions at max_speed; with
-probe, the probe's impact, its motion logged to impact_probe.csv */
+probe, the probe's impact, its motion logged to impact_probe.csv and the
+whole run, the rocks too, to impact.h5 */
 static void WriteModel(const std::string& path, const std::string& name,
                        const Options& o,
                        const std::vector<std::string>& names,
@@ -141,7 +142,8 @@ static void WriteModel(const std::string& path, const std::string& name,
   if(probe) {
     f << R"(,
   "loggers": [{"type": "csv", "csv_logfile": "impact_probe.csv",
-               "timestamp_logfile": false}])";
+               "timestamp_logfile": false},
+              {"type": "hdf5", "logfile": "impact.h5"}])";
   }
   f << R"(
  },
@@ -159,6 +161,8 @@ static void WriteModel(const std::string& path, const std::string& name,
       << Number(inertia) << R"(, "Iyy": )" << Number(inertia) << R"(, "Izz": )"
       << Number(inertia) << R"(,
                  "Ixy": 0, "Iyz": 0, "Izx": 0},
+     "geometry": [{"name": "probe_mesh", "type": "mesh",
+                   "filename": ["probe.obj"]}],
      "collision_geometry": [{"name": "probe_box", "type": "box",
                              "half_extents": [)" << Number(h) << ", "
       << Number(h) << ", " << Number(h) << R"(], "contact": false}]}
@@ -420,6 +424,49 @@ static void Write(const Options& o) {
     probe.velocity[3 + k] = o.probe_spin * axis[k] / std::sqrt(size);
   }
   const double impact_speed = std::max(0.1, o.probe_speed);
+  {
+    /* the probe drawn: its cube, about its center, each face of its own
+    four corners and its normal, so that it is drawn flat (a loader joins
+    corners of the same position and normal), its triangles turning
+    outward */
+    std::ofstream f((fs::path(o.output) / "probe.obj").string());
+    f << "mtllib probe.mtl\nusemtl probe\n";
+    const double h = 0.5 * kProbeSide;
+    for(int axis = 0; axis < 3; axis++) {
+      for(int side = -1; side <= 1; side += 2) {
+        const int u = (axis + 1) % 3, w = (axis + 2) % 3;
+        const double corner[4][2] = {{-h, -h}, {h, -h}, {h, h}, {-h, h}};
+        for(int c = 0; c < 4; c++) {
+          double v[3];
+          v[axis] = side * h;
+          v[u] = corner[c][0];
+          v[w] = side * corner[c][1];
+          f << "v " << Number(v[0]) << " " << Number(v[1]) << " "
+            << Number(v[2]) << "\n";
+        }
+        double n[3] = {0.0, 0.0, 0.0};
+        n[axis] = side;
+        f << "vn " << n[0] << " " << n[1] << " " << n[2] << "\n";
+      }
+    }
+    for(int face = 0; face < 6; face++) {
+      const int k = 4 * face + 1, n = face + 1;
+      f << "f " << k << "//" << n << " " << k + 1 << "//" << n << " " << k + 2
+        << "//" << n << "\nf " << k << "//" << n << " " << k + 2 << "//" << n
+        << " " << k + 3 << "//" << n << "\n";
+    }
+    if(!f) {
+      throw shift::core::Exception("asteroid-bed: can't write probe.obj");
+    }
+    /* dark gray and not metallic, so that it stands out against the sky,
+    which a metal or a light gray would reflect */
+    std::ofstream m((fs::path(o.output) / "probe.mtl").string());
+    m << "# dark gray: color (linear), metalness Pm, roughness Pr\n"
+         "newmtl probe\nKd 0.06 0.06 0.065\nPm 0.0\nPr 0.5\n";
+    if(!m) {
+      throw shift::core::Exception("asteroid-bed: can't write probe.mtl");
+    }
+  }
   {
     std::vector<shift::core::dem::Material> m(1);
     m[0].youngs_modulus = static_cast<float>(o.youngs_modulus);
