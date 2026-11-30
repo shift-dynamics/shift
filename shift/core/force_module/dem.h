@@ -225,7 +225,8 @@ names of mesh geometry of the body (type "mesh"), whose triangles are used as
 they are, or of its collision geometry of a convex hull (types "convex_hull"
 and "box"), whose hull is used. The grains move in substeps of step, or, if
 step is 0, step_fraction of the shorter of the Rayleigh time and the time of
-a collision at max_speed of the stiffest grains (dem::StableStep), on the
+a collision at max_speed of the stiffest grains, of the least mass a
+contact meets (dem::StableStep), on the
 GPU (device "gpu", see Context::GetGpuDevice) or the CPU ("cpu", single
 threaded, for a few thousand grains).
 

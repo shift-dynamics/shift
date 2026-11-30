@@ -610,6 +610,42 @@ material, which lengthens the step by a factor of :math:`(e/e')^{2/5}` to
 :math:`(e/e')^{1/2}` while changing the bulk behavior little as long as the
 overlaps stay well below a percent of the radius.
 
+Both estimates take the contact to push on the whole mass of the grain, which
+holds for a sphere, whose normal passes through its center. A contact at
+:math:`\underline{r}` from the center of mass of a hull, or of a cluster of
+spheres, with normal :math:`\underline{n}`, also turns the grain, and the
+normal motion of the contact point meets only the mass
+
+.. math::
+    :label: eq:dem_contact_mass
+
+    m_n = \frac{m}{1 + m\,(\underline{r}\times\underline{n})^T
+      \bar{I}^{-1}(\underline{r}\times\underline{n})}
+
+with :math:`\bar{I}` the inertia of the grain about its center of mass. In
+the principal axes, with :math:`d_i = 1/\bar{I}_i`, the largest of
+:math:`(\underline{r}\times\underline{n})^T
+\bar{I}^{-1}(\underline{r}\times\underline{n})` over unit normals is the
+largest root of
+
+.. math::
+    :label: eq:dem_contact_mass_roots
+
+    x^2 - x\sum_i d_i\,(|\underline{r}|^2 - r_i^2)
+      + |\underline{r}|^2\,(d_1 d_2\, r_3^2 + d_2 d_3\, r_1^2
+      + d_3 d_1\, r_2^2) = 0
+
+the eigenvalues of
+:math:`\bar{I}^{-1/2}(|\underline{r}|^2 I - \underline{r}\,\underline{r}^T)
+\bar{I}^{-1/2}`, one of which is zero. The quadratic form is convex in
+:math:`\underline{r}`, so over a hull its largest value is at a vertex;
+for a cluster it is taken at the centers of the spheres. ``dem::StableStep``
+uses the least :math:`m_n` of each template in :eq:`eq:dem_rayleigh`, as
+the density :math:`\rho\,m_n/m`, and in :eq:`eq:dem_collision_time`. A
+slender rock, with much of its mass far from its center, meets as little as a
+twentieth of its mass at a vertex, which shortens its step four to five
+times; a step sized for spheres lets a bed of such rocks blow up.
+
 
 Contact Search
 --------------

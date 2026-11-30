@@ -104,13 +104,17 @@ The mass and inertia in the model file are the grain's own, as for a body
 clump or a hull. To make them, ``shift::core::dem::Template::OfHull`` in C++
 takes the points of a hull and a density and returns the hull in its
 principal axes with its mass and inertia; ``Template::ClumpOfHull`` fills
-such a hull with spheres; and ``RockPoints`` generates the points of a
+such a hull with spheres; ``RockPoints`` generates the points of a
 random rock from a seed, either of a mean size or on an ellipsoid of given
-semi-axes, each point moved radially by up to a given fraction (see
-:source:`shift/core/dem/dem.h`). The hull of a few such points, 14 to 18,
-is somewhat rounder than its ellipsoid. The benchmark
+semi-axes, each point moved radially by up to a given fraction; and
+``RockPointsOfAspect`` those of a rock of unit volume whose hull has given
+aspect ratios b/a and c/a (``Hull::Aspect``), since the hull of a few
+points differs from its ellipsoid. ``PlaceGrains`` places grains, turned
+as given, apart from each other in a box, to fill from (see
+:source:`shift/core/dem/dem.h`). The benchmark
 ``dem_rocks`` (:source:`test/dem/test_dem_model.cc`) uses them to write a
-model of 16 rocks.
+model of 16 rocks, and :source:`examples/asteroid/make_bed.cc` the models
+of a bed of 93,742 rocks of 22 sizes.
 
 Bodies
 ------
@@ -142,7 +146,9 @@ Contact method: SMC or NSC
   spring and damper on the overlap give the force (Hertz–Mindlin, see
   :ref:`dem_contact`). The substep resolves each collision: it is
   ``step_fraction`` (default 0.2) of the shorter of the Rayleigh time and
-  the time of a collision at ``max_speed``, or ``step`` if given.
+  the time of a collision at ``max_speed``, both of the least mass a
+  contact meets, which for a slender hull is a small part of its mass, or
+  ``step`` if given.
 * ``"nsc"`` (non-smooth contact): the grains are rigid, and each step
   finds the impulses that keep them from overlapping, with Coulomb friction
   and rolling resistance as limits on them, as Chrono's ``ChSystemNSC``

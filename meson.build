@@ -156,6 +156,9 @@ shift_inc = include_directories('.')
 
 subdir('shift')
 
+# programs that write example models
+subdir('examples/asteroid')
+
 if get_option('tests').allowed()
   subdir('test')
 endif

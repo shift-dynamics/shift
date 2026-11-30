@@ -150,6 +150,10 @@ struct Hull {
   /*! \brief the radius of the smallest sphere about the center of mass
    * that holds the hull */
   float BoundingRadius() const;
+  /*! \brief the triaxial aspect ratios b/a and c/a of a hull in its
+   * principal axes (as Template::OfHull makes it): a >= b >= c are its
+   * extents along the three axes, from its farthest vertices on each side */
+  std::array<float, 2> Aspect() const;
   /*! \brief the hull of points (m), in their coordinates, of material; its
    * triangles, counterclockwise seen from outside, appended to triangles
    * if given (indices of its vertices). Throws if the points have no hull
@@ -206,6 +210,21 @@ std::vector<std::array<float, 3>> RockPoints(uint32_t seed, float size,
 std::vector<std::array<float, 3>> RockPoints(
   uint32_t seed, const std::array<float, 3>& semi_axes, uint32_t count,
   float jitter);
+
+/*! \brief count points of a rock of unit volume whose hull has the
+ * aspect ratios b_over_a and c_over_a (Hull::Aspect), to within tolerance of
+ * each: the points of RockPoints(draw seed, semi_axes, count, jitter), whose
+ * hull differs from its ellipsoid, on semi-axes (1, b, c) corrected from the
+ * hull's ratios, kept 1 >= b >= c, up to 20 times with the same directions
+ * and jitter; a draw that does not match is followed by a new draw of
+ * points, its seed made from seed and the number of the draw. Throws if no
+ * draw of 100 matches */
+std::vector<std::array<float, 3>> RockPointsOfAspect(uint32_t seed,
+                                                     float b_over_a,
+                                                     float c_over_a,
+                                                     uint32_t count,
+                                                     float jitter,
+                                                     float tolerance = 0.01f);
 
 /*! \brief a fixed plane: the solid is n . p <= offset, with the unit normal
  * n pointing out of it */
@@ -413,6 +432,20 @@ void WriteGrains(const std::string& path, const State& state,
 void ReadGrains(const std::string& path, const std::vector<std::string>& names,
                 State& state);
 
+/*! \brief the positions (m) of the grains of state, in their order and
+ * orientations, in the box from min to max (m), apart from each other
+ * (random sequential addition): each at a point drawn uniformly from the box
+ * shrunk by its bounding radius until it is clear of those placed, all of
+ * the generator seeded with seed. Two hulls are taken to be apart where a
+ * face of one has all of the other outside it, other grains where their
+ * bounding spheres are apart: some grains apart may be taken for touching,
+ * but none touching for apart. Placing the largest first packs the most.
+ * Throws if a grain finds no place in tries draws */
+std::vector<std::array<double, 3>> PlaceGrains(
+  const std::vector<Template>& templates, const State& state,
+  const std::array<double, 3>& min, const std::array<double, 3>& max,
+  uint32_t seed, uint32_t tries = 100000);
+
 /*! \brief counts of the steps run */
 struct Statistics {
   uint64_t steps = 0;
@@ -428,7 +461,13 @@ struct Statistics {
 /*! \brief the duration of a Hertz collision of the stiffest pair of the
  * smallest spheres at speed (m/s) and the Rayleigh time of the smallest
  * sphere; the step is a fraction (0.1 to 0.3) of the shorter. The density
- * is that of each template's mass over its spheres' volume */
+ * is that of each template's mass over its spheres' volume. A contact away
+ * from the line through the center of mass also turns the grain, so it
+ * meets less than the grain's mass: the least it can meet, over the hull's
+ * vertices or the spheres' centers and all normals, is the mass of both
+ * times. A slender rock meets as little as a twentieth of its mass, and its
+ * step is several times shorter than a sphere's; a single sphere meets all
+ * of its mass */
 double RayleighTime(const std::vector<Template>& templates,
                     const std::vector<Material>& materials);
 double CollisionTime(const std::vector<Template>& templates,

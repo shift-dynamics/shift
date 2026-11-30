@@ -38,6 +38,23 @@ float shift::core::dem::Hull::BoundingRadius() const {
   return most;
 }
 
+std::array<float, 2> shift::core::dem::Hull::Aspect() const {
+  std::array<float, 3> extent = {0.0f, 0.0f, 0.0f};
+  for(int k = 0; k < 3; k++) {
+    float low = 0.0f, high = 0.0f;
+    for(const auto& v : vertices) {
+      low = std::min(low, v[k]);
+      high = std::max(high, v[k]);
+    }
+    extent[k] = high - low;
+  }
+  std::sort(extent.begin(), extent.end());
+  if(!(extent[2] > 0.0f)) {
+    return {0.0f, 0.0f};
+  }
+  return {extent[1] / extent[2], extent[0] / extent[2]};
+}
+
 /* the convex hull of points with qhull, its triangles wound
 counterclockwise seen from outside (qhull winds them either way: each away
 from the mean of the vertices, inside the hull), and its mass properties of
@@ -367,6 +384,200 @@ std::vector<std::array<float, 3>> shift::core::dem::RockPoints(
   return points;
 }
 
+/* the most draws of points RockPointsOfAspect takes for a rock */
+static const uint32_t kRockDraws = 100;
+
+std::vector<std::array<float, 3>> shift::core::dem::RockPointsOfAspect(
+  uint32_t seed, float b_over_a, float c_over_a, uint32_t count, float jitter,
+  float tolerance) {
+  if(!(c_over_a > 0.0f) || !(c_over_a <= b_over_a) || !(b_over_a <= 1.0f)) {
+    throw shift::core::Exception(
+      "DEM: a rock's aspect ratios need 0 < c/a <= b/a <= 1");
+  }
+  /* each draw's points, from a seed of its own, corrected up to 20 times;
+  the axes kept in order, 1 >= b >= c, so that the longest stays the first */
+  for(uint32_t draw = 0; draw < kRockDraws; draw++) {
+    const uint32_t draw_seed = seed * 1000003u + draw;
+    std::array<float, 3> axes = {1.0f, b_over_a, c_over_a};
+    for(int k = 0; k < 20; k++) {
+      std::vector<std::array<float, 3>> points =
+        RockPoints(draw_seed, axes, count, jitter);
+      const Template t = Template::OfHull(points, 1.0f, 0);
+      const std::array<float, 2> aspect = t.hull.Aspect();
+      const float b = aspect[0] / b_over_a, c = aspect[1] / c_over_a;
+      if(std::abs(b - 1.0f) <= tolerance && std::abs(c - 1.0f) <= tolerance) {
+        /* to unit volume: the mass of unit density */
+        const float scale = std::cbrt(1.0f / t.mass);
+        for(auto& p : points) {
+          for(int i = 0; i < 3; i++) {
+            p[i] *= scale;
+          }
+        }
+        return points;
+      }
+      axes[1] = std::min(1.0f, axes[1] / b);
+      axes[2] = std::min(axes[1], axes[2] / c);
+    }
+  }
+  throw shift::core::Exception(
+    "DEM: no rock of seed " + std::to_string(seed) + " of aspect ratios " +
+    std::to_string(b_over_a) + " and " + std::to_string(c_over_a) + " in " +
+    std::to_string(kRockDraws) + " draws");
+}
+
+/* a grain to place: its hull's vertices and face planes in the frame of
+the box (from its center), or none for a grain placed by its bounding
+sphere */
+struct Placing {
+  std::vector<std::array<double, 3>> vertices;
+  std::vector<std::array<double, 4>> planes; // n . x <= offset inside
+  double radius = 0.0;                       // bounding
+};
+
+static std::array<double, 3> Rotated(const std::array<float, 4>& q,
+                                     const std::array<float, 3>& v) {
+  /* v + 2 w (q x v) + 2 q x (q x v), scalar last */
+  const double x = q[0], y = q[1], z = q[2], w = q[3];
+  const double t[3] = {2.0 * (y * v[2] - z * v[1]),
+                       2.0 * (z * v[0] - x * v[2]),
+                       2.0 * (x * v[1] - y * v[0])};
+  return {v[0] + w * t[0] + (y * t[2] - z * t[1]),
+          v[1] + w * t[1] + (z * t[0] - x * t[2]),
+          v[2] + w * t[2] + (x * t[1] - y * t[0])};
+}
+
+/* whether a face plane of a, at pa, has all of b, at pb, outside it */
+static bool FacesSeparate(const Placing& a, const std::array<double, 3>& pa,
+                          const Placing& b, const std::array<double, 3>& pb) {
+  for(const auto& p : a.planes) {
+    const double offset =
+      p[3] + p[0] * (pa[0] - pb[0]) + p[1] * (pa[1] - pb[1]) +
+      p[2] * (pa[2] - pb[2]);
+    bool outside = true;
+    for(const auto& v : b.vertices) {
+      if(p[0] * v[0] + p[1] * v[1] + p[2] * v[2] < offset) {
+        outside = false;
+        break;
+      }
+    }
+    if(outside) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
+  const std::vector<Template>& templates, const State& state,
+  const std::array<double, 3>& min, const std::array<double, 3>& max,
+  uint32_t seed, uint32_t tries) {
+  /* each grain's shape in its orientation */
+  std::vector<Placing> grains(state.size());
+  double largest = 0.0;
+  for(size_t g = 0; g < state.size(); g++) {
+    const uint32_t t = state.template_index[g];
+    if(t >= templates.size()) {
+      throw shift::core::Exception("DEM: a grain to place of no template");
+    }
+    const Template& shape = templates[t];
+    Placing& p = grains[g];
+    const std::array<float, 4>& q = state.orientation[g];
+    if(!shape.hull.vertices.empty()) {
+      p.radius = shape.hull.BoundingRadius();
+      for(const auto& v : shape.hull.vertices) {
+        p.vertices.push_back(Rotated(q, v));
+      }
+      for(const auto& plane : shape.hull.planes) {
+        const auto n = Rotated(q, {plane[0], plane[1], plane[2]});
+        p.planes.push_back({n[0], n[1], n[2], plane[3]});
+      }
+    } else {
+      for(const Sphere& s : shape.spheres) {
+        const double c = std::sqrt(s.center[0] * s.center[0] +
+                                   s.center[1] * s.center[1] +
+                                   s.center[2] * s.center[2]);
+        p.radius = std::max(p.radius, c + s.radius);
+      }
+    }
+    largest = std::max(largest, p.radius);
+  }
+  for(int k = 0; k < 3; k++) {
+    if(!(max[k] - min[k] > 2.0 * largest)) {
+      throw shift::core::Exception(
+        "DEM: a box to place grains in narrower than the largest");
+    }
+  }
+  /* a grid of cells as wide as the largest grain: two grains that overlap
+  are in the same or adjacent cells */
+  const double w = 2.0 * largest;
+  std::array<long, 3> cells;
+  for(int k = 0; k < 3; k++) {
+    cells[k] =
+      std::max(1L, static_cast<long>(std::ceil((max[k] - min[k]) / w)));
+  }
+  std::vector<std::vector<uint32_t>> grid(cells[0] * cells[1] * cells[2]);
+  auto cell_of = [&](const std::array<double, 3>& p, int k) {
+    return std::min(cells[k] - 1,
+                    std::max(0L, static_cast<long>((p[k] - min[k]) / w)));
+  };
+  std::mt19937 generator(seed);
+  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  std::vector<std::array<double, 3>> placed(state.size());
+  for(size_t g = 0; g < state.size(); g++) {
+    const Placing& a = grains[g];
+    bool found = false;
+    std::array<double, 3> p;
+    for(uint32_t attempt = 0; attempt < tries && !found; attempt++) {
+      for(int k = 0; k < 3; k++) {
+        p[k] = min[k] + a.radius +
+               (max[k] - min[k] - 2.0 * a.radius) * uniform(generator);
+      }
+      found = true;
+      const long c[3] = {cell_of(p, 0), cell_of(p, 1), cell_of(p, 2)};
+      for(long z = std::max(0L, c[2] - 1);
+          found && z <= std::min(cells[2] - 1, c[2] + 1); z++) {
+        for(long y = std::max(0L, c[1] - 1);
+            found && y <= std::min(cells[1] - 1, c[1] + 1); y++) {
+          for(long x = std::max(0L, c[0] - 1);
+              found && x <= std::min(cells[0] - 1, c[0] + 1); x++) {
+            for(uint32_t t : grid[(z * cells[1] + y) * cells[0] + x]) {
+              const Placing& b = grains[t];
+              double d = 0.0;
+              for(int k = 0; k < 3; k++) {
+                d += (p[k] - placed[t][k]) * (p[k] - placed[t][k]);
+              }
+              const double reach = a.radius + b.radius;
+              if(!(d < reach * reach)) {
+                continue;
+              }
+              /* hulls apart if a face of either separates them (the
+              planes of edges are not tried: some grains apart are taken
+              for touching, none touching for apart) */
+              if(a.planes.empty() || b.planes.empty() ||
+                 !(FacesSeparate(a, p, b, placed[t]) ||
+                   FacesSeparate(b, placed[t], a, p))) {
+                found = false;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    if(!found) {
+      throw shift::core::Exception(
+        "DEM: no place for grain " + std::to_string(g) + " of " +
+        std::to_string(state.size()) + " in " + std::to_string(tries) +
+        " draws; give them a larger box");
+    }
+    grid[(cell_of(p, 2) * cells[1] + cell_of(p, 1)) * cells[0] +
+         cell_of(p, 0)]
+      .push_back(static_cast<uint32_t>(g));
+    placed[g] = p;
+  }
+  return placed;
+}
+
 /* the spheres of a template as the contact law, the step and the margin
 see it: its spheres, or for a hull the sphere of its volume */
 static std::vector<shift::core::dem::Sphere> ContactSpheres(
@@ -551,11 +762,53 @@ static double Density(const shift::core::dem::Template& t) {
   return volume > 0.0 ? t.mass / volume : 0.0;
 }
 
+/* how much lighter a template is to a contact than its mass: a contact at
+r from its center of mass with normal n meets the mass m / (1 + m (r x n)^T
+I^-1 (r x n)), and the factor is the largest 1 + m (r x n)^T I^-1 (r x n)
+over its hull's vertices, or its spheres' centers, and all normals (over a
+hull, the largest is at a vertex, the quadratic being convex in r). With I
+diagonal (principal axes) and D its inverse, (r x n)^T D (r x n) =
+n^T [r]x^T D [r]x n, whose largest over unit n is the largest eigenvalue of
+[r]x^T D [r]x, that of D^1/2 (|r|^2 1 - r r^T) D^1/2: one is 0 and the
+others are the roots of x^2 - t x + s = 0, t = sum_i d_i (|r|^2 - r_i^2)
+and s = |r|^2 (d_0 d_1 r_2^2 + d_1 d_2 r_0^2 + d_2 d_0 r_1^2). A single
+sphere at the center of mass has the factor 1 */
+static double TurningFactor(const shift::core::dem::Template& t) {
+  const double mass = std::abs(double(t.mass));
+  if(!(mass > 0.0) || !(t.inertia[0] > 0.0f) || !(t.inertia[1] > 0.0f) ||
+     !(t.inertia[2] > 0.0f)) {
+    return 1.0;
+  }
+  const double d[3] = {1.0 / t.inertia[0], 1.0 / t.inertia[1],
+                       1.0 / t.inertia[2]};
+  std::vector<std::array<float, 3>> points;
+  if(!t.hull.vertices.empty()) {
+    points = t.hull.vertices;
+  } else {
+    for(const auto& sphere : t.spheres) {
+      points.push_back(sphere.center);
+    }
+  }
+  double largest = 0.0;
+  for(const auto& r : points) {
+    const double x2 = double(r[0]) * r[0], y2 = double(r[1]) * r[1],
+                 z2 = double(r[2]) * r[2];
+    const double r2 = x2 + y2 + z2;
+    const double tr = d[0] * (r2 - x2) + d[1] * (r2 - y2) + d[2] * (r2 - z2);
+    const double sigma =
+      r2 * (d[0] * d[1] * z2 + d[1] * d[2] * x2 + d[2] * d[0] * y2);
+    largest = std::max(
+      largest, 0.5 * (tr + std::sqrt(std::max(0.0, tr * tr - 4.0 * sigma))));
+  }
+  return 1.0 + mass * largest;
+}
+
 double shift::core::dem::RayleighTime(const std::vector<Template>& templates,
                                       const std::vector<Material>& materials) {
   double shortest = std::numeric_limits<double>::infinity();
   for(const Template& t : templates) {
-    const double rho = Density(t);
+    /* the density the contact meets, of the mass it meets */
+    const double rho = Density(t) / TurningFactor(t);
     for(const Sphere& s : ContactSpheres(t)) {
       CheckMaterial(materials, s.material);
       const Material& m = materials[s.material];
@@ -577,7 +830,10 @@ double shift::core::dem::CollisionTime(const std::vector<Template>& templates,
       for(const Template& tb : templates) {
         for(const Sphere& sb : ContactSpheres(tb)) {
           CheckMaterial(materials, sb.material);
-          const double m = double(ta.mass) * tb.mass / (ta.mass + tb.mass);
+          /* the masses the contact meets */
+          const double ma = std::abs(double(ta.mass)) / TurningFactor(ta),
+                       mb = std::abs(double(tb.mass)) / TurningFactor(tb);
+          const double m = ma * mb / (ma + mb);
           const double r =
             double(sa.radius) * sb.radius / (sa.radius + sb.radius);
           const double e =

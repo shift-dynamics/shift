@@ -25,6 +25,7 @@ is set. */
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -2251,4 +2252,162 @@ TEST(DemHull, RockPointsOnEllipsoid) {
     EXPECT_NEAR(mean[k], ellipsoid[k] / ellipsoid[2],
                 0.15 * ellipsoid[k] / ellipsoid[2]);
   }
+}
+
+/* a box's hull has the ratios of its sides */
+TEST(DemHull, AspectOfBox) {
+  std::vector<std::array<float, 3>> points;
+  for(int k = 0; k < 8; k++) {
+    points.push_back({k & 1 ? 0.01f : -0.01f, k & 2 ? 0.0025f : -0.0025f,
+                      k & 4 ? 0.005f : -0.005f});
+  }
+  const auto t = shift::core::dem::Template::OfHull(points, kDensity, 0);
+  const auto aspect = t.hull.Aspect();
+  EXPECT_NEAR(aspect[0], 0.5f, 1e-5f);
+  EXPECT_NEAR(aspect[1], 0.25f, 1e-5f);
+}
+
+/* rocks of given aspect ratios, from slender to round: their hulls have the
+ratios, and unit volume; a seed gives the same rock; ratios not in order
+throw */
+TEST(DemHull, RockPointsOfAspect) {
+  const float targets[][2] = {{0.71f, 0.48f}, {0.45f, 0.25f}, {0.98f, 0.9f},
+                              {0.6f, 0.6f}};
+  uint32_t seed = 1;
+  for(const auto& target : targets) {
+    for(uint32_t count : {14u, 18u}) {
+      const auto points = shift::core::dem::RockPointsOfAspect(
+        seed, target[0], target[1], count, 0.15f);
+      const auto t = shift::core::dem::Template::OfHull(points, 1.0f, 0);
+      const auto aspect = t.hull.Aspect();
+      EXPECT_NEAR(aspect[0], target[0], 0.011f * target[0]);
+      EXPECT_NEAR(aspect[1], target[1], 0.011f * target[1]);
+      EXPECT_NEAR(t.mass, 1.0f, 1e-4f);
+      EXPECT_EQ(points, shift::core::dem::RockPointsOfAspect(
+                          seed, target[0], target[1], count, 0.15f));
+      seed++;
+    }
+  }
+  EXPECT_THROW(shift::core::dem::RockPointsOfAspect(1, 0.5f, 0.6f, 16, 0.15f),
+               shift::core::Exception);
+}
+
+/* rocks of a wide range of sizes, slender and turned at random, and a few
+spheres, placed in a box, the largest first: all in the box, and none
+touching another, as the solver finds them (with gravity off, no grain
+moves in a step); the same with the same seed; too many for the box throw */
+TEST(Dem, PlacesGrainsApart) {
+  std::vector<shift::core::dem::Template> templates;
+  for(int k = 0; k < 6; k++) {
+    auto points = shift::core::dem::RockPointsOfAspect(
+      20 + k, 0.5f + 0.08f * k, 0.3f + 0.04f * k, 16, 0.15f);
+    const float size = 0.002f * (1 + k); // the cube of its volume 2 to 12 mm
+    for(auto& v : points) {
+      for(int i = 0; i < 3; i++) {
+        v[i] *= size;
+      }
+    }
+    templates.push_back(
+      shift::core::dem::Template::OfHull(points, kDensity, 0));
+  }
+  templates.push_back(
+    shift::core::dem::Template::SingleSphere(kRadius, kDensity, 0));
+  shift::core::dem::State state;
+  std::mt19937 generator(5);
+  std::normal_distribution<float> normal(0.0f, 1.0f);
+  for(int k = 0; k < 1500; k++) {
+    const uint32_t t = k < 10 ? 5 : k < 40 ? 4 : k < 100 ? 3 : 2 - k % 3;
+    state.AddGrain(k % 50 == 0 ? 6 : t, {0.0, 0.0, 0.0});
+    std::array<float, 4> q = {normal(generator), normal(generator),
+                              normal(generator), normal(generator)};
+    const float size = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] +
+                                 q[3] * q[3]);
+    state.orientation.back() = {q[0] / size, q[1] / size, q[2] / size,
+                                q[3] / size};
+  }
+  const std::array<double, 3> min = {-0.06, -0.06, -0.12}, max = {0.06, 0.06,
+                                                                  0.0};
+  const auto placed =
+    shift::core::dem::PlaceGrains(templates, state, min, max, 3);
+  ASSERT_EQ(placed.size(), state.size());
+  double volume = 0.0;
+  for(size_t g = 0; g < placed.size(); g++) {
+    const auto& t = templates[state.template_index[g]];
+    volume += t.mass / kDensity;
+    const float r = t.hull.vertices.empty() ? kRadius : t.hull.BoundingRadius();
+    for(int k = 0; k < 3; k++) {
+      EXPECT_GE(placed[g][k], min[k] + r - 1e-12);
+      EXPECT_LE(placed[g][k], max[k] - r + 1e-12);
+    }
+    state.position[g] = placed[g];
+  }
+  std::printf("%zu grains fill %.3f of the box\n", placed.size(),
+              volume / (0.12 * 0.12 * 0.12));
+  shift::core::dem::Settings settings = NoGravity();
+  settings.max_neighbors = 128;
+  shift::core::dem::CpuSolver solver(settings, {Glass()}, templates, state);
+  solver.Step(1e-6f);
+  shift::core::dem::State after;
+  solver.GetState(after);
+  for(size_t g = 0; g < placed.size(); g++) {
+    ASSERT_EQ(after.velocity[g], (std::array<float, 3>{0.0f, 0.0f, 0.0f}))
+      << "grain " << g << " touches another";
+  }
+  EXPECT_EQ(placed,
+            shift::core::dem::PlaceGrains(templates, state, min, max, 3));
+  shift::core::dem::State crowded;
+  for(int k = 0; k < 3000; k++) {
+    crowded.AddGrain(5, {0.0, 0.0, 0.0});
+  }
+  EXPECT_THROW(
+    shift::core::dem::PlaceGrains(templates, crowded, min, max, 3, 1000),
+    shift::core::Exception);
+}
+
+/* the step meets the least mass a contact can meet, m / (1 + m (r x n)^T
+I^-1 (r x n)), the largest over a hull's vertices and unit normals: for a
+slender box, its Rayleigh time against that of the same box that cannot
+turn (of a vast inertia) is 1 / sqrt of that factor, as a search over the
+vertices and many normals finds it; a sphere meets all of its mass */
+TEST(Dem, StepMeetsTheMassAContactMeets) {
+  std::vector<std::array<float, 3>> points;
+  for(int k = 0; k < 8; k++) {
+    points.push_back({k & 1 ? 0.02f : -0.02f, k & 2 ? 0.006f : -0.006f,
+                      k & 4 ? 0.003f : -0.003f});
+  }
+  const auto box = shift::core::dem::Template::OfHull(points, kDensity, 0);
+  auto rigid = box;
+  rigid.inertia = {1e30f, 1e30f, 1e30f};
+  double factor = 0.0;
+  std::mt19937 generator(7);
+  std::normal_distribution<double> normal(0.0, 1.0);
+  for(int k = 0; k < 20000; k++) {
+    double n[3] = {normal(generator), normal(generator), normal(generator)};
+    const double size = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    for(auto& x : n) {
+      x /= size;
+    }
+    for(const auto& r : box.hull.vertices) {
+      const double c[3] = {r[1] * n[2] - r[2] * n[1], r[2] * n[0] - r[0] * n[2],
+                           r[0] * n[1] - r[1] * n[0]};
+      factor = std::max(factor, 1.0 + box.mass * (c[0] * c[0] / box.inertia[0] +
+                                                  c[1] * c[1] / box.inertia[1] +
+                                                  c[2] * c[2] / box.inertia[2]));
+    }
+  }
+  const std::vector<shift::core::dem::Material> materials = {Glass()};
+  const double ratio = shift::core::dem::RayleighTime({box}, materials) /
+                       shift::core::dem::RayleighTime({rigid}, materials);
+  std::printf("a slender box meets 1/%.2f of its mass\n", 1.0 / (ratio * ratio));
+  EXPECT_GT(factor, 5.0);
+  EXPECT_LE(1.0 / (ratio * ratio), factor * 1.01);
+  EXPECT_GE(1.0 / (ratio * ratio), factor * 0.99);
+  EXPECT_LT(shift::core::dem::CollisionTime({box}, materials, 1.0),
+            shift::core::dem::CollisionTime({rigid}, materials, 1.0));
+  const auto sphere =
+    shift::core::dem::Template::SingleSphere(kRadius, kDensity, 0);
+  auto rigid_sphere = sphere;
+  rigid_sphere.inertia = {1e30f, 1e30f, 1e30f};
+  EXPECT_EQ(shift::core::dem::StableStep({sphere}, materials, 1.0),
+            shift::core::dem::StableStep({rigid_sphere}, materials, 1.0));
 }
