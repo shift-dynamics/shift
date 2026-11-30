@@ -20,6 +20,7 @@ PlaceGrains); the same seed always writes the same files. */
 #include "argagg/argagg.hpp"
 #include "shift/core/dem/dem.h"
 #include "shift/core/exception.h"
+#include "ksl/quaternion.h"
 
 static const double kPi = 3.14159265358979323846;
 
@@ -44,6 +45,11 @@ static const double kMeanBA = 0.71, kSpreadBA = 0.13;
 static const double kMeanCA = 0.48, kSpreadCA = 0.11;
 static const double kLeastBA = 0.45, kMostBA = 0.98, kLeastCA = 0.25;
 static const float kJitter = 0.15f; // radial, of the points of a rock
+/* the probe: a cube of side kProbeSide and mass kProbeMass, of the rocks'
+stiffness, whose lowest corner starts kProbeClearance above the bed's
+nominal surface */
+static const double kProbeSide = 0.05, kProbeMass = 0.2;
+static const double kProbeClearance = 0.01;
 
 struct Options {
   std::string output;
@@ -61,6 +67,11 @@ struct Options {
   double relax_gravity = 0.01;
   double relax_time = 0.1;
   double hold_time = 1.0;
+  double probe_speed = 0.1;
+  double probe_angle = 45.0;
+  double probe_spin = 2.0 * kPi;
+  double probe_restitution = 0.6;
+  double impact_time = 2.0;
   double frozen_depth = 0.01;
   double column_fraction = 0.2;
   int max_neighbors = 1024;
@@ -94,16 +105,28 @@ static void WriteObj(const std::string& path,
   }
 }
 
+/* the probe of the impact model: the position (m) and orientation of its
+center in the bed's frame, its velocity and angular velocity in its own
+axes (the float joint's), and the integrator's longest step (s) */
+struct Probe {
+  double position[3];
+  ksl_quaternion_t orientation;
+  double velocity[6];
+  double hmax;
+};
+
 /* a model of the bed's grains: gravity g (m/s^2, down), filled from fill,
 saving the grains at the end to save, frozen below the floor's frozen_depth
-if frozen, run for time_span with the fastest collisions at max_speed */
+if frozen, run for time_span with the fastest collisions at max_speed; with
+probe, the probe's impact, its motion logged to impact_probe.csv */
 static void WriteModel(const std::string& path, const std::string& name,
                        const Options& o,
                        const std::vector<std::string>& names,
                        const std::vector<shift::core::dem::Template>& rocks,
                        double half_x, double half_y, double g,
                        const std::string& fill, const std::string& save,
-                       bool frozen, double time_span, double max_speed) {
+                       bool frozen, double time_span, double max_speed,
+                       const Probe* probe = nullptr) {
   std::ofstream f(path);
   f << R"({
  "model_parameters": {
@@ -113,12 +136,49 @@ static void WriteModel(const std::string& path, const std::string& name,
   "gravity": [0, 0, )" << Number(g) << R"(],
   "solvers": [{"type": "rnca"}],
   "integrators": [{"type": "ode113", "time_span": )" << Number(time_span)
-    << R"(, "time_step": 0.05, "hmax": 0.001}]
+    << R"(, "time_step": )" << (probe ? "0.01" : "0.05")
+    << R"(, "hmax": )" << Number(probe ? probe->hmax : 0.001) << "}]";
+  if(probe) {
+    f << R"(,
+  "loggers": [{"type": "csv", "csv_logfile": "impact_probe.csv",
+               "timestamp_logfile": false}])";
+  }
+  f << R"(
  },
  "assemblies": [
   {
    "name": ")" << name << R"(",
-   "bodies": [
+)";
+  if(probe) {
+    const double inertia = kProbeMass * kProbeSide * kProbeSide / 6.0;
+    const double h = 0.5 * kProbeSide;
+    const ksl_quaternion_t& q = probe->orientation;
+    f << R"(   "bodies": [
+    {"name": "probe", "center_of_mass": [0, 0, 0],
+     "inertia": {"mass": )" << Number(kProbeMass) << R"(, "Ixx": )"
+      << Number(inertia) << R"(, "Iyy": )" << Number(inertia) << R"(, "Izz": )"
+      << Number(inertia) << R"(,
+                 "Ixy": 0, "Iyz": 0, "Izx": 0},
+     "collision_geometry": [{"name": "probe_box", "type": "box",
+                             "half_extents": [)" << Number(h) << ", "
+      << Number(h) << ", " << Number(h) << R"(], "contact": false}]}
+   ],
+   "joints": [
+    {"name": "flight", "type": "float", "parent": [["fixed"], "origin"],
+     "child": [["probe"], "origin"],
+     "initial_displacement": {"T": [)" << Number(probe->position[0]) << ", "
+      << Number(probe->position[1]) << ", " << Number(probe->position[2])
+      << R"(],
+                              "quaternion": [)" << Number(q.x) << ", "
+      << Number(q.y) << ", " << Number(q.z) << ", " << Number(q.w) << R"(]},
+     "initial_velocity": [)";
+    for(int k = 0; k < 6; k++) {
+      f << Number(probe->velocity[k]) << (k < 5 ? ", " : "]}\n");
+    }
+    f << R"(   ],
+)";
+  } else {
+    f << R"(   "bodies": [
     {"name": "anchor", "center_of_mass": [0, 0, 1],
      "inertia": {"mass": 1, "Ixx": 1e-3, "Iyy": 1e-3, "Izz": 1e-3,
                  "Ixy": 0, "Iyz": 0, "Izx": 0}}
@@ -127,7 +187,9 @@ static void WriteModel(const std::string& path, const std::string& name,
     {"name": "hold", "type": "revolute", "parent": [["fixed"], "origin"],
      "child": [["anchor"], "origin"], "axis": [0, 0, 1]}
    ],
-   "force_modules": [
+)";
+  }
+  f << R"(   "force_modules": [
     {
      "type": "dem",
      "name": "regolith",
@@ -143,12 +205,27 @@ static void WriteModel(const std::string& path, const std::string& name,
       {"name": "wall", "youngs_modulus": )" << Number(o.youngs_modulus)
     << R"(, "poisson_ratio": )" << Number(o.poisson_ratio)
     << R"(, "restitution": )" << Number(o.wall_restitution)
-    << R"(, "friction": )" << Number(o.friction) << R"(}
+    << R"(, "friction": )" << Number(o.friction) << "}";
+  if(probe) {
+    f << R"(,
+      {"name": "probe", "youngs_modulus": )" << Number(o.youngs_modulus)
+      << R"(, "poisson_ratio": )" << Number(o.poisson_ratio)
+      << R"(, "restitution": )" << Number(o.probe_restitution)
+      << R"(, "friction": )" << Number(o.friction) << "}";
+  }
+  f << R"(
      ],
      "pairs": [
       {"materials": ["regolith", "wall"], "restitution": )"
     << Number(o.wall_restitution) << R"(, "friction": )"
-    << Number(o.friction) << R"(}
+    << Number(o.friction) << "}";
+  if(probe) {
+    f << R"(,
+      {"materials": ["regolith", "probe"], "restitution": )"
+      << Number(o.probe_restitution) << R"(, "friction": )"
+      << Number(o.friction) << "}";
+  }
+  f << R"(
      ],
      "grains": [
 )";
@@ -179,7 +256,13 @@ static void WriteModel(const std::string& path, const std::string& name,
     << R"(, "material": "wall"},
       {"normal": [0, -1, 0], "offset": )" << Number(-half_y)
     << R"(, "material": "wall"}
-     ]
+     ])";
+  if(probe) {
+    f << R"(,
+     "bodies": [{"body": "probe", "geometry": ["probe_box"],
+                 "material": "probe"}])";
+  }
+  f << R"(
     }
    ]
   }
@@ -298,6 +381,55 @@ static void Write(const Options& o) {
   WriteModel((fs::path(o.output) / "hold.json").string(), "hold", o, names,
              rocks, half_x, half_y, kBennuGravity, "bennu_rest.csv",
              "bed.csv", false, o.hold_time, 0.1);
+  /* the impact: the probe turned at random and spinning about a random
+  axis, of a generator of its own so that the bed is the same whatever the
+  probe, its center headed down at probe_angle from the vertical, along x,
+  to cross the bed's nominal surface over the middle of the floor */
+  std::mt19937 probe_generator(o.seed + 1);
+  std::normal_distribution<double> probe_normal(0.0, 1.0);
+  Probe probe;
+  double axis[3], size = 0.0;
+  for(int k = 0; k < 4; k++) {
+    probe.orientation.at[k] = probe_normal(probe_generator);
+    size += probe.orientation.at[k] * probe.orientation.at[k];
+  }
+  for(int k = 0; k < 4; k++) {
+    probe.orientation.at[k] /= std::sqrt(size);
+  }
+  size = 0.0;
+  for(int k = 0; k < 3; k++) {
+    axis[k] = probe_normal(probe_generator);
+    size += axis[k] * axis[k];
+  }
+  ksl_mat3x3_t r;
+  ksl_quaternion_toMat3x3(&probe.orientation, &r);
+  double reach = 0.0; // of the lowest corner below the center
+  for(int k = 0; k < 3; k++) {
+    reach += 0.5 * kProbeSide * std::abs(r.at[k][2]);
+  }
+  const double above = kProbeClearance + reach;
+  const double angle = o.probe_angle * kPi / 180.0;
+  const double v[3] = {o.probe_speed * std::sin(angle), 0.0,
+                       o.probe_speed * std::cos(angle)};
+  probe.position[0] = -above * std::tan(angle);
+  probe.position[1] = 0.0;
+  probe.position[2] = -(kDepth + above);
+  for(int k = 0; k < 3; k++) {
+    probe.velocity[k] = r.at[k][0] * v[0] + r.at[k][1] * v[1] +
+                        r.at[k][2] * v[2];
+    probe.velocity[3 + k] = o.probe_spin * axis[k] / std::sqrt(size);
+  }
+  const double impact_speed = std::max(0.1, o.probe_speed);
+  {
+    std::vector<shift::core::dem::Material> m(1);
+    m[0].youngs_modulus = static_cast<float>(o.youngs_modulus);
+    m[0].poisson_ratio = static_cast<float>(o.poisson_ratio);
+    probe.hmax =
+      2.0 * shift::core::dem::StableStep(rocks, m, impact_speed);
+  }
+  WriteModel((fs::path(o.output) / "impact.json").string(), "impact", o,
+             names, rocks, half_x, half_y, kBennuGravity, "bed.csv",
+             "impact.csv", false, o.impact_time, impact_speed, &probe);
   std::vector<shift::core::dem::Material> materials(1);
   materials[0].youngs_modulus = static_cast<float>(o.youngs_modulus);
   materials[0].poisson_ratio = static_cast<float>(o.poisson_ratio);
@@ -341,6 +473,15 @@ int main(int argc, char** argv) {
       1},
      {"hold_time", {"--hold-time"},
       "time the stopped bed is held in Bennu's gravity (1 s)", 1},
+     {"probe_speed", {"--probe-speed"}, "speed of the probe (0.1 m/s)", 1},
+     {"probe_angle", {"--probe-angle"},
+      "angle of the probe's path from the vertical (45 degrees)", 1},
+     {"probe_spin", {"--probe-spin"},
+      "the probe's rate of spin (2 pi rad/s)", 1},
+     {"probe_restitution", {"--probe-restitution"},
+      "restitution between the probe and the rocks (0.6)", 1},
+     {"impact_time", {"--impact-time"}, "time of the impact model (2 s)",
+      1},
      {"frozen_depth", {"--frozen-depth"},
       "grains whose centers are within this of the floor are frozen, a "
       "rough floor (0.01 m)",
@@ -362,10 +503,10 @@ int main(int argc, char** argv) {
   if(args["help"] || !args["output"]) {
     std::cerr << "usage: asteroid-bed --output DIRECTORY [options]\n\n"
                  "writes the rocks, the grains and the models settle.json, "
-                 "relax.json, bennu.json and hold.json\nof a bed of regolith, "
-                 "to run in that order with shift-cli, the rocks stopped\n"
-                 "with asteroid-rest after relax and bennu (see readme.rst)"
-                 "\n\n"
+                 "relax.json, bennu.json and\nhold.json of a bed of "
+                 "regolith, and impact.json of the probe's impact on it, to "
+                 "run\nin that order with shift-cli, the rocks stopped with "
+                 "asteroid-rest after relax and\nbennu (see readme.rst)\n\n"
               << parser;
     return args["help"] ? EXIT_SUCCESS : EXIT_FAILURE;
   }
@@ -383,6 +524,12 @@ int main(int argc, char** argv) {
     o.relax_gravity = args["relax_gravity"].as<double>(o.relax_gravity);
     o.relax_time = args["relax_time"].as<double>(o.relax_time);
     o.hold_time = args["hold_time"].as<double>(o.hold_time);
+    o.probe_speed = args["probe_speed"].as<double>(o.probe_speed);
+    o.probe_angle = args["probe_angle"].as<double>(o.probe_angle);
+    o.probe_spin = args["probe_spin"].as<double>(o.probe_spin);
+    o.probe_restitution =
+      args["probe_restitution"].as<double>(o.probe_restitution);
+    o.impact_time = args["impact_time"].as<double>(o.impact_time);
     o.frozen_depth = args["frozen_depth"].as<double>(o.frozen_depth);
     o.column_fraction = args["column_fraction"].as<double>(o.column_fraction);
     o.max_neighbors = args["max_neighbors"].as<int>(o.max_neighbors);

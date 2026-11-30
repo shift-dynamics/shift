@@ -16,6 +16,7 @@ writes them::
   ../shift/build-release/shift/main/shift-cli bennu.json
   ../shift/build-release/examples/asteroid/asteroid-rest settle.json bennu.csv bennu_rest.csv
   ../shift/build-release/shift/main/shift-cli hold.json
+  ../shift/build-release/shift/main/shift-cli impact.json
 
 Write them outside ``examples``: every model in it is run by the tests.
 
@@ -66,6 +67,23 @@ rock at rest, for the next model to start from. The energy of the
 compression goes as gravity to the power 5/3, so the second step, to
 Bennu's gravity, lets go of a small part of it, and ``hold.json`` shows
 the bed staying at rest.
+
+The impact
+----------
+
+``impact.json`` starts from ``bed.csv``: the probe, a cube 5 cm on a side
+of 200 g, of the rocks' stiffness, on a float joint, which the rocks touch
+on the triangles of its box (see the ``bodies`` of the ``dem`` module). It
+is turned at random and spins at 2π rad/s about a random axis, of a
+generator of its own, so that the bed is the same whatever the probe. Its
+center heads down along x at 45° from the vertical at 10 cm/s, and its
+lowest corner starts 1 cm above the bed's nominal surface, over the middle
+of the floor. The integrator's steps are at most two of the rocks'
+substeps, so that the rocks' load on the probe is little behind it. The
+probe's motion is logged to ``impact_probe.csv`` every 0.01 s, and the rocks
+at the end saved to ``impact.csv``. ``--probe-speed``, ``--probe-angle``,
+``--probe-spin``, ``--probe-restitution`` (0.6, between the probe and the
+rocks) and ``--impact-time`` (2 s) set the impact.
 
 ``asteroid-report`` (``report_bed.cc``) tells how a bed lies: the height
 of its surface, its solid fraction by depth and how fast its rocks still
