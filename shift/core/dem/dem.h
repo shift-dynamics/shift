@@ -339,10 +339,11 @@ inline bool SplitsMasses(const Nsc& nsc) {
   return nsc.solver == NscSolver::kJacobi && nsc.mass_splitting;
 }
 
-/*! \brief the most neighbors Settings::max_neighbors may give each sphere:
- * the solvers keep that many slots of neighbors and their histories (20
- * bytes each, twice on the GPU) for every sphere */
-const uint32_t kMaxNeighbors = 1024;
+/*! \brief the most neighbors Settings::max_neighbors may give each sphere.
+ * The CPU solver keeps that many slots of neighbors and their histories (20
+ * bytes each) for every sphere; the GPU solver keeps room for the
+ * neighbors found (40 bytes each), which grows as they need */
+const uint32_t kMaxNeighbors = 8192;
 
 struct Settings {
   ContactMethod method = ContactMethod::kSmc;
@@ -451,6 +452,8 @@ struct Statistics {
   uint64_t steps = 0;
   uint64_t searches = 0;    //!< searches for neighbors
   uint32_t most_neighbors = 0; //!< of any sphere in any search
+  uint64_t neighbors = 0;      //!< GPU: of all spheres, in the last search
+  uint64_t neighbor_room = 0;  //!< GPU: the room of the lists
   uint32_t most_triangles = 0; //!< of any sphere in any search
   uint64_t contacts = 0; //!< NSC: of the last step
   /*! NSC: the largest change of an impulse over the last iteration of the

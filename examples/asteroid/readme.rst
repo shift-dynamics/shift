@@ -78,14 +78,20 @@ is turned at random and spins at 2π rad/s about a random axis, of a
 generator of its own, so that the bed is the same whatever the probe. Its
 center heads down along x at 45° from the vertical at 10 cm/s, and its
 lowest corner starts 1 cm above the bed's nominal surface, over the middle
-of the floor. The integrator's steps are at most two of the rocks'
+of the floor. The bed keeps its floor but not its side walls, which would
+hold the rocks thrown up over the bed in the column above it: the rocks
+within the largest bounding radius of each side, all those that touch it,
+are frozen instead, a wall of the bed's own rocks no higher than the bed,
+and the rocks thrown up fly out over its edges. The integrator's steps are at most two of the rocks'
 substeps, so that the rocks' load on the probe is little behind it. The
 probe's motion is logged to ``impact_probe.csv`` every 0.01 s, the whole
 run, the rocks too, to ``impact.h5``, and the rocks at the end saved to
 ``impact.csv``. The viewer plays the impact back from the log without
 simulating it again::
 
-  ../shift/build-release/shift/main/shift impact.h5 ``--probe-speed``, ``--probe-angle``,
+  ../shift/build-release/shift/main/shift impact.h5
+
+``--probe-speed``, ``--probe-angle``,
 ``--probe-spin``, ``--probe-restitution`` (0.6, between the probe and the
 rocks) and ``--impact-time`` (2 s) set the impact.
 

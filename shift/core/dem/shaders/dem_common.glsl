@@ -29,18 +29,22 @@ layout(push_constant) uniform Constants {
   float recovery_speed;
   float min_bounce_speed;
   uint splitting; // Jacobi's mass splitting
-  uint unused1;
+  uint neighbor_room; // the slots of the neighbor lists of all the spheres
   uint unused2;
 };
 
 // the flags: [0] a search is wanted; [1] errors: 1 too many neighbors, 2 a
 // triangle in more than 8 cells, 4 too many triangles, 8 more NSC contacts
-// than there is room for; [2] the most neighbors; [3] the searches run; [4]
-// the most triangles; [5] the most NSC contacts of a step
+// than there is room for, and 16 a search that found more neighbors than
+// the room of the lists, which halts the steps; [2] the most neighbors; [3]
+// the searches run; [4] the most triangles; [5] the most NSC contacts of a
+// step; [6] the step of the batch that halted; [7] the neighbors the last
+// search listed, or, after a halt, the room it needed
 const uint kTooManyNeighbors = 1u;
 const uint kLargeTriangle = 2u;
 const uint kTooManyTriangles = 4u;
 const uint kTooManyContacts = 8u;
+const uint kOutOfRoom = 16u;
 
 const float kPi = 3.14159265;
 const float kTiny = 1e-20;

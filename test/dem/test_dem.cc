@@ -478,6 +478,56 @@ TEST(Dem, GpuMatchesCpu) {
   EXPECT_EQ(sa.searches, sb.searches);
 }
 
+/* with a margin of twice the diameter, each sphere lists more neighbors
+than the room the GPU's lists start with (16 per sphere): the first search
+halts the steps, the room grows to what it found, the steps run again, and
+the GPU still does what the CPU does */
+TEST(Dem, GpuNeighborRoomGrows) {
+  REQUIRE_DEVICE(device);
+  std::vector<shift::core::dem::Template> templates;
+  std::vector<shift::core::dem::Material> materials;
+  shift::core::dem::Settings settings;
+  shift::core::dem::State state;
+  Box(4, templates, materials, settings, state);
+  settings.margin = 4.0f * kRadius;
+  settings.max_neighbors = 128;
+  size_t spheres = 0;
+  for(size_t g = 0; g < state.size(); g++) {
+    spheres += templates[state.template_index[g]].spheres.size();
+  }
+  const float dt =
+    static_cast<float>(shift::core::dem::StableStep(templates, materials, 1.0));
+  shift::core::dem::CpuSolver cpu(settings, materials, templates, state);
+  shift::core::dem::GpuSolver gpu(*device, settings, materials, templates,
+                                  state);
+  cpu.Steps(dt, 1000);
+  gpu.Steps(dt, 1000);
+  shift::core::dem::State a, b;
+  cpu.GetState(a);
+  gpu.GetState(b);
+  double moved = 0.0, difference = 0.0;
+  for(size_t g = 0; g < state.size(); g++) {
+    for(int k = 0; k < 3; k++) {
+      moved = std::max(moved, std::abs(a.position[g][k] - state.position[g][k]));
+      difference = std::max(difference, std::abs(a.position[g][k] - b.position[g][k]));
+    }
+  }
+  const auto sa = cpu.GetStatistics(), sb = gpu.GetStatistics();
+  std::printf("%zu spheres list %llu neighbors in room for %llu; moved %.3g "
+              "m, CPU and GPU differ by %.3g m; steps %llu, searches %llu and "
+              "%llu\n",
+              spheres, (unsigned long long)sb.neighbors,
+              (unsigned long long)sb.neighbor_room, moved, difference,
+              (unsigned long long)sb.steps, (unsigned long long)sa.searches,
+              (unsigned long long)sb.searches);
+  EXPECT_GT(sb.neighbors, 16u * spheres);
+  EXPECT_GE(sb.neighbor_room, sb.neighbors);
+  EXPECT_EQ(sb.steps, 1000u);
+  EXPECT_GT(moved, 1e-3);
+  EXPECT_LT(difference, 1e-3 * moved);
+  EXPECT_EQ(sa.searches, sb.searches);
+}
+
 /* two runs on the GPU give the same bits */
 TEST(Dem, GpuRepeats) {
   REQUIRE_DEVICE(device);

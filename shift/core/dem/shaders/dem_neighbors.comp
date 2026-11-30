@@ -3,10 +3,14 @@
 
 layout(local_size_x = 128) in;
 
-// DEM pass 5 (in a search): each sphere's neighbors, the spheres of other
+// DEM pass 6 (in a search): each sphere's neighbors, the spheres of other
 // grains within the margin, and the triangles of bodies within it, by index,
 // each keeping the history it had in the last list; and the positions the
-// next search is measured from
+// next search is measured from. The new lists of the spheres are built
+// apart from the old ones, from the starts the scan of the counts gave
+// them on (pass 7 makes them the lists); if they need more than the room,
+// nothing changes, and the steps halt (kOutOfRoom) until the solver has
+// made room and runs them again
 
 #include "dem_common.glsl"
 
@@ -14,9 +18,9 @@ layout(std430, binding = 0) readonly buffer SphereAnchor { ivec4 sphere_anchor[]
 layout(std430, binding = 1) readonly buffer SphereOffset { vec4 sphere_offset[]; };
 layout(std430, binding = 2) readonly buffer Start { uint start[]; };
 layout(std430, binding = 3) readonly buffer Order { uint order[]; };
-layout(std430, binding = 4) buffer NeighborCount { uint neighbor_count[]; };
-layout(std430, binding = 5) buffer Neighbor { uint neighbor[]; };
-layout(std430, binding = 6) buffer History { vec4 history[]; };
+layout(std430, binding = 4) readonly buffer NeighborList { uvec2 neighbor_list[]; }; // start, count
+layout(std430, binding = 5) readonly buffer Neighbor { uint neighbor[]; };
+layout(std430, binding = 6) readonly buffer History { vec4 history[]; };
 layout(std430, binding = 7) writeonly buffer ReferenceAnchor { ivec4 reference_anchor[]; };
 layout(std430, binding = 8) writeonly buffer ReferenceOffset { vec4 reference_offset[]; };
 layout(std430, binding = 9) buffer Flags { uint flags[]; };
@@ -29,22 +33,34 @@ layout(std430, binding = 15) buffer TriangleList { uint triangle_list[]; };
 layout(std430, binding = 16) buffer TriangleHistory { vec4 triangle_history[]; };
 
 layout(std430, binding = 17) buffer NeighborScratch { uint found[]; };
-layout(std430, binding = 18) buffer HistoryScratch { vec4 kept[]; };
+layout(std430, binding = 18) writeonly buffer HistoryScratch { vec4 kept[]; };
+layout(std430, binding = 19) readonly buffer ListCount { uint list_count[]; };
+layout(std430, binding = 20) readonly buffer ListStart { uint list_start[]; };
 
 // the most triangles a sphere lists (Settings::max_triangles is at most 32)
 const uint kMostTriangles = 32u;
 
 void main() {
   const uint s = gl_GlobalInvocationID.x;
-  if(s >= spheres || flags[0] == 0u) {
+  if(s >= spheres || flags[0] == 0u || (flags[1] & kOutOfRoom) != 0u) {
+    return;
+  }
+  /* the room needed: the sum of the counts */
+  const uint needed = list_start[spheres];
+  if(needed > neighbor_room) {
+    if(s == 0u) {
+      flags[6] = substep;
+      flags[7] = needed;
+      atomicOr(flags[1], kOutOfRoom);
+    }
     return;
   }
   const ivec4 a = sphere_anchor[s];
   const vec4 x = sphere_offset[s];
-  /* the new list is built in the sphere's slots of found and kept, since
-  the old one, in neighbor and history, is read while it is built */
-  const uint base = s * max_neighbors;
-  uint n = 0u, total = 0u;
+  /* the new list is built in found and kept, since the old one, in
+  neighbor and history, is read while it is built */
+  const uint base = list_start[s], most = list_count[s];
+  uint n = 0u;
   uint hashes[27];
   const int cells = NeighborCells(Cell(a.xyz, x.xyz), hashes);
   for(int c = 0; c < cells; c++) {
@@ -60,10 +76,9 @@ void main() {
       const vec3 rel = s < t ? Relative(a.xyz, x.xyz, b.xyz, y.xyz)
                              : Relative(b.xyz, y.xyz, a.xyz, x.xyz);
       if(length(rel) < x.w + y.w + margin) {
-        if(n < max_neighbors) {
+        if(n < most) {
           found[base + n++] = t;
         }
-        total++;
       }
     }
   }
@@ -78,21 +93,16 @@ void main() {
     found[base + m] = moving;
   }
   /* the histories of the pairs already listed (both lists by index) */
-  const uint old = neighbor_count[s];
+  const uint from = neighbor_list[s].x, old = neighbor_list[s].y;
   uint j = 0u;
   for(uint k = 0u; k < n; k++) {
     const uint t = found[base + k];
-    while(j < old && neighbor[base + j] < t) {
+    while(j < old && neighbor[from + j] < t) {
       j++;
     }
     kept[base + k] =
-      (j < old && neighbor[base + j] == t) ? history[base + j] : vec4(0.0);
+      (j < old && neighbor[from + j] == t) ? history[from + j] : vec4(0.0);
   }
-  for(uint k = 0u; k < n; k++) {
-    neighbor[base + k] = found[base + k];
-    history[base + k] = kept[base + k];
-  }
-  neighbor_count[s] = n;
   /* the triangles: within the margin of the sphere, each once (a triangle
   is in up to 8 cells) */
   if(triangles > 0u) {
@@ -157,8 +167,4 @@ void main() {
   }
   reference_anchor[s] = a;
   reference_offset[s] = x;
-  atomicMax(flags[2], total);
-  if(total > max_neighbors) {
-    atomicOr(flags[1], kTooManyNeighbors);
-  }
 }

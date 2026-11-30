@@ -715,9 +715,19 @@ a contact silently lost), as Chrono::GPU keeps the spheres each sphere
 touches. A pair is in the lists of both its spheres. Among grains of one
 size a sphere has 12 to 16 neighbors, but a large grain among small ones has
 as many as fit around it: a hull's sphere, its bounding sphere, 20 mm in
-radius in a bed of grains of 3 mm has some 200. Each sphere has room for
-``max_neighbors``, at most 1024, so the room for the largest sets the memory
-of all. Because the margin admits
+radius in a bed of grains of 3 mm has some 200. The CPU solver gives each
+sphere room for ``max_neighbors``, at most 8192, so the room for the largest
+sets the memory of all. The GPU solver keeps the lists of all the spheres
+in one buffer, each from its own start: a search counts each sphere's
+neighbors, sums the counts (a prefix sum) to where each new list starts,
+builds the new lists apart from the old, whose histories they take, and
+copies them back. The room in the buffer follows the neighbors found. A
+search that finds more than the room changes nothing and halts the steps
+of its submission from its own on; the solver then makes room for a
+quarter more than the search found, keeping the lists, and runs those steps
+again, so that the result is the same as with room enough from the start.
+The room starts at 16 neighbors per sphere, and is never more than
+``max_neighbors`` per sphere. Because the margin admits
 pairs that are not yet in contact, the lists stay complete for as many steps
 as it takes any two spheres to close the margin. With :math:`\Delta_{\max}`
 the largest displacement of any sphere since the lists were made, measured
@@ -1284,8 +1294,8 @@ CPU only. Each step, after the search, the GPU lists the contacts within
 the margin sphere by sphere, in the order of the CPU solver: each sphere
 counts its own (its pairs with spheres of higher index, the walls and the
 triangles), the counts are summed (a prefix sum) to where each sphere's
-contacts start, and each sphere writes its own there, into room for
-``max_neighbors`` / 2 + 1 contacts per sphere. Each sphere also finds,
+contacts start, and each sphere writes its own there, into room for half
+the room of the neighbor lists and one contact per sphere. Each sphere also finds,
 for each neighbor of lower index, the contact of their pair, so that each
 grain sums the impulses of all its contacts itself, in the order the CPU
 adds them, and no two invocations add to the same sum. The sums over all

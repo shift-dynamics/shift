@@ -22,9 +22,19 @@ one submission. Whether a step searches for neighbors is decided on the
 device: the search passes run every step and return at once unless a
 sphere has moved half the margin. After each submission the solver reads
 the flags back, and throws if a sphere had more neighbors than
-Settings::max_neighbors. A search builds each sphere's new list in its slots
-of a second pair of buffers, merging in the histories of the old list, and
-copies it back.
+Settings::max_neighbors.
+
+The neighbor lists of all the spheres share one buffer, each sphere's list
+from its own start on, and the room in it grows with the neighbors found,
+so that the memory follows the neighbors listed, not max_neighbors for
+every sphere. A search counts each sphere's neighbors, sums the counts
+into the starts of the new lists (gpu::Scan), builds the new lists in a
+second pair of buffers, merging in the histories of the old ones, and
+copies them back. A search that needs more than the room changes nothing
+and halts the steps of the submission from its own on; the solver then
+makes room for a quarter more than it needed, keeping the lists, and runs
+those steps again. The room starts at 16 neighbors per sphere, and is never
+more than max_neighbors per sphere.
 
 The bodies' poses at each step of a submission are recorded into it, and the
 impulses on the bodies, which stay on the device per sphere, are summed
@@ -80,6 +90,9 @@ private:
   /* the flags read back after a submission; throws on too many neighbors
   or triangles, or a triangle in too many cells */
   void CheckFlags(const uint32_t* flags);
+  /* room for room neighbors in the lists, keeping those listed, and the
+  buffers of the non-smooth method that follow it */
+  void MakeRoom(size_t room);
 
   gpu::Device& device_;
   uint32_t grains_ = 0;
@@ -95,10 +108,15 @@ private:
   std::unique_ptr<gpu::Buffer> sphere_info_, sphere_anchor_, sphere_offset_,
     sphere_arm_, sphere_velocity_, sphere_omega_, reference_anchor_,
     reference_offset_, sphere_force_, sphere_torque_;
-  /* the neighbors and the walls' histories; the room a search builds the
-  new lists in */
-  std::unique_ptr<gpu::Buffer> neighbor_count_, neighbor_, history_,
-    wall_history_, neighbor_scratch_, history_scratch_;
+  /* the neighbors: each sphere's start and count in the lists, the lists
+  and their histories, with room for room_ neighbors, and the walls'
+  histories; the room a search builds the new lists in, and the counts of
+  its lists and their starts (one more than the spheres, the sum) */
+  uint32_t room_ = 0;
+  std::unique_ptr<gpu::Buffer> neighbor_list_, neighbor_, history_,
+    wall_history_, neighbor_scratch_, history_scratch_, list_count_,
+    list_start_;
+  std::unique_ptr<gpu::Scan> list_scan_;
   /* the grid, and the flags: search wanted, too many neighbors, the most
   neighbors, the searches run */
   std::unique_ptr<gpu::Buffer> hashes_, counts_, start_, cursor_, order_,
@@ -121,8 +139,9 @@ private:
   std::unique_ptr<gpu::Scan> triangle_scan_;
   std::unique_ptr<gpu::SegmentSum> impulse_sum_;
   std::unique_ptr<gpu::Kernel> spheres_kernel_, count_kernel_, scatter_,
-    cell_sort_, neighbors_, flags_kernel_, forces_, grains_kernel_,
-    triangles_kernel_, triangle_count_kernel_;
+    cell_sort_, neighbor_count_kernel_, neighbors_, neighbor_copy_kernel_,
+    flags_kernel_, forces_, grains_kernel_, triangles_kernel_,
+    triangle_count_kernel_;
   std::unique_ptr<gpu::Commands> commands_;
   /* the non-smooth method: the room for contacts; the contacts of each
   sphere, counted and summed, the contacts; each sphere's contact of each

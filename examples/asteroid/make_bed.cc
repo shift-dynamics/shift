@@ -74,7 +74,7 @@ struct Options {
   double impact_time = 2.0;
   double frozen_depth = 0.01;
   double column_fraction = 0.2;
-  int max_neighbors = 1024;
+  int max_neighbors = 4096;
   std::string device = "gpu";
 };
 
@@ -119,7 +119,10 @@ struct Probe {
 saving the grains at the end to save, frozen below the floor's frozen_depth
 if frozen, run for time_span with the fastest collisions at max_speed; with
 probe, the probe's impact, its motion logged to impact_probe.csv and the
-whole run, the rocks too, to impact.h5 */
+whole run, the rocks too, to impact.h5. The impact has no walls at the
+sides, which would keep the rocks thrown up over the bed: the rocks within
+the largest bounding radius of each side, all those that touch it, are
+frozen instead, a wall of the bed's own rocks as high as the bed */
 static void WriteModel(const std::string& path, const std::string& name,
                        const Options& o,
                        const std::vector<std::string>& names,
@@ -244,14 +247,40 @@ static void WriteModel(const std::string& path, const std::string& name,
   f << R"(     ],
      "fill": [{"file": ")" << fill << R"("}],
 )";
+  /* boxes of frozen grains, min and max (z down) */
+  std::vector<std::array<double, 6>> boxes;
   if(frozen) {
-    f << R"(     "frozen": [{"min": [)" << Number(-half_x) << ", "
-      << Number(-half_y) << ", " << Number(-o.frozen_depth) << "], \"max\": ["
-      << Number(half_x) << ", " << Number(half_y) << R"(, 0]}],
-)";
+    boxes.push_back({-half_x, -half_y, -o.frozen_depth, half_x, half_y, 0.0});
+  }
+  if(probe) {
+    double d = 0.0;
+    for(const auto& t : rocks) {
+      d = std::max(d, double(t.hull.BoundingRadius()));
+    }
+    const double top = -1.0; // above any rock
+    boxes.push_back({-half_x, -half_y, top, -half_x + d, half_y, 0.0});
+    boxes.push_back({half_x - d, -half_y, top, half_x, half_y, 0.0});
+    boxes.push_back({-half_x, -half_y, top, half_x, -half_y + d, 0.0});
+    boxes.push_back({-half_x, half_y - d, top, half_x, half_y, 0.0});
+  }
+  if(!boxes.empty()) {
+    f << R"(     "frozen": [)";
+    for(size_t b = 0; b < boxes.size(); b++) {
+      const auto& x = boxes[b];
+      f << (b > 0 ? ",\n                " : "") << "{\"min\": [" << Number(x[0])
+        << ", " << Number(x[1]) << ", " << Number(x[2]) << "], \"max\": ["
+        << Number(x[3]) << ", " << Number(x[4]) << ", " << Number(x[5])
+        << "]}";
+    }
+    f << "],\n";
   }
   f << R"(     "walls": [
-      {"normal": [0, 0, -1], "offset": 0, "material": "wall"},
+      {"normal": [0, 0, -1], "offset": 0, "material": "wall"})";
+  if(probe) {
+    f << R"(
+     ])";
+  } else {
+    f << R"(,
       {"normal": [1, 0, 0], "offset": )" << Number(-half_x)
     << R"(, "material": "wall"},
       {"normal": [-1, 0, 0], "offset": )" << Number(-half_x)
@@ -261,6 +290,7 @@ static void WriteModel(const std::string& path, const std::string& name,
       {"normal": [0, -1, 0], "offset": )" << Number(-half_y)
     << R"(, "material": "wall"}
      ])";
+  }
   if(probe) {
     f << R"(,
      "bodies": [{"body": "probe", "geometry": ["probe_box"],
@@ -536,8 +566,10 @@ int main(int argc, char** argv) {
      {"column_fraction", {"--column-fraction"},
       "solid fraction of the column the grains are placed in (0.2)", 1},
      {"max_neighbors", {"--max-neighbors"},
-      "room for neighbors of each grain (1024, the most: the bounding "
-      "sphere of a slender 25 mm rock holds some 300 to 500 small rocks)",
+      "the most neighbors of a grain (4096: the bounding sphere of a "
+      "slender 25 mm rock holds some 300 to 500 small rocks, and over 1024 "
+      "among the small rocks thrown up in an impact; on the GPU the room for "
+      "them follows the neighbors found)",
       1},
      {"device", {"--device"}, "gpu or cpu (gpu)", 1}}};
   argagg::parser_results args;

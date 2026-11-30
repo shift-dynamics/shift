@@ -238,11 +238,13 @@ Grains of a wide range of sizes need room for more neighbors: a sphere lists
 every grain within the margin of it, so a large grain among small ones lists
 as many as fit around it, some 200 for a grain 20 mm in radius among grains
 of 3 mm, where a grain among others of its own size lists 12 to 16. Raise
-``max_neighbors`` (at most 1024) to the most the largest grain needs; a
+``max_neighbors`` (at most 8192) to the most the largest grain needs; a
 sphere with more than ``max_neighbors`` stops the simulation with an error
-that gives the number. Each sphere is given that much room, 40 bytes a
-neighbor on the GPU, so 100,000 grains with room for 256 take 1 GB of the
-GPU's memory.
+that gives the number. On the GPU the room for neighbors follows the
+neighbors found, 40 bytes each, and grows as they need, so that
+``max_neighbors`` costs no memory: 100,000 grains with 40 neighbors each
+take 160 MB of the GPU's memory, whatever ``max_neighbors``. The CPU gives
+each sphere room for ``max_neighbors``, 20 bytes a neighbor.
 
 Frozen grains
 -------------

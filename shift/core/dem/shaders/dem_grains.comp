@@ -3,7 +3,7 @@
 
 layout(local_size_x = 128) in;
 
-// DEM pass 8: each grain's motion from the forces on its spheres, summed in
+// DEM pass 10: each grain's motion from the forces on its spheres, summed in
 // order (symplectic Euler; Euler's equations in the principal axes, with
 // the gyroscopic term; the quaternion by the exponential of the rotation)
 
@@ -19,10 +19,11 @@ layout(std430, binding = 6) readonly buffer TemplateMass { vec4 template_mass[];
 layout(std430, binding = 7) readonly buffer TemplateSpheres { uvec4 template_spheres[]; };
 layout(std430, binding = 8) readonly buffer SphereForce { vec4 sphere_force[]; };
 layout(std430, binding = 9) readonly buffer SphereTorque { vec4 sphere_torque[]; };
+layout(std430, binding = 10) readonly buffer Flags { uint flags[]; };
 
 void main() {
   const uint g = gl_GlobalInvocationID.x;
-  if(g >= grains) {
+  if(g >= grains || (flags[1] & kOutOfRoom) != 0u) {
     return;
   }
   ivec4 a = grain_anchor[g];

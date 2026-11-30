@@ -10,7 +10,7 @@ layout(local_size_x = 128) in;
 #include "dem_common.glsl"
 #include "nsc_common.glsl"
 
-layout(std430, binding = 0) readonly buffer NeighborCount { uint neighbor_count[]; };
+layout(std430, binding = 0) readonly buffer NeighborList { uvec2 neighbor_list[]; }; // start, count
 layout(std430, binding = 1) readonly buffer Neighbor { uint neighbor[]; };
 layout(std430, binding = 2) readonly buffer SlotContact { uint slot_contact[]; };
 layout(std430, binding = 3) writeonly buffer OtherContact { uint other_contact[]; };
@@ -20,14 +20,14 @@ void main() {
   if(s >= spheres) {
     return;
   }
-  const uint base = s * max_neighbors;
-  for(uint j = 0u; j < neighbor_count[s]; j++) {
+  const uint base = neighbor_list[s].x;
+  for(uint j = 0u; j < neighbor_list[s].y; j++) {
     const uint t = neighbor[base + j];
     uint c = kNone;
     if(t < s) {
       /* s in t's list, which is by index */
-      const uint other = t * max_neighbors;
-      uint lo = 0u, hi = neighbor_count[t];
+      const uint other = neighbor_list[t].x;
+      uint lo = 0u, hi = neighbor_list[t].y;
       while(lo < hi) {
         const uint mid = (lo + hi) / 2u;
         if(neighbor[other + mid] < s) {
@@ -36,7 +36,7 @@ void main() {
           hi = mid;
         }
       }
-      if(lo < neighbor_count[t] && neighbor[other + lo] == s) {
+      if(lo < neighbor_list[t].y && neighbor[other + lo] == s) {
         c = slot_contact[other + lo];
       }
     }
