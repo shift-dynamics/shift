@@ -15,3 +15,12 @@ executable(
   implicit_include_directories: false,
   install: false,
 )
+
+# a saved bed of asteroid-bed written again at rest, between its models
+executable(
+  'asteroid-rest',
+  'rest_bed.cc',
+  dependencies: [shift_core_dep, argagg_dep],
+  implicit_include_directories: false,
+  install: false,
+)

@@ -59,7 +59,8 @@ struct Options {
   double settle_gravity = 1.0;
   double settle_time = 3.0;
   double relax_gravity = 0.01;
-  double relax_time = 2.0;
+  double relax_time = 0.1;
+  double hold_time = 1.0;
   double frozen_depth = 0.01;
   double column_fraction = 0.2;
   int max_neighbors = 1024;
@@ -281,8 +282,9 @@ static void Write(const Options& o) {
   }
   shift::core::dem::WriteGrains((fs::path(o.output) / "grains.csv").string(),
                                 state, names);
-  /* the models: settle, then relax in two steps of gravity, so that the
-  elastic energy of the bed's weight is let go a little at a time */
+  /* the models: settle, then lower gravity in two steps; each step lets
+  go of most of the elastic energy of the bed's weight at once, and the
+  rocks are stopped after it (asteroid-rest) before the next */
   const double fall = std::sqrt(2.0 * o.settle_gravity * height);
   WriteModel((fs::path(o.output) / "settle.json").string(), "settle", o,
              names, rocks, half_x, half_y, o.settle_gravity, "grains.csv",
@@ -291,8 +293,11 @@ static void Write(const Options& o) {
              rocks, half_x, half_y, o.relax_gravity, "settled.csv",
              "relaxed.csv", true, o.relax_time, 0.1);
   WriteModel((fs::path(o.output) / "bennu.json").string(), "bennu", o, names,
-             rocks, half_x, half_y, kBennuGravity, "relaxed.csv", "bed.csv",
-             false, o.relax_time, 0.1);
+             rocks, half_x, half_y, kBennuGravity, "relaxed_rest.csv",
+             "bennu.csv", false, o.relax_time, 0.1);
+  WriteModel((fs::path(o.output) / "hold.json").string(), "hold", o, names,
+             rocks, half_x, half_y, kBennuGravity, "bennu_rest.csv",
+             "bed.csv", false, o.hold_time, 0.1);
   std::vector<shift::core::dem::Material> materials(1);
   materials[0].youngs_modulus = static_cast<float>(o.youngs_modulus);
   materials[0].poisson_ratio = static_cast<float>(o.poisson_ratio);
@@ -331,7 +336,11 @@ int main(int argc, char** argv) {
      {"relax_gravity", {"--relax-gravity"},
       "gravity of the step between settling and Bennu's (0.01 m/s^2)", 1},
      {"relax_time", {"--relax-time"},
-      "time of each step of relaxing (2 s)", 1},
+      "time after each step of gravity, before the rocks are stopped "
+      "(0.1 s)",
+      1},
+     {"hold_time", {"--hold-time"},
+      "time the stopped bed is held in Bennu's gravity (1 s)", 1},
      {"frozen_depth", {"--frozen-depth"},
       "grains whose centers are within this of the floor are frozen, a "
       "rough floor (0.01 m)",
@@ -353,8 +362,10 @@ int main(int argc, char** argv) {
   if(args["help"] || !args["output"]) {
     std::cerr << "usage: asteroid-bed --output DIRECTORY [options]\n\n"
                  "writes the rocks, the grains and the models settle.json, "
-                 "relax.json and bennu.json of a\nbed of regolith, to run in "
-                 "that order with shift-cli\n\n"
+                 "relax.json, bennu.json and hold.json\nof a bed of regolith, "
+                 "to run in that order with shift-cli, the rocks stopped\n"
+                 "with asteroid-rest after relax and bennu (see readme.rst)"
+                 "\n\n"
               << parser;
     return args["help"] ? EXIT_SUCCESS : EXIT_FAILURE;
   }
@@ -371,6 +382,7 @@ int main(int argc, char** argv) {
     o.settle_time = args["settle_time"].as<double>(o.settle_time);
     o.relax_gravity = args["relax_gravity"].as<double>(o.relax_gravity);
     o.relax_time = args["relax_time"].as<double>(o.relax_time);
+    o.hold_time = args["hold_time"].as<double>(o.hold_time);
     o.frozen_depth = args["frozen_depth"].as<double>(o.frozen_depth);
     o.column_fraction = args["column_fraction"].as<double>(o.column_fraction);
     o.max_neighbors = args["max_neighbors"].as<int>(o.max_neighbors);

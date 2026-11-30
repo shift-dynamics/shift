@@ -12,7 +12,10 @@ writes them::
   cd ../bed
   ../shift/build-release/shift/main/shift-cli settle.json
   ../shift/build-release/shift/main/shift-cli relax.json
+  ../shift/build-release/examples/asteroid/asteroid-rest settle.json relaxed.csv relaxed_rest.csv
   ../shift/build-release/shift/main/shift-cli bennu.json
+  ../shift/build-release/examples/asteroid/asteroid-rest settle.json bennu.csv bennu_rest.csv
+  ../shift/build-release/shift/main/shift-cli hold.json
 
 Write them outside ``examples``: every model in it is run by the tests.
 
@@ -39,21 +42,30 @@ The models
 
 ``asteroid-bed`` turns each rock at random and places the rocks apart, the
 largest first, in a column over the bed's floor (``grains.csv``,
-``shift::core::dem::PlaceGrains``). Then three models, each filled from
+``shift::core::dem::PlaceGrains``). Then four models, each filled from
 the grains the one before saved:
 
-* ``settle.json``: the rocks fall and settle in 1 m/s², and are saved to
-  ``settled.csv``;
-* ``relax.json``: in 0.01 m/s², with the rocks within 1 cm of the floor
-  frozen, a rough floor; saved to ``relaxed.csv``;
-* ``bennu.json``: in Bennu's gravity; saved to ``bed.csv``, the bed for the
-  probe.
+* ``settle.json``: the rocks fall and settle in 1 m/s² for 3 s, and are
+  saved to ``settled.csv``;
+* ``relax.json``: in 0.01 m/s² for 0.1 s, with the rocks within 1 cm of the
+  floor frozen, a rough floor; saved to ``relaxed.csv``;
+* ``bennu.json``: in Bennu's gravity for 0.1 s, from ``relaxed_rest.csv``;
+  saved to ``bennu.csv``;
+* ``hold.json``: in Bennu's gravity for 1 s, from ``bennu_rest.csv``;
+  saved to ``bed.csv``, the bed for the probe.
 
 Settling in Bennu's gravity itself would take some 65 s of simulated time.
-In 1 m/s² the bed's weight compresses it, and the elastic energy of that
-compression, let go at once in Bennu's gravity, would throw rocks up at
-some 3 mm/s, centimeters there; gravity is therefore lowered in two steps,
-each of which lets the rocks come to rest.
+In 1 m/s² the bed's weight compresses it, and the elastic energy of the
+compression is let go within 0.1 s of a drop in gravity. In 0.01 m/s² the
+rocks it throws up seldom meet, so the energy lasts: in a tenth of the bed,
+the kinetic energy rises from 5e-7 J to 1e-4 J in the first 0.1 s, and
+falls by only a fifth in each 0.1 s after, while the bed loosens. The
+rocks are therefore stopped after each step of gravity:
+``asteroid-rest`` (``rest_bed.cc``) writes a saved bed again with every
+rock at rest, for the next model to start from. The energy of the
+compression goes as gravity to the power 5/3, so the second step, to
+Bennu's gravity, lets go of a small part of it, and ``hold.json`` shows
+the bed staying at rest.
 
 ``asteroid-report`` (``report_bed.cc``) tells how a bed lies: the height
 of its surface, its solid fraction by depth and how fast its rocks still
