@@ -182,9 +182,34 @@ bool ClippedPoint(Shape a, Shape b, vec3 c, vec3 n, out vec3 point,
   return true;
 }
 
-// the support of the Minkowski difference of a at c less b at 0
-vec3 Minkowski(Shape a, Shape b, vec3 c, vec3 d) {
-  return (c + Support(a, d)) - Support(b, -d);
+// the support of the Minkowski difference of a at c less b at 0, and the
+// point of a it comes of (from b's center)
+vec3 Minkowski(Shape a, Shape b, vec3 c, vec3 d, out vec3 on_a) {
+  on_a = c + Support(a, d);
+  return on_a - Support(b, -d);
+}
+
+// the point of contact of a portal (v1, v2, v3) of unit normal dir, with
+// the points of a they come of (a1, a2, a3): the midpoint of the points of
+// a and b at the origin's projection on the portal (see PortalPoint in
+// cpu_solver.cc)
+vec3 PortalPoint(vec3 v1, vec3 v2, vec3 v3, vec3 a1, vec3 a2, vec3 a3,
+                 vec3 dir) {
+  const vec3 p = dot(v1, dir) * dir;
+  const vec3 normal = cross(v2 - v1, v3 - v1);
+  const float area = dot(normal, normal);
+  vec3 l = vec3(1.0 / 3.0);
+  if(area > 0.0) {
+    l = max(vec3(0.0), vec3(dot(cross(v2 - p, v3 - p), normal),
+                            dot(cross(v3 - p, v1 - p), normal),
+                            dot(cross(v1 - p, v2 - p), normal)) /
+                         area);
+    const float sum = l.x + l.y + l.z;
+    l = sum > 0.0 ? l / sum : vec3(1.0 / 3.0);
+  }
+  const vec3 on_a = l.x * a1 + l.y * a2 + l.z * a3;
+  const vec3 on_b = on_a - (l.x * v1 + l.y * v2 + l.z * v3);
+  return 0.5 * (on_a + on_b);
 }
 
 // v / |v|, false if |v| is not above tiny
@@ -219,7 +244,8 @@ bool Collide(Shape a, Shape b, vec3 c, float scale, out vec3 n,
   if(!Unit(-v0, 0.0, dir)) {
     return false;
   }
-  vec3 v1 = Minkowski(a, b, c, dir);
+  vec3 a1, a2, a3;
+  vec3 v1 = Minkowski(a, b, c, dir, a1);
   if(!(dot(v1, dir) > 0.0)) {
     return false;
   }
@@ -228,11 +254,11 @@ bool Collide(Shape a, Shape b, vec3 c, float scale, out vec3 n,
     if(!Unit(v0, 0.0, n)) {
       return false;
     }
-    point = 0.5 * ((c + Support(a, -n)) + Support(b, n));
+    point = a1 - 0.5 * v1;
     weight = depth;
     return depth > 0.0;
   }
-  vec3 v2 = Minkowski(a, b, c, dir);
+  vec3 v2 = Minkowski(a, b, c, dir, a2);
   if(!(dot(v2, dir) > 0.0)) {
     return false;
   }
@@ -243,17 +269,21 @@ bool Collide(Shape a, Shape b, vec3 c, float scale, out vec3 n,
     const vec3 t = v1;
     v1 = v2;
     v2 = t;
+    const vec3 ta = a1;
+    a1 = a2;
+    a2 = ta;
     dir = -dir;
   }
   vec3 v3;
   int k = 0;
   for(; k < kMprIterations; k++) {
-    v3 = Minkowski(a, b, c, dir);
+    v3 = Minkowski(a, b, c, dir, a3);
     if(!(dot(v3, dir) > 0.0)) {
       return false;
     }
     if(dot(cross(v1, v3), v0) < 0.0) {
       v2 = v3;
+      a2 = a3;
       if(!Unit(cross(v1 - v0, v3 - v0), tiny * scale, dir)) {
         return false;
       }
@@ -261,6 +291,7 @@ bool Collide(Shape a, Shape b, vec3 c, float scale, out vec3 n,
     }
     if(dot(cross(v3, v2), v0) < 0.0) {
       v1 = v3;
+      a1 = a3;
       if(!Unit(cross(v3 - v0, v2 - v0), tiny * scale, dir)) {
         return false;
       }
@@ -275,7 +306,8 @@ bool Collide(Shape a, Shape b, vec3 c, float scale, out vec3 n,
     if(!Unit(cross(v2 - v1, v3 - v1), tiny * scale, dir)) {
       return false;
     }
-    const vec3 v4 = Minkowski(a, b, c, dir);
+    vec3 a4;
+    const vec3 v4 = Minkowski(a, b, c, dir, a4);
     const float d4 = dot(v4, dir);
     if(!(d4 > 0.0)) {
       return false;
@@ -289,14 +321,18 @@ bool Collide(Shape a, Shape b, vec3 c, float scale, out vec3 n,
     if(dot(v1, x) > 0.0) {
       if(dot(v2, x) > 0.0) {
         v1 = v4;
+        a1 = a4;
       } else {
         v3 = v4;
+        a3 = a4;
       }
     } else {
       if(dot(v3, x) > 0.0) {
         v2 = v4;
+        a2 = a4;
       } else {
         v1 = v4;
+        a1 = a4;
       }
     }
   }
@@ -308,7 +344,7 @@ bool Collide(Shape a, Shape b, vec3 c, float scale, out vec3 n,
   if(a.count == 0u || b.count == 0u ||
      !ClippedPoint(a, b, c, n, point, spread, weight)) {
     spread = 0.0;
-    point = 0.5 * ((c + Support(a, -n)) + Support(b, n));
+    point = PortalPoint(v1, v2, v3, a1, a2, a3, dir);
     weight = depth;
   }
   return true;

@@ -2411,3 +2411,49 @@ TEST(Dem, StepMeetsTheMassAContactMeets) {
   EXPECT_EQ(shift::core::dem::StableStep({sphere}, materials, 1.0),
             shift::core::dem::StableStep({rigid_sphere}, materials, 1.0));
 }
+
+/* a sphere rests off the center of the top of a large frozen cube: the
+point of contact is under the sphere's center, of the portal of the
+overlap (the deepest point of the cube, a corner of its top, is far from
+it), so the cube's push has no moment about the sphere's center and the
+sphere does not turn; on the CPU and the GPU */
+TEST(DemHull, SphereOnLargeFaceDoesNotTurn) {
+  const float side = 0.1f;
+  const std::vector<shift::core::dem::Template> templates = {
+    Cube(side), shift::core::dem::Template::SingleSphere(kRadius, kDensity, 0)};
+  const std::vector<shift::core::dem::Material> materials = {Glass()};
+  const float dt =
+    static_cast<float>(shift::core::dem::StableStep(templates, materials, 1.0));
+  shift::core::dem::State state;
+  state.AddGrain(0, {0.0, 0.0, 0.0});
+  state.frozen[0] = 1;
+  state.AddGrain(1, {0.03, 0.02, -0.5 * side - kRadius + 1e-5});
+  shift::core::dem::Settings settings;
+  auto device = TestDevice();
+  for(int on_gpu = 0; on_gpu < (device ? 2 : 1); on_gpu++) {
+    std::unique_ptr<shift::core::dem::Solver> solver;
+    if(on_gpu) {
+      solver = std::make_unique<shift::core::dem::GpuSolver>(
+        *device, settings, materials, templates, state);
+    } else {
+      solver = std::make_unique<shift::core::dem::CpuSolver>(
+        settings, materials, templates, state);
+    }
+    const long n = static_cast<long>(0.05 / dt);
+    for(long k = 0; k < n; k++) {
+      solver->Step(dt);
+    }
+    shift::core::dem::State after;
+    solver->GetState(after);
+    const auto& w = after.angular_velocity[1];
+    const double spin =
+      std::sqrt(w[0] * w[0] + w[1] * w[1] + double(w[2]) * w[2]);
+    std::printf("%s: the sphere spins at %.3g rad/s, %.4g mm into the cube\n",
+                on_gpu ? "gpu" : "cpu", spin,
+                1e3 * (after.position[1][2] + 0.5 * side + kRadius));
+    EXPECT_LT(spin, 1e-3);
+    EXPECT_NEAR(after.position[1][0], 0.03, 1e-6);
+    EXPECT_NEAR(after.position[1][1], 0.02, 1e-6);
+    EXPECT_GT(after.position[1][2] + 0.5 * side + kRadius, 0.0);
+  }
+}

@@ -450,10 +450,37 @@ below the face:
 A tilted face touches only along its lower side, where its points are
 deepest, so the point moves toward that side and the contact holds the
 grain up as a face does, not on a single corner. With no clipped point
-below the face (two edges crossing), or a sphere in the pair, the point is
-the midpoint of the two deepest points,
-:math:`\tfrac{1}{2}(\underline{c} + \underline{s}_a(-\underline{n}) +
-\underline{s}_b(\underline{n}))`, and :math:`\rho = 0`. The contact law is
+below the face (two edges crossing, or a corner over an edge), or a sphere
+in the pair, the point is that of the portal, as in libccd's
+``ccdMPRPenetration``: each portal vertex
+:math:`\underline{v}_j = \underline{a}_j - \underline{b}_j` is the
+difference of a point :math:`\underline{a}_j = \underline{c} +
+\underline{s}_a` of :math:`a` and a point :math:`\underline{b}_j =
+\underline{s}_b` of :math:`b`, and with the barycentric coordinates
+:math:`\lambda_j` of the origin's projection :math:`d\,\hat{\underline{d}}`
+on the portal,
+
+.. math::
+    :label: eq:dem_hull_portal_point
+
+    \lambda_1 = \frac{\left((\underline{v}_2 - d\hat{\underline{d}})\times
+      (\underline{v}_3 - d\hat{\underline{d}})\right)\cdot\underline{m}}
+      {\underline{m}\cdot\underline{m}},
+    \quad \underline{m} = (\underline{v}_2 - \underline{v}_1)\times
+      (\underline{v}_3 - \underline{v}_1),
+    \qquad
+    \underline{p} = \tfrac{1}{2}\sum_{j=1}^{3}\lambda_j\,
+      (\underline{a}_j + \underline{b}_j)
+
+(:math:`\lambda_2` and :math:`\lambda_3` likewise, each clamped to be
+non-negative and the three scaled to sum to one), and :math:`\rho = 0`.
+The point is where the two shapes meet. The midpoint of their two deepest
+points, :math:`\tfrac{1}{2}(\underline{c} + \underline{s}_a(-\underline{n})
++ \underline{s}_b(\underline{n}))`, is not: where a face or an edge of a
+large hull is deepest, its support is any of its corners, centimeters from
+a small grain touching it, and the moment of the contact about that
+grain's center, on its small inertia, spun it up and flung it out of a
+bed. The contact law is
 that of two spheres :eq:`eq:dem_normal`, with the radii
 :eq:`eq:dem_hull_radius` in :math:`r^*` (a sphere's own radius) and the
 arms from the centers of mass to :math:`\underline{p}`.

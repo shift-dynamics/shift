@@ -312,6 +312,15 @@ public:
    * the same grains frozen;
    * throws otherwise */
   void SetGrains(const shift::core::dem::State& state);
+  /*! \brief the settings the solver is made with, as the model gives
+   * them (the margin, if 0, is the solver's own) */
+  const shift::core::dem::Settings& get_settings() const {
+    return settings_;
+  }
+  /*! \brief the materials, in the order of the model */
+  const std::vector<shift::core::dem::Material>& get_materials() const {
+    return materials_;
+  }
   /*! \brief the shapes of the grains, in the order of grains */
   const std::vector<shift::core::dem::Template>& get_templates() const {
     return templates_;

@@ -62,7 +62,7 @@ struct Options {
   double relax_time = 2.0;
   double frozen_depth = 0.01;
   double column_fraction = 0.2;
-  int max_neighbors = 512;
+  int max_neighbors = 1024;
   std::string device = "gpu";
 };
 
@@ -339,7 +339,9 @@ int main(int argc, char** argv) {
      {"column_fraction", {"--column-fraction"},
       "solid fraction of the column the grains are placed in (0.2)", 1},
      {"max_neighbors", {"--max-neighbors"},
-      "room for neighbors of each grain (512)", 1},
+      "room for neighbors of each grain (1024, the most: the bounding "
+      "sphere of a slender 25 mm rock holds some 300 to 500 small rocks)",
+      1},
      {"device", {"--device"}, "gpu or cpu (gpu)", 1}}};
   argagg::parser_results args;
   try {

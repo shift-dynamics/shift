@@ -389,6 +389,45 @@ static Vec3 Minkowski(const Shape& a, const Shape& b, Vec3 c, Vec3 d) {
   return (c + Support(a, d)) - Support(b, -d);
 }
 
+/* the same, and the point of a it comes of (from b's center); the point of
+b is that less the support */
+static Vec3 Minkowski(const Shape& a, const Shape& b, Vec3 c, Vec3 d,
+                      Vec3& on_a) {
+  on_a = c + Support(a, d);
+  return on_a - Support(b, -d);
+}
+
+/* the point of contact of a portal (v1, v2, v3) of the Minkowski
+difference, with the points of a they come of (a1, a2, a3), whose plane,
+of unit normal dir, is the depth from the origin: the points of a and b at
+the origin's projection on the portal, interpolated by its barycentric
+coordinates (clamped to the portal), and their midpoint, as libccd's
+ccdMPRPenetration places it. Unlike the deepest points of each shape, it
+is where the two meet, even where a face or an edge is deepest */
+static Vec3 PortalPoint(Vec3 v1, Vec3 v2, Vec3 v3, Vec3 a1, Vec3 a2, Vec3 a3,
+                        Vec3 dir) {
+  const Vec3 p = Dot(v1, dir) * dir;
+  const Vec3 normal = Cross(v2 - v1, v3 - v1);
+  const float area = Dot(normal, normal);
+  float l1 = 1.0f / 3.0f, l2 = 1.0f / 3.0f, l3 = 1.0f / 3.0f;
+  if(area > 0.0f) {
+    l1 = std::max(0.0f, Dot(Cross(v2 - p, v3 - p), normal) / area);
+    l2 = std::max(0.0f, Dot(Cross(v3 - p, v1 - p), normal) / area);
+    l3 = std::max(0.0f, Dot(Cross(v1 - p, v2 - p), normal) / area);
+    const float sum = l1 + l2 + l3;
+    if(sum > 0.0f) {
+      l1 /= sum;
+      l2 /= sum;
+      l3 /= sum;
+    } else {
+      l1 = l2 = l3 = 1.0f / 3.0f;
+    }
+  }
+  const Vec3 on_a = l1 * a1 + l2 * a2 + l3 * a3;
+  const Vec3 on_b = on_a - (l1 * v1 + l2 * v2 + l3 * v3);
+  return 0.5f * (on_a + on_b);
+}
+
 /* v / |v|, false if |v| is not above tiny */
 static bool Unit(Vec3 v, float tiny, Vec3& u) {
   const float size = Length(v);
@@ -409,7 +448,7 @@ portal (v1, v2, v3) that the ray from c through the origin passes, refined
 until the support beyond it is within the tolerance; the depth is the
 distance of the origin from the portal's plane. The point is that of the
 faces in contact of two hulls or a hull and a triangle (ClippedPoint), or
-else the midpoint of the two deepest points */
+else that of the portal (PortalPoint) */
 static bool Collide(const Shape& a, const Shape& b, Vec3 c, float scale,
                     Vec3& n, float& depth, Vec3& point, float& spread,
                     float& weight) {
@@ -423,7 +462,8 @@ static bool Collide(const Shape& a, const Shape& b, Vec3 c, float scale,
   if(!Unit(-v0, 0.0f, dir)) {
     return false;
   }
-  Vec3 v1 = Minkowski(a, b, c, dir);
+  Vec3 a1, a2, a3;
+  Vec3 v1 = Minkowski(a, b, c, dir, a1);
   if(!(Dot(v1, dir) > 0.0f)) {
     return false;
   }
@@ -433,11 +473,11 @@ static bool Collide(const Shape& a, const Shape& b, Vec3 c, float scale,
     if(!Unit(v0, 0.0f, n)) {
       return false;
     }
-    point = 0.5f * ((c + Support(a, -n)) + Support(b, n));
+    point = a1 - 0.5f * v1;
     weight = depth;
     return depth > 0.0f;
   }
-  Vec3 v2 = Minkowski(a, b, c, dir);
+  Vec3 v2 = Minkowski(a, b, c, dir, a2);
   if(!(Dot(v2, dir) > 0.0f)) {
     return false;
   }
@@ -446,17 +486,19 @@ static bool Collide(const Shape& a, const Shape& b, Vec3 c, float scale,
   }
   if(Dot(dir, v0) > 0.0f) {
     std::swap(v1, v2);
+    std::swap(a1, a2);
     dir = -dir;
   }
   Vec3 v3;
   int k = 0;
   for(; k < kMprIterations; k++) {
-    v3 = Minkowski(a, b, c, dir);
+    v3 = Minkowski(a, b, c, dir, a3);
     if(!(Dot(v3, dir) > 0.0f)) {
       return false;
     }
     if(Dot(Cross(v1, v3), v0) < 0.0f) {
       v2 = v3;
+      a2 = a3;
       if(!Unit(Cross(v1 - v0, v3 - v0), tiny * scale, dir)) {
         return false;
       }
@@ -464,6 +506,7 @@ static bool Collide(const Shape& a, const Shape& b, Vec3 c, float scale,
     }
     if(Dot(Cross(v3, v2), v0) < 0.0f) {
       v1 = v3;
+      a1 = a3;
       if(!Unit(Cross(v3 - v0, v2 - v0), tiny * scale, dir)) {
         return false;
       }
@@ -479,7 +522,8 @@ static bool Collide(const Shape& a, const Shape& b, Vec3 c, float scale,
     if(!Unit(Cross(v2 - v1, v3 - v1), tiny * scale, dir)) {
       return false;
     }
-    const Vec3 v4 = Minkowski(a, b, c, dir);
+    Vec3 a4;
+    const Vec3 v4 = Minkowski(a, b, c, dir, a4);
     const float d4 = Dot(v4, dir);
     if(!(d4 > 0.0f)) {
       return false;
@@ -493,14 +537,18 @@ static bool Collide(const Shape& a, const Shape& b, Vec3 c, float scale,
     if(Dot(v1, x) > 0.0f) {
       if(Dot(v2, x) > 0.0f) {
         v1 = v4;
+        a1 = a4;
       } else {
         v3 = v4;
+        a3 = a4;
       }
     } else {
       if(Dot(v3, x) > 0.0f) {
         v2 = v4;
+        a2 = a4;
       } else {
         v1 = v4;
+        a1 = a4;
       }
     }
   }
@@ -509,12 +557,11 @@ static bool Collide(const Shape& a, const Shape& b, Vec3 c, float scale,
     return false;
   }
   n = -dir;
-  /* the point: of the faces in contact, or else the midpoint of the
-  deepest points */
+  /* the point: of the faces in contact, or else of the portal */
   if(a.count == 0 || b.count == 0 ||
      !ClippedPoint(a, b, c, n, point, spread, weight)) {
     spread = 0.0f;
-    point = 0.5f * ((c + Support(a, -n)) + Support(b, n));
+    point = PortalPoint(v1, v2, v3, a1, a2, a3, dir);
     weight = depth;
   }
   return true;
