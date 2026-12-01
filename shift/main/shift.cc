@@ -208,6 +208,19 @@ int main(int argc, char* argv[]) {
      "the curve from the light of the scene to the colors of the screen: "
      "reinhard (default) or aces (filmic)",
      "curve"},
+    {"section",
+     "show a section of the models, as the Section box of the Simulation "
+     "tab: the plane x-y, y-z or z-x, seen from its + or - side (the half "
+     "on that side is cut away), offset from the origin along its normal, "
+     "and turned by ANGLE degrees about the x, y or z AXIS, e.g. "
+     "z-x,+,0.01 or x-y,-,0,x,30",
+     "PLANE,SIDE,OFFSET[,AXIS,ANGLE]"},
+    {"grain-speed",
+     "color the grains of DEMs by their speed, as the Grains box of the "
+     "Simulation tab: opaque, in the color at 1 of the color map, from "
+     "FULL (model length units per second) on; at rest, and slower than "
+     "REST (default 0), seen through with OPACITY (default 0.05)",
+     "FULL[,OPACITY[,REST]]"},
     {"follow-ground",
      "with --follow: follow the ground under the body, level, so that the "
      "body is seen to bounce and tilt"},
@@ -265,6 +278,47 @@ int main(int argc, char* argv[]) {
       std::fprintf(stderr, "shift: --tone-map takes reinhard or aces\n");
       return 1;
     }
+  }
+  if(parser.isSet("section")) {
+    const QStringList section = parser.value("section").split(',');
+    const QStringList planes = {"x-y", "y-z", "z-x"};
+    const QStringList sides = {"+", "-"};
+    const QStringList axes = {"x", "y", "z"};
+    bool ok_offset = false, ok_angle = true;
+    const int size = int(section.size());
+    const int plane = size > 0 ? int(planes.indexOf(section[0])) : -1;
+    const int side = size > 1 ? int(sides.indexOf(section[1])) : -1;
+    const double offset = size > 2 ? section[2].toDouble(&ok_offset) : 0.0;
+    const int axis = size == 5 ? int(axes.indexOf(section[3])) : 0;
+    const double angle = size == 5 ? section[4].toDouble(&ok_angle) : 0.0;
+    if((size != 3 && size != 5) || plane < 0 || side < 0 || !ok_offset ||
+       axis < 0 || !ok_angle) {
+      std::fprintf(stderr, "shift: --section takes PLANE,SIDE,OFFSET or "
+                           "PLANE,SIDE,OFFSET,AXIS,ANGLE: PLANE x-y, y-z or "
+                           "z-x, SIDE + or -, AXIS x, y or z, e.g. "
+                           "z-x,+,0.01\n");
+      return 1;
+    }
+    window.set_section(plane, side, offset, axis, angle);
+  }
+  if(parser.isSet("grain-speed")) {
+    const QStringList grain = parser.value("grain-speed").split(',');
+    bool ok_full = false, ok_opacity = true;
+    const double full = grain[0].toDouble(&ok_full);
+    const double opacity =
+      grain.size() > 1 ? grain[1].toDouble(&ok_opacity) : 0.05;
+    bool ok_rest = true;
+    const double rest = grain.size() > 2 ? grain[2].toDouble(&ok_rest) : 0.0;
+    if(grain.size() > 3 || !ok_full || !(full > 0.0) || !ok_opacity ||
+       !(opacity > 0.0 && opacity <= 1.0) || !ok_rest ||
+       !(rest >= 0.0 && rest < full)) {
+      std::fprintf(stderr, "shift: --grain-speed takes "
+                           "FULL[,OPACITY[,REST]]: a speed above 0, an "
+                           "opacity above 0, at most 1, and a speed of rest "
+                           "from 0 to below FULL, e.g. 0.02,0.05,0.001\n");
+      return 1;
+    }
+    window.set_grain_speed_colors(full, opacity, rest);
   }
   window.show();
   if(!parser.positionalArguments().isEmpty()) {

@@ -141,6 +141,50 @@ public:
    * the default floor of a model without a ground plane. */
   void set_floor_below_model(float z);
 
+  /*! \brief cut the models with a plane, to see inside them: of every
+   * body, the part on the side of the plane that normal points to, in the
+   * inertial frame, is not drawn, nor met by the rays traced. The plane
+   * holds the points p with normal . p = offset. The insides of the solids
+   * cut, seen through the cut, are lit as the face of the cut. The floor,
+   * the sky and the water are not cut. */
+  void set_section(bool enabled, const ksl_vec3f_t& normal, float offset);
+  bool get_section_enabled() const {
+    return section_enabled_;
+  }
+  const ksl_vec3f_t& get_section_normal() const {
+    return section_normal_;
+  }
+  float get_section_offset() const {
+    return section_offset_;
+  }
+  /*! \brief color the grains of DEMs by their speed, to see a wave move
+   * through a bed: a grain at rest is drawn in the color at 0 of the
+   * color map of the stresses (set_color_map), and seen through, at
+   * least_opacity, as are the grains slower than rest_speed (which settle
+   * or creep); faster grains in the colors further along it, more opaque,
+   * up to the color at 1, opaque, from full_speed on (speeds in the
+   * model's units of length per second). Grains this colors are drawn
+   * untextured, by both the rasterizer and the ray tracer. */
+  void set_grain_speed_colors(bool enabled, float full_speed,
+                              float least_opacity, float rest_speed = 0.f);
+  bool get_grain_speed_colors() const {
+    return grain_speed_colors_;
+  }
+  float get_grain_full_speed() const {
+    return grain_full_speed_;
+  }
+  float get_grain_least_opacity() const {
+    return grain_least_opacity_;
+  }
+  float get_grain_rest_speed() const {
+    return grain_rest_speed_;
+  }
+  /*! \brief the spacing of the floor's grid lines, a power of ten near a
+   * quarter of the size of the model */
+  float get_grid_spacing() const {
+    return floor_spacing_;
+  }
+
   /*! \brief frame the camera on the current poses */
   void FrameScene();
 
@@ -435,6 +479,12 @@ private:
      * many, one after the other from first_instance */
     std::vector<uint32_t> level_first;
     std::vector<uint32_t> level_count;
+    /*! of the instances of each level, how many of the first are drawn
+     * hiding what is behind them; the others, after them, are grains
+     * colored by their speed seen through (set_grain_speed_colors) */
+    std::vector<uint32_t> level_solid;
+    /*! the mesh of grains (Scene::grain_count) */
+    bool grains = false;
   };
 
   /*! the control points of a terrain (SceneTerrain) for the tessellation
@@ -531,6 +581,13 @@ private:
   void UpdateEnvironment();
   /*! \brief the floor's axes and origin, a column major 4x4 matrix */
   void CopyFloorFrame(float out[16]) const;
+  /*! \brief the color (sRGB) and opacity of a grain colored by its speed
+   * (set_grain_speed_colors); false for any other instance, or with the
+   * grains not colored */
+  bool GrainTint(const Scene& scene, const SceneInstance& instance,
+                 float tint[4]) const;
+  /*! the section's normal and offset (set_section), or zeros */
+  void SectionUniforms(float section[4]) const;
   /*! \brief uploads the lights of the model in the current poses; false
    * if it has none, and the sun lights the scene */
   bool UpdateLights(QRhiResourceUpdateBatch* batch);
@@ -635,6 +692,13 @@ private:
   ksl_vec3f_t floor_v_ = ksl_vec3f(0.f, -1.f, 0.f);
   ksl_vec3f_t floor_normal_ = ksl_vec3f(0.f, 0.f, -1.f); // up, +z is down
   bool floor_below_model_ = false; /*!< see set_floor_below_model */
+  bool section_enabled_ = false; /*!< see set_section */
+  bool grain_speed_colors_ = false; /*!< see set_grain_speed_colors */
+  float grain_full_speed_ = 0.05f;
+  float grain_least_opacity_ = 0.05f;
+  float grain_rest_speed_ = 0.f;
+  ksl_vec3f_t section_normal_ = ksl_vec3f(0.f, 0.f, -1.f);
+  float section_offset_ = 0.f;
   float floor_spacing_ = 1.f;
   float floor_extent_ = 100.f;
 
@@ -695,6 +759,7 @@ private:
   std::unique_ptr<QRhiGraphicsPipeline> mesh_pipeline_;
   /*! mesh_pipeline_ blending the meshes that let light through */
   std::unique_ptr<QRhiGraphicsPipeline> transparent_pipeline_;
+  std::unique_ptr<QRhiGraphicsPipeline> grain_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> sky_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> floor_pipeline_;
 

@@ -44,6 +44,10 @@ static constexpr float kHistoryStatic = 64.f;
 static constexpr float kBlendStart = 4.f;
 static constexpr float kBlendEnd = 256.f;
 
+/*! grains colored by their speed at least this opaque hide what is behind
+ * them (Viewport::set_grain_speed_colors) */
+static constexpr float kGrainSolidOpacity = 0.5f;
+
 // uniform and storage buffer layouts, keep in sync with the shaders
 
 struct FrameUniforms {
@@ -65,6 +69,7 @@ struct FrameUniforms {
   // the colors of the stress drawn on flexible bodies (set_color_map),
   // sRGB; only mesh.frag declares them
   float color_map[shift::gui::Viewport::kColorMapSamples][4];
+  float section[4]; // the section's normal, its plane's offset (mesh.frag)
 };
 
 /*! the soil surface over SPH particles, see fluid_common.glsl */
@@ -236,8 +241,9 @@ static QByteArray GroundContents(const shift::gui::Scene& scene) {
 /*! per instance vertex attributes: the body origin pose, column major */
 struct InstanceAttributes {
   float model[16];
+  float tint[4]; // as in mesh.vert: sRGB color, opacity; w = 0 for none
 };
-static_assert(sizeof(InstanceAttributes) == 64);
+static_assert(sizeof(InstanceAttributes) == 80);
 
 /*! a vertex of the arrows of a coordinate frame, see axes.vert */
 struct AxesVertex {
@@ -413,6 +419,7 @@ struct RtUniforms {
                         // structure (low, high bits), z = 1 if any
   float color_map[shift::gui::Viewport::kColorMapSamples][4]; // as in
                                                               // FrameUniforms
+  float section[4]; // as in FrameUniforms
 };
 
 struct RtInstance {
@@ -567,6 +574,12 @@ static ksl_vec3f_t Normalized(const ksl_vec3f_t& v) {
   ksl_vec3f_t n;
   ksl_vec3f_normalized(&v, &n);
   return n;
+}
+
+/*! a color component from sRGB to linear, as SrgbToLinear in mesh.frag */
+static float SrgbToLinear(float c) {
+  return c <= 0.04045f ? c / 12.92f
+                       : std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
 
 static void CopyArray(const float* in, float* out) {
@@ -827,6 +840,75 @@ void shift::gui::Viewport::set_floor_enabled(bool enabled) {
   rt_frame_ = 0;
   rt_history_valid_ = false;
   update();
+}
+
+void shift::gui::Viewport::set_grain_speed_colors(bool enabled,
+                                                  float full_speed,
+                                                  float least_opacity,
+                                                  float rest_speed) {
+  grain_speed_colors_ = enabled;
+  grain_full_speed_ = std::max(full_speed, 1e-30f);
+  grain_rest_speed_ = std::clamp(rest_speed, 0.f, 0.999f * grain_full_speed_);
+  grain_least_opacity_ = std::clamp(least_opacity, 0.001f, 1.f);
+  // the ray tracer's instances hold the grains' colors
+  rt_instances_dirty_ = true;
+  rt_frame_ = 0;
+  rt_history_valid_ = false;
+  update();
+}
+
+bool shift::gui::Viewport::GrainTint(const Scene& scene,
+                                     const SceneInstance& instance,
+                                     float tint[4]) const {
+  const int g = instance.body_index - scene.body_count;
+  if(!grain_speed_colors_ || g < 0) {
+    return false;
+  }
+  const float speed = size_t(g) < poses_.grain_speeds.size()
+                        ? poses_.grain_speeds[size_t(g)]
+                        : 0.f;
+  const float t =
+    std::clamp((speed - grain_rest_speed_) /
+                 (grain_full_speed_ - grain_rest_speed_), 0.f, 1.f);
+  // the color map at t, between its samples (as mesh.frag the stress's)
+  ksl_vec3f_t color = ksl_vec3f(t, 0.2f, 1.f - t);
+  const size_t n = color_map_.size();
+  if(n == 1) {
+    color = color_map_[0];
+  } else if(n > 1) {
+    const float x = t * float(n - 1);
+    const size_t k = std::min(size_t(x), n - 2);
+    const float f = x - float(k);
+    color = color_map_[k];
+    ksl_vec3f_scale(&color, 1.f - f);
+    ksl_axpy_vvf(f, &color_map_[k + 1], &color);
+  }
+  tint[0] = color.x;
+  tint[1] = color.y;
+  tint[2] = color.z;
+  tint[3] = grain_least_opacity_ + (1.f - grain_least_opacity_) * t;
+  return true;
+}
+
+void shift::gui::Viewport::set_section(bool enabled,
+                                       const ksl_vec3f_t& normal,
+                                       float offset) {
+  section_enabled_ = enabled;
+  section_normal_ = Normalized(normal);
+  section_offset_ = offset;
+  rt_frame_ = 0;
+  rt_history_valid_ = false;
+  update();
+}
+
+void shift::gui::Viewport::SectionUniforms(float section[4]) const {
+  if(section_enabled_) {
+    CopyVector(section_normal_, section_offset_, section);
+  } else {
+    // a zero normal: no point is beyond the plane
+    const float none[4] = {0.f, 0.f, 0.f, 0.f};
+    CopyArray(none, section);
+  }
 }
 
 void shift::gui::Viewport::set_frame_axes(std::vector<FrameAxes> axes) {
@@ -1698,6 +1780,7 @@ void shift::gui::Viewport::ReleaseAll() {
   points_pipeline_.reset();
   spider_pipeline_.reset();
   transparent_pipeline_.reset();
+  grain_pipeline_.reset();
   mesh_pipeline_.reset();
   raster_bindings_.reset();
   instance_buffer_.reset();
@@ -2075,7 +2158,8 @@ void shift::gui::Viewport::CreatePipelines() {
      QRhiVertexInputAttribute(1, 3, QRhiVertexInputAttribute::Float4, 0),
      QRhiVertexInputAttribute(1, 4, QRhiVertexInputAttribute::Float4, 16),
      QRhiVertexInputAttribute(1, 5, QRhiVertexInputAttribute::Float4, 32),
-     QRhiVertexInputAttribute(1, 6, QRhiVertexInputAttribute::Float4, 48)});
+     QRhiVertexInputAttribute(1, 6, QRhiVertexInputAttribute::Float4, 48),
+     QRhiVertexInputAttribute(1, 7, QRhiVertexInputAttribute::Float4, 64)});
   mesh_pipeline_->setVertexInputLayout(layout);
   CreatePipeline(mesh_pipeline_.get());
 
@@ -2140,6 +2224,14 @@ void shift::gui::Viewport::CreatePipelines() {
   transparent_pipeline_->setTargetBlends({blend});
   transparent_pipeline_->setVertexInputLayout(layout);
   transparent_pipeline_->create();
+  // the grains colored by their speed that are nearly opaque (the moving
+  // ones): blended by their opacity, but hiding what is behind them, so
+  // that they are seen in depth order (set_grain_speed_colors)
+  grain_pipeline_.reset(make_pipeline("mesh.vert.qsb", "mesh.frag.qsb",
+                                      raster_bindings_.get(), true));
+  grain_pipeline_->setTargetBlends({blend});
+  grain_pipeline_->setVertexInputLayout(layout);
+  grain_pipeline_->create();
 
   // particles: the meshes' vertices, and the centre of each instance
   particle_pipeline_.reset(make_pipeline("particle.vert.qsb", "mesh.frag.qsb",
@@ -3446,6 +3538,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
     }
     gpu.level_first.assign(mesh.lods.size() + 1, 0);
     gpu.level_count.assign(mesh.lods.size() + 1, 0);
+    gpu.level_solid.assign(mesh.lods.size() + 1, 0);
     gpu_meshes_.push_back(std::move(gpu));
   }
   // the instances of a mesh are contiguous (Scene::instances)
@@ -3455,6 +3548,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
       gpu.first_instance = quint32(i);
     }
     gpu.instance_count++;
+    gpu.grains = scene.instances[i].body_index >= scene.body_count;
   }
 
   // the particles of the SPH soils, uploaded with the updates
@@ -3898,6 +3992,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       k++) {
     CopyVector(color_map_[k], 1.f, frame.color_map[k]);
   }
+  SectionUniforms(frame.section);
   batch->updateDynamicBuffer(frame_ubo_.get(), 0, sizeof(frame), &frame);
 
   const bool have_poses = simulation_ && !poses_.bodies.empty();
@@ -3986,7 +4081,9 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       gpu.level_count[size_t(levels[i])]++;
     }
     // the drawn instances first in each mesh's range, by level; a hidden
-    // body's meshes collapse to a point, and draw nothing
+    // body's meshes collapse to a point, and draw nothing. Within a level,
+    // the instances that hide what is behind them first (level_solid), then
+    // the grains colored by their speed that are seen through, from the end
     for(auto& gpu : gpu_meshes_) {
       uint32_t first = gpu.first_instance;
       gpu.drawn_count = 0;
@@ -3995,7 +4092,12 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         first += gpu.level_count[l];
         gpu.drawn_count += gpu.level_count[l];
       }
-      std::fill(gpu.level_count.begin(), gpu.level_count.end(), 0u);
+      std::fill(gpu.level_solid.begin(), gpu.level_solid.end(), 0u);
+    }
+    // of each mesh and level, the instances seen through placed so far
+    std::vector<std::vector<uint32_t>> seen_through(gpu_meshes_.size());
+    for(size_t m = 0; m < gpu_meshes_.size(); m++) {
+      seen_through[m].assign(gpu_meshes_[m].level_count.size(), 0u);
     }
     std::vector<InstanceAttributes> instances(scene.instances.size());
     for(size_t i = 0; i < scene.instances.size(); i++) {
@@ -4005,8 +4107,15 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       const SceneInstance& instance = scene.instances[i];
       GpuMesh& gpu = gpu_meshes_[instance.mesh_index];
       const size_t l = size_t(levels[i]);
+      float tint[4] = {0.f, 0.f, 0.f, 0.f};
+      const bool tinted = GrainTint(scene, instance, tint);
+      uint32_t& through = seen_through[size_t(instance.mesh_index)][l];
       InstanceAttributes& drawn =
-        instances[gpu.level_first[l] + gpu.level_count[l]++];
+        tinted && tint[3] < kGrainSolidOpacity
+          ? instances[gpu.level_first[l] + gpu.level_count[l] - 1 -
+                      through++]
+          : instances[gpu.level_first[l] + gpu.level_solid[l]++];
+      std::copy(tint, tint + 4, drawn.tint);
       if(is_body_shown(instance.body_index) &&
          is_mesh_shown(instance.mesh_index)) {
         CopyPlacedMatrix(poses_.bodies[instance.body_index], instance,
@@ -4128,18 +4237,30 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
   cb->draw(6);
 
   // one instanced draw per mesh, either those that hide what is behind
-  // them or those that let light through (Scene::meshes opacity below 1)
+  // them or those that let light through (Scene::meshes opacity below 1);
+  // the grains colored by their speed (set_grain_speed_colors) in both:
+  // the nearly opaque ones (level_solid) hiding what is behind them, the
+  // others let through
   auto draw_meshes = [&](bool transparent) {
-    cb->setGraphicsPipeline(transparent ? transparent_pipeline_.get()
-                                        : mesh_pipeline_.get());
-    cb->setViewport(viewport);
+    QRhiGraphicsPipeline* const base =
+      transparent ? transparent_pipeline_.get() : mesh_pipeline_.get();
+    QRhiGraphicsPipeline* pipeline = nullptr;
     const Scene& scene = simulation_->get_scene();
     for(size_t i = 0; i < gpu_meshes_.size(); i++) {
       const GpuMesh& gpu = gpu_meshes_[i];
+      const bool tinted = gpu.grains && grain_speed_colors_;
       if(gpu.drawn_count == 0 ||
          (tessellate && scene.meshes[i].terrain >= 0) ||
-         (scene.meshes[i].opacity < 1.f) != transparent) {
+         (!tinted && (scene.meshes[i].opacity < 1.f) != transparent)) {
         continue; // terrains are tessellated below
+      }
+      QRhiGraphicsPipeline* const wanted =
+        tinted && !transparent ? grain_pipeline_.get() : base;
+      int bound = -1;
+      if(wanted != pipeline) {
+        pipeline = wanted;
+        cb->setGraphicsPipeline(pipeline);
+        cb->setViewport(viewport);
       }
       if(gpu.has_cad && cad_pipeline_ &&
          !is_flex_mesh_surface(
@@ -4148,9 +4269,15 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       }
       // the mesh, then each of its levels of detail, for its instances,
       // each with its material (an impostor's its own)
-      int bound = -1;
       for(size_t l = 0; l < gpu.level_count.size(); l++) {
-        if(gpu.level_count[l] == 0) {
+        // the instances of the level drawn in this pass
+        uint32_t skip = 0, count = gpu.level_count[l];
+        if(tinted) {
+          skip = transparent ? gpu.level_solid[l] : 0u;
+          count = transparent ? gpu.level_count[l] - gpu.level_solid[l]
+                              : gpu.level_solid[l];
+        }
+        if(count == 0) {
           continue;
         }
         const int material =
@@ -4172,10 +4299,11 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         const QRhiCommandBuffer::VertexInput inputs[2] = {
           {vertices, 0},
           {instance_buffer_.get(),
-           gpu.level_first[l] * quint32(sizeof(InstanceAttributes))}};
+           (gpu.level_first[l] + skip) *
+             quint32(sizeof(InstanceAttributes))}};
         cb->setVertexInput(0, 2, inputs, indices, 0,
                            QRhiCommandBuffer::IndexUInt32);
-        cb->drawIndexed(index_count, gpu.level_count[l]);
+        cb->drawIndexed(index_count, count);
       }
     }
   };
@@ -4533,6 +4661,16 @@ bool shift::gui::Viewport::UploadInstances(QRhiResourceUpdateBatch* batch,
       }
       instances[i].lods[0] = count;
     }
+    float tint[4];
+    if(instance.mesh_index < mesh_count && GrainTint(scene, instance, tint)) {
+      // a grain colored by its speed: that color, untextured, and seen
+      // through as much as it is not opaque
+      for(int k = 0; k < 3; k++) {
+        instances[i].albedo[k] = SrgbToLinear(tint[k]);
+      }
+      instances[i].optical[0] = tint[3];
+      instances[i].offsets[1] = instances[i].lods[1] = -1;
+    }
     if(!is_instance_drawn(instance)) {
       // far beyond anything a ray reaches: its triangles are never tested
       for(int k = 0; k < 3; k++) {
@@ -4679,6 +4817,7 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
         k++) {
       CopyVector(color_map_[k], 1.f, uniforms.color_map[k]);
     }
+    SectionUniforms(uniforms.section);
     // angle subtended by a pixel, to scale the denoiser's depth tolerances
     const float spread =
       2.f * std::tan(0.5f * camera_.get_fov_y() * float(M_PI) / 180.f) /

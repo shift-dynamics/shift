@@ -2298,9 +2298,14 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem) {
 void shift::gui::Simulation::ShowGrains(
   const DemView& view, const shift::core::dem::State& state) {
   poses_.bodies.resize(bodies_.size() + size_t(scene_.grain_count));
+  poses_.grain_speeds.resize(size_t(scene_.grain_count), 0.f);
+  const size_t first_grain = view.first - bodies_.size();
   for(size_t g = 0; g < state.size(); g++) {
     poses_.bodies[view.first + g] =
       GrainPose(state.position[g].data(), state.orientation[g].data());
+    const auto& v = state.velocity[g];
+    poses_.grain_speeds[first_grain + g] =
+      std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
   }
   poses_changed_ = true;
 }
@@ -2334,8 +2339,10 @@ void shift::gui::Simulation::InterpolateGrains(size_t i0, size_t i1,
   }
   const GrainRecord* a = grains_.data() + i0 * grain_records_;
   const GrainRecord* b = grains_.data() + i1 * grain_records_;
+  poses_.grain_speeds.resize(size_t(scene_.grain_count), 0.f);
   for(const auto& view : dem_views_) {
     const size_t count = view.dem->get_initial_grains().size();
+    const size_t first_grain = view.first - bodies_.size();
     for(size_t g = 0; g < count; g++) {
       const GrainRecord& r0 = a[view.record + g];
       const GrainRecord& r1 = b[view.record + g];
@@ -2344,6 +2351,14 @@ void shift::gui::Simulation::InterpolateGrains(size_t i0, size_t i1,
       Interpolate(r0.position, r0.orientation, r1.position, r1.orientation, p,
                   position, q);
       poses_.bodies[view.first + g] = GrainPose(position, q);
+      // the velocity, linearly between the knot points
+      float speed = 0.f;
+      for(int k = 0; k < 3; k++) {
+        const float v =
+          r0.velocity[k] + float(p) * (r1.velocity[k] - r0.velocity[k]);
+        speed += v * v;
+      }
+      poses_.grain_speeds[first_grain + g] = std::sqrt(speed);
     }
   }
   shown_i0_ = i0;

@@ -432,6 +432,9 @@ private:
 struct Poses {
   double time = 0.0;
   std::vector<ksl_SE3f_t> bodies;
+  /*! the speed of each grain (Scene::grain_count), of its center of mass;
+   * empty where none was recorded (the grains as the model placed them) */
+  std::vector<float> grain_speeds;
   /*! the intensity of each of Scene::lights at the time (a controller may
    * change it, as a brake lamp); empty: SceneLight::intensity */
   std::vector<float> lights;

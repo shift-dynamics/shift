@@ -16,6 +16,7 @@ layout(location = 2) out vec3 body_position;
 layout(location = 3) out vec3 body_normal;
 layout(location = 4) out vec2 uv;
 layout(location = 5) flat out mat3 body_rotation;
+layout(location = 10) flat out vec4 tint; // none (mesh.vert)
 
 #include "terrain_common.glsl"
 
@@ -34,5 +35,6 @@ void main() {
   body_normal = normal;
   uv = xy;
   body_rotation = mat3(1.0);
+  tint = vec4(0.0);
   gl_Position = frame.view_projection * vec4(world, 1.0);
 }

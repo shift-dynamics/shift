@@ -9,6 +9,9 @@ layout(location = 3) in vec4 in_model_0;
 layout(location = 4) in vec4 in_model_1;
 layout(location = 5) in vec4 in_model_2;
 layout(location = 6) in vec4 in_model_3;
+// per instance: the color (sRGB) and opacity it is drawn with in place of
+// its material's, as a grain colored by its speed; w = 0 for none
+layout(location = 7) in vec4 in_tint;
 
 layout(location = 0) out vec3 world_position;
 layout(location = 1) out vec3 world_normal;
@@ -16,6 +19,7 @@ layout(location = 2) out vec3 body_position;
 layout(location = 3) out vec3 body_normal;
 layout(location = 4) out vec2 uv;
 layout(location = 5) flat out mat3 body_rotation; // body to world
+layout(location = 10) flat out vec4 tint;
 
 layout(std140, binding = 0) uniform Frame {
   mat4 view_projection;
@@ -52,5 +56,6 @@ void main() {
   body_position = in_position;
   body_normal = in_normal;
   uv = in_uv;
+  tint = in_tint;
   gl_Position = frame.view_projection * world;
 }
