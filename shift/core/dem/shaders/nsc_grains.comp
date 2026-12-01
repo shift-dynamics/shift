@@ -15,10 +15,11 @@ layout(std430, binding = 3) writeonly buffer GrainOmega { vec4 grain_omega[]; };
 layout(std430, binding = 4) buffer GrainQuaternion { vec4 grain_quaternion[]; };
 layout(std430, binding = 5) readonly buffer Velocity { vec4 velocity[]; };
 layout(std430, binding = 6) readonly buffer Omega { vec4 end_omega[]; };
+layout(std430, binding = 7) readonly buffer Flags { uint flags[]; };
 
 void main() {
   const uint g = gl_GlobalInvocationID.x;
-  if(g >= grains) {
+  if(g >= grains || (flags[1] & kOutOfRoom) != 0u) {
     return;
   }
   ivec4 a = grain_anchor[g];

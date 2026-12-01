@@ -1,0 +1,36 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// DEM pass 7 (in a search): each sphere's new list, built apart from the
+// old one while the old was read, becomes its list: the neighbors and
+// their histories from the start the scan gave it on, and its start and
+// count; and the neighbors listed
+
+#include "dem_common.glsl"
+
+layout(std430, binding = 0) readonly buffer ListCount { uint list_count[]; };
+layout(std430, binding = 1) readonly buffer ListStart { uint list_start[]; };
+layout(std430, binding = 2) readonly buffer NeighborScratch { uint found[]; };
+layout(std430, binding = 3) readonly buffer HistoryScratch { vec4 kept[]; };
+layout(std430, binding = 4) writeonly buffer NeighborList { uvec2 neighbor_list[]; };
+layout(std430, binding = 5) writeonly buffer Neighbor { uint neighbor[]; };
+layout(std430, binding = 6) writeonly buffer History { vec4 history[]; };
+layout(std430, binding = 7) buffer Flags { uint flags[]; };
+
+void main() {
+  const uint s = gl_GlobalInvocationID.x;
+  if(s >= spheres || flags[0] == 0u || (flags[1] & kOutOfRoom) != 0u) {
+    return;
+  }
+  const uint base = list_start[s], n = list_count[s];
+  for(uint k = 0u; k < n; k++) {
+    neighbor[base + k] = found[base + k];
+    history[base + k] = kept[base + k];
+  }
+  neighbor_list[s] = uvec2(base, n);
+  if(s == 0u) {
+    flags[7] = list_start[spheres];
+  }
+}

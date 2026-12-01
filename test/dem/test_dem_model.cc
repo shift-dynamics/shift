@@ -1168,3 +1168,64 @@ f 4 5 8
     EXPECT_LT(std::abs(q[0]) + std::abs(q[1]) + std::abs(q[2]), 1e-3f);
   }
 }
+
+/* the grains of the bottom layer of the lattice, in the box of "frozen",
+stay where they are while the top layer falls onto them; the saved file
+names them frozen, and a model filled from it freezes them again; with the
+non-smooth method, frozen grains are an error. The plate starts 5 m up */
+TEST(DemModel, FrozenGrainsStayAndAreSaved) {
+  const std::string file = testing::TempDir() + "/dem_frozen_saved.csv";
+  std::remove(file.c_str());
+  const std::string frozen =
+    R"("frozen": [{"min": [-0.03, -0.03, -0.008], "max": [0.03, 0.03, 0]}],)";
+  shift::core::dem::State end;
+  std::vector<uint8_t> initial_frozen;
+  {
+    shift::core::Context context;
+    LoadPlateOnGrains(context, "cpu", 0.1, 0.05, 4e-5, kLattice,
+                      frozen + R"("save": ")" + file + R"(",)", 5.0);
+    shift::core::force_module::Dem* dem = GetDem(context);
+    ASSERT_NE(dem, nullptr);
+    const shift::core::dem::State start = dem->get_initial_grains();
+    context.Simulate();
+    dem->GetGrains(end);
+    size_t frozen_count = 0;
+    double top_moved = 0.0;
+    for(size_t g = 0; g < start.size(); g++) {
+      const bool bottom = start.position[g][2] > -0.008;
+      EXPECT_EQ(start.IsFrozen(g), bottom);
+      EXPECT_EQ(end.IsFrozen(g), bottom);
+      if(bottom) {
+        frozen_count++;
+        /* to the precision of the anchored offsets */
+        for(int k = 0; k < 3; k++) {
+          EXPECT_NEAR(end.position[g][k], start.position[g][k], 1e-8);
+        }
+        EXPECT_EQ(end.velocity[g], (std::array<float, 3>{0.0f, 0.0f, 0.0f}));
+      } else {
+        top_moved = std::max(top_moved,
+                             end.position[g][2] - start.position[g][2]);
+      }
+    }
+    std::printf("%zu of %zu grains frozen; the top layer fell %.3g mm\n",
+                frozen_count, start.size(), 1e3 * top_moved);
+    EXPECT_EQ(frozen_count, 16u);
+    EXPECT_GT(top_moved, 1e-4);
+    initial_frozen = start.frozen;
+  }
+  {
+    shift::core::Context context;
+    LoadPlateOnGrains(context, "cpu", 0.1, 0.01, 4e-5,
+                      R"([{"file": ")" + file + R"("}])", "", 5.0);
+    shift::core::force_module::Dem* dem = GetDem(context);
+    ASSERT_NE(dem, nullptr);
+    const auto& initial = dem->get_initial_grains();
+    EXPECT_EQ(initial.frozen, initial_frozen);
+    EXPECT_EQ(initial.position, end.position);
+  }
+  shift::core::Context context;
+  EXPECT_THROW(LoadPlateOnGrains(context, "cpu", 0.1, 0.01, 4e-5, kLattice,
+                                 frozen + R"("contact_method": "nsc",)", 5.0),
+               shift::core::Exception);
+  std::remove(file.c_str());
+}

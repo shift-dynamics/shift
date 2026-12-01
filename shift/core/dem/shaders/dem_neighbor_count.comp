@@ -1,0 +1,52 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// DEM pass 5 (in a search): the count of each sphere's neighbors, the
+// spheres of other grains within the margin, at most max_neighbors, which
+// the scan sums into the start of each sphere's new list; and the most
+// neighbors of any sphere
+
+#include "dem_common.glsl"
+
+layout(std430, binding = 0) readonly buffer SphereAnchor { ivec4 sphere_anchor[]; };
+layout(std430, binding = 1) readonly buffer SphereOffset { vec4 sphere_offset[]; };
+layout(std430, binding = 2) readonly buffer Start { uint start[]; };
+layout(std430, binding = 3) readonly buffer Order { uint order[]; };
+layout(std430, binding = 4) writeonly buffer ListCount { uint list_count[]; };
+layout(std430, binding = 5) buffer Flags { uint flags[]; };
+
+void main() {
+  const uint s = gl_GlobalInvocationID.x;
+  if(s >= spheres || flags[0] == 0u || (flags[1] & kOutOfRoom) != 0u) {
+    return;
+  }
+  const ivec4 a = sphere_anchor[s];
+  const vec4 x = sphere_offset[s];
+  uint total = 0u;
+  uint hashes[27];
+  const int cells = NeighborCells(Cell(a.xyz, x.xyz), hashes);
+  for(int c = 0; c < cells; c++) {
+    const uint first = start[hashes[c]], end = start[hashes[c] + 1u];
+    for(uint k = first; k < end; k++) {
+      const uint t = order[k];
+      const ivec4 b = sphere_anchor[t];
+      if(t == s || b.w == a.w) {
+        continue;
+      }
+      const vec4 y = sphere_offset[t];
+      /* the distance as the pair computes it, lower index first */
+      const vec3 rel = s < t ? Relative(a.xyz, x.xyz, b.xyz, y.xyz)
+                             : Relative(b.xyz, y.xyz, a.xyz, x.xyz);
+      if(length(rel) < x.w + y.w + margin) {
+        total++;
+      }
+    }
+  }
+  list_count[s] = min(total, max_neighbors);
+  atomicMax(flags[2], total);
+  if(total > max_neighbors) {
+    atomicOr(flags[1], kTooManyNeighbors);
+  }
+}

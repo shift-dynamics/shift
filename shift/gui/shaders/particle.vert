@@ -16,6 +16,7 @@ layout(location = 2) out vec3 body_position;
 layout(location = 3) out vec3 body_normal;
 layout(location = 4) out vec2 uv;
 layout(location = 5) flat out mat3 body_rotation; // body to world
+layout(location = 10) flat out vec4 tint; // none (mesh.vert)
 
 layout(std140, binding = 0) uniform Frame {
   mat4 view_projection;
@@ -46,6 +47,7 @@ void main() {
   vec3 world = in_center.xyz + in_position;
   world_position = world;
   body_rotation = mat3(1.0);
+  tint = vec4(0.0);
   world_normal = in_normal;
   body_position = in_position;
   body_normal = in_normal;

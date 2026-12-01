@@ -72,8 +72,10 @@ Follows the conventions of the original OpenGL workspace:
   normalized) and draws each grain as an instance of the mesh of its shape
   (Scene::grain_count). Run and AdoptShownState restart the grains from
   those shown (Dem::SetGrains), without the history of their contacts,
-  Reset from the grains as the model placed them. An HDF5 log holds no
-  grains: they are shown as the model placed them.
+  Reset from the grains as the model placed them. An HDF5 log holds the
+  grains of each row (/dem, see logger::HDF5), which become those of its
+  knot points; in a log without them, the grains are shown as the model
+  placed them.
 - The workspace jogs joints by editing q in the context directly. That is
   only possible while no simulation is being computed; AdoptShownState
   first moves the context to the configuration shown and discards the

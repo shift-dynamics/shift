@@ -254,6 +254,31 @@ the bed feels the force of every rock it touches, and sinks into it, making
 a crater.
 
 
+Impact into asteroid regolith
+*****************************
+
+.. raw:: html
+
+    <video src="_static/asteroid_impact_section.webm" width="640" controls>
+    </video>
+
+.. raw:: html
+
+    <video src="_static/asteroid_impact_speed.webm" width="640" controls>
+    </video>
+
+
+A probe, a cube 5 cm on a side of 200 g, strikes a bed of 93,742 rocks like
+the regolith of the asteroid Bennu at 10 cm/s, 45° from the vertical, in
+Bennu's gravity of 7e-5 m/s². The rocks, convex hulls 3 to 25 mm across,
+follow the size distribution of the rocks counted on Bennu's surface. The
+first video cuts the bed with a section plane along the probe's path; the
+second colors the rocks by their speed, translucent at rest and opaque in
+motion, so that the disturbance spreading from the probe can be seen. The
+probe loses 72 % of its kinetic energy in the bed and leaves it after about
+2 s. See :ref:`examples` for the models.
+
+
 Mobility analysis and interactive positioning
 **********************************************
 

@@ -21,7 +21,7 @@ layout(std430, binding = 3) readonly buffer GrainQuaternion { vec4 grain_quatern
 layout(std430, binding = 4) readonly buffer FirstSphere { uint first_sphere[]; };
 layout(std430, binding = 5) readonly buffer TemplateMass { vec4 template_mass[]; };
 layout(std430, binding = 6) readonly buffer TemplateSpheres { uvec4 template_spheres[]; };
-layout(std430, binding = 7) readonly buffer NeighborCount { uint neighbor_count[]; };
+layout(std430, binding = 7) readonly buffer NeighborList { uvec2 neighbor_list[]; }; // start, count
 layout(std430, binding = 8) readonly buffer OtherContact { uint other_contact[]; };
 layout(std430, binding = 9) readonly buffer ContactStart { uint contact_start[]; };
 layout(std430, binding = 10) readonly buffer Contacts { vec4 contacts[]; };
@@ -68,8 +68,8 @@ void main() {
     const uint first = first_sphere[g], spheres_n = template_spheres[t].y;
     for(uint k = 0u; k < spheres_n; k++) {
       const uint s = first + k;
-      const uint base = s * max_neighbors;
-      for(uint j = 0u; j < neighbor_count[s]; j++) {
+      const uint base = neighbor_list[s].x;
+      for(uint j = 0u; j < neighbor_list[s].y; j++) {
         const uint c = other_contact[base + j];
         if(c == kNone || c >= count) {
           continue;

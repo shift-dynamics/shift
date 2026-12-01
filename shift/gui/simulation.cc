@@ -2298,9 +2298,14 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem) {
 void shift::gui::Simulation::ShowGrains(
   const DemView& view, const shift::core::dem::State& state) {
   poses_.bodies.resize(bodies_.size() + size_t(scene_.grain_count));
+  poses_.grain_speeds.resize(size_t(scene_.grain_count), 0.f);
+  const size_t first_grain = view.first - bodies_.size();
   for(size_t g = 0; g < state.size(); g++) {
     poses_.bodies[view.first + g] =
       GrainPose(state.position[g].data(), state.orientation[g].data());
+    const auto& v = state.velocity[g];
+    poses_.grain_speeds[first_grain + g] =
+      std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
   }
   poses_changed_ = true;
 }
@@ -2334,8 +2339,10 @@ void shift::gui::Simulation::InterpolateGrains(size_t i0, size_t i1,
   }
   const GrainRecord* a = grains_.data() + i0 * grain_records_;
   const GrainRecord* b = grains_.data() + i1 * grain_records_;
+  poses_.grain_speeds.resize(size_t(scene_.grain_count), 0.f);
   for(const auto& view : dem_views_) {
     const size_t count = view.dem->get_initial_grains().size();
+    const size_t first_grain = view.first - bodies_.size();
     for(size_t g = 0; g < count; g++) {
       const GrainRecord& r0 = a[view.record + g];
       const GrainRecord& r1 = b[view.record + g];
@@ -2344,6 +2351,14 @@ void shift::gui::Simulation::InterpolateGrains(size_t i0, size_t i1,
       Interpolate(r0.position, r0.orientation, r1.position, r1.orientation, p,
                   position, q);
       poses_.bodies[view.first + g] = GrainPose(position, q);
+      // the velocity, linearly between the knot points
+      float speed = 0.f;
+      for(int k = 0; k < 3; k++) {
+        const float v =
+          r0.velocity[k] + float(p) * (r1.velocity[k] - r0.velocity[k]);
+        speed += v * v;
+      }
+      poses_.grain_speeds[first_grain + g] = std::sqrt(speed);
     }
   }
   shown_i0_ = i0;
@@ -2650,10 +2665,101 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       }
     }
 
+    /* the grains of the DEMs, row by row; a log older than their logging
+    holds none, and they are shown as the model placed them */
+    struct DemRows {
+      H5::DataSet position, orientation, velocity, angular_velocity;
+      std::vector<double> positions;
+      std::vector<float> orientations, velocities, angular_velocities;
+    };
+    std::vector<DemRows> dem_rows(dem_views_.size());
+    bool logged_grains = !dem_views_.empty();
+    for(size_t v = 0; v < dem_views_.size() && logged_grains; v++) {
+      const DemView& view = dem_views_[v];
+      const std::string path =
+        "/dem/" + view.dem->FullyQualifiedName(view.dem->get_name());
+      if(!file.nameExists("/dem") || !file.nameExists(path)) {
+        logged_grains = false;
+        break;
+      }
+      H5::Group group = file.openGroup(path);
+      const size_t n = view.dem->get_initial_grains().size();
+      int64_t count = 0;
+      group.openAttribute("grain_count")
+        .read(H5::PredType::NATIVE_INT64, &count);
+      std::vector<uint32_t> shapes(n);
+      if(count == int64_t(n) && n > 0) {
+        group.openDataSet("template_index")
+          .read(shapes.data(), H5::PredType::NATIVE_UINT32);
+      }
+      if(count != int64_t(n) ||
+         shapes != view.dem->get_initial_grains().template_index) {
+        throw shift::core::Exception(error_prefix + path +
+                                     " does not match the grains of the "
+                                     "model");
+      }
+      DemRows& d = dem_rows[v];
+      d.position = group.openDataSet("position");
+      d.orientation = group.openDataSet("orientation");
+      d.velocity = group.openDataSet("velocity");
+      d.angular_velocity = group.openDataSet("angular_velocity");
+      if(Rows(d.position) < rows || Rows(d.orientation) < rows ||
+         Rows(d.velocity) < rows || Rows(d.angular_velocity) < rows) {
+        throw shift::core::Exception(error_prefix + path + " is incomplete");
+      }
+      d.positions.resize(3 * n);
+      d.orientations.resize(4 * n);
+      d.velocities.resize(3 * n);
+      d.angular_velocities.resize(3 * n);
+    }
+    /* row r of a dataset of rows x n x columns into values */
+    const auto read_row = [](H5::DataSet& dataset, size_t r, size_t n,
+                             hsize_t columns, void* values,
+                             const H5::PredType& type) {
+      if(n == 0) {
+        return;
+      }
+      H5::DataSpace file_space = dataset.getSpace();
+      const hsize_t start[3] = {r, 0, 0}, size[3] = {1, n, columns};
+      file_space.selectHyperslab(H5S_SELECT_SET, size, start);
+      H5::DataSpace memory_space(3, size);
+      dataset.read(values, type, memory_space, file_space);
+    };
+
+    if(logged_grains) {
+      ReportLoad("Reading the grains");
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     for(size_t r = 0; r < rows; r++) {
       if(!times_.empty() && !(times[r] > times_.back())) {
         continue; // a repeated time: Observe keeps the first
+      }
+      if(logged_grains) {
+        const size_t first = grains_.size();
+        grains_.resize(first + grain_records_);
+        for(size_t v = 0; v < dem_views_.size(); v++) {
+          DemRows& d = dem_rows[v];
+          const size_t n = dem_views_[v].dem->get_initial_grains().size();
+          read_row(d.position, r, n, 3, d.positions.data(),
+                   H5::PredType::NATIVE_DOUBLE);
+          read_row(d.orientation, r, n, 4, d.orientations.data(),
+                   H5::PredType::NATIVE_FLOAT);
+          read_row(d.velocity, r, n, 3, d.velocities.data(),
+                   H5::PredType::NATIVE_FLOAT);
+          read_row(d.angular_velocity, r, n, 3, d.angular_velocities.data(),
+                   H5::PredType::NATIVE_FLOAT);
+          GrainRecord* records = grains_.data() + first + dem_views_[v].record;
+          for(size_t g = 0; g < n; g++) {
+            for(int k = 0; k < 3; k++) {
+              records[g].position[k] = d.positions[3 * g + k];
+              records[g].velocity[k] = d.velocities[3 * g + k];
+              records[g].angular_velocity[k] = d.angular_velocities[3 * g + k];
+            }
+            for(int k = 0; k < 4; k++) {
+              records[g].orientation[k] = d.orientations[4 * g + k];
+            }
+          }
+        }
       }
       times_.push_back(times[r]);
       states_.insert(states_.end(), states.begin() + r * state_size_,
@@ -2687,9 +2793,9 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
   } catch(H5::Exception& e) {
     throw shift::core::Exception(error_prefix + e.getDetailMsg());
   }
-  if(!dem_views_.empty()) {
-    SHIFT_WARNING("Log " + filename + ": a log holds no grains of the DEM; "
-                  "they are shown as the model placed them");
+  if(grain_records_ > 0 && grains_.empty()) {
+    SHIFT_WARNING("Log " + filename + ": it holds no grains of the DEM "
+                  "(/dem); they are shown as the model placed them");
   }
   if(has_results()) {
     std::lock_guard<std::mutex> lock(mutex_);
