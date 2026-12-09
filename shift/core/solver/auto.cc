@@ -129,6 +129,20 @@ bool shift::core::solver::Auto::FactorIterationMatrix(
   const std::vector<double>& c_columns) {
   assert(context_);
   has_coupled_matrix_ = false;
+  tree_matrix_ = false;
+  /* a model of trees alone: the residual is the tree solver's in every row,
+  and so is the iteration matrix, which it factors by the blocks of its
+  flexible bodies */
+  if(tree_solver_ && get_multiplier_count() == 0 &&
+     tree_solver_->get_tree_dq().size() == context_->get_dq_count()) {
+    if(tree_solver_->FactorIterationMatrix(tangents, c, k, differenced,
+                                           k_columns, c_columns)) {
+      return true;
+    }
+    tree_matrix_ = true;
+    has_coupled_matrix_ = true;
+    return false;
+  }
   if(RNCA::FactorIterationMatrix(tangents, c, k, differenced, k_columns,
                                  c_columns)) {
     return true;
@@ -267,6 +281,9 @@ bool shift::core::solver::Auto::SolveIterationMatrix(
   std::vector<double>& rhs) {
   if(!has_coupled_matrix_) {
     return true;
+  }
+  if(tree_matrix_) {
+    return tree_solver_->SolveIterationMatrix(rhs);
   }
   const size_t nd = implicit_dq_.size();
   if(nd == 0) {

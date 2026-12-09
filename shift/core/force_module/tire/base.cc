@@ -30,9 +30,9 @@ shift::core::force_module::tire::Base::Create() {
 void shift::core::force_module::tire::Base::DeclareParameters() {
   shift::core::force_module::Base::DeclareParameters();
   DeclareParameter("tire_type", &tire_type_,
-                   "tire model: \"fiala\", \"pac2002\", \"bekker_wong\" "
-                   "or \"iowa\"",
-                   true, {"fiala", "pac2002", "bekker_wong", "iowa"});
+                   "tire model: \"fiala\", \"pac2002\", \"bekker_wong\", "
+                   "\"iowa\" or \"ancf\" (a layered shell body of its own)",
+                   true, {"fiala", "pac2002", "bekker_wong", "iowa", "ancf"});
   DeclareParameter("wheel_body", &wheel_body_name_,
                    "name of the wheel body, in the same assembly; the wheel "
                    "spins about the y axis of its origin frame",
@@ -43,6 +43,8 @@ void shift::core::force_module::tire::Base::DeclareParameters() {
   DeclareParameter("bekker_wong", &bekker_wong_, "the Bekker-Wong wheel",
                    false);
   DeclareParameter("iowa", &iowa_, "the Iowa tire; optional", false);
+  DeclareParameter("ancf", &ancf_,
+                   "the ANCF tire: tire_body, pressure and contact", false);
 }
 
 std::string shift::core::force_module::tire::Base::FindFile(
@@ -60,8 +62,8 @@ void shift::core::force_module::tire::Base::ReadJSON(Json::Value& json_value) {
     if(key != "comment" && Find(key) == nullptr) {
       throw shift::core::Exception(
         "Tire: unknown member \"" + key + "\"; the parameters of a tire are "
-        "in the block of its model: \"fiala\", \"pac2002\", \"bekker_wong\" "
-        "or \"iowa\"");
+        "in the block of its model: \"fiala\", \"pac2002\", \"bekker_wong\", "
+        "\"iowa\" or \"ancf\"");
     }
   }
   force_module::Base::ReadJSON(json_value);
@@ -107,6 +109,15 @@ void shift::core::force_module::tire::Base::Load() {
   } else if(tire_type_ == "iowa") {
     iowa_.ResolveSoil("Tire " + get_name());
     model_ = &iowa_;
+  } else if(tire_type_ == "ancf") {
+    ancf_.Prepare("Tire " + get_name());
+    model_ = nullptr;
+    equation_count_ = 0;
+    q_0_.clear();
+    force_w_ = ksl_coscrew(0, 0, 0, 0, 0, 0);
+    DeclareOutputs(OutputNames(), &outputs_,
+                   "an output of the tire (see the tire models)");
+    return;
   } else {
     throw shift::core::Exception("Tire " + get_name() + ": tire_type \"" +
                                  tire_type_ + "\" is not supported");
@@ -146,6 +157,9 @@ void shift::core::force_module::tire::Base::Connect() {
                                  ": wheel body has no origin frame");
   }
   load_index_ = -2;
+  if(tire_type_ == "ancf") {
+    ancf_.Connect("Tire " + get_name(), parent_assembly_ptr_);
+  }
 }
 
 /* port of the contact search of the original Fiala implementation, steps
@@ -440,6 +454,11 @@ void shift::core::force_module::tire::Base::SetContact(
 
 void shift::core::force_module::tire::Base::Service(const double* y,
                                                     double* dy) {
+  if(tire_type_ == "ancf") {
+    assert(context_);
+    ancf_.Apply(context_, y);
+    return;
+  }
   assert(context_ && model_ && wheel_origin_);
   if(load_index_ == -2) {
     load_index_ = context_->GetBodyLoadIndex(wheel_body_);
@@ -457,6 +476,10 @@ void shift::core::force_module::tire::Base::Service(const double* y,
 
 std::vector<std::string>
 shift::core::force_module::tire::Base::OutputNames() const {
+  if(tire_type_ == "ancf") {
+    return {"contact_force_x", "contact_force_y", "contact_force_z",
+            "contact_nodes"};
+  }
   if(tire_type_ == "iowa") {
     return {"deflection",         "slip",          "slip_angle",
             "normal_force",       "longitudinal_force", "lateral_force",
@@ -472,6 +495,14 @@ shift::core::force_module::tire::Base::OutputNames() const {
 void shift::core::force_module::tire::Base::UpdateOutputs(double,
                                                           const double*) {
   /* in place: the outputs point into outputs_, sized in Load */
+  if(tire_type_ == "ancf") {
+    assert(outputs_.size() == 4);
+    for(int c = 0; c < 3; c++) {
+      outputs_[size_t(c)] = ancf_.get_contact_force().at[c];
+    }
+    outputs_[3] = ancf_.get_contact_nodes();
+    return;
+  }
   const bool touching = contact_.in_contact;
   if(const auto* iowa = dynamic_cast<const Iowa*>(model_)) {
     assert(outputs_.size() == 7);
@@ -536,6 +567,10 @@ with the velocity of the hub kept, and a change e of its twist; the
 contact, the force and the outputs of the state at y are restored */
 bool shift::core::force_module::tire::Base::AddTangents(const double* y,
                                                         Tangents& tangents) {
+  if(tire_type_ == "ancf") {
+    assert(context_);
+    return ancf_.AddTangents(context_, y, tangents);
+  }
   assert(context_ && model_ && wheel_origin_);
   if(load_index_ < 0) {
     return true; // not yet serviced, or fixed

@@ -9,6 +9,7 @@
 #include "ksl/screw.h"
 
 #include "shift/core/solver/base.h"
+#include "shift/core/sparse_symmetric.h"
 #include "shift/core/topology.h"
 
 namespace shift {
@@ -72,6 +73,29 @@ of one generalized velocity is increased (InverseMass). The matrix is dense,
 of the size of the generalized velocities of the trees, and factored by LU
 decomposition. The columns found by differences of the residual are already
 those of \f$S\f$.
+
+*Implicit integration of flexible bodies.* \f$M^{-1}\f$ is dense even where
+\f$M\f$ is sparse, as in the elastic coordinates of a flexible body, so for
+a body of thousands of coordinates \f$S\f$ cannot be formed. When a
+flexible body has nothing with mass and no body at its nodes (topology::
+NodeSlot), the rows and columns of its elastic coordinates \f$e\f$ in
+\f$M\f$ are \f$M_{ee}\f$ and its couplings with the frame, and the
+solvers factor instead the same system multiplied by \f$M\f$,
+\f[
+N = M S = M + c\, C + k\, K, \qquad N\,\Delta\underline{\ddot{q}} =
+M\underline{\rho}
+\f]
+partitioned into the elastic coordinates of such bodies, each block
+\f$N_{ee} = M_{ee} + c\, C_{ee} + k\, K_{ee}\f$ sparse and factored in
+its envelope (EnvelopeLU), and the other generalized velocities \f$r\f$,
+a few for a tire on its wheel, whose Schur complement
+\f$N_{rr} - \sum N_{re} N_{ee}^{-1} N_{er}\f$ is dense. The products with
+\f$M\f$ (its columns over \f$r\f$, and \f$M\underline{\rho}\f$) follow
+from the equations of motion of the bodies with the velocities zero
+(MassProduct), at the state the matrix was formed at. Columns found by
+differences are \f$M\f$ times those of \f$S\f$; when one is a column of
+such a body's elastic coordinates, or a tangent couples two of them outside
+the pattern of its block, \f$S\f$ is formed as above.
 */
 class ArticulatedBody : public Base {
 
@@ -148,6 +172,22 @@ public:
    * each generalized velocity; the accelerations of the context and the
    * working forces are left as they were. Returns true on failure. */
   bool InverseMass(std::vector<double>& inverse_mass);
+
+  /*! \brief \f$\underline{y} = M\underline{x}\f$ over the generalized
+   * velocities of the trees, at the state of the last SolveAccelerations
+   * (see the class documentation) */
+  void MassProduct(const std::vector<double>& x, std::vector<double>& y);
+
+  /*! \brief factor the iteration matrix of the flexible bodies with
+   * nothing at their nodes by their sparse blocks (the default), or always
+   * as the dense \f$S\f$; for tests */
+  void set_sparse_iteration(bool sparse) {
+    sparse_iteration_ = sparse;
+  }
+  /*! \brief whether the last FactorIterationMatrix used the sparse blocks */
+  bool get_sparse_iteration_used() const {
+    return sparse_iteration_used_;
+  }
   ///@}
 
 protected:
@@ -223,6 +263,64 @@ protected:
 private:
   std::vector<int> tree_indices_;
   bool all_trees_ = true;
+
+  /*! \name The iteration matrix by sparse blocks (see the class
+   * documentation) */
+  ///@{
+  /*! what \f$M\f$ is formed from, recorded when the matrix is */
+  struct MassState {
+    std::vector<ksl_inertia_t> inertia;   /*!< \f$M_j\f$, by compressed body */
+    std::vector<ksl_screw_t> h;           /*!< the joints' columns, by dq */
+    std::vector<ksl_screw_t> he;          /*!< DHVA::he */
+    std::vector<ksl_coscrew_t> mass_be;   /*!< columns of \f$M_{be}\f$, by dq */
+    /*! \f$M_{ee}\f$ by compressed body: the body's own when constant, else
+     * a copy in mass_ee_copy */
+    std::vector<const shift::core::SparseSymmetric*> mass_ee;
+    std::vector<shift::core::SparseSymmetric> mass_ee_copy;
+  };
+  /*! the elastic coordinates of a flexible body, factored by its block */
+  struct ElasticBlock {
+    int dq = 0;       /*!< its first elastic velocity */
+    int n = 0;        /*!< \f$n_e\f$ */
+    int body = -1;    /*!< compressed body */
+    shift::core::SparseSymmetric iteration; /*!< \f$N_{ee}\f$ */
+    shift::core::EnvelopeLU factor;
+    std::vector<double> er; /*!< \f$N_{er}\f$, n x n_r, row major */
+    std::vector<double> re; /*!< \f$N_{re}\f$, n_r x n, row major */
+  };
+
+  /*! \brief the arrays of the tree's bodies MassProduct reads, and the
+   * flexible bodies factored by their blocks; called by Initialize */
+  void SetupSparseIteration();
+  void RecordMassState(MassState* state) const;
+  void MassProduct(const MassState& state, const double* x, double* y) const;
+  /*! \brief form and factor \f$N\f$; returns true on failure, and sets
+   * \p fallback when \f$S\f$ is to be formed instead */
+  bool FactorSparseIteration(const Tangents& tangents, double c, double k,
+                             const std::vector<int>& differenced,
+                             const std::vector<double>& k_columns,
+                             const std::vector<double>& c_columns,
+                             bool* fallback);
+  bool SolveSparseIteration(std::vector<double>& rhs);
+
+  bool sparse_iteration_ = true;
+  bool sparse_iteration_used_ = false;
+  /* by compressed body */
+  std::vector<int> mass_elastic_count_; /*!< \f$n_e\f$, 0 if rigid */
+  std::vector<int> mass_elastic_dq_;    /*!< its first elastic velocity */
+  std::vector<int> mass_slot_he_;       /*!< a node slot's DHVA::he, else -1 */
+  std::vector<char> mass_constant_ee_;  /*!< \f$M_{ee}\f$ constant */
+  std::vector<ElasticBlock> blocks_;
+  std::vector<int> block_of_dq_; /*!< the block of a velocity, else -1 */
+  std::vector<int> r_dq_;        /*!< the other velocities of the trees */
+  std::vector<int> r_position_;  /*!< a velocity's place in r_dq_, else -1 */
+  MassState mass_state_;
+  std::vector<double> schur_lu_; /*!< the Schur complement, n_r x n_r */
+  std::vector<int> schur_pivots_;
+  mutable std::vector<ksl_screw_t> mass_a_;
+  mutable std::vector<ksl_coscrew_t> mass_w_;
+  mutable std::vector<double> mass_x_, mass_y_;
+  ///@}
 };
 
 } // namespace solver

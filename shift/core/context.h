@@ -358,6 +358,18 @@ public:
    * GetBodyLoadIndex. */
   int GetFrameLoadIndex(const Frame* frame) const;
 
+  /*! \brief the owner of a generalized coordinate or velocity: the fully
+   * qualified name of the joint or flexible body it belongs to, and its
+   * index among the owner's own */
+  struct CoordinateOwner {
+    std::string name;
+    unsigned int index = 0;
+  };
+  /*! \brief the owner of each generalized coordinate (\p velocities
+   * false, get_q_count() of them) or velocity (true, get_dq_count()), by
+   * index; an index no joint or body claims has an empty name */
+  std::vector<CoordinateOwner> CoordinateOwners(bool velocities) const;
+
   /*! \brief index in node_slots_ of the node slot whose frame is \p frame,
    * -1 if the frame is not a node of a flexible body */
   int GetNodeSlot(const Frame* frame) const;

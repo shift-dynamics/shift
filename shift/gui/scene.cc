@@ -393,6 +393,19 @@ float shift::gui::DeformFlexMesh(const SceneMesh& mesh,
                                  std::vector<float>* peak) {
   vertices = mesh.vertices;
   const size_t columns = mesh.flex_columns;
+  if(mesh.flex_direct) {
+    /* the displacements of the vertices themselves */
+    if(update.coefficients.size() != 3 * vertices.size()) {
+      return 0.f;
+    }
+    for(size_t v = 0; v < vertices.size(); v++) {
+      for(int c = 0; c < 3; c++) {
+        vertices[v].position[c] += update.coefficients[3 * v + size_t(c)];
+      }
+    }
+    ComputeNormals(vertices, mesh.indices);
+    return 0.f;
+  }
   if(update.coefficients.size() != columns ||
      mesh.flex_basis.size() != 3 * columns * vertices.size()) {
     return 0.f;

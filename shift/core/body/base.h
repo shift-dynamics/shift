@@ -20,6 +20,7 @@
 #include "shift/core/parameter/array.h"
 #include "shift/core/parameter/factory_array.h"
 #include "shift/core/parameter/list.h"
+#include "shift/core/sparse_symmetric.h"
 
 namespace shift {
 namespace core {
@@ -276,9 +277,37 @@ public:
   }
 
   /*! \brief elastic-elastic mass block \f$M_{ee}\f$, \f$n_e \times n_e\f$,
-   * symmetric, row-major; nullptr for a rigid body */
-  virtual const double* get_mass_ee() const {
+   * symmetric, stored by its pattern (is_mass_ee_coupled); nullptr for a
+   * rigid body */
+  virtual const SparseSymmetric* get_mass_ee() const {
     return nullptr;
+  }
+
+  /*! \brief whether entry (i, j) of get_mass_ee() can be other than zero
+   * in some configuration; a solver that factors the matrix sparsely
+   * (solver::RNCA) keeps only these entries. True for every pair unless the
+   * body knows better (body::Flex with sparse shapes) */
+  virtual bool is_mass_ee_coupled(unsigned int i, unsigned int j) const {
+    (void)i;
+    (void)j;
+    return true;
+  }
+
+  /*! \brief the elastic coordinates that node \p k's kinematics depend on
+   * (the columns of its influence screws h_k that can be other than zero),
+   * in \p coordinates; false (the default) when they may be all of them */
+  virtual bool NodeElasticCoordinates(
+    unsigned int k, std::vector<unsigned int>* coordinates) const {
+    (void)k;
+    (void)coordinates;
+    return false;
+  }
+
+  /*! \brief whether get_mass_ee() is the same for every configuration, so
+   * that a solver may factor it once; false for a body whose sections turn
+   * nonlinearly with its elastic coordinates (body::Ancf's beam) */
+  virtual bool has_constant_mass_ee() const {
+    return true;
   }
 
   /*! \brief bias wrench on the reference frame from the terms quadratic in
@@ -296,6 +325,25 @@ public:
    * body */
   virtual const double* get_bias_e() const {
     return nullptr;
+  }
+
+  /*! \brief the tangent stiffness and damping of the elastic and damping
+   * forces of get_bias_e(), \f$K = -\partial \underline{Q}_e / \partial
+   * \underline{\eta}\f$ and \f$C = -\partial \underline{Q}_e / \partial
+   * \underline{\dot{\eta}}\f$ at \p eta and \p eta_dot (the terms
+   * quadratic in the velocities and the inertia of the sections left out),
+   * for the implicit integrators (see Tangents::AddElasticBlock): \p
+   * stiffness and \p damping are set to matrices of the body's, valid until
+   * the next call, either nullptr when it has none. False for a body
+   * without elastic forces (a rigid body) */
+  virtual bool ElasticTangents(const double* eta, const double* eta_dot,
+                               const SparseSymmetric** stiffness,
+                               const SparseSymmetric** damping) const {
+    (void)eta;
+    (void)eta_dot;
+    *stiffness = nullptr;
+    *damping = nullptr;
+    return false;
   }
 
   /*! \brief kinematics of node k, 0 <= k < get_node_count(), for the

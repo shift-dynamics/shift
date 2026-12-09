@@ -66,9 +66,12 @@ does not load (see :ref:`model-file`), so two hydraulic cylinders of the same na
 columns. Its columns are:
 
 * ``time``;
-* for each joint, its coordinates, velocities and accelerations:
-  ``<assembly>__<joint>__q_<i>``, ``<assembly>__<joint>__dq_<i>`` and
-  ``<assembly>__<joint>__ddq_<i>``;
+* the generalized coordinates, velocities and accelerations, in the order
+  of the state, each named by the joint or flexible body it belongs to and
+  its index there: ``<assembly>__<joint>__q_<i>``,
+  ``<assembly>__<joint>__dq_<i>`` and ``<assembly>__<joint>__ddq_<i>``, and
+  for the elastic coordinates of a flexible body
+  ``<assembly>__<body>__q_<i>`` and so on;
 * ``rms_constraint_error``, the root mean square error of the loop closure
   equations, and ``gravitational_potential_energy``, ``kinetic_energy`` and
   ``total_energy``;

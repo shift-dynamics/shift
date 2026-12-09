@@ -1,5 +1,6 @@
 #include "shift/core/parameter/array.h"
 #include "shift/core/assembly.h"
+#include "shift/core/body/ancf.h"
 #include "shift/core/body/flex.h"
 #include "shift/core/environment/scenery.h"
 #include "shift/core/environment/surface_material.h"
@@ -17,6 +18,12 @@ template class shift::core::parameter::Array<shift::core::Assembly>;
 template class shift::core::parameter::Array<shift::core::Frame>;
 template class shift::core::parameter::Array<
   shift::core::body::FlexAttachment>;
+template class shift::core::parameter::Array<
+  shift::core::body::AncfAttachment>;
+template class shift::core::parameter::Array<
+  shift::core::body::AncfLayer>;
+template class shift::core::parameter::Array<
+  shift::core::body::AncfRegion>;
 template class shift::core::parameter::Array<
   shift::core::logger::LoggedComponent>;
 template class shift::core::parameter::Array<

@@ -118,6 +118,7 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
   }
   request.flex_mesh_surface = parser.isSet("mesh-surface");
   request.flex_mesh_edges = parser.isSet("mesh-edges");
+  request.shell_facets = parser.isSet("shell-facets");
   request.flex_constrained_nodes = parser.isSet("constrained-nodes");
   request.flex_stresses = parser.isSet("stresses");
   request.hide_floor = parser.isSet("no-floor");
@@ -183,6 +184,9 @@ int main(int argc, char* argv[]) {
     {"mesh-edges",
      "with --image: draw the edges of the finite elements of flexible "
      "bodies"},
+    {"shell-facets",
+     "with --image: draw layered ANCF shells as their elements are, "
+     "bilinear between the nodes, not as a smooth surface through them"},
     {"stresses",
      "with --image: draw the stress on flexible bodies, on the surface "
      "drawn (the CAD solid's, or the mesh's with --mesh-surface): the "

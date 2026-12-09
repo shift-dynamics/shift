@@ -188,7 +188,7 @@ TEST(FlexStep, CachesTheAnalysis) {
   shift::core::Context second;
   LoadPlate(second, name, keys, true);
   EXPECT_TRUE(Plate(second)->from_cache());
-  EXPECT_EQ(Plate(second)->get_stiffness(), Plate(first)->get_stiffness());
+  EXPECT_EQ(Plate(second)->get_stiffness().Dense(), Plate(first)->get_stiffness().Dense());
   EXPECT_EQ(Plate(second)->get_frequencies(), Plate(first)->get_frequencies());
   EXPECT_EQ(Plate(second)->get_mesh_boundary(),
             Plate(first)->get_mesh_boundary());
@@ -198,8 +198,8 @@ TEST(FlexStep, CachesTheAnalysis) {
   LoadPlate(subset, name, R"("type": "modal", "modes_kept": [0, 2])", true);
   EXPECT_TRUE(Plate(subset)->from_cache());
   ASSERT_EQ(Plate(subset)->get_elastic_count(), 2u);
-  const auto& k3 = Plate(first)->get_stiffness();
-  const auto& k2 = Plate(subset)->get_stiffness();
+  const auto& k3 = Plate(first)->get_stiffness().Dense();
+  const auto& k2 = Plate(subset)->get_stiffness().Dense();
   EXPECT_EQ(k2[0], k3[0]);
   EXPECT_EQ(k2[3], k3[8]);
 

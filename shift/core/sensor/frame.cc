@@ -115,10 +115,11 @@ void shift::core::sensor::Frame::Update(const double* y) {
     ksl_product_dd(&origin, frame_->get_d_wrt_origin(), &d);
   }
 
-  /* the spatial velocity of the body is referred to the origin of the fixed
+  /* the spatial velocity of the frame's entry (its body's, or a node slot's
+  for a node of a flexible body) is referred to the origin of the fixed
   frame; the velocity of the frame origin t is v + w x t */
   const ksl_screw_t v =
-    context_->GetBodyVelocity(context_->GetBodyLoadIndex(body_));
+    context_->GetBodyVelocity(context_->GetFrameLoadIndex(frame_));
   ksl_vec3_t velocity;
   ksl_cross_vv(&v.ang, &d.t, &velocity);
   ksl_vec3_t linear = {{v.lin.x + velocity.x, v.lin.y + velocity.y,

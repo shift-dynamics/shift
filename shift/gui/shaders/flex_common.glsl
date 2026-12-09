@@ -1,6 +1,7 @@
 // the deformation of a flexible body's mesh surface (FlexUpdate)
 layout(std140, binding = 0) uniform FlexParams {
-  uvec4 counts;      // x = vertices, y = shapes per vertex (columns)
+  uvec4 counts;      // x = vertices, y = shapes per vertex (columns), z = 1:
+                     // the coefficients are the vertices' displacements
   vec4 center;       // the point the rotation turns about (centroid)
   vec4 translation;  // the rigid correction (FlexUpdate)
   vec4 rotation;

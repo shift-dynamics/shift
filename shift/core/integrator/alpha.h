@@ -121,12 +121,16 @@ D^{-1} V)^{-1} S^{-1} (\underline{r} - U D^{-1} \underline{g})\f$ and
 
 When Newton diverges, converges slowly (a correction more than 0.9 times
 the last) or does not converge in max_iterations, a matrix of an earlier step
-is formed again at this one, and one formed from the tangents is formed again
-by differences while that has rescued steps (a running average of at least
-one half, tried again at every twentieth failure otherwise); then the step is
-rejected and repeated with a quarter of its size. A matrix formed again
-starts from the predictor. When the partition changes, the matrix is formed
-again.
+is formed again at this one, from the predictor. One formed from the
+tangents at this step is formed again from the tangents at the current
+iterate, once, and Newton goes on from that iterate: the trouble is most
+often the nonlinearity within the step, which the predictor's matrix does
+not follow. If Newton fails again, the matrix is formed by differences, from
+the predictor, while that has rescued steps (a running average of at least
+one half, tried again at every twentieth failure otherwise) and the model
+has at most kRescueColumns generalized velocities and other states; then the
+step is rejected and repeated with a quarter of its size. When the partition
+changes, the matrix is formed again.
 
 The position constraints hold at the end of every step by a projection:
 at each Newton iteration the dependent coordinates of the trial state are
@@ -283,6 +287,15 @@ public:
   unsigned int get_rescaled_matrix_count() const {
     return rescaled_matrix_count_;
   }
+  /*! \brief the times a matrix from the tangents was formed again at an
+   * iterate of the step, after Newton failed with it */
+  unsigned int get_reformed_matrix_count() const {
+    return reformed_matrix_count_;
+  }
+  /*! \brief the matrices formed by differences in every column */
+  unsigned int get_differenced_matrix_count() const {
+    return differenced_matrix_count_;
+  }
 
 protected:
   virtual void DeclareParameters() override;
@@ -382,6 +395,13 @@ private:
    * wheels) is rescued, one where both fail (contact that begins or ends
    * within the step) is not charged for differences */
   static constexpr double kRescueRate = 0.5;
+  /*! a matrix by differences costs one evaluation of the equations of
+   * motion per column; a rejected step and the steps of a quarter of its
+   * size that replace it cost a few dozen with matrices from the tangents.
+   * A model with more columns than this is not rescued by differences
+   * (the ANCF tire's 5400 velocities took 10800 evaluations, 80 s, per
+   * differenced matrix) */
+  static constexpr unsigned int kRescueColumns = 200;
   static constexpr double kRescueWeight = 0.2;
   static constexpr unsigned int kRescueProbe = 20;
 
@@ -476,6 +496,8 @@ private:
   unsigned int mixed_matrix_count_ = 0;
   /*! the times a matrix was factored again for a new step size */
   unsigned int rescaled_matrix_count_ = 0;
+  /*! the times a matrix from the tangents was formed again at an iterate */
+  unsigned int reformed_matrix_count_ = 0;
   /*! the generalized velocities of the last matrix whose columns were
    * found by differences in place of the tangents (Context::CollectTangents) */
   std::vector<int> mixed_columns_;

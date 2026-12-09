@@ -32,6 +32,10 @@ struct FlexCache {
   std::vector<int> sliding_stations;
   /*! the radius of each sliding attachment's bore, in the same order */
   std::vector<double> sliding_radii;
+  /*! whether each sliding attachment has a fixed bearing (1) or not (0),
+   * whose attachment follows its stations', and the radius of its wall */
+  std::vector<int> sliding_supports;
+  std::vector<double> sliding_support_radii;
   /*! the nodes of the boundary, ascending, and their stresses in each of
    * full's shapes (NodalStresses: 6 (i full.elastic_count + j) + c) */
   std::vector<int> surface_nodes;

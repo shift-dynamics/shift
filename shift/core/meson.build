@@ -9,6 +9,7 @@ core_src = files(
   'linearization.cc',
   'log.cc',
   'model_parameters.cc',
+  'sparse_symmetric.cc',
   'substructure.cc',
   'topology.cc',
   'units.cc',

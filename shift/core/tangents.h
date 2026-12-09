@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "ksl/vec3.h"
+#include "shift/core/sparse_symmetric.h"
 
 namespace shift {
 namespace core {
@@ -75,6 +76,25 @@ states (track_soil has one per station of each shoe) is then no longer
 differenced state by state. The forces and the rates of the other modules
 must not depend on those states.
 
+The elastic coordinates of a flexible body are generalized velocities, so
+its elastic forces could be given entry by entry (AddJointStiffness); a body
+of thousands of them (body::Ancf) gives them instead as blocks over its
+elastic coordinates (AddElasticBlock): its stiffness and damping, or those
+of a module that acts on its coordinates (the pressure in an ANCF tire),
+\f$-\partial \underline{Q}_e / \partial \underline{\eta}\f$ and
+\f$-\partial \underline{Q}_e / \partial \underline{\dot{\eta}}\f$, each
+in the pattern of a SparseSymmetric whose values may differ from those of
+the transposed entries. A load on a material point of the body couples its
+elastic coordinates to the motion of a body (its reference frame): the rows
+\f$-\partial Q_{e} / \partial \underline{\delta}_b\f$ and
+\f$-\partial Q_{e} / \partial \mathbf{v}_b\f$ of an elastic coordinate
+(AddElasticBodyStiffness, AddElasticBodyDamping), and the columns
+\f$-\partial \mathbf{g}_a / \partial \eta_e\f$ and \f$-\partial
+\mathbf{g}_a / \partial \dot{\eta}_e\f$ of the wrench on a body
+(AddBodyElasticStiffness, AddBodyElasticDamping), mapped by the influence
+coefficients of the body as the blocks are. The inertia of the elastic
+coordinates, like that of the bodies, is left out.
+
 For a force \f$\underline{f}\f$ at a point \f$\underline{p}\f$ of a body, the
 small displacement of the point is \f$E \underline{\delta}\f$ with
 \f$E = [I, -[\underline{p}\times]]\f$ (PointMap), and the load is
@@ -141,6 +161,29 @@ public:
     double value = 0.0;
   };
 
+  /*! \brief the stiffness and the damping of the elastic coordinates of a
+   * flexible body, from its first generalized velocity \p dq: entry (l, m)
+   * of a matrix is that between velocities dq + l and dq + m, in its
+   * pattern, either matrix nullptr when it has none. The matrices are the
+   * caller's and must outlive the Tangents' use */
+  struct ElasticBlock {
+    int dq = -1;
+    const SparseSymmetric* stiffness = nullptr;
+    const SparseSymmetric* damping = nullptr;
+  };
+
+  /*! \brief a coupling between an elastic coordinate and a body: the
+   * derivatives of the generalized force of the elastic coordinate with
+   * respect to the displacement or the twist of the body (a row of six,
+   * negated), or of the wrench on the body with respect to the elastic
+   * coordinate or its rate (a column of six, negated), fixed coordinates
+   * referred to the fixed origin, lin first */
+  struct ElasticBodyEntry {
+    int dq = -1;         //!< the elastic coordinate's generalized velocity
+    int load_index = -1; //!< the body (Context::GetBodyLoadIndex)
+    double values[6] = {};
+  };
+
   /*! \brief a range of internal states whose derivatives are given */
   struct StateRange {
     int first = -1; //!< index in y of the first state
@@ -160,6 +203,11 @@ public:
     state_forces_.clear();
     state_rates_.clear();
     given_states_.clear();
+    elastic_blocks_.clear();
+    elastic_body_stiffness_.clear();
+    elastic_body_damping_.clear();
+    body_elastic_stiffness_.clear();
+    body_elastic_damping_.clear();
   }
 
   void AddJointStiffness(int dq_a, int dq_b, double k) {
@@ -219,6 +267,33 @@ public:
    * integrator does not difference them */
   void AddGivenStates(int first, int count) {
     given_states_.push_back({first, count});
+  }
+
+  /*! \brief the stiffness and damping of the elastic coordinates from
+   * generalized velocity \p dq (see ElasticBlock) */
+  void AddElasticBlock(int dq, const SparseSymmetric* stiffness,
+                       const SparseSymmetric* damping) {
+    elastic_blocks_.push_back({dq, stiffness, damping});
+  }
+  /*! \brief \f$-\partial Q_{dq} / \partial \underline{\delta}_b\f$ and
+   * \f$-\partial Q_{dq} / \partial \mathbf{v}_b\f$, the row of elastic
+   * coordinate \p dq against the body of \p load_index */
+  void AddElasticBodyStiffness(int dq, int load_index, const double row[6]) {
+    elastic_body_stiffness_.push_back(MakeEntry(dq, load_index, row));
+  }
+  void AddElasticBodyDamping(int dq, int load_index, const double row[6]) {
+    elastic_body_damping_.push_back(MakeEntry(dq, load_index, row));
+  }
+  /*! \brief \f$-\partial \mathbf{g}_a / \partial \eta_{dq}\f$ and
+   * \f$-\partial \mathbf{g}_a / \partial \dot{\eta}_{dq}\f$, the column
+   * of the wrench on the body of \p load_index against elastic coordinate
+   * \p dq */
+  void AddBodyElasticStiffness(int load_index, int dq,
+                               const double column[6]) {
+    body_elastic_stiffness_.push_back(MakeEntry(dq, load_index, column));
+  }
+  void AddBodyElasticDamping(int load_index, int dq, const double column[6]) {
+    body_elastic_damping_.push_back(MakeEntry(dq, load_index, column));
   }
 
   /*! \brief the map \f$E = [I, -[\underline{p}\times]]\f$, 3 x 6 row major,
@@ -328,6 +403,21 @@ public:
   const std::vector<StateRange>& get_given_states() const {
     return given_states_;
   }
+  const std::vector<ElasticBlock>& get_elastic_blocks() const {
+    return elastic_blocks_;
+  }
+  const std::vector<ElasticBodyEntry>& get_elastic_body_stiffness() const {
+    return elastic_body_stiffness_;
+  }
+  const std::vector<ElasticBodyEntry>& get_elastic_body_damping() const {
+    return elastic_body_damping_;
+  }
+  const std::vector<ElasticBodyEntry>& get_body_elastic_stiffness() const {
+    return body_elastic_stiffness_;
+  }
+  const std::vector<ElasticBodyEntry>& get_body_elastic_damping() const {
+    return body_elastic_damping_;
+  }
 
 private:
   static StateBodyRow MakeRow(int state, int load_index, const double row[6]) {
@@ -338,6 +428,17 @@ private:
       state_row.row[i] = row[i];
     }
     return state_row;
+  }
+
+  static ElasticBodyEntry MakeEntry(int dq, int load_index,
+                                    const double values[6]) {
+    ElasticBodyEntry entry;
+    entry.dq = dq;
+    entry.load_index = load_index;
+    for(int i = 0; i < 6; i++) {
+      entry.values[i] = values[i];
+    }
+    return entry;
   }
 
   static BodyBlock MakeBlock(int load_index_a, int load_index_b,
@@ -363,6 +464,11 @@ private:
   std::vector<StateEntry> state_forces_;
   std::vector<StateRate> state_rates_;
   std::vector<StateRange> given_states_;
+  std::vector<ElasticBlock> elastic_blocks_;
+  std::vector<ElasticBodyEntry> elastic_body_stiffness_;
+  std::vector<ElasticBodyEntry> elastic_body_damping_;
+  std::vector<ElasticBodyEntry> body_elastic_stiffness_;
+  std::vector<ElasticBodyEntry> body_elastic_damping_;
 };
 
 } // namespace core

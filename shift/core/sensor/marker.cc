@@ -92,10 +92,14 @@ shift::core::sensor::Marker::OutputNames() const {
 void shift::core::sensor::Marker::UpdateOutputs(double, const double*) {
   assert(context_);
   for(size_t k = 0; k < frames_.size(); k++) {
-    /* frames that no joint or module uses have no place in the
-    topology: compose the pose of the body's origin with the frame's */
+    /* frames of joints and constraints, and the nodes of flexible bodies,
+    have their own entry in the displacement array; frames that no joint or
+    module uses have no place in the topology: compose the pose of the
+    body's origin with the frame's */
     ksl_SE3_t d = *frames_[k]->get_d_wrt_origin();
-    if(bodies_[k] != context_->get_fixed_body()) {
+    if(frames_[k]->is_in_tree() && frames_[k]->get_index() >= 0) {
+      d = context_->get_dhva().d[frames_[k]->get_index()];
+    } else if(bodies_[k] != context_->get_fixed_body()) {
       const ksl_SE3_t origin =
         context_->get_body_origin_pose(bodies_[k], context_->get_dhva());
       ksl_product_dd(&origin, frames_[k]->get_d_wrt_origin(), &d);
@@ -123,10 +127,11 @@ void shift::core::sensor::Marker::UpdateOutputs(double, const double*) {
     out[8] = std::asin(std::fmax(-1.0, std::fmin(1.0, -d.R.v0.z)));
     out[9] = std::atan2(d.R.v0.y, d.R.v0.x);
 
-    /* the spatial velocity of the body is referred to the origin of the
+    /* the spatial velocity of the frame's entry (its body's, or a node
+    slot's for a node of a flexible body) is referred to the origin of the
     fixed frame; the velocity of the frame origin t is v + w x t */
     const ksl_screw_t v =
-      context_->GetBodyVelocity(context_->GetBodyLoadIndex(bodies_[k]));
+      context_->GetBodyVelocity(context_->GetFrameLoadIndex(frames_[k]));
     ksl_vec3_t w_x_t;
     ksl_cross_vv(&v.ang, &d.t, &w_x_t);
     ksl_vec3_t linear = {

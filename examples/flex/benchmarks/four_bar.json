@@ -1,0 +1,361 @@
+{
+  "model_parameters": {
+    "version": "2.0.0",
+    "units": {
+      "angle": "radians",
+      "length": "meters",
+      "mass": "kilograms",
+      "time": "seconds"
+    },
+    "gravity": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "solvers": [
+      {
+        "type": "rnca"
+      }
+    ],
+    "integrators": [
+      {
+        "type": "hht",
+        "time_span": 12.0,
+        "time_step": 0.004,
+        "relative_error": 0.0001,
+        "absolute_error": 1e-06
+      }
+    ]
+  },
+  "frames": [
+    {
+      "name": "A",
+      "T": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "D",
+      "T": [
+        0.24,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "assemblies": [
+    {
+      "name": "four_bar",
+      "bodies": [
+        {
+          "name": "bar_1",
+          "type": "ancf",
+          "element": "shear_beam",
+          "density": 7800.0,
+          "youngs_modulus": 207000000000.0,
+          "poisson_ratio": 0.3,
+          "section": {
+            "width": 0.016,
+            "height": 0.016,
+            "shear_coefficients": [
+              0.8282,
+              0.8282
+            ]
+          },
+          "path": [
+            [
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.12,
+              0.0
+            ]
+          ],
+          "element_count": 2,
+          "damping_ratio": 0.0,
+          "clamped_root": true,
+          "attachments": [
+            {
+              "frame": "tip",
+              "node": 4
+            },
+            {
+              "frame": "middle",
+              "node": 2
+            }
+          ],
+          "frames": [
+            {
+              "name": "tip",
+              "T": [
+                0.0,
+                0.12,
+                0.0
+              ]
+            },
+            {
+              "name": "middle",
+              "T": [
+                0.0,
+                0.06,
+                0.0
+              ]
+            }
+          ],
+          "geometry": []
+        },
+        {
+          "name": "bar_2",
+          "type": "ancf",
+          "element": "shear_beam",
+          "density": 7800.0,
+          "youngs_modulus": 207000000000.0,
+          "poisson_ratio": 0.3,
+          "section": {
+            "width": 0.016,
+            "height": 0.016,
+            "shear_coefficients": [
+              0.8282,
+              0.8282
+            ]
+          },
+          "path": [
+            [
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.24,
+              0.0,
+              0.0
+            ]
+          ],
+          "element_count": 4,
+          "damping_ratio": 0.0,
+          "clamped_root": true,
+          "attachments": [
+            {
+              "frame": "tip",
+              "node": 8
+            },
+            {
+              "frame": "middle",
+              "node": 4
+            }
+          ],
+          "frames": [
+            {
+              "name": "tip",
+              "T": [
+                0.24,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "name": "middle",
+              "T": [
+                0.12,
+                0.0,
+                0.0
+              ]
+            }
+          ],
+          "geometry": []
+        },
+        {
+          "name": "bar_3",
+          "type": "ancf",
+          "element": "shear_beam",
+          "density": 7800.0,
+          "youngs_modulus": 207000000000.0,
+          "poisson_ratio": 0.3,
+          "section": {
+            "width": 0.008,
+            "height": 0.008,
+            "shear_coefficients": [
+              0.8282,
+              0.8282
+            ]
+          },
+          "path": [
+            [
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.12,
+              0.0
+            ]
+          ],
+          "element_count": 2,
+          "damping_ratio": 0.0,
+          "clamped_root": true,
+          "attachments": [
+            {
+              "frame": "tip",
+              "node": 4
+            },
+            {
+              "frame": "middle",
+              "node": 2
+            }
+          ],
+          "frames": [
+            {
+              "name": "tip",
+              "T": [
+                0.0,
+                0.12,
+                0.0
+              ]
+            },
+            {
+              "name": "middle",
+              "T": [
+                0.0,
+                0.06,
+                0.0
+              ]
+            }
+          ],
+          "geometry": []
+        }
+      ],
+      "joints": [
+        {
+          "name": "A",
+          "type": "revolute",
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "parent": [
+            [
+              "fixed"
+            ],
+            "A"
+          ],
+          "child": [
+            [
+              "bar_1"
+            ],
+            "origin"
+          ],
+          "initial_velocity": 0.6
+        },
+        {
+          "name": "B",
+          "type": "revolute",
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "parent": [
+            [
+              "bar_1"
+            ],
+            "tip"
+          ],
+          "child": [
+            [
+              "bar_2"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "D",
+          "type": "revolute",
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "parent": [
+            [
+              "fixed"
+            ],
+            "D"
+          ],
+          "child": [
+            [
+              "bar_3"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "C",
+          "type": "revolute",
+          "axis": [
+            0.08715574274765817,
+            0.0,
+            0.9961946980917455
+          ],
+          "parent": [
+            [
+              "bar_2"
+            ],
+            "tip"
+          ],
+          "child": [
+            [
+              "bar_3"
+            ],
+            "tip"
+          ]
+        }
+      ],
+      "sensors": [
+        {
+          "type": "joint",
+          "name": "crank_angle",
+          "joint": "A",
+          "quantity": "position"
+        },
+        {
+          "type": "joint",
+          "name": "rocker_angle",
+          "joint": "D",
+          "quantity": "position"
+        }
+      ],
+      "controllers": [
+        {
+          "type": "pid",
+          "name": "crank_drive",
+          "kp": 10000000.0,
+          "ki": 100000000.0,
+          "kd": 2000.0,
+          "sensor": "crank_angle",
+          "joint": "A"
+        },
+        {
+          "type": "schedule",
+          "name": "crank",
+          "interpolation": "linear",
+          "points": [
+            0.0,
+            0.0,
+            12.0,
+            7.2
+          ],
+          "targets": [
+            "controllers/crank_drive/target"
+          ]
+        }
+      ]
+    }
+  ]
+}

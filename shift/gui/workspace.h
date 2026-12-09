@@ -143,6 +143,7 @@ public:
                                      * mesh's surface, not its CAD */
     bool flex_mesh_edges = false;   /*!< draw the edges of the elements of
                                      * every flexible body */
+    bool shell_facets = false; /*!< Settings > Flexible bodies: shell facets */
     bool flex_constrained_nodes = false; /*!< draw the constrained nodes of
                                           * every flexible body */
     bool flex_stresses = false; /*!< draw the stress on every flexible
@@ -612,6 +613,7 @@ private:
   QAction* smooth_terrain_action_ = nullptr;
   QAction* particle_surface_action_ = nullptr;
   QAction* flex_mesh_surface_action_ = nullptr; /*!< View menu */
+  QAction* shell_facets_action_ = nullptr;      /*!< Edit > Settings */
   QAction* flex_mesh_edges_action_ = nullptr;   /*!< View menu */
   QAction* flex_constrained_nodes_action_ = nullptr; /*!< View menu */
   QAction* flex_stresses_action_ = nullptr; /*!< View menu */

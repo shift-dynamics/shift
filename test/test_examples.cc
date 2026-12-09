@@ -11,6 +11,11 @@
  * SHIFT_TEST_TIME_SPAN, and a model then runs for that many seconds (at least
  * three of its output intervals) instead of its whole time span. The
  * benchmarks leave it unset and run the models in full.
+ *
+ * Models that wait for an implicit integrator (their fastest modes need
+ * explicit steps far below a microsecond) are only loaded:
+ * Examples/Model.Loads/<name>, which test/meson.build runs for them in place
+ * of Simulates.
  */
 #include "gtest/gtest.h"
 
@@ -87,6 +92,19 @@ TEST_P(Model, Simulates) {
       integrator->set_time_span(std::min(integrator->get_time_span(), span));
     }
     context.Simulate();
+  } catch(const shift::core::Exception& e) {
+    FAIL() << json_file << ": " << e.what() << "\n" << e.backtrace();
+  } catch(const std::exception& e) {
+    FAIL() << json_file << ": " << e.what();
+  }
+}
+
+TEST_P(Model, Loads) {
+  const std::string json_file =
+    (fs::path(SHIFT_EXAMPLES_DIR) / GetParam()).string();
+  try {
+    shift::core::Context context;
+    context.LoadJSON(json_file);
   } catch(const shift::core::Exception& e) {
     FAIL() << json_file << ": " << e.what() << "\n" << e.backtrace();
   } catch(const std::exception& e) {

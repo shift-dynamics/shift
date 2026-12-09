@@ -184,6 +184,11 @@ struct SceneMesh {
    * (3 (v flex_columns + j) + c) */
   std::vector<float> flex_basis;
   uint32_t flex_columns = 0;
+  /*! of a deformable mesh: the coefficients are the displacements of the
+   * vertices themselves, x, y, z of each (flex_columns = 3 vertices), and
+   * there is no basis: a mesh the CPU shapes as it deforms (an ANCF
+   * cable's tube, whose sections turn with it) */
+  bool flex_direct = false;
   /*! of a deformable mesh: the stress at each vertex in each of the
    * flex_columns shapes (body::Flex::get_surface_stresses), sigma_xx,
    * sigma_yy, sigma_zz, tau_xy, tau_yz, tau_zx at 6 (v flex_columns + j) +

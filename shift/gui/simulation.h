@@ -24,6 +24,7 @@ namespace core {
 class Context;
 namespace body {
 class Base;
+class Ancf;
 class Flex;
 }
 namespace force_module {
@@ -225,6 +226,9 @@ public:
   /*! \brief the flexible bodies built from a mesh, drawn by the surface of
    * their mesh: their indices in get_bodies() */
   std::vector<int> get_flex_bodies() const;
+  /*! \brief whether flexible body body (an index in get_bodies()) is an
+   * ANCF cable (body::Ancf), drawn as a tube and without modes */
+  bool is_cable_body(int body) const;
   /*! \brief the factor the elastic deformation is drawn with (1: as
    * computed); the part of it that is a rigid motion of the body is drawn
    * as computed, see FlexView */
@@ -250,6 +254,13 @@ public:
   bool has_flex_stresses(int body) const;
   double get_deformation_scale() const {
     return deformation_scale_;
+  }
+  /*! \brief whether layered shells (body::Ancf, element layered_shell) are
+   * drawn as their elements are, bilinear between the nodes, rather than as
+   * a smooth surface through the nodes (see ShellVertices) */
+  void set_shell_facets(bool facets);
+  bool get_shell_facets() const {
+    return shell_facets_;
   }
   /*! \brief draw flexible body body (an index in get_bodies()) in a shape
    * instead of the state shown: elastic coordinate coordinate (kind 0) or
@@ -288,9 +299,53 @@ private:
     size_t peak_count = 0;
     size_t peak_sent = 0;
     double yield_strength = 0.0;
+    /*! an ANCF cable's (AddCableViews), drawn as a tube of rings along its
+     * elements: the cable, each ring's element and place along it, and
+     * each vertex's ring and offset in the ring's section, radius (cos,
+     * sin) in its axes n1, n2 (zero at the centre of an end cap). The
+     * sections are carried along the deformed cable by the smallest
+     * rotations from ring to ring, from the first, turned from its
+     * undeformed axes by the smallest rotation to its tangent */
+    const shift::core::body::Ancf* cable = nullptr;
+    std::vector<unsigned int> ring_element;
+    std::vector<double> ring_xi;
+    ksl_vec3_t root_n1 = {}, root_n2 = {}, root_tangent = {};
+    std::vector<unsigned int> vertex_ring;
+    std::vector<double> vertex_cos, vertex_sin;
+    std::vector<ksl_vec3_t> rest; /*!< the undeformed vertices */
+    /*! an ANCF shell's (AddShellView): each vertex's element, its place
+     * (xi, zeta) in it, and its side, -1 or 1 for the faces at -t/2 or t/2
+     * along the normal */
+    std::vector<unsigned int> vertex_element;
+    std::vector<double> vertex_xi, vertex_zeta;
+    std::vector<int> vertex_side;
   };
   /*! \brief the views of the flexible bodies (in LoadModel) */
   void AddFlexViews();
+  /*! \brief the views of the ANCF cables, after AddFlexViews */
+  void AddCableViews();
+  /*! \brief the view of an ANCF shell, body \p body: its two faces, at
+   * half its thickness either side of its mid-surface, subdivided within
+   * each element, the walls of its open edges, its elements' edges, and its
+   * root, clamped and frame nodes as constrained points */
+  void AddShellView(int body, const shift::core::body::Ancf* shell);
+  /*! \brief the positions of a shell view's vertices for the elastic
+   * coordinates \p eta. The thin shell's and the bicubic layered shell's
+   * are their own bicubic surface. The bilinear layered shell's, bilinear
+   * between its nodes, are drawn smooth unless
+   * set_shell_facets: a C1 bicubic surface through the nodes (uniform
+   * Catmull-Rom along x and around y, wrapping around a closed surface,
+   * extended past an open edge by the parabola through its last three
+   * nodes), its faces at +-t/2 along the
+   * nodes' r_z interpolated alike (t the element's thickness); it passes
+   * through the nodes and their faces' points exactly */
+  std::vector<ksl_vec3_t> ShellVertices(const FlexView& view,
+                                        const double* eta) const;
+  /*! \brief the displacement of each vertex of a cable's tube for the
+   * elastic coordinates shown (FlexUpdate coefficients, SceneMesh::
+   * flex_direct); drawn as computed, not by the deformation scale, the
+   * cable's deformation being large */
+  void CableCoefficients(const FlexView& view, FlexUpdate& update) const;
   /*! \brief show the elastic coordinates of the state y (from q) */
   void ShowElastic(const double* y);
   /*! \brief the deformation of a view now (FlexUpdate): the elastic
@@ -416,6 +471,7 @@ private:
 
   std::vector<FlexView> flex_views_;
   double deformation_scale_ = 1.0;
+  bool shell_facets_ = false; /*!< see set_shell_facets */
   std::vector<bool> stress_bodies_; /*!< set_flex_stresses */
   bool stress_automatic_ = true;
   double stress_range_[2] = {0.0, 1.0};

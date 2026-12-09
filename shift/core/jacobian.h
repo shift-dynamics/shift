@@ -243,6 +243,16 @@ private:
    * not a member of the loop) */
   void AppendAncestorColumns(int loop, std::vector<int> members[2],
                              std::vector<int> columns[2]) const;
+  /*! \brief append to \p members and \p columns the elastic coordinates of
+   * \p body that move node slot \p slot (body::Base::NodeElasticCoordinates,
+   * else all of them), each with the slot's influence screw as its column;
+   * the others' columns are zero and are left out, so that a node of an
+   * ANCF body adds the dozen coordinates of its own node rather than the
+   * body's hundreds */
+  static void AppendNodeColumns(const shift::core::body::Base* body,
+                                const shift::core::topology::NodeSlot& slot,
+                                std::vector<int>* members,
+                                std::vector<int>* columns);
   /*! \brief the number of elastic coordinates of the head of substructure
    * \p substructure (the joint all its loops hang from) that move its loops:
    * all of them when a loop leaves the head's flexible child body by a node,

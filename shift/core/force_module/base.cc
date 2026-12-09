@@ -3,6 +3,7 @@
 #include "shift/core/force_module/beam.h"
 #include "shift/core/force_module/belt.h"
 #include "shift/core/force_module/bushing.h"
+#include "shift/core/force_module/cable_contact.h"
 #include "shift/core/force_module/contact.h"
 #include "shift/core/force_module/electric_motor.h"
 #include "shift/core/force_module/hydraulic_cylinder.h"
@@ -71,6 +72,9 @@ bool shift::core::force_module::Modules::is_initialized() {
     return false;
   }
   if(!shift::core::force_module::TerrainContact::is_registered()) {
+    return false;
+  }
+  if(!shift::core::force_module::CableContact::is_registered()) {
     return false;
   }
   if(!shift::core::force_module::SoilTool::is_registered()) {

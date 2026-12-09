@@ -350,11 +350,25 @@ void shift::core::Jacobian::CompressLoopSide(int loop,
         "Jacobian: loop " + std::to_string(loop) + " leaves flexible body '" +
         bodies[member]->get_name() + "' by a node of another body");
     }
-    const int elastic_dq_index = bodies[member]->get_elastic_dq_index();
-    for(unsigned int m = 0; m < elastic_count; m++) {
-      members.push_back(elastic_dq_index + (int)m);
-      columns.push_back(slots[slot].he_offset + (int)m);
+    AppendNodeColumns(bodies[member], slots[slot], &members, &columns);
+  }
+}
+
+void shift::core::Jacobian::AppendNodeColumns(
+  const shift::core::body::Base* body,
+  const shift::core::topology::NodeSlot& slot, std::vector<int>* members,
+  std::vector<int>* columns) {
+  const int elastic_dq_index = body->get_elastic_dq_index();
+  std::vector<unsigned int> coordinates;
+  if(!body->NodeElasticCoordinates(slot.node, &coordinates)) {
+    coordinates.resize(body->get_elastic_count());
+    for(unsigned int m = 0; m < body->get_elastic_count(); m++) {
+      coordinates[m] = m;
     }
+  }
+  for(unsigned int m : coordinates) {
+    members->push_back(elastic_dq_index + (int)m);
+    columns->push_back(slot.he_offset + (int)m);
   }
 }
 
@@ -418,10 +432,7 @@ void shift::core::Jacobian::AppendAncestorColumns(
       continue;
     }
     assert(slots[slot].body == body);
-    for(unsigned int m = 0; m < body->get_elastic_count(); m++) {
-      members[side].push_back(body->get_elastic_dq_index() + (int)m);
-      columns[side].push_back(slots[slot].he_offset + (int)m);
-    }
+    AppendNodeColumns(body, slots[slot], &members[side], &columns[side]);
   }
 }
 

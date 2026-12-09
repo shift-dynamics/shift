@@ -205,7 +205,20 @@ closed loops are solved with the equations of motion, and the position
 constraints hold at the end of every step by a correction of the dependent
 coordinates, without Baumgarte stabilization, so ``omega_n`` is not used;
 the methods are second order with ``alpha`` 0 or ``rho_infinity`` 1 as
-well. They work with the ``rnca``, ``aba``, ``dca`` and ``auto`` solvers.
+well. They work with the ``rnca``, ``aba``, ``dca`` and ``auto`` solvers,
+for flexible bodies of thousands of elastic coordinates as well (see
+:ref:`flexible-bodies`, Implicit integration of ANCF bodies), except with
+``auto`` on a model with closed loops, whose trees' part of the iteration
+matrix is then dense.
+
+When Newton's method fails within a step (it diverges, converges slowly or
+runs out of iterations), the iteration matrix is formed again from the
+forces' tangents at the current iterate, and Newton's method continues from
+there. If it fails again, a model with at most 200 generalized velocities and
+internal states forms the matrix by finite differences, one evaluation of the
+equations of motion per column; a larger model rejects the step and repeats
+it with a quarter of its size, which costs far less. The last line of the
+log counts the matrices formed each way.
 
 .. shift-parameters:: shift/core/integrator/alpha.cc
 
@@ -577,8 +590,19 @@ and lumped mass matrices from ``density``, ``youngs_modulus`` and
   element model's at positions along its travel, or beyond which more
   stations no longer lower that error by a tenth (then the mesh limits
   it); the log gives the bearing, its source, the stations and that error.
-  Only a closed bore round the axis is found (not an open guide), and a
-  joint has one sliding attachment;
+  Where some rays find no wall, or a face across the axis, the wall is an
+  open guide (a slot or a rail), its radius the mean distance of the walls
+  found. A frame's entry in ``attachments`` may give ``fixed_bearing``,
+  ``[from, to]`` along the axis from the frame: a part of the body that
+  also carries the child at a place fixed in the body, as the gland of a
+  hydraulic cylinder's barrel carries the rod while the piston slides in
+  the bore. That part's wall (found by rays from the axis at its middle,
+  and a wall other than the one the child slides along) is tied as an
+  attachment of its own, and the child moves with the mean motion of both
+  walls under it, each weighted by its circumference. A child that slides
+  out of its bore, less than a tenth of its bearing (or of the bore, if
+  shorter) left within it, stops the simulation with a message naming the
+  body, the frame and the joint coordinate;
 - the frame of the body's parent joint holds the body (its reference frame),
   and each other tied frame gives six static modes: the deflection of the
   body when that frame alone moves;
@@ -667,6 +691,145 @@ panel's Apply, which loads it again. Meshing the solid and
 computing its modes, when they are not read from ``fe_cache``, can take a
 while; the viewer loads the model in the background, showing what it is
 doing, and its Cancel stops the load.
+
+``"type": "ancf"`` is a cable, or with ``"element": "beam"`` a slender
+beam that also twists, or with ``"element": "shear_beam"`` a beam that
+also shears, made of a chain of absolute nodal coordinate elements along a
+path, or with ``"element": "shell"`` a thin shell made of
+a grid of such elements over a rectangle, flat or wrapped around a
+cylinder (or a layered shell's, over a profile revolved about an axis), or
+with ``"element": "layered_shell"`` a shell of the same grid
+that also shears across its thickness, made of orthotropic layers, without
+a finite element mesh, bilinear between its nodes or, with
+``"interpolation": "bicubic"``, smooth across them (see
+:ref:`flexible-bodies`). It takes, besides
+``density`` (a layered shell's ``layers`` give their own):
+
+.. shift-parameters:: shift/core/body/ancf.cc
+   :function: Ancf::DeclareParameters
+
+``section``:
+
+.. shift-parameters:: shift/core/body/ancf.cc
+   :function: AncfSection::DeclareParameters
+
+``surface``:
+
+.. shift-parameters:: shift/core/body/ancf.cc
+   :function: AncfSurface::DeclareParameters
+
+its ``revolved``:
+
+.. shift-parameters:: shift/core/body/ancf.cc
+   :function: AncfRevolved::DeclareParameters
+
+Each entry of a layered shell's ``regions``, from the edge :math:`x = 0`:
+
+.. shift-parameters:: shift/core/body/ancf.cc
+   :function: AncfRegion::DeclareParameters
+
+Each entry of a layered shell's ``layers``, listed from the side opposite
+its normal to the side of it:
+
+.. shift-parameters:: shift/core/body/ancf.cc
+   :function: AncfLayer::DeclareParameters
+
+Each entry of an ``ancf`` body's ``attachments``:
+
+.. shift-parameters:: shift/core/body/ancf.cc
+   :function: AncfAttachment::DeclareParameters
+
+For example, a hose clamped at its root with a frame at its free end:
+
+.. code:: javascript
+
+   {"name": "hose", "type": "ancf", "element": "cable",
+    "density": 1150.0, "youngs_modulus": 5.0e6,
+    "section": {"radius": 0.006},
+    "path": [[0.0, 0.0, 0.0], [0.6, 0.0, 0.0]], "element_count": 12,
+    "damping_ratio": 0.0, "clamped_root": true,
+    "attachments": [{"frame": "tip", "node": 12}],
+    "frames": [{"name": "tip", "T": [0.6, 0.0, 0.0]}],
+    "geometry": []}
+
+and a flat strip, its width along the section's :math:`\underline{e}_2`
+and its height along ``section_up`` (here :math:`y`), so that it is thin
+in :math:`z`:
+
+.. code:: javascript
+
+   {"name": "strip", "type": "ancf", "element": "beam",
+    "density": 1150.0, "youngs_modulus": 5.0e6, "poisson_ratio": 0.49,
+    "section": {"width": 0.003, "height": 0.03},
+    "section_up": [0.0, 1.0, 0.0],
+    "path": [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0]], "element_count": 10,
+    "attachments": [{"frame": "tip", "node": 10}],
+    "frames": [{"name": "tip", "T": [0.5, 0.03, 0.0]}],
+    "geometry": []}
+
+a rubber sheet clamped along its edge at :math:`x = 0`:
+
+.. code:: javascript
+
+   {"name": "sheet", "type": "ancf", "element": "shell",
+    "density": 1150.0, "youngs_modulus": 5.0e6, "poisson_ratio": 0.45,
+    "thickness": 0.003, "size": [0.3, 0.2], "element_counts": [6, 4],
+    "clamped_edge": "x0", "geometry": []}
+
+and a closed tube of radius 0.05 m, 0.4 m long, with a frame at node
+:math:`(4, 0)` of its free end:
+
+.. code:: javascript
+
+   {"name": "tube", "type": "ancf", "element": "shell",
+    "density": 1150.0, "youngs_modulus": 5.0e6, "poisson_ratio": 0.45,
+    "thickness": 0.002, "size": [0.4, 0.3141592653589793],
+    "element_counts": [4, 8], "surface": {"cylinder": 0.05},
+    "clamped_edge": "x0",
+    "attachments": [{"frame": "end", "node": 32}],
+    "frames": [{"name": "end", "T": [0.4, 0.0, 0.0]}],
+    "geometry": []}
+
+and a cylindrical panel of a cord ply in rubber, its cords at 30° to the
+axis, between two rubber layers:
+
+.. code:: javascript
+
+   {"name": "panel", "type": "ancf", "element": "layered_shell",
+    "size": [0.2, 0.3], "element_counts": [4, 6],
+    "surface": {"cylinder": 0.3}, "clamped_edge": "x0",
+    "layers": [
+     {"thickness": 0.002, "density": 1100,
+      "youngs_moduli": [1e7, 1e7, 1e7], "poisson_ratios": [0.45, 0.45, 0.45],
+      "shear_moduli": [3.4e6, 3.4e6, 3.4e6]},
+     {"thickness": 0.001, "density": 1300,
+      "youngs_moduli": [2e9, 1.5e7, 1.5e7],
+      "poisson_ratios": [0.3, 0.3, 0.45],
+      "shear_moduli": [5e6, 5e6, 5e6], "angle": 0.5235987755982988},
+     {"thickness": 0.002, "density": 1100,
+      "youngs_moduli": [1e7, 1e7, 1e7], "poisson_ratios": [0.45, 0.45, 0.45],
+      "shear_moduli": [3.4e6, 3.4e6, 3.4e6]}],
+    "geometry": []}
+
+and a tire's carcass, a half torus of radius 0.1 m on a rim of radius
+0.25 m (the profile and the layers abridged here), both beads held, in bands of bead,
+sidewall and tread, inflated and pressed on the ground by a tire module
+of ``"tire_type": "ancf"`` (see :doc:`../force-modules/tire`):
+
+.. code:: javascript
+
+   {"name": "carcass", "type": "ancf", "element": "layered_shell",
+    "surface": {"revolved": {"rim_radius": 0.25,
+      "profile": [[0.0, -0.1], [0.0707, -0.0707], [0.1, 0.0],
+                  [0.0707, 0.0707], [0.0, 0.1]]}},
+    "element_counts": [6, 32], "clamped_edge": "x",
+    "regions": [
+     {"elements": 1, "layers": [<bead>]},
+     {"elements": 1, "layers": [<sidewall>]},
+     {"elements": 2, "layers": [<tread>]},
+     {"elements": 1, "layers": [<sidewall>]},
+     {"elements": 1, "layers": [<bead>]}],
+    "geometry": []}
 
 Joints
 ------

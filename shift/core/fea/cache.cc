@@ -172,6 +172,10 @@ bool shift::core::fea::WriteFlexCache(const std::string& path,
           cache.sliding_stations.size(), H5::PredType::NATIVE_INT);
     Write(root, "sliding_radii", cache.sliding_radii.data(),
           cache.sliding_radii.size(), H5::PredType::NATIVE_DOUBLE);
+    Write(root, "sliding_supports", cache.sliding_supports.data(),
+          cache.sliding_supports.size(), H5::PredType::NATIVE_INT);
+    Write(root, "sliding_support_radii", cache.sliding_support_radii.data(),
+          cache.sliding_support_radii.size(), H5::PredType::NATIVE_DOUBLE);
     Write(root, "surface_stresses", cache.surface_stresses.data(),
           cache.surface_stresses.size(), H5::PredType::NATIVE_DOUBLE);
     file.close();
@@ -275,6 +279,13 @@ bool shift::core::fea::ReadFlexCache(const std::string& path,
       Read<int>(root, "sliding_stations", H5::PredType::NATIVE_INT);
     c.sliding_radii =
       Read<double>(root, "sliding_radii", H5::PredType::NATIVE_DOUBLE);
+    /* none in a cache written before fixed bearings */
+    if(H5Lexists(root.getId(), "sliding_supports", H5P_DEFAULT) > 0) {
+      c.sliding_supports =
+        Read<int>(root, "sliding_supports", H5::PredType::NATIVE_INT);
+      c.sliding_support_radii = Read<double>(root, "sliding_support_radii",
+                                             H5::PredType::NATIVE_DOUBLE);
+    }
     c.surface_stresses =
       Read<double>(root, "surface_stresses", H5::PredType::NATIVE_DOUBLE);
     for(int node : c.surface_nodes) {

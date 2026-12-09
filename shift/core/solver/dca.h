@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "shift/core/solver/articulated_body.h"
+#include "shift/core/sparse_symmetric.h"
 
 namespace shift {
 namespace core {
@@ -234,8 +235,8 @@ private:
     std::vector<double> mass;  /*!< Cholesky factor of \f$\mathcal{M}\f$ */
     std::vector<double> zeta;  /*!< \f$\underline{\zeta}\f$ */
     /* a flexible body without node slots, whose only handle is its frame */
-    std::vector<double> ee_factor; /*!< Cholesky factor of the constant
-                                        \f$M_{ee}\f$, factored once */
+    shift::core::EnvelopeCholesky ee_factor; /*!< Cholesky factor of the
+                                        constant \f$M_{ee}\f$, factored once */
     std::vector<double> y_e; /*!< \f$M_{ee}^{-1}M_{eb}\f$, n_e x 6 */
     std::vector<double> x_e; /*!< \f$M_{ee}^{-1}\underline{\zeta}_e\f$ */
   };

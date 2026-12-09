@@ -66,6 +66,7 @@ Keys of every force module:
 
    contact
    terrain-contact
+   cable-contact
    tire
    soil
    soil-tool
@@ -96,6 +97,8 @@ Keys of every force module:
      - contact and friction between collision geometry
    * - :doc:`terrain_contact <terrain-contact>`
      - contact of a body with the terrain at a set of points on it
+   * - :doc:`cable_contact <cable-contact>`
+     - contact along an ANCF cable or beam with the terrain and with the collision geometry of bodies
    * - :doc:`tire <tire>`
      - a wheel on the ground or terrain: Fiala and PAC2002 tire models
    * - :doc:`soil_tool <soil-tool>`

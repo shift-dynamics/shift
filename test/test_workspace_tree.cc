@@ -1046,7 +1046,7 @@ TEST(WorkspaceTree, ParameterEditorFields) {
   for(int i = 0; i < choices->count(); i++) {
     items << choices->itemText(i);
   }
-  EXPECT_EQ(items.join(",").toStdString(), "fiala,pac2002,bekker_wong,iowa");
+  EXPECT_EQ(items.join(",").toStdString(), "fiala,pac2002,bekker_wong,iowa,ancf");
   EXPECT_EQ(choices->currentText().toStdString(), "fiala");
 }
 
