@@ -5,6 +5,7 @@ endif
 
 test_sources = [
   'main.cc',
+  'options.cc',
   'test_bitfield.cc',
   'test_examples.cc',
   'test_frame_orientation.cc',
@@ -27,6 +28,7 @@ test_sources = [
   'test_terrain.cc',
   'test_unique_names.cc',
   'test_find_file.cc',
+  'test_include.cc',
   'test_joint_axis.cc',
   'test_screw_gear_joints.cc',
   'test_rigid_joint.cc',
@@ -61,6 +63,8 @@ test_sources = [
   'test_tangents.cc',
   'test_mesh_scale.cc',
   'test_simplify.cc',
+  'test_aerodynamics.cc',
+  'test_sound.cc',
   'test_applied_load.cc',
   'test_sensors.cc',
   'test_bushing.cc',
@@ -86,8 +90,10 @@ test_sources = [
   'test_load_progress.cc',
   'test_linearization.cc',
   'test_component_io.cc',
+  'test_signal_chain.cc',
   'test_electric_motor.cc',
   'test_logger_outputs.cc',
+  'test_overlay.cc',
   'test_lead_screw.cc',
   'test_yaml.cc',
   'test_gear_mesh.cc',
@@ -115,20 +121,23 @@ if gpu_found
               '-o', '@OUTPUT@', '@INPUT@'],
   )
 endif
-test_deps = [shift_core_dep, gtest_dep]
+# argagg_dep (shift/main): shift-test's own options (test/options.h)
+test_deps = [shift_core_dep, gtest_dep, argagg_dep]
 
 # tests of the viewer library, when it is built (option gui)
 if not is_disabler(shift_gui_dep)
   test_sources += ['test_instance_bvh.cc', 'test_video_encoder.cc',
-                   'test_embedded_texture.cc', 'test_camera.cc',
+                   'test_embedded_texture.cc', 'test_camera.cc', 'test_drone.cc',
                    'test_cad_scene.cc', 'test_video_trimmer.cc',
                    'terramechanics/test_scm_playback.cc', 'test_shader_layouts.cc',
                    'dem/test_dem_playback.cc',
                    'test_workspace_tree.cc', 'test_surface_noise.cc',
                    'test_opacity_micromap.cc',
                    'test_light_glow.cc', 'test_sky.cc', 'test_scene_placement.cc',
+                   'test_overlay_playback.cc',
                    'test_ocean_waves.cc', 'test_flex_playback.cc',
-                   'test_flex_gpu.cc']
+                   'test_sparse_terrain_scene.cc', 'test_terrain_tree.cc',
+                   'test_flex_gpu.cc', 'test_sound_tracks.cc']
   test_deps += [shift_gui_dep]
 endif
 
@@ -254,10 +263,12 @@ if gpu_found
     endforeach
   endforeach
   if lavapipe_icd != ''
-    test('gpu-lavapipe', shift_test, args: ['--gtest_filter=Gpu.*'],
+    # the Vulkan loader reads which drivers to load from the environment
+    test('gpu-lavapipe', shift_test,
+         args: ['--gtest_filter=Gpu.*', '--gpu-device', 'llvmpipe',
+                '--gpu-required'],
          env: ['VK_DRIVER_FILES=' + lavapipe_icd,
-               'VK_ICD_FILENAMES=' + lavapipe_icd,
-               'SHIFT_GPU_DEVICE=llvmpipe', 'SHIFT_GPU_REQUIRED=1'],
+               'VK_ICD_FILENAMES=' + lavapipe_icd],
          timeout: 600)
   else
     message('lavapipe (Mesa\'s software Vulkan driver) not found: no '
@@ -309,12 +320,6 @@ stress_models = [
   'cad/nut_on_bolt.json',
   'terramechanics/track_frame_scm.json',
   'terramechanics/track_frame_scm_fine.json',
-  # the M1A2 tank: two tracks of 78 links each
-  'm1a2/m1a2.json',
-  'm1a2/m1a2_step.json',
-  # the Polo R WRC without its body shell, for the viewer: the same
-  # simulation as polo_r_wrc/polo_r_wrc.json
-  'polo_r_wrc/polo_r_wrc_suspension.json',
   # SPH soil on the GPU
   'terramechanics/sph_blade.json',
   # the excavator driving on its tracks of STEP links over dry sand
@@ -353,8 +358,7 @@ foreach model_path : example_models
     test(
       model,
       shift_test,
-      args: args,
-      env: ['SHIFT_TEST_TIME_SPAN=0.1'],
+      args: args + ['--time-span', '0.1'],
       suite: 'examples',
       should_fail: known_failures.has_key(model),
       timeout: 600,

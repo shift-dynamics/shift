@@ -17,6 +17,7 @@ unless SHIFT_GPU_REQUIRED is set (as the lavapipe test does). */
 #include "shift/core/exception.h"
 #include "shift/core/gpu/device.h"
 #include "shift/core/gpu/segment_sum.h"
+#include "test/options.h"
 
 #if SHIFT_HAVE_GPU
 static const uint32_t kAxpy[] =
@@ -33,7 +34,7 @@ protected:
     try {
       device_ = std::make_unique<shift::core::gpu::Device>();
     } catch(const shift::core::Exception& e) {
-      if(std::getenv("SHIFT_GPU_REQUIRED")) {
+      if(shift::test::Options::is_gpu_required()) {
         FAIL() << e.what();
       }
       GTEST_SKIP() << e.what();

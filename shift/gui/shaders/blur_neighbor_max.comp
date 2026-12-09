@@ -1,0 +1,48 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// The longest motion among each tile and its eight neighbors
+// (blur_tile_max.comp), the direction the reconstruction filter
+// (motion_blur.comp) gathers along: a moving body blurs over the tiles next
+// to its own, no farther than a tile, which is why the motion is held to
+// twice the tile's size. A diagonal neighbor counts only where its motion
+// points at this tile, as McGuire et al. (2012) give it in their
+// implementation notes, so that a fast body does not smear across a corner.
+
+#include "blur_uniforms.glsl"
+
+layout(rgba16f, binding = 1) uniform readonly image2D tiles;
+layout(rgba16f, binding = 2) uniform writeonly image2D neighbors;
+
+void main() {
+  ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 size = imageSize(tiles);
+  if(tile.x >= size.x || tile.y >= size.y) {
+    return;
+  }
+  vec2 best = vec2(0.0);
+  float best_length = 0.0;
+  for(int dy = -1; dy <= 1; dy++) {
+    for(int dx = -1; dx <= 1; dx++) {
+      ivec2 p = tile + ivec2(dx, dy);
+      if(p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) {
+        continue;
+      }
+      vec2 v = imageLoad(tiles, p).xy;
+      float l = dot(v, v);
+      if(dx != 0 && dy != 0 && l > 0.0) {
+        // a diagonal: only if it moves toward this tile, either way
+        vec2 toward = normalize(vec2(-dx, -dy));
+        if(abs(dot(normalize(v), toward)) < 0.7) {
+          continue;
+        }
+      }
+      if(l > best_length) {
+        best_length = l;
+        best = v;
+      }
+    }
+  }
+  imageStore(neighbors, tile, vec4(best, 0.0, 0.0));
+}

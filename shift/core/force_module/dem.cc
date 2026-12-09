@@ -158,6 +158,12 @@ void shift::core::force_module::DemFill::DeclareParameters() {
                    "initial velocity of the grains (m/s); default 0", false);
 }
 
+void shift::core::force_module::DemFrozen::DeclareParameters() {
+  DeclareParameter("min", &min, "corner of the box, inertial frame (m)",
+                   true);
+  DeclareParameter("max", &max, "opposite corner of the box (m)", true);
+}
+
 void shift::core::force_module::DemWall::DeclareParameters() {
   DeclareParameter("normal", &normal,
                    "unit normal out of the solid, inertial frame", true);
@@ -187,6 +193,11 @@ void shift::core::force_module::Dem::DeclareParameters() {
                    true);
   DeclareParameter("fill", &fill_parameter_,
                    "boxes filled with grains at the start", true);
+  DeclareParameter("frozen", &frozen_parameter_,
+                   "boxes whose grains, by their centers at the start, are "
+                   "frozen: fixed, of infinite mass to the grains that "
+                   "touch them (smooth contact only)",
+                   false);
   DeclareParameter("walls", &walls_parameter_,
                    "fixed planes, at most 8", false);
   DeclareParameter("bodies", &bodies_parameter_,
@@ -201,8 +212,9 @@ void shift::core::force_module::Dem::DeclareParameters() {
                    "(m); 0, the default, for a fifth of the smallest radius",
                    false);
   DeclareParameter("max_neighbors", &max_neighbors_,
-                   "the most spheres within the margin of a sphere; default "
-                   "16",
+                   "the most spheres within the margin of a sphere, at most "
+                   "1024: about 12 to 16 among grains of one size, more for "
+                   "a large grain among small ones; default 16",
                    false);
   DeclareParameter("max_triangles", &max_triangles_,
                    "the most triangles of bodies within the margin of a "
@@ -320,7 +332,7 @@ void shift::core::force_module::Dem::Load() {
     const auto& spheres = g->spheres.get_data();
     shift::core::dem::Template t;
     auto file = [&](const std::string& name) {
-      const std::string path = context_->FindFile(name);
+      const std::string path = context_->FindFile(name, get_source());
       if(path.empty()) {
         throw shift::core::Exception(where + "file " + name + " not found");
       }
@@ -404,7 +416,7 @@ void shift::core::force_module::Dem::Load() {
           prefix + "a fill is a file or a lattice (grain, min, max, "
                    "spacing), not both");
       }
-      const std::string path = context_->FindFile(f->file);
+      const std::string path = context_->FindFile(f->file, get_source());
       if(path.empty()) {
         throw shift::core::Exception(prefix + "fill: file " + f->file +
                                      " not found");
@@ -452,6 +464,32 @@ void shift::core::force_module::Dem::Load() {
   if(state_.size() == 0) {
     throw shift::core::Exception(prefix + "fill places no grains");
   }
+  /* the frozen grains, at rest */
+  state_.frozen.resize(state_.size(), 0);
+  for(const auto& box : frozen_parameter_.get_data()) {
+    for(int k = 0; k < 3; k++) {
+      if(!(box->min.at[k] < box->max.at[k])) {
+        throw shift::core::Exception(
+          prefix + "frozen: each min must be less than its max");
+      }
+    }
+    for(size_t g = 0; g < state_.size(); g++) {
+      bool inside = true;
+      for(int k = 0; k < 3; k++) {
+        inside = inside && state_.position[g][k] >= box->min.at[k] &&
+                 state_.position[g][k] <= box->max.at[k];
+      }
+      if(inside) {
+        state_.frozen[g] = 1;
+      }
+    }
+  }
+  for(size_t g = 0; g < state_.size(); g++) {
+    if(state_.IsFrozen(g)) {
+      state_.velocity[g] = {0.0f, 0.0f, 0.0f};
+      state_.angular_velocity[g] = {0.0f, 0.0f, 0.0f};
+    }
+  }
   initial_state_ = state_;
   /* the walls */
   for(const auto& w : walls_parameter_.get_data()) {
@@ -468,9 +506,13 @@ void shift::core::force_module::Dem::Load() {
     settings_.walls.push_back(wall);
   }
   settings_.margin = static_cast<float>(margin_);
-  if(max_neighbors_ < 1 || max_triangles_ < 1 || max_triangles_ > 32) {
+  if(max_neighbors_ < 1 ||
+     max_neighbors_ > int(shift::core::dem::kMaxNeighbors) ||
+     max_triangles_ < 1 || max_triangles_ > 32) {
     throw shift::core::Exception(
-      prefix + "max_neighbors must be at least 1, max_triangles 1 to 32");
+      prefix + "max_neighbors must be 1 to " +
+      std::to_string(shift::core::dem::kMaxNeighbors) +
+      ", max_triangles 1 to 32");
   }
   settings_.max_neighbors = static_cast<uint32_t>(max_neighbors_);
   settings_.max_triangles = static_cast<uint32_t>(max_triangles_);
@@ -524,6 +566,12 @@ void shift::core::force_module::Dem::Load() {
                "nsc_relaxation and min_bounce_speed not negative");
   }
   if(contact_method_ == "nsc") {
+    for(size_t g = 0; g < state_.size(); g++) {
+      if(state_.IsFrozen(g)) {
+        throw shift::core::Exception(
+          prefix + "frozen grains take contact_method \"smc\" only");
+      }
+    }
     if(device_ == "gpu" && nsc_solver_ == "gauss_seidel") {
       throw shift::core::Exception(
         prefix + "nsc_solver \"gauss_seidel\" runs on the CPU only: device "
@@ -858,7 +906,11 @@ void shift::core::force_module::Dem::GetGrains(
 
 void shift::core::force_module::Dem::SetGrains(
   const shift::core::dem::State& state) {
-  if(state.size() != initial_state_.size() ||
+  bool same_frozen = state.size() == initial_state_.size();
+  for(size_t g = 0; same_frozen && g < state.size(); g++) {
+    same_frozen = state.IsFrozen(g) == initial_state_.IsFrozen(g);
+  }
+  if(state.size() != initial_state_.size() || !same_frozen ||
      state.template_index != initial_state_.template_index ||
      state.orientation.size() != state.size() ||
      state.velocity.size() != state.size() ||

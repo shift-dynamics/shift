@@ -108,6 +108,9 @@ public:
   double start = 0.0; //!< station of the start (m)
   double end = 0.0;   //!< station of the end (m)
   double step = 0.5;  //!< between stations (m)
+  /*! the Runge-Kutta steps of each step between stations: more where the
+   * tires answer faster than a step takes, as stiff tires do at low speed */
+  int substeps = 1;
   double start_speed = 3.0; //!< v_x at the start (m/s)
   double start_lateral = 0.0;
   bool interior_point = true; //!< InteriorPoint; false: iLQR
@@ -247,17 +250,12 @@ private:
               const std::vector<double>& ts) const;
   double Violation(const std::vector<double>& cs) const;
 
-  /*! \brief the curvature at the station's offset h (0, a half or a
-   * whole step) from station k, from the samples */
-  double CurvatureAt(int k, int half_steps) const {
-    return curvatures_[2 * k + half_steps];
-  }
   /*! \brief torque_limit, from its samples */
   double TorqueLimit(double omega) const;
 
   int n_ = 0; //!< steps
-  std::vector<double> curvatures_; //!< at each half step
-  std::vector<double> slopes_;     //!< slope's three at each half step
+  std::vector<double> curvatures_; //!< at each half substep
+  std::vector<double> slopes_;     //!< slope's three at each half substep
   std::vector<double> limits_;     //!< torque_limit every kLimitStep rad/s
   static constexpr double kLimitStep = 0.5;
   std::vector<double> states_, inputs_, times_, torques_;

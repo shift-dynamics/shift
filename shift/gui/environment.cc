@@ -422,7 +422,6 @@ static void StoreMap(std::vector<float>& table, const shift::gui::SkyMap& map) {
 
 shift::gui::EnvironmentTables
 shift::gui::ComputeEnvironmentTables(const SkyMap& sky) {
-  using Tables = EnvironmentTables;
   EnvironmentTables tables;
   StoreMap(tables.radiance, sky);
   // smaller maps for wide lobes: a lobe then covers a few texels, not
@@ -432,16 +431,16 @@ shift::gui::ComputeEnvironmentTables(const SkyMap& sky) {
 
   // prefiltered specular, with the usual n = v = r assumption
   const int sample_count = 256;
-  for(int level = 0; level < Tables::kRoughnessCount; level++) {
-    const float roughness = float(level) / (Tables::kRoughnessCount - 1);
+  for(int level = 0; level < EnvironmentTables::kRoughnessCount; level++) {
+    const float roughness = float(level) / (EnvironmentTables::kRoughnessCount - 1);
     const float alpha = std::max(roughness * roughness, 1e-3f);
     const SkyMap& source =
       roughness < 0.3f ? sky : (roughness < 0.6f ? medium : small);
-    for(int j = 0; j < Tables::kSpecularHeight; j++) {
-      for(int i = 0; i < Tables::kSpecularWidth; i++) {
+    for(int j = 0; j < EnvironmentTables::kSpecularHeight; j++) {
+      for(int i = 0; i < EnvironmentTables::kSpecularWidth; i++) {
         const ksl_vec3f_t n = EquirectDirection(
-          (i + 0.5f) / Tables::kSpecularWidth,
-          (j + 0.5f) / Tables::kSpecularHeight);
+          (i + 0.5f) / EnvironmentTables::kSpecularWidth,
+          (j + 0.5f) / EnvironmentTables::kSpecularHeight);
         ksl_vec3f_t sum = ksl_vec3f(0.f, 0.f, 0.f);
         float weight = 0.f;
         for(int k = 0; k < sample_count; k++) {
@@ -462,11 +461,11 @@ shift::gui::ComputeEnvironmentTables(const SkyMap& sky) {
   }
 
   // cosine weighted mean radiance, so that diffuse = albedo * irradiance
-  for(int j = 0; j < Tables::kIrradianceHeight; j++) {
-    for(int i = 0; i < Tables::kIrradianceWidth; i++) {
+  for(int j = 0; j < EnvironmentTables::kIrradianceHeight; j++) {
+    for(int i = 0; i < EnvironmentTables::kIrradianceWidth; i++) {
       const ksl_vec3f_t n =
-        EquirectDirection((i + 0.5f) / Tables::kIrradianceWidth,
-                          (j + 0.5f) / Tables::kIrradianceHeight);
+        EquirectDirection((i + 0.5f) / EnvironmentTables::kIrradianceWidth,
+                          (j + 0.5f) / EnvironmentTables::kIrradianceHeight);
       ksl_vec3f_t sum = ksl_vec3f(0.f, 0.f, 0.f);
       const int count = 512;
       for(int k = 0; k < count; k++) {
@@ -480,7 +479,7 @@ shift::gui::ComputeEnvironmentTables(const SkyMap& sky) {
   }
 
   // scale and bias to F0 of the directional albedo of the specular lobe
-  const int brdf_count = Tables::kBrdfCount;
+  const int brdf_count = EnvironmentTables::kBrdfCount;
   const ksl_vec3f_t n = ksl_vec3f(0.f, 0.f, 1.f);
   for(int j = 0; j < brdf_count; j++) {
     const float roughness = (j + 0.5f) / brdf_count;

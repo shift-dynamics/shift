@@ -6,6 +6,7 @@
 
 #include "shift/config.h"
 #include "shift/core/exception.h"
+#include "shift/core/log.h"
 
 #if SHIFT_HAVE_GPU
 static const uint32_t kSpheres[] =
@@ -20,8 +21,14 @@ static const uint32_t kScatter[] =
 static const uint32_t kCellSort[] =
 #include "shift/core/dem/dem_cell_sort.comp.inc"
   ;
+static const uint32_t kNeighborCount[] =
+#include "shift/core/dem/dem_neighbor_count.comp.inc"
+  ;
 static const uint32_t kNeighbors[] =
 #include "shift/core/dem/dem_neighbors.comp.inc"
+  ;
+static const uint32_t kNeighborCopy[] =
+#include "shift/core/dem/dem_neighbor_copy.comp.inc"
   ;
 static const uint32_t kFlags[] =
 #include "shift/core/dem/dem_flags.comp.inc"
@@ -102,7 +109,8 @@ struct DemConstants {
   float recovery_speed;
   float min_bounce_speed;
   uint32_t splitting;
-  uint32_t unused[2];
+  uint32_t neighbor_room;
+  uint32_t unused;
 };
 
 static_assert(sizeof(DemConstants) == 112, "the constants of dem_common.glsl");
@@ -122,6 +130,16 @@ static const size_t kArgsContacts = 0, kArgsReduce = 1,
 static const uint32_t kGroup = 128; // local_size_x of the shaders
 
 static const uint32_t kMaxWalls = 8;
+
+/* the flag of a search that needed more than the room (dem_common.glsl) */
+static const uint32_t kOutOfRoom = 16;
+
+/* the room the neighbor lists start with, per sphere */
+static const size_t kFirstRoom = 16;
+
+/* the most room: the history of a pair of the non-smooth method is kept by
+its slot in 30 bits (nsc_common.glsl) */
+static const size_t kMostRoom = size_t(1) << 30;
 
 static uint32_t Groups(size_t n) {
   return static_cast<uint32_t>((n + kGroup - 1) / kGroup);
@@ -169,6 +187,10 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
   /* the grains */
   std::vector<std::array<float, 4>> velocity(grains_), omega(grains_);
   for(size_t g = 0; g < grains_; g++) {
+    if(state.IsFrozen(g)) {
+      velocity[g] = omega[g] = {0.0f, 0.0f, 0.0f, 0.0f};
+      continue;
+    }
     velocity[g] = {state.velocity[g][0], state.velocity[g][1],
                    state.velocity[g][2], 0.0f};
     omega[g] = {state.angular_velocity[g][0], state.angular_velocity[g][1],
@@ -210,9 +232,10 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
   reference_offset_ = std::make_unique<gpu::Buffer>(device, S * 16);
   sphere_force_ = std::make_unique<gpu::Buffer>(device, S * 16);
   sphere_torque_ = std::make_unique<gpu::Buffer>(device, S * 16);
-  neighbor_count_ = std::make_unique<gpu::Buffer>(device, S * 4);
-  neighbor_ = std::make_unique<gpu::Buffer>(device, S * K * 4);
-  history_ = std::make_unique<gpu::Buffer>(device, S * K * 16);
+  neighbor_list_ = std::make_unique<gpu::Buffer>(device, S * 8);
+  list_count_ = std::make_unique<gpu::Buffer>(device, (S + 1) * 4);
+  list_start_ = std::make_unique<gpu::Buffer>(device, (S + 1) * 4);
+  list_scan_ = std::make_unique<gpu::Scan>(device, uint32_t(S + 1));
   wall_history_ = std::make_unique<gpu::Buffer>(device, S * kMaxWalls * 16);
   /* the grid: a count per cell and one more, 0, so that the scan gives the
   end of the last cell */
@@ -266,55 +289,37 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
     std::make_unique<gpu::Kernel>(device, kScatter, sizeof(kScatter), 5, c);
   cell_sort_ =
     std::make_unique<gpu::Kernel>(device, kCellSort, sizeof(kCellSort), 3, c);
+  neighbor_count_kernel_ = std::make_unique<gpu::Kernel>(
+    device, kNeighborCount, sizeof(kNeighborCount), 6, c);
   neighbors_ = std::make_unique<gpu::Kernel>(device, kNeighbors,
-                                             sizeof(kNeighbors), 17, c);
+                                             sizeof(kNeighbors), 21, c);
+  neighbor_copy_kernel_ = std::make_unique<gpu::Kernel>(
+    device, kNeighborCopy, sizeof(kNeighborCopy), 8, c);
   flags_kernel_ =
     std::make_unique<gpu::Kernel>(device, kFlags, sizeof(kFlags), 1, c);
   forces_ =
-    std::make_unique<gpu::Kernel>(device, kForces, sizeof(kForces), 28, c);
+    std::make_unique<gpu::Kernel>(device, kForces, sizeof(kForces), 29, c);
   grains_kernel_ =
-    std::make_unique<gpu::Kernel>(device, kGrains, sizeof(kGrains), 10, c);
+    std::make_unique<gpu::Kernel>(device, kGrains, sizeof(kGrains), 11, c);
   triangles_kernel_ = std::make_unique<gpu::Kernel>(device, kTriangles,
                                                     sizeof(kTriangles), 7, c);
   triangle_count_kernel_ = std::make_unique<gpu::Kernel>(
     device, kTriangleCount, sizeof(kTriangleCount), 7, c);
   if(nsc_) {
-    /* room for half the neighbors of each sphere, each pair once, and one
-    wall or triangle */
-    const size_t capacity = S * (K / 2 + 1);
-    if(capacity >= (size_t(1) << 30)) {
-      throw shift::core::Exception(
-        "DEM: too many spheres for the non-smooth method on the GPU");
-    }
-    capacity_ = static_cast<uint32_t>(capacity);
     for(const Body& body : bodies) {
       massive_bodies_ = massive_bodies_ || body.mass > 0.0f;
     }
-    const size_t C = capacity_, groups = (C + 1023) / 1024;
     contact_count_ = Bytes(device, (S + 1) * 4);
     contact_start_ = Bytes(device, (S + 1) * 4);
     contact_scan_ = std::make_unique<gpu::Scan>(device, uint32_t(S + 1));
-    contacts_ = Bytes(device, C * 9 * 16);
-    slot_contact_ = Bytes(device, S * K * 4);
-    other_contact_ = Bytes(device, S * K * 4);
     body_rows_ = Bytes(device, size_t(kNscBatch) * B * 5 * 16);
     end_velocity_ = Bytes(device, size_t(grains_) * 16);
     end_omega_ = Bytes(device, size_t(grains_) * 16);
     body_delta_ = Bytes(device, B * 2 * 16);
-    body_partials_ = Bytes(device, groups * B * 6 * 4);
-    partials_ = Bytes(device, groups * 16);
     control_ = Bytes(device, kControlWords * 4);
     grain_contacts_ = Bytes(device, size_t(grains_) * 4);
     body_contacts_ = Bytes(device, B * 4);
     args_ = Bytes(device, 6 * 16);
-    x_ = Bytes(device, C * 32);
-    x_next_ = Bytes(device, C * 32);
-    g_x_ = Bytes(device, C * 32);
-    if(settings.nsc.solver == NscSolver::kApgd) {
-      y_ = Bytes(device, C * 32);
-      best_ = Bytes(device, C * 32);
-      g_y_ = Bytes(device, C * 32);
-    }
     auto kernel = [&](const uint32_t* code, size_t size, int buffers) {
       return std::make_unique<gpu::Kernel>(device, code, size, buffers, c);
     };
@@ -328,18 +333,20 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
     nsc_update_ = kernel(kNscUpdate, sizeof(kNscUpdate), 5);
     nsc_reduce_ = kernel(kNscReduce, sizeof(kNscReduce), 8);
     nsc_control_ = kernel(kNscControl, sizeof(kNscControl), 5);
-    nsc_finish_ = kernel(kNscFinish, sizeof(kNscFinish), 8);
-    nsc_grains_ = kernel(kNscGrains, sizeof(kNscGrains), 7);
+    nsc_finish_ = kernel(kNscFinish, sizeof(kNscFinish), 9);
+    nsc_grains_ = kernel(kNscGrains, sizeof(kNscGrains), 8);
   }
   commands_ = std::make_unique<gpu::Commands>(device);
+  MakeRoom(S * std::min<size_t>(K, kFirstRoom));
   if(nsc_) {
     commands_->Fill(*body_delta_, 0u);
     commands_->Fill(*control_, 0u);
     commands_->Fill(*args_, 0u);
   }
-  /* no neighbors or histories yet, and a search at the first step */
-  commands_->Fill(*neighbor_count_, 0u);
-  commands_->Fill(*history_, 0u);
+  /* no neighbors or histories yet (the count past the last sphere stays
+  0, so that the scan gives the sum), and a search at the first step */
+  commands_->Fill(*neighbor_list_, 0u);
+  commands_->Fill(*list_count_, 0u);
   commands_->Fill(*wall_history_, 0u);
   commands_->Fill(*reference_anchor_, 0u);
   commands_->Fill(*reference_offset_, 0u);
@@ -355,6 +362,59 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
 }
 
 shift::core::dem::GpuSolver::~GpuSolver() {}
+
+void shift::core::dem::GpuSolver::MakeRoom(size_t room) {
+#if SHIFT_HAVE_GPU
+  const size_t S = layout_.spheres;
+  room = std::max<size_t>(room, 1);
+  if(room >= kMostRoom) {
+    throw shift::core::Exception("DEM: the neighbor lists need room for " +
+                                 std::to_string(room) +
+                                 " neighbors, more than the GPU solver has");
+  }
+  /* the lists listed so far, kept */
+  auto neighbor = std::make_unique<gpu::Buffer>(device_, room * 4);
+  auto history = std::make_unique<gpu::Buffer>(device_, room * 16);
+  if(neighbor_) {
+    commands_->Copy(*neighbor_, *neighbor, size_t(room_) * 4);
+    commands_->Copy(*history_, *history, size_t(room_) * 16);
+    commands_->Submit();
+  }
+  neighbor_ = std::move(neighbor);
+  history_ = std::move(history);
+  neighbor_scratch_.reset();
+  history_scratch_.reset();
+  neighbor_scratch_ = std::make_unique<gpu::Buffer>(device_, room * 4);
+  history_scratch_ = std::make_unique<gpu::Buffer>(device_, room * 16);
+  room_ = static_cast<uint32_t>(room);
+  statistics_.neighbor_room = room;
+  if(nsc_) {
+    /* room for the pairs, each once (half the neighbors listed), and one
+    wall or triangle per sphere; the slots' contacts */
+    const size_t C = room / 2 + S, groups = (C + 1023) / 1024;
+    const size_t B = bodies_.size();
+    capacity_ = static_cast<uint32_t>(C);
+    for(auto* buffer : {&contacts_, &slot_contact_, &other_contact_,
+                        &body_partials_, &partials_, &x_, &x_next_, &g_x_,
+                        &y_, &best_, &g_y_}) {
+      buffer->reset();
+    }
+    contacts_ = Bytes(device_, C * 9 * 16);
+    slot_contact_ = Bytes(device_, room * 4);
+    other_contact_ = Bytes(device_, room * 4);
+    body_partials_ = Bytes(device_, groups * B * 6 * 4);
+    partials_ = Bytes(device_, groups * 16);
+    x_ = Bytes(device_, C * 32);
+    x_next_ = Bytes(device_, C * 32);
+    g_x_ = Bytes(device_, C * 32);
+    if(settings_.nsc.solver == NscSolver::kApgd) {
+      y_ = Bytes(device_, C * 32);
+      best_ = Bytes(device_, C * 32);
+      g_y_ = Bytes(device_, C * 32);
+    }
+  }
+#endif
+}
 
 void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
   const Layout& l = layout_;
@@ -381,6 +441,7 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
   c.min_bounce_speed = settings_.nsc.min_bounce_speed;
   c.omega = Relaxation(settings_.nsc);
   c.splitting = SplitsMasses(settings_.nsc) ? 1u : 0u;
+  c.neighbor_room = room_;
   /* the scatter and cell sort of the triangles' slots */
   DemConstants t = c;
   t.spheres = 8 * l.triangles;
@@ -441,15 +502,28 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
                     p, size, groups);
   commands.Dispatch(*cell_sort_, {start_.get(), order_.get(), flags_.get()}, p,
                     size, Groups(table_size_));
+  commands.Dispatch(*neighbor_count_kernel_,
+                    {sphere_anchor_.get(), sphere_offset_.get(), start_.get(),
+                     order_.get(), list_count_.get(), flags_.get()},
+                    p, size, groups);
+  list_scan_->Record(commands, *list_count_, *list_start_);
   commands.Dispatch(*neighbors_,
                     {sphere_anchor_.get(), sphere_offset_.get(), start_.get(),
-                     order_.get(), neighbor_count_.get(), neighbor_.get(),
+                     order_.get(), neighbor_list_.get(), neighbor_.get(),
                      history_.get(), reference_anchor_.get(),
                      reference_offset_.get(), flags_.get(),
                      triangle_start_.get(), triangle_order_.get(),
                      triangle_anchor_.get(), triangle_vertex_.get(),
                      triangle_count_.get(), triangle_list_.get(),
-                     triangle_history_.get()},
+                     triangle_history_.get(), neighbor_scratch_.get(),
+                     history_scratch_.get(), list_count_.get(),
+                     list_start_.get()},
+                    p, size, groups);
+  commands.Dispatch(*neighbor_copy_kernel_,
+                    {list_count_.get(), list_start_.get(),
+                     neighbor_scratch_.get(), history_scratch_.get(),
+                     neighbor_list_.get(), neighbor_.get(), history_.get(),
+                     flags_.get()},
                     p, size, groups);
   commands.Dispatch(*flags_kernel_, {flags_.get()}, p, size, 1);
   if(nsc_) {
@@ -460,7 +534,7 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
   commands.Dispatch(*forces_,
                     {sphere_anchor_.get(), sphere_offset_.get(),
                      sphere_arm_.get(), sphere_velocity_.get(),
-                     sphere_omega_.get(), neighbor_count_.get(),
+                     sphere_omega_.get(), neighbor_list_.get(),
                      neighbor_.get(), history_.get(), wall_history_.get(),
                      wall_anchor_.get(), wall_offset_.get(),
                      wall_normal_.get(), pairs_.get(), sphere_force_.get(),
@@ -470,14 +544,14 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
                      poses_.get(), impulse_.get(), sphere_info_.get(),
                      grain_quaternion_.get(), template_hull_.get(),
                      hull_vertex_.get(), hull_plane_.get(),
-                     hull_face_.get()},
+                     hull_face_.get(), flags_.get()},
                     p, size, groups);
   commands.Dispatch(*grains_kernel_,
                     {grain_anchor_.get(), grain_offset_.get(),
                      grain_velocity_.get(), grain_omega_.get(),
                      grain_quaternion_.get(), first_sphere_.get(),
                      template_mass_.get(), template_spheres_.get(),
-                     sphere_force_.get(), sphere_torque_.get()},
+                     sphere_force_.get(), sphere_torque_.get(), flags_.get()},
                     p, size, Groups(grains_));
 }
 
@@ -505,7 +579,7 @@ void shift::core::dem::GpuSolver::Velocities(const void* constants,
   const std::vector<const gpu::Buffer*> buffers = {
     grain_anchor_.get(),    grain_velocity_.get(), grain_omega_.get(),
     grain_quaternion_.get(), first_sphere_.get(),  template_mass_.get(),
-    template_spheres_.get(), neighbor_count_.get(), other_contact_.get(),
+    template_spheres_.get(), neighbor_list_.get(), other_contact_.get(),
     contact_start_.get(),   contacts_.get(),       &impulse,
     end_velocity_.get(),    end_omega_.get(),      control_.get()};
   if(trying) {
@@ -583,7 +657,7 @@ void shift::core::dem::GpuSolver::RecordNsc(const void* constants) {
   higher sphere; the step sizes and the impulses to start from */
   const std::vector<const gpu::Buffer*> contact_buffers = {
     sphere_anchor_.get(),   sphere_offset_.get(),   sphere_arm_.get(),
-    sphere_velocity_.get(), sphere_omega_.get(),    neighbor_count_.get(),
+    sphere_velocity_.get(), sphere_omega_.get(),    neighbor_list_.get(),
     neighbor_.get(),        history_.get(),         wall_history_.get(),
     wall_anchor_.get(),     wall_offset_.get(),     wall_normal_.get(),
     pairs_.get(),           triangle_anchor_.get(), triangle_vertex_.get(),
@@ -601,7 +675,7 @@ void shift::core::dem::GpuSolver::RecordNsc(const void* constants) {
   c.mode = 1;
   commands.Dispatch(*nsc_contacts_, contact_buffers, &c, size, groups);
   commands.Dispatch(*nsc_reverse_,
-                    {neighbor_count_.get(), neighbor_.get(),
+                    {neighbor_list_.get(), neighbor_.get(),
                      slot_contact_.get(), other_contact_.get()},
                     &c, size, groups);
   c.option = apgd ? 0u : 1u;
@@ -663,13 +737,14 @@ void shift::core::dem::GpuSolver::RecordNsc(const void* constants) {
   commands.Dispatch(*nsc_finish_,
                     {contact_start_.get(), contacts_.get(), &found,
                      history_.get(), wall_history_.get(),
-                     triangle_history_.get(), impulse_.get(), control_.get()},
+                     triangle_history_.get(), impulse_.get(), control_.get(),
+                     flags_.get()},
                     &c, size, groups);
   commands.Dispatch(*nsc_grains_,
                     {grain_anchor_.get(), grain_offset_.get(),
                      grain_velocity_.get(), grain_omega_.get(),
                      grain_quaternion_.get(), end_velocity_.get(),
-                     end_omega_.get()},
+                     end_omega_.get(), flags_.get()},
                     &c, size, Groups(grains_));
 }
 
@@ -677,6 +752,9 @@ void shift::core::dem::GpuSolver::CheckFlags(const uint32_t* flags) {
   statistics_.searches = flags[3];
   statistics_.most_neighbors = flags[2];
   statistics_.most_triangles = flags[4];
+  if((flags[1] & kOutOfRoom) == 0u) {
+    statistics_.neighbors = flags[7];
+  }
   if((flags[1] & 1u) != 0u) {
     throw shift::core::Exception(
       "DEM: a sphere has " + std::to_string(flags[2]) +
@@ -691,7 +769,8 @@ void shift::core::dem::GpuSolver::CheckFlags(const uint32_t* flags) {
     throw shift::core::Exception(
       "DEM: " + std::to_string(flags[5]) +
       " contacts within the margin (NSC), more than the room for them (" +
-      std::to_string(capacity_) + ", max_neighbors / 2 + 1 per sphere)");
+      std::to_string(capacity_) +
+      ", half the room of the neighbor lists and 1 per sphere)");
   }
   if((flags[1] & 4u) != 0u) {
     throw shift::core::Exception(
@@ -707,7 +786,8 @@ void shift::core::dem::GpuSolver::Step(float dt) {
 
 void shift::core::dem::GpuSolver::Steps(float dt, long n) {
   const long batch = nsc_ ? kNscBatch : kBatch;
-  for(long first = 0; first < n; first += batch) {
+  long first = 0;
+  while(first < n) {
     const long count = std::min(batch, n - first);
     /* the bodies' poses at the steps, at the times the steps reach by
     adding dt, as the CPU solver does, and, for the non-smooth method, at
@@ -761,11 +841,30 @@ void shift::core::dem::GpuSolver::Steps(float dt, long n) {
       statistics_.contacts = back[control_at];
       std::memcpy(&statistics_.residual, &back[control_at + 10], 4);
     }
-    for(long k = 0; k < count; k++) {
+    /* the steps run: all, or those before a search that needed more room
+    than the lists have */
+    const bool halted = (back[1] & kOutOfRoom) != 0u;
+    const long done = halted ? long(back[6]) : count;
+    for(long k = 0; k < done; k++) {
       time_ += dt;
     }
-    statistics_.steps += count;
+    statistics_.steps += done;
     CheckFlags(back.data());
+    if(halted) {
+      /* room for a quarter more than the search needed, at most
+      max_neighbors per sphere, and the steps from that search on again */
+      const size_t needed = back[7], most = size_t(layout_.spheres) *
+                                                 settings_.max_neighbors;
+      const size_t room = std::min(most, needed + needed / 4);
+      SHIFT_INFO("DEM: room for " + std::to_string(room) +
+                 " neighbors (" + std::to_string(room * 40 >> 20) +
+                 " MiB), for the " + std::to_string(needed) +
+                 " a search found");
+      MakeRoom(room);
+      back[1] &= ~kOutOfRoom;
+      flags_->Upload(back.data(), 32);
+    }
+    first += done;
   }
 }
 

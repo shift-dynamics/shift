@@ -15,8 +15,6 @@ brakes and what the module refuses */
 #include "shift/core/force_module/powertrain.h"
 #include "shift/core/joint/base.h"
 
-using shift::core::force_module::Powertrain;
-
 static const char* kEngine =
   R"("inertia": 0.5, "idle_speed": 80, "high_idle_speed": 230,
      "torque_curve": [80, 500, 150, 900, 200, 800, 230, 0],
@@ -112,9 +110,9 @@ static void Load(shift::core::Context& context, const Vehicle& v) {
   }
 }
 
-static Powertrain* Find(shift::core::Context& context) {
+static shift::core::force_module::Powertrain* Find(shift::core::Context& context) {
   for(auto module : context.get_active_force_modules()) {
-    if(auto drive = dynamic_cast<Powertrain*>(module)) {
+    if(auto drive = dynamic_cast<shift::core::force_module::Powertrain*>(module)) {
       return drive;
     }
   }
@@ -122,7 +120,7 @@ static Powertrain* Find(shift::core::Context& context) {
 }
 
 /* an output of the module by name, at the last evaluation */
-static double Output(Powertrain* drive, const std::string& name) {
+static double Output(shift::core::force_module::Powertrain* drive, const std::string& name) {
   const auto names = drive->get_output_keys();
   const auto& values = drive->get_output_values();
   for(size_t i = 0; i < names.size(); i++) {
@@ -155,7 +153,7 @@ static double WheelSpeed(shift::core::Context& context,
 TEST(Powertrain, TheEngineTorqueAndItsGovernor) {
   shift::core::Context context;
   Load(context, Vehicle());
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   ASSERT_NE(drive, nullptr);
   double fuel;
   // full throttle: the torque curve
@@ -198,7 +196,7 @@ TEST(Powertrain, TheTorqueConverterGivesTheTorqueOfItsCurves) {
      "capacity_curve": [0, 10, 0.8, 13, 0.95, 30, 1.0, 300],
      "torque_ratio_curve": [0, 2.2, 0.85, 1.0, 1.0, 1.0])";
   Load(context, v);
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   ASSERT_NE(drive, nullptr);
   double pump, turbine, ratio;
   // stalled turbine: K(0) = 10 rad/s per sqrt(N m): the pump takes
@@ -224,7 +222,7 @@ TEST(Powertrain, TheTorqueConverterGivesTheTorqueOfItsCurves) {
   shift::core::Context locked_context;
   Vehicle locked;
   Load(locked_context, locked);
-  Powertrain* lock = Find(locked_context);
+  shift::core::force_module::Powertrain* lock = Find(locked_context);
   double lock_pump, lock_turbine, free_pump, free_turbine;
   lock->CouplingTorques(200.0, 150.0, &lock_pump, &lock_turbine);
   drive->CouplingTorques(200.0, 150.0, &free_pump, &free_turbine);
@@ -247,7 +245,7 @@ TEST(Powertrain, AnIdlingEngineHoldsItsIdleAndRunsUpToTheHighIdleSpeed) {
     v.time_span = 2.0;
     Load(context, v);
     const auto state = Simulate(context);
-    Powertrain* drive = Find(context);
+    shift::core::force_module::Powertrain* drive = Find(context);
     // the governor adds the fuel f that cancels the friction of the engine at
     // idle, f 500 - (1 - f) 60 = 0, at 0.1 per rad/s under the idle speed
     const double fuel = 60.0 / (500.0 + 60.0);
@@ -266,7 +264,7 @@ TEST(Powertrain, AnIdlingEngineHoldsItsIdleAndRunsUpToTheHighIdleSpeed) {
     v.time_span = 2.0;
     Load(context, v);
     Simulate(context);
-    Powertrain* drive = Find(context);
+    shift::core::force_module::Powertrain* drive = Find(context);
     EXPECT_GT(Output(drive, "engine_speed"), 230.0 - 0.05 * 230.0);
     EXPECT_LT(Output(drive, "engine_speed"), 230.0 + 1e-6);
   }
@@ -288,7 +286,7 @@ TEST(Powertrain, ALockedUpDriveTurnsTheWheelsInTheRatioOfTheGear) {
   v.time_span = 4.0;
   Load(context, v);
   const auto state = Simulate(context);
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   const double ratio = 1.0 * 4.0; // gear 2 and the final drive
   const double w_l = WheelSpeed(context, state, "wheel_l");
   const double w_r = WheelSpeed(context, state, "wheel_r");
@@ -323,7 +321,7 @@ TEST(Powertrain, TheFullWheelTorqueNeedsFullThrottleAndTheWheelSpeedIsTheShafts)
   v.time_span = 1.0;
   Load(context, v);
   const auto state = Simulate(context);
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   // the wheels' speed from the output shaft, over the final drive
   EXPECT_NEAR(drive->get_wheel_speed(), Output(drive, "output_speed") / 4.0,
               1e-12);
@@ -353,27 +351,111 @@ TEST(Powertrain, AShiftChangesTheRatioOfTheDrive) {
   v.drag_l = v.drag_r = 40.0;
   Load(context, v);
   std::vector<double> state;
-  double early_ratio = 0.0, early_engine = 0.0;
+  double early_ratio = 0.0, early_engine = 0.0, early_gear = 0.0;
+  /* the gear engaged just after the shift was asked for: still the first,
+  whose clutch takes the time of the shift to release */
+  double late_gear = 0.0;
+  bool late = false;
   context.set_state_observer([&](double t, const std::vector<double>& y) {
     state = y;
     if(t < 2.99 && t > 2.9) {
-      Powertrain* drive = Find(context);
+      shift::core::force_module::Powertrain* drive = Find(context);
       drive->UpdateOutputs(t, y.data());
       early_ratio = Output(drive, "engine_speed") /
                     WheelSpeed(context, y, "wheel_l");
       early_engine = Output(drive, "engine_speed");
+      early_gear = Output(drive, "gear");
+    }
+    if(t > 3.0 && t < 3.02 && !late) {
+      shift::core::force_module::Powertrain* drive = Find(context);
+      drive->UpdateOutputs(t, y.data());
+      late_gear = Output(drive, "gear");
+      late = true;
     }
   });
   context.Simulate();
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   drive->UpdateOutputs(0.0, state.data());
   EXPECT_NEAR(early_ratio, 8.0, 0.02 * 8.0);
   EXPECT_GT(early_engine, 150.0);
   const double w = WheelSpeed(context, state, "wheel_l");
   EXPECT_NEAR(Output(drive, "engine_speed") / w, 4.0, 0.02 * 4.0);
   EXPECT_NEAR(Output(drive, "gear_ratio"), 1.0, 1e-3);
+  EXPECT_EQ(early_gear, 1.0);
+  ASSERT_TRUE(late);
+  EXPECT_EQ(late_gear, 1.0);
+  EXPECT_EQ(Output(drive, "gear"), 2.0);
   EXPECT_NEAR(Output(drive, "engine_torque") * 4.0, 40.0 * 2.0 * w,
               0.03 * 40.0 * 2.0 * w);
+}
+
+/* a dog box: the shift at 1 s passes through neutral, with the ignition cut
+on the way up and the throttle blipped on the way down */
+static void DogShift(double from, double to, double throttle, double* least_ignition,
+                     double* most_fuel, bool* neutral, double* final_gear,
+                     double* cut_time) {
+  shift::core::Context context;
+  Vehicle v;
+  v.engine = std::string(kEngine);
+  v.engine.replace(v.engine.find("\"idle_speed\""), 0,
+                   R"("throttle": )" + std::to_string(throttle) + ", ");
+  v.transmission =
+    R"("ratios": [2.0, 1.0], "gear": )" + std::to_string(from) +
+    R"(, "gearbox": "dog", "clutch_capacity": 1500, "slip_speed": 1.0,
+       "input_inertia": 0.2, "output_inertia": 0.2)";
+  v.controllers = R"({"type": "schedule", "name": "shift",
+    "interpolation": "step", "points": [0, )" + std::to_string(from) +
+                  ", 1, " + std::to_string(to) + R"(],
+    "targets": ["force_modules/drive/transmission/gear"]})";
+  v.speed_l = v.speed_r = 20.0;
+  v.time_span = 1.3;
+  Load(context, v);
+  *least_ignition = 1.0;
+  *most_fuel = 0.0;
+  *neutral = false;
+  std::vector<double> state;
+  context.set_state_observer([&](double t, const std::vector<double>& y) {
+    state = y;
+    if(t > 1.0) {
+      shift::core::force_module::Powertrain* drive = Find(context);
+      drive->UpdateOutputs(t, y.data());
+      *least_ignition = std::min(*least_ignition, Output(drive, "ignition"));
+      *most_fuel = std::max(*most_fuel, Output(drive, "fuel"));
+      *neutral = *neutral || Output(drive, "gear") == 0.0;
+    }
+  });
+  context.Simulate();
+  shift::core::force_module::Powertrain* drive = Find(context);
+  drive->UpdateOutputs(0.0, state.data());
+  *final_gear = Output(drive, "gear");
+  *cut_time = Output(drive, "ignition_cut_time");
+  /* the shift is done well before the end: firing again */
+  EXPECT_NEAR(Output(drive, "ignition"), 1.0, 1e-9);
+}
+
+TEST(PowertrainDogBox, AShiftUpPassesNeutralWithTheIgnitionCut) {
+  double ignition, fuel, gear;
+  bool neutral;
+  double cut;
+  DogShift(1.0, 2.0, 1.0, &ignition, &fuel, &neutral, &gear, &cut);
+  EXPECT_TRUE(neutral);
+  /* the cut lasts the release, the gap and most of the engagement */
+  EXPECT_GT(cut, 0.02);
+  EXPECT_LT(cut, 0.1);
+  EXPECT_LT(ignition, 0.05);
+  EXPECT_EQ(gear, 2.0);
+}
+
+TEST(PowertrainDogBox, AShiftDownBlipsTheThrottle) {
+  double ignition, fuel, gear;
+  bool neutral;
+  double cut;
+  DogShift(2.0, 1.0, 0.0, &ignition, &fuel, &neutral, &gear, &cut);
+  EXPECT_TRUE(neutral);
+  EXPECT_EQ(cut, 0.0);
+  EXPECT_NEAR(ignition, 1.0, 1e-9);
+  EXPECT_GT(fuel, 0.2);
+  EXPECT_EQ(gear, 1.0);
 }
 
 TEST(Powertrain, TheDifferentialsDivideTheTorqueOfTheCarrier) {
@@ -399,7 +481,7 @@ TEST(Powertrain, TheDifferentialsDivideTheTorqueOfTheCarrier) {
     v.time_span = 3.0;
     Load(context, v);
     const auto state = Simulate(context);
-    Powertrain* drive = Find(context);
+    shift::core::force_module::Powertrain* drive = Find(context);
     *left_speed = WheelSpeed(context, state, "wheel_l");
     *right_speed = WheelSpeed(context, state, "wheel_r");
     return std::pair<double, double>{Output(drive, "rear_left_torque"),
@@ -489,7 +571,7 @@ TEST(Powertrain, ReverseTurnsTheWheelsTheOtherWay) {
   v.time_span = 4.0;
   Load(context, v);
   const auto state = Simulate(context);
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   const double w = WheelSpeed(context, state, "wheel_l");
   EXPECT_LT(w, -10.0);
   EXPECT_NEAR(Output(drive, "engine_speed") / -w, 8.0, 0.02 * 8.0);
@@ -507,7 +589,7 @@ TEST(Powertrain, AnAxleThatIsNotEngagedTakesNoTorque) {
   v.time_span = 1.0;
   Load(context, v);
   const auto state = Simulate(context);
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   EXPECT_EQ(Output(drive, "rear_left_torque"), 0.0);
   EXPECT_EQ(Output(drive, "rear_right_torque"), 0.0);
   EXPECT_NEAR(WheelSpeed(context, state, "wheel_l"), 0.0, 1e-9);
@@ -643,7 +725,7 @@ TEST(PowertrainBristles, ALockedClutchDoesNotSlip) {
     v.time_span = 3.0;
     Load(context, v);
     Simulate(context);
-    Powertrain* drive = Find(context);
+    shift::core::force_module::Powertrain* drive = Find(context);
     return std::pair<double, double>{
       Output(drive, "turbine_speed") - Output(drive, "output_speed"),
       Output(drive, "engine_speed") - Output(drive, "turbine_speed")};
@@ -734,7 +816,7 @@ TEST(PowertrainLosses, TheTeethLoseTheirShareOfThePowerTheyCarry) {
         "shaft_stiffness": 5e3, "shaft_damping": 50})";
   Load(context, v);
   const auto state = Simulate(context);
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   const double shaft = Output(drive, "rear_shaft_torque");
   const double loss = Output(drive, "gear_loss");
   ASSERT_GT(shaft, 10.0);
@@ -796,7 +878,7 @@ TEST(PowertrainCenterDifferential, AnOpenOneDividesTheTorqueInItsRatio) {
   shift::core::Context context;
   Load(context, CenterVehicle(R"("split": 0.4, "inertia": 0.05)"));
   const auto state = Simulate(context);
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   const double front = Output(drive, "front_shaft_torque");
   const double rear = Output(drive, "rear_shaft_torque");
   ASSERT_GT(front, 10.0);
@@ -823,7 +905,7 @@ TEST(PowertrainCenterDifferential, LockedOrLimitedSlipItHoldsTheAxlesTogether) {
     shift::core::Context context;
     Load(context, CenterVehicle(center));
     const auto state = Simulate(context);
-    Powertrain* drive = Find(context);
+    shift::core::force_module::Powertrain* drive = Find(context);
     EXPECT_NEAR(WheelSpeed(context, state, "wheel_l"),
                 WheelSpeed(context, state, "wheel_r"),
                 0.02 * WheelSpeed(context, state, "wheel_l"))
@@ -849,7 +931,7 @@ TEST(PowertrainClutchHydraulics, ThePressureOfAClutchFollowsItsVolume) {
        "piston_stroke": 0.002, "spring_preload": 2000, "spring_rate": 1e5,
        "orifice_area": 1e-6, "bulk_modulus": 1e9, "chamber_volume": 1e-4})";
   Load(context, v);
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   const double fill = 0.01 * 0.002;
   const double kiss = (2000.0 + 1e5 * 0.002) / 0.01;
   // on the stop, stroking the piston, and against the plates, and it joins
@@ -878,7 +960,7 @@ TEST(PowertrainClutchHydraulics, ANewClutchTakesTheTimeToFillThroughItsOrifice) 
   double kiss_time = -1.0, last_pressure = 0.0, last_ratio = 0.0;
   double ratio_at_fill = -1.0;
   context.set_state_observer([&](double t, const std::vector<double>& y) {
-    Powertrain* drive = Find(context);
+    shift::core::force_module::Powertrain* drive = Find(context);
     drive->UpdateOutputs(t, y.data());
     last_pressure = Output(drive, "clutch_1_pressure");
     last_ratio = Output(drive, "gear_ratio");
@@ -907,7 +989,7 @@ TEST(PowertrainClutchHydraulics, AGearSelectedAtTheStartIsFullAndTheOthersDraine
   v.time_span = 0.5;
   Load(context, v);
   Simulate(context);
-  Powertrain* drive = Find(context);
+  shift::core::force_module::Powertrain* drive = Find(context);
   EXPECT_NEAR(Output(drive, "clutch_1_pressure"), 2e6, 1e3);
   EXPECT_NEAR(Output(drive, "clutch_2_pressure"), 0.0, 1e3);
   EXPECT_NEAR(Output(drive, "gear_ratio"), 2.0, 1e-6);

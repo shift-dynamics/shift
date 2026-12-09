@@ -25,13 +25,17 @@ void shift::core::sensor::Frame::DeclareParameters() {
                    true)
     .set_row_dim(2);
   DeclareParameter("quantity", &quantity_,
-                   "measured quantity: \"position\" or \"velocity\"", true,
-                   {"position", "velocity"});
+                   "measured quantity: \"position\", \"velocity\" or "
+                   "\"speed\" (the magnitude of the linear velocity of the "
+                   "frame origin)",
+                   true, {"position", "velocity", "speed"});
   DeclareParameter("coordinate_system", &coordinate_system_,
                    "\"global\" (default) or \"local\" (axes of the frame)",
                    false, {"global", "local"});
-  DeclareParameter("dof", &dof_, "component: Tx, Ty, Tz, Rx, Ry or Rz", true,
-                   {"Tx", "Ty", "Tz", "Rx", "Ry", "Rz"});
+  DeclareParameter("dof", &dof_,
+                   "component: Tx, Ty, Tz, Rx, Ry or Rz; required for "
+                   "position and velocity, not given for speed",
+                   false, {"Tx", "Ty", "Tz", "Rx", "Ry", "Rz"});
 }
 
 void shift::core::sensor::Frame::Connect() {
@@ -66,8 +70,13 @@ void shift::core::sensor::Frame::Connect() {
                                  body_frame_pair_[0] + "'");
   }
 
+  speed_ = quantity_ == "speed";
+  if(speed_ && !dof_.empty()) {
+    throw shift::core::Exception(prefix + "a speed has no dof: it is the "
+                                          "magnitude of the velocity");
+  }
   static const char* const kDofs[6] = {"Tx", "Ty", "Tz", "Rx", "Ry", "Rz"};
-  component_ = -1;
+  component_ = speed_ ? 0 : -1;
   for(int i = 0; i < 6; i++) {
     if(dof_ == kDofs[i]) {
       component_ = i;
@@ -78,9 +87,9 @@ void shift::core::sensor::Frame::Connect() {
                                           "Rx, Ry, Rz, not \"" +
                                  dof_ + "\"");
   }
-  if(quantity_ != "position" && quantity_ != "velocity") {
-    throw shift::core::Exception(prefix + "quantity must be \"position\" or "
-                                          "\"velocity\", not \"" +
+  if(quantity_ != "position" && quantity_ != "velocity" && !speed_) {
+    throw shift::core::Exception(prefix + "quantity must be \"position\", "
+                                          "\"velocity\" or \"speed\", not \"" +
                                  quantity_ + "\"");
   }
   if(coordinate_system_ != "global" && coordinate_system_ != "local") {
@@ -137,7 +146,9 @@ void shift::core::sensor::Frame::Update(const double* y) {
     angular = a;
   }
 
-  if(position_) {
+  if(speed_) {
+    value_ = ksl_vec3_l2norm(&linear);
+  } else if(position_) {
     value_ = d.t.at[component_];
     rate_ = linear.at[component_];
   } else {

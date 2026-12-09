@@ -62,8 +62,8 @@ throttle is \f$k_t e\f$ and the brake \f$-k_b e\f$, each from 0 to 1, with
 the end of an open path, the brake is full. The gear is 1 plus the number of
 shift_speeds below the speed.
 
-The driver sets nothing itself: its outputs are read by map controllers
-after it in the model file, which set the inputs of the vehicle through a
+The driver sets nothing itself: its outputs are read by map controllers,
+which are evaluated after it (Context::SortSignalChain) and set the inputs of the vehicle through a
 curve: the steering angle to the target of the steering rack's controller,
 by the steering ratio; the throttle to the engine; the brake to the
 pressures of the brakes; the gear to the transmission.
@@ -156,9 +156,17 @@ protected:
   virtual void DriveMotion(const ksl_SE3_t& pose, const ksl_vec3_t& velocity,
                            double yaw_rate);
   /*! \brief the greatest speed of the profile on the signed curvature
-   * (1/m), before the accelerations: \f$\sqrt{a_{lat} / |\kappa|}\f$ with
-   * lateral_acceleration, unbounded on a straight */
+   * (1/m), before the accelerations: \f$\sqrt{a_{lat} / (|\kappa| - c)}\f$
+   * with lateral_acceleration and lateral_acceleration_aero c, unbounded on
+   * a straight */
   virtual double CornerSpeed(double curvature) const;
+  /*! \brief the acceleration of the profile from the speed (m/s), before
+   * the bend's share: acceleration */
+  virtual double ProfileAcceleration(double /*speed*/) const {
+    return acceleration_;
+  }
+  /*! \brief the factor of speed_scale at station s, 1 without it */
+  double SpeedScale(double s) const;
 
 private:
   void Initialize() {
@@ -186,8 +194,13 @@ protected:
   double max_steering_angle_ = 0.6;
   double speed_ = 10.0;
   double lateral_acceleration_ = 4.0;
+  double lateral_acceleration_aero_ = 0.0;
+  double deceleration_aero_ = 0.0;
   double acceleration_ = 3.0;
   double deceleration_ = 5.0;
+  std::vector<double> speed_scale_;
+  bool friction_ellipse_ = false;
+  double friction_ellipse_floor_ = 0.3;
   double throttle_gain_ = 0.5;
   double brake_gain_ = 0.3;
   std::vector<double> shift_speeds_;

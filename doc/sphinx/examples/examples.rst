@@ -20,6 +20,19 @@ or open it in the viewer:
 
    build/shift/main/shift examples/force_modules/belt.json
 
+The vehicles made from downloaded 3D models, and the environments (terrain,
+scenery and sky) to drive them in, are in repositories of their own,
+`vehicles <https://github.com/shift-dynamics/vehicles>`__ and
+`environments <https://github.com/shift-dynamics/environments>`__, and
+larger mechanisms, the Strandbeest and a ratchet with STEP parts, in
+`mechanisms <https://github.com/shift-dynamics/mechanisms>`__. Each
+vehicle model holds the vehicle alone; a model file includes it beside an
+environment (see :ref:`model-file`).
+`demo <https://github.com/shift-dynamics/demo>`__ holds the scenes that
+combine them, such as the rows below that link to it, and
+`shift-pkg <https://github.com/shift-dynamics/shift-pkg>`__ holds Shift and
+all of these repositories as meson subprojects.
+
 Force modules, sensors and controllers
 --------------------------------------
 
@@ -83,40 +96,40 @@ Force modules, sensors and controllers
    * - .. image:: ../images/examples/raptor.jpg
           :width: 220px
           :alt: raptor
-     - :source:`examples/raptor/raptor.json`
+     - `vehicles: offroad/raptor/raptor.json <https://github.com/shift-dynamics/vehicles/blob/master/offroad/raptor/raptor.json>`__
      - a full-size pickup truck, 55 bodies and 70 joints: double wishbone
        front suspension, a live rear axle and Fiala tires, driven by a
-       powertrain over rolling ground, around a route of schedules for the
-       throttle, gears, brakes and steering (model by VTX,
-       CC-BY-NC-SA-4.0, see :source:`examples/raptor/readme.rst`)
+       powertrain around a route of schedules for the throttle, gears,
+       brakes and steering (model by VTX, CC-BY-NC-SA-4.0, see its
+       `readme <https://github.com/shift-dynamics/vehicles/blob/master/offroad/raptor/readme.rst>`__)
    * - .. image:: ../images/examples/polo_r_wrc.jpg
           :width: 220px
           :alt: polo_r_wrc
-     - :source:`examples/polo_r_wrc/polo_r_wrc.json`
+     - `vehicles: offroad/polo_r_wrc/polo_r_wrc.json <https://github.com/shift-dynamics/vehicles/blob/master/offroad/polo_r_wrc/polo_r_wrc.json>`__
      - a World Rally Car, 43 bodies and 55 joints: McPherson struts at all four
        corners, added to a body-only source model, Iowa tires and a four wheel
        drive powertrain after the published figures (six speed sequential,
-       fixed drive to front and rear limited slip differentials), over a gravel
-       stage; ``polo_r_wrc_suspension.json`` leaves off the body shell to show
-       the suspension at work (model by amogusstrikesback2, CC-BY-4.0, see
-       :source:`examples/polo_r_wrc/readme.rst`)
+       fixed drive to front and rear limited slip differentials);
+       ``polo_r_wrc_suspension.json`` leaves off the body shell to show
+       the suspension at work (model by amogusstrikesback2, CC-BY-4.0, see its
+       `readme <https://github.com/shift-dynamics/vehicles/blob/master/offroad/polo_r_wrc/readme.rst>`__)
    * - .. image:: ../images/examples/polo_r_wrc_suspension.jpg
           :width: 220px
           :alt: polo_r_wrc_suspension
-     - :source:`examples/polo_r_wrc/polo_r_wrc_suspension.json`
+     - `vehicles: offroad/polo_r_wrc/polo_r_wrc_suspension.json <https://github.com/shift-dynamics/vehicles/blob/master/offroad/polo_r_wrc/polo_r_wrc_suspension.json>`__
      - the Polo R WRC without its body shell at 8 s: the struts, lower arms,
        tie rods and halfshafts follow the wheels over the stage
    * - .. image:: ../images/examples/m1a2.jpg
           :width: 220px
           :alt: m1a2
-     - :tree:`examples/m1a2`
+     - `vehicles: military/m1a2 <https://github.com/shift-dynamics/vehicles/tree/master/military/m1a2>`__
      - :doc:`../force-modules/track` and :doc:`../force-modules/contact`: a
        62 t tank on two tracks of 78 links, seven road wheels a side on
        torsion bar road arms, driven by its sprockets away from rest and into
        a right turn; contact on primitive shapes (``m1a2.json``) or on STEP
        surfaces (``m1a2_step.json``). The masses, springs and track are
-       estimates (benchmarks; model by coderslava402, CC-BY-4.0, see
-       :source:`examples/m1a2/readme.rst`)
+       estimates (model by coderslava402, CC-BY-4.0, see its
+       `readme <https://github.com/shift-dynamics/vehicles/blob/master/military/m1a2/readme.rst>`__)
    * - .. image:: ../images/examples/collision_50.jpg
           :width: 220px
           :alt: collision_50
@@ -267,6 +280,65 @@ Geometry and terrain
      - :tree:`examples/scripting`
      - building a model file from Python (``cube.py``, ``shift.py``)
 
+Regolith of an asteroid
+-----------------------
+
+.. raw:: html
+
+    <video src="../_static/asteroid_impact_section.webm" width="640" controls>
+    </video>
+
+.. raw:: html
+
+    <video src="../_static/asteroid_impact_speed.webm" width="640" controls>
+    </video>
+
+:tree:`examples/asteroid` builds a bed of regolith like the surface of the
+asteroid Bennu and drops a probe into it at low speed, with the
+:doc:`../force-modules/dem` force module. The bed holds 93,742 rocks,
+convex hulls of 3 to 25 mm, in a box 30 cm wide, 50 cm long and 15 cm
+deep, in Bennu's gravity of 7e-5 m/s². Their sizes follow a power law,
+dN/dD ∝ D\ :sup:`-3.6`, converted from the slope of the rocks counted on
+Bennu's surface, and their shapes have the aspect ratios of the rocks of
+rubble-pile asteroids. The rocks are of 2200 kg/m³, Young's modulus 5 MPa,
+Poisson's ratio 0.35, restitution 0.6 and friction 0.5.
+
+The models are too large to keep in the repository, so the program
+``asteroid-bed`` (``make_bed.cc``, built with *Shift*) writes them, here to
+``../bed``. The rocks are placed apart in a column over the floor and
+settle in a sequence of models: in 1 m/s² for 3 s (``settle.json``), in 0.01 m/s² for 0.1 s
+with the rocks nearest the floor frozen into a rough floor
+(``relax.json``), and in Bennu's gravity (``bennu.json``, ``hold.json``).
+Settling in Bennu's gravity alone would take some 65 s of simulated time.
+Between the steps of gravity, ``asteroid-rest`` (``rest_bed.cc``) writes
+the saved bed again with every rock at rest, since the elastic energy of
+the compressed bed is otherwise released as the rocks' motion.
+``asteroid-report`` (``report_bed.cc``) reports the height of a bed's
+surface, its solid fraction by depth and the speeds of its rocks.
+
+In ``impact.json`` the probe, a cube 5 cm on a side of 200 g on a float
+joint, turned at random and spinning at 2π rad/s, heads into the bed at
+10 cm/s, 45° from the vertical, from 1 cm above its surface. The rocks
+touch the triangles of the probe's box. In place of side walls, which
+would hold the ejected rocks above the bed, the rocks along each side are
+frozen, so that the ejected rocks fly out over the edges. The run logs the
+probe and the rocks to ``impact.h5``, which the viewer plays back without
+simulating again:
+
+.. code:: bash
+
+   build-release/shift/main/shift ../bed/impact.h5
+
+The first video is cut by a section plane along the probe's path; the
+second colors the rocks by their speed through the stress color map,
+translucent at rest and opaque in motion, so that the disturbance spreading
+from the probe can be seen. Both are set in the viewer's Simulation tab,
+or with ``--section`` and ``--grain-speed`` (see :ref:`getting-started`).
+In 3 s of simulated time, 84 minutes on an NVIDIA RTX 5060 Ti, the probe
+loses 72 % of its kinetic energy and leaves the bed after about 2 s.
+:source:`examples/asteroid/readme.rst` gives the commands and the details
+of each model.
+
 Environments
 ------------
 
@@ -280,9 +352,9 @@ Environments
    * - .. image:: ../images/examples/strandbeest_beach.jpg
           :width: 220px
           :alt: strandbeest_beach
-     - :source:`examples/beach/strandbeest_beach.json`
+     - `demo: scenes/beach/strandbeest_beach.json <https://github.com/shift-dynamics/demo/blob/master/scenes/beach/strandbeest_beach.json>`__
      - the sand beach by the sea of
-       :source:`assets/environments/beach` (generated by its
+       `environments: beach <https://github.com/shift-dynamics/environments/tree/master/beach>`__ (generated by its
        ``make_beach.py``), with the Strandbeest walking on it: dunes and dry, damp and wet sand laid out by a material map,
        boulders, rocks and stones strewn as scenery, a deformable SCM strip
        where the feet leave their prints, the sea as the environment's water
@@ -291,9 +363,9 @@ Environments
    * - .. image:: ../images/examples/polo_r_wrc_forest.jpg
           :width: 220px
           :alt: polo_r_wrc_forest
-     - :source:`examples/forest/polo_r_wrc_forest.json`
+     - `demo: scenes/forest/polo_r_wrc_forest.json <https://github.com/shift-dynamics/demo/blob/master/scenes/forest/polo_r_wrc_forest.json>`__
      - the gravel rally stage through a conifer forest of
-       :source:`assets/environments/forest` (generated by its
+       `environments: forest <https://github.com/shift-dynamics/environments/tree/master/forest>`__ (generated by its
        ``make_forest.py``), with the Polo R WRC driven
        along it by a driver controller (pure pursuit steering, and the
        throttle, brakes and gears for the bends; see :ref:`driver`): a road

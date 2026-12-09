@@ -4,10 +4,12 @@
 #include "shift/gui/bvh.h"
 #include "shift/gui/camera.h"
 #include "shift/gui/dlss.h"
+#include "shift/gui/drone.h"
 #include "shift/gui/flex_gpu.h"
 #include "shift/gui/hardware_ray_tracing.h"
 #include "shift/gui/ocean_waves.h"
 #include "shift/gui/scene.h"
+#include "shift/gui/terrain_tree.h"
 
 #include <QPoint>
 #include <QWindow>
@@ -39,6 +41,8 @@ namespace shift {
 namespace gui {
 
 class Simulation;
+/*! the ray tracer's record of an instance (viewport.cc, raytrace.comp) */
+struct RtInstance;
 
 /*! \brief the triangles of a deformable terrain's mesh (SceneTerrain::
  * deformable) among those of ray tracing, moved with its control points: the
@@ -91,8 +95,11 @@ public:
   enum class ToneCurve { kReinhard, kAces };
   /*! What the camera holds its transform to: the body itself, or the frame
    * on the ground under it (Camera::GroundFrame), which shows the body
-   * bounce and tilt */
-  enum class FollowMode { kBody, kGround };
+   * bounce and tilt; or a drone (Drone) that flies after where the camera
+   * would be held to the frame on the ground, clear of the ground and the
+   * trees, its camera looking at the camera's target, from where the
+   * camera was when it started */
+  enum class FollowMode { kBody, kGround, kDrone };
 
   explicit Viewport(QWindow* parent = nullptr);
   ~Viewport() override;
@@ -107,6 +114,39 @@ public:
     return render_mode_;
   }
 
+  /*! \brief the motion blur of the ray traced view, see set_motion_blur */
+  enum class MotionBlur {
+    kOff,
+    kFast,   /*!< a reconstruction filter of each frame (motion_blur.comp) */
+    kShutter /*!< images and videos the mean of sub-frames through the
+                  exposure, each blurred over its share; the window as
+                  kFast */
+  };
+
+  /*! \brief blur what moves while the shutter is open, the exposure
+   * (get_exposure_time) about the time shown (default kOff). The ray traced
+   * view only; raster draws without it. */
+  void set_motion_blur(MotionBlur blur);
+  MotionBlur get_motion_blur() const {
+    return motion_blur_;
+  }
+  /*! \brief the shutter angle, degrees (1 to 360, default 180): the share
+   * of each frame's time, of 360, that the shutter is open */
+  void set_shutter_angle(float degrees);
+  float get_shutter_angle() const {
+    return shutter_angle_;
+  }
+  /*! \brief the frames per second of the camera and the simulated seconds
+   * of each second of video (default 30 and 1), which the exposure is a
+   * share of: that of a video exported with them, which the window
+   * previews */
+  void set_motion_blur_frame(double frame_rate, double speed);
+  /*! \brief the simulated time the shutter is open: shutter angle / 360 *
+   * speed / frame rate */
+  double get_exposure_time() const {
+    return double(shutter_angle_) / 360.0 * blur_speed_ / blur_frame_rate_;
+  }
+
   /*! \brief the tone curve (default Reinhard) */
   void set_tone_curve(ToneCurve curve);
   ToneCurve get_tone_curve() const {
@@ -116,6 +156,12 @@ public:
    * default 0: scene colors are scaled by 2^stops before the tone curve
    * (set_tone_curve) */
   void set_exposure(float stops);
+  /*! \brief time the passes of the ray traced frames on the GPU, and print
+   * their means when an image or video is rendered (and every 300 frames
+   * in the viewer); set before the viewport is first shown */
+  void set_gpu_profile(bool profile) {
+    gpu_profile_ = profile;
+  }
   float get_exposure() const {
     return exposure_;
   }
@@ -141,6 +187,54 @@ public:
    * the default floor of a model without a ground plane. */
   void set_floor_below_model(float z);
 
+  /*! \brief the camera, in world coordinates (those of the model) */
+  const Camera& get_camera() const {
+    return camera_;
+  }
+  /*! \brief cut the models with a plane, to see inside them: of every
+   * body, the part on the side of the plane that normal points to, in the
+   * inertial frame, is not drawn, nor met by the rays traced. The plane
+   * holds the points p with normal . p = offset. The insides of the solids
+   * cut, seen through the cut, are lit as the face of the cut. The floor,
+   * the sky and the water are not cut. */
+  void set_section(bool enabled, const ksl_vec3f_t& normal, float offset);
+  bool get_section_enabled() const {
+    return section_enabled_;
+  }
+  const ksl_vec3f_t& get_section_normal() const {
+    return section_normal_;
+  }
+  float get_section_offset() const {
+    return section_offset_;
+  }
+  /*! \brief color the grains of DEMs by their speed, to see a wave move
+   * through a bed: a grain at rest is drawn in the color at 0 of the
+   * color map of the stresses (set_color_map), and seen through, at
+   * least_opacity, as are the grains slower than rest_speed (which settle
+   * or creep); faster grains in the colors further along it, more opaque,
+   * up to the color at 1, opaque, from full_speed on (speeds in the
+   * model's units of length per second). Grains this colors are drawn
+   * untextured, by both the rasterizer and the ray tracer. */
+  void set_grain_speed_colors(bool enabled, float full_speed,
+                              float least_opacity, float rest_speed = 0.f);
+  bool get_grain_speed_colors() const {
+    return grain_speed_colors_;
+  }
+  float get_grain_full_speed() const {
+    return grain_full_speed_;
+  }
+  float get_grain_least_opacity() const {
+    return grain_least_opacity_;
+  }
+  float get_grain_rest_speed() const {
+    return grain_rest_speed_;
+  }
+  /*! \brief the spacing of the floor's grid lines, a power of ten near a
+   * quarter of the size of the model */
+  float get_grid_spacing() const {
+    return floor_spacing_;
+  }
+
   /*! \brief frame the camera on the current poses */
   void FrameScene();
 
@@ -149,6 +243,12 @@ public:
   /*! \brief look from azimuth and elevation (radians, see Camera) and frame
    * the camera on the current poses */
   void set_view(float azimuth, float elevation);
+  /*! \brief hold the drone where it is (true) while other times are drawn
+   * that are not the playback's, as the video panel's previews are, so that
+   * it does not take them for a jump of the playback; false lets it fly on */
+  void set_drone_held(bool held) {
+    drone_held_ = held;
+  }
   /*! \brief follow a body, index into the poses: from now on the transform
    * from the camera to the body stays as it is at this moment, and orbiting,
    * panning and zooming change it. -1 stops following and leaves the camera
@@ -183,6 +283,14 @@ public:
     ksl_SE3f_t frame = Identity(); /*!< frame with respect to the body
                                       origin */
   };
+  /*! \brief whether the overlay of the model (Scene::readouts) is drawn,
+   * on screen and in the images and video rendered offscreen; true by
+   * default */
+  void set_overlay_visible(bool visible);
+  bool is_overlay_visible() const {
+    return overlay_visible_;
+  }
+
   /*! \brief the coordinate frames to draw, none by default. They are drawn
    * over the model, so that frames inside a body show, in both render
    * modes. */
@@ -226,6 +334,19 @@ public:
   float get_lod_tolerance() const {
     return lod_tolerance_;
   }
+  /*! \brief the level of detail tolerance (pixels, as set_lod_tolerance)
+   * and the factor of the draw distance of placed scenery
+   * (SceneMesh::draw_distance) of images and videos, rendered offscreen
+   * (BeginOffscreen to EndOffscreen), in place of the viewer's: finer and
+   * farther than in the window, so that scenery neither changes its level
+   * nor appears within the distance where it would show in a video */
+  void set_export_quality(float lod_tolerance, float draw_distance_scale);
+  float get_export_lod_tolerance() const {
+    return export_lod_tolerance_;
+  }
+  float get_export_draw_distance_scale() const {
+    return export_draw_distance_scale_;
+  }
   /*! \brief the share (0.25 to 1) of the window's width and height that the
    * ray tracer renders, scaled up to the window by temporal upsampling
    * (svgf_taa.comp); offscreen images
@@ -233,6 +354,15 @@ public:
   void set_render_scale(float scale);
   float get_render_scale() const {
     return render_scale_;
+  }
+  /*! \brief the share (0.25 to 1) of the window's width and height that
+   * the ray traced view is output at, before it is scaled up to the window
+   * (upscale.frag): DLSS's modes and the render scale are then shares of
+   * that output, so that a large window traces fewer rays. Offscreen images
+   * are output at their full size unless set_dlss_offscreen. */
+  void set_output_scale(float scale);
+  float get_output_scale() const {
+    return output_scale_;
   }
   /*! \brief whether the meshes of each body, by index into the poses, are
    * hidden; bodies past its end are shown */
@@ -325,6 +455,13 @@ public:
    * frames of the same poses are rendered, so the progressive mean
    * converges; raster takes one. */
   bool RenderOffscreen(int samples, std::vector<uint8_t>& rgba);
+  /*! \brief as RenderOffscreen; with the shutter's motion blur (set_motion_blur
+   * kShutter, ray traced) the samples are sub-frames spread evenly through
+   * the exposure about the time shown, each shown first by show_offset,
+   * called with its time less that of the image (simulated seconds,
+   * increasing), and the image is their mean */
+  bool RenderOffscreen(int samples, std::vector<uint8_t>& rgba,
+                       const std::function<void(double)>& show_offset);
   /*! \brief render to the window again */
   void EndOffscreen();
   bool is_offscreen() const {
@@ -341,8 +478,9 @@ public:
 
   Ray traced, the viewport traces and denoises at a lower render size and
   DLSS upscales to the window, in place of its own temporal anti-aliasing,
-  where DLSS is available and enabled. Offscreen rendering (video frames)
-  never uses it: it converges to the exact progressive mean. */
+  where DLSS is available and enabled. Offscreen rendering (images and
+  video frames) does not use it unless set_dlss_offscreen: it converges to
+  the exact progressive mean. */
   /*! @{ */
   /*! \brief whether to use DLSS where it is available (default true) */
   void set_dlss_enabled(bool enabled);
@@ -368,6 +506,25 @@ public:
   /*! \brief whether the last ray traced frame was upscaled by DLSS */
   bool is_dlss_active() const {
     return dlss_active_;
+  }
+  /*! \brief whether offscreen rendering uses DLSS too, as the window
+   * does (default false), to see and time in images what the window
+   * shows */
+  void set_dlss_offscreen(bool offscreen);
+  /*! \brief whether DLSS Ray Reconstruction denoises and upscales the ray
+   * traced view in place of the viewport's denoiser, where it is available
+   * and DLSS is enabled (default false) */
+  void set_ray_reconstruction_enabled(bool enabled);
+  bool is_ray_reconstruction_enabled() const {
+    return ray_reconstruction_enabled_;
+  }
+  /*! \brief whether the device supports Ray Reconstruction, and if not,
+   * why */
+  bool is_ray_reconstruction_available() const {
+    return dlss_.is_ray_reconstruction_available();
+  }
+  const QString& get_ray_reconstruction_reason() const {
+    return dlss_.get_ray_reconstruction_reason();
   }
   /*! @} */
 signals:
@@ -435,18 +592,86 @@ private:
      * many, one after the other from first_instance */
     std::vector<uint32_t> level_first;
     std::vector<uint32_t> level_count;
+    /*! of a mesh placed (scenery), its instances by squares of the
+     * ground of its body (x and y), so that a frame tests those of the
+     * squares in view only: each square's bounding sphere of its
+     * instances, in the body, and its range of cell_instances */
+    struct Cell {
+      ksl_vec3f_t center;
+      float radius = 0.f;
+      uint32_t first = 0;
+      uint32_t count = 0;
+    };
+    std::vector<Cell> cells;
+    /*! indices into Scene::instances, square after square */
+    std::vector<uint32_t> cell_instances;
+    /*! of the instances of each level, how many of the first are drawn
+     * hiding what is behind them; the others, after them, are grains
+     * colored by their speed seen through (set_grain_speed_colors) */
+    std::vector<uint32_t> level_solid;
+    /*! the mesh of grains (Scene::grain_count) */
+    bool grains = false;
   };
 
   /*! the control points of a terrain (SceneTerrain) for the tessellation
    * pipeline */
   struct GpuTerrain {
-    std::unique_ptr<QRhiTexture> control_points; /*!< R32F */
+    /*! R32F: every control point, or of a sparse terrain its tiles side by
+     * side */
+    std::unique_ptr<QRhiTexture> control_points;
+    /*! of a sparse terrain, its table of tiles and the patches drawn
+     * (terrain_common.glsl, TerrainTiles); a placeholder otherwise */
+    std::unique_ptr<QRhiBuffer> tiles;
     std::unique_ptr<QRhiBuffer> uniforms;
     std::unique_ptr<QRhiShaderResourceBindings> bindings;
     int terrain_index = 0; /*!< in Scene::terrains */
     int patches_x = 1;
     int patches_y = 1;
+    int patch_count = 0; /*!< patches drawn */
+    /*! of a sparse terrain: where it has a surface, from which the patches
+     * of a view are chosen */
+    TerrainTree tree;
+    int atlas_row = 0;   /*!< tiles in a row of control_points */
+    int table_size = 0;  /*!< ints before the patches in tiles: the header
+                          * and the table of tiles */
+    std::vector<int32_t> drawn; /*!< the patches of this view, 2 ints each */
   };
+  /*!
+  @brief the patches of a sparse terrain to draw for the view, into
+  gpu.drawn: those whose box is in the view, of the nodes of its tree
+  (TerrainTree::Leaves) divided while their segments would be longer on
+  screen than kTerrainPixelsPerEdge, but not finer than a quarter of a cell
+  of the finest level in them
+
+  Each patch is divided into kTerrainPatchSegments a side, and half as many
+  along a side beside a larger patch, which is twice its size: patches of
+  different sizes meet vertex to vertex, without cracks. A patch is two
+  ints: its corner in patches of kTerrainPatchCells, x | y << 16; and k, the
+  log2 of its size in those patches, | the levels of its edges u = 0, v =
+  0, u = 1, v = 1 (terrain.tesc), 7 bits each from bit 4.
+  @param eye the eye in the terrain frame
+  @param planes the planes of the view in the terrain frame, a point p in
+  the view where planes[k][0..2] . p + planes[k][3] >= 0
+  @param pixels_per_angle pixels per unit angle at the center of the view
+  */
+  /*! \brief gpu.cells of a mesh whose instances are all placed on one body
+   * (scenery), at least kPlacedCellMinimum of them: none otherwise */
+  static void PlacedCells(const Scene& scene, const SceneMesh& mesh,
+                          GpuMesh& gpu);
+  /*! fewer placed instances of a mesh are tested one by one */
+  static constexpr uint32_t kPlacedCellMinimum = 256;
+  /*! the sides of the squares of PlacedCells, m: a quarter of the mesh's
+   * draw distance within these */
+  static constexpr float kPlacedCellMinimumSide = 4.f;
+  static constexpr float kPlacedCellMaximumSide = 128.f;
+  /*! scratch of each frame: the instances of a mesh drawn, and their
+   * levels of detail */
+  std::vector<uint32_t> drawn_instances_;
+  std::vector<int> drawn_levels_;
+
+  void SelectTerrainPatches(GpuTerrain& gpu, const SceneTerrain& terrain,
+                            const ksl_vec3f_t& eye, const float planes[6][4],
+                            float pixels_per_angle);
 
   /*! CAD geometry (SceneCad) for the tessellation pipeline: its records
    * in storage buffers, and the poses of the bodies drawn with it */
@@ -531,6 +756,13 @@ private:
   void UpdateEnvironment();
   /*! \brief the floor's axes and origin, a column major 4x4 matrix */
   void CopyFloorFrame(float out[16]) const;
+  /*! \brief the color (sRGB) and opacity of a grain colored by its speed
+   * (set_grain_speed_colors); false for any other instance, or with the
+   * grains not colored */
+  bool GrainTint(const Scene& scene, const SceneInstance& instance,
+                 float tint[4]) const;
+  /*! the section's normal and offset (set_section), or zeros */
+  void SectionUniforms(float section[4]) const;
   /*! \brief uploads the lights of the model in the current poses; false
    * if it has none, and the sun lights the scene */
   bool UpdateLights(QRhiResourceUpdateBatch* batch);
@@ -538,9 +770,53 @@ private:
   void RenderRayTraced(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* batch);
   /*! \brief the frame the camera holds its transform to */
   ksl_SE3f_t FollowFrame(int body, FollowMode mode) const;
-  /*! \brief upload the instances (body poses, and the poses of the previous
-   * frame for reprojection); returns true if a body moved */
-  bool UploadInstances(QRhiResourceUpdateBatch* batch, int instance_count);
+  /*! \brief the same, of a body at pose */
+  ksl_SE3f_t FollowFrameOf(const ksl_SE3f_t& pose, FollowMode mode) const;
+  /*! \brief the view projections of the camera at the opening and the
+   * closing of the shutter where it follows a body, from the body's poses
+   * then (UpdateBlurPoses): a camera that follows it, by its frame; the
+   * drone by its velocity, looking where it looks moved as the body moves.
+   * False where the camera follows nothing. */
+  bool BlurCameraViews(const QMatrix4x4& projection, QMatrix4x4& open,
+                       QMatrix4x4& close) const;
+  /*! \brief the height z (down) of the highest of the terrains at x, y,
+   * and of what is built there (drone_structures_); false where there is
+   * neither */
+  bool GroundZ(float x, float y, float& z) const;
+  /*! \brief fly the drone for the time the poses moved on, or put it where
+   * the camera is asked to be if they did not (the view changed) or jumped
+   * (playback sought), and look from it. Where the camera is asked to be is
+   * mirrored across the body to the side facing down the mountain. */
+  void UpdateDrone();
+  bool is_drone_flying() const {
+    return follow_body_ >= 0 && follow_mode_ == FollowMode::kDrone;
+  }
+  /*! \brief upload all the ray tracer's instances and the BVH over the
+   * placed scenery among them, which stays where it is, and keep those that
+   * may move (rt_moving_) and their BVH (UploadMovingInstances) */
+  void UploadInstances(QRhiResourceUpdateBatch* batch);
+  /*! \brief upload again the instances that may move where they moved
+   * (their poses, and the poses of the previous frame for reprojection),
+   * all of them with their boxes where rt_boxes_changed_, and with all
+   * they hold where refill (the lights changed their glow), and their BVH;
+   * returns true if a body moved */
+  bool UploadMovingInstances(QRhiResourceUpdateBatch* batch, bool refill);
+  /*! \brief all of the record of instance i of rt_instance_list_ but its
+   * pose (PoseInstance) */
+  void FillInstance(int i, RtInstance& record) const;
+  /*! \brief the pose of the record of instance i of rt_instance_list_ for
+   * the pose of its body, its pose in the previous frame, its box and
+   * bounding sphere in the world */
+  void PoseInstance(int i, const ksl_SE3f_t& pose, const ksl_SE3f_t& previous,
+                    RtInstance& record) const;
+  /*! \brief whether instance i of rt_instance_list_ may move, or change
+   * its box or glow: all but the placed scenery of the fixed body */
+  bool may_move(int i) const;
+  /*! \brief the levels of detail that camera rays see of each mesh and
+   * CAD geometry (rt_camera_lod_buffer_), after the hardware structures */
+  void UploadCameraLods(QRhiResourceUpdateBatch* batch);
+  /*! \brief which bodies and meshes are drawn (rt_visibility_buffer_) */
+  void UploadVisibility(QRhiResourceUpdateBatch* batch);
   /*! \brief the triangles of a deformable terrain over the cells i0..i1,
    * j0..j1 (clamped to the grid) from the control points of the scene, and
    * the boxes of its BVH refitted around them; the range of triangles
@@ -558,6 +834,15 @@ private:
                                            bool frame_uniforms);
   /*! \brief draw the arrows uploaded by UploadFrameAxes, in a render pass */
   void DrawFrameAxes(QRhiCommandBuffer* cb, const QRhiViewport& viewport);
+  /*! \brief upload the image of the overlay (OverlayLayer) at the size of
+   * the render target where its text or the size changed; returns the batch
+   * to begin the last render pass with (batch, or a new one) */
+  QRhiResourceUpdateBatch* UploadOverlay(QRhiResourceUpdateBatch* batch);
+  /*! \brief blend the overlay uploaded by UploadOverlay over the frame, last
+   * in the last render pass, after tone mapping */
+  void DrawOverlay(QRhiCommandBuffer* cb, const QRhiViewport& viewport);
+  /*! \brief (re)make overlay_bindings_ for overlay_texture_ */
+  void BindOverlay();
   /*! \brief compute pipeline of a shader, laid out as bindings */
   QRhiComputePipeline* NewComputePipeline(const char* shader,
                                           QRhiShaderResourceBindings* bindings);
@@ -614,8 +899,67 @@ private:
   FollowMode follow_mode_ = FollowMode::kBody;
   ksl_SE3f_t follow_offset_ = Identity();    /*!< the motion of the camera in the frame
                                  * followed, see FollowFrame */
+  /*! the camera drone (FollowMode::kDrone) @{ */
+  Drone drone_;
+  Drone::Obstacles drone_obstacles_;
+  Drone::Structures drone_structures_;
+  bool drone_obstacles_built_ = false;
+  double drone_time_ = 0.0;  /*!< of the poses it last flew to */
+  ksl_vec3f_t drone_goal_ = ksl_vec3f(0.f, 0.f, 0.f);
+  ksl_vec3f_t drone_goal_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+  ksl_vec3f_t drone_goal_acceleration_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! the heading (rad) of the frame the drone flies in: the direction the
+   * body moves in, turned slowly (Drone::TurnHeading) */
+  float drone_heading_ = 0.f;
+  bool drone_heading_set_ = false;
+  /*! where the body was when the direction of its motion was last taken,
+   * and that direction (rad); the body's heading until it has moved
+   * Drone::kMotionStep */
+  ksl_vec3f_t drone_track_ = ksl_vec3f(0.f, 0.f, 0.f);
+  float drone_motion_heading_ = 0.f;
+  bool drone_track_set_ = false;
+  bool drone_moving_ = false;
+  bool drone_held_ = false; //!< set_drone_held
+  /*! where the drone's camera looks (UpdateDrone) */
+  ksl_vec3f_t drone_view_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! the ray traced frame being rendered is another sample of the frame
+   * before, nothing changed between them (RenderOffscreen) */
+  bool rt_still_ = false;
+  /*! what the top level acceleration structure was last built from: changed
+   * whenever the instances, their levels of detail or visibility may have
+   * (HardwareRayTracing::RecordTopLevel) */
+  uint64_t rt_top_level_key_ = 0;
+  /*! \brief no fewer than the instances of the top level structure that
+   * may be active with the camera at camera: those not placed scenery,
+   * and the scenery within its draw distance (OutOfReach in
+   * camera_lod.glsl) */
+  int ActiveBound(const float camera[3]) const;
+  /*! of the static placed scenery, the spheres and draw distances
+   * ActiveBound counts, and how many other instances there are */
+  struct ReachSphere {
+    float x, y, z, radius, reach;
+  };
+  std::vector<ReachSphere> rt_reach_spheres_;
+  int rt_always_active_ = 0;
+  /*! ActiveBound for the top level of rt_top_level_key_; -1: not yet */
+  int rt_active_bound_ = -1;
+  /*! the view was dragged or zoomed since the drone's last update */
+  bool drone_steered_ = false;
+  /*! the side of the frame followed (+1 its +y, -1 its -y) the drone keeps
+   * to, the one facing down the mountain (Drone::DownhillSide), and the
+   * time of the poses it last crossed at */
+  float drone_side_ = 0.f;
+  double drone_side_time_ = 0.0;
+  /*! @} */
   RenderMode render_mode_ = RenderMode::kRaster;
   bool floor_enabled_ = true;
+  bool gpu_profile_ = false; /*!< see set_gpu_profile */
+  /*! the instances of the model the floor is kept below
+   * (LowerFloorBelowModel), of the scene at floor_instances_scene_ with
+   * floor_instances_count_ instances */
+  std::vector<int> floor_instances_;
+  const Scene* floor_instances_scene_ = nullptr;
+  size_t floor_instances_count_ = 0;
   float exposure_ = 0.f; /*!< stops, see set_exposure */
   ToneCurve tone_curve_ = ToneCurve::kReinhard;
   bool smooth_terrain_ = true;
@@ -635,6 +979,13 @@ private:
   ksl_vec3f_t floor_v_ = ksl_vec3f(0.f, -1.f, 0.f);
   ksl_vec3f_t floor_normal_ = ksl_vec3f(0.f, 0.f, -1.f); // up, +z is down
   bool floor_below_model_ = false; /*!< see set_floor_below_model */
+  bool section_enabled_ = false; /*!< see set_section */
+  bool grain_speed_colors_ = false; /*!< see set_grain_speed_colors */
+  float grain_full_speed_ = 0.05f;
+  float grain_least_opacity_ = 0.05f;
+  float grain_rest_speed_ = 0.f;
+  ksl_vec3f_t section_normal_ = ksl_vec3f(0.f, 0.f, -1.f);
+  float section_offset_ = 0.f;
   float floor_spacing_ = 1.f;
   float floor_extent_ = 100.f;
 
@@ -695,6 +1046,7 @@ private:
   std::unique_ptr<QRhiGraphicsPipeline> mesh_pipeline_;
   /*! mesh_pipeline_ blending the meshes that let light through */
   std::unique_ptr<QRhiGraphicsPipeline> transparent_pipeline_;
+  std::unique_ptr<QRhiGraphicsPipeline> grain_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> sky_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> floor_pipeline_;
 
@@ -705,7 +1057,31 @@ private:
   ksl_vec3f_t joint_color_ = ksl_vec3f(0.63f, 0.25f, 0.88f);
   float joint_thickness_ = 0.0075f;
   float lod_tolerance_ = SceneMeshLod::kPixelError; /*!< set_lod_tolerance */
+  float export_lod_tolerance_ = 2.f;       /*!< set_export_quality */
+  float export_draw_distance_scale_ = 3.f; /*!< set_export_quality */
+  /*! the level of detail tolerance and draw distance factor of what is
+   * rendered now: the export's offscreen, otherwise the viewer's */
+  float RenderLodTolerance() const;
+  float DrawDistanceScale() const;
+  /*! of the draw distance, how far a mesh with an impostor (its coarsest
+   * level, AddSceneMeshImpostor) is drawn: out where it spans a few pixels,
+   * so that its trees do not appear at the draw distance */
+  static constexpr float kImpostorReach = 3.f;
+  /*! of the distance placed scenery is drawn to, the last share over which
+   * it fades out (camera_lod.glsl ReachFade), not to appear all at once */
+  static constexpr float kReachFade = 0.2f;
+  /*! m, how far placed instances of mesh are drawn (0: as far as seen):
+   * its draw distance, kImpostorReach times as far with an impostor, as
+   * the export's DrawDistanceScale where that is farther */
+  float MeshReach(const SceneMesh& mesh) const;
   float render_scale_ = 1.f;                         /*!< set_render_scale */
+  float output_scale_ = 1.f;                         /*!< set_output_scale */
+  /*! the size the ray traced view is output at, before it is scaled up to
+   * the render target: the target's, scaled by output_scale_ */
+  QSize rt_output_size_;
+  QSize RayTracedOutputSize() const;
+  /*! window scaled by output_scale_ */
+  QSize ScaledOutputSize(const QSize& window) const;
   /*! the size of the ray tracer's images: the render target's, scaled by
       render_scale_ but offscreen */
   QSize rt_size_;
@@ -897,8 +1273,34 @@ private:
   std::unique_ptr<QRhiBuffer> rt_cad_trim_index_buffer_;
   std::unique_ptr<QRhiBuffer> rt_node_buffer_;
   std::unique_ptr<QRhiBuffer> rt_instance_buffer_;
-  /*! BVH over the world space boxes of the instances, rebuilt with them */
+  /*! BVHs over the world space boxes of the instances: that of the placed
+   * scenery (rt_scenery_nodes_ nodes), built with them, then that of those
+   * that may move, rebuilt as they move */
   std::unique_ptr<QRhiBuffer> rt_instance_node_buffer_;
+  int rt_scenery_nodes_ = 0;
+  int rt_moving_nodes_ = 0;
+  /*! the levels of detail that camera rays see (raytrace.comp, CameraLod):
+   * of each mesh, then of each SceneCad, rt_camera_lod_count_ of them from
+   * rt_camera_lod_first_, the mesh itself first */
+  std::unique_ptr<QRhiBuffer> rt_camera_lod_buffer_;
+  std::vector<int> rt_camera_lod_first_;
+  std::vector<int> rt_camera_lod_count_;
+  /*! which bodies and meshes the ray tracer draws (Drawn in
+   * camera_lod.glsl): an entry for each of rt_visibility_bodies_ bodies,
+   * then one for each mesh and SceneCad; uploaded again when bodies or
+   * terrains are hidden or shown (rt_visibility_dirty_), the instances
+   * not */
+  std::unique_ptr<QRhiBuffer> rt_visibility_buffer_;
+  int rt_visibility_bodies_ = 0;
+  bool rt_visibility_dirty_ = true;
+  /*! the instances that may move (may_move), their records, the poses of
+   * their bodies last uploaded, and whether they moved then */
+  std::vector<int> rt_moving_;
+  std::vector<RtInstance> rt_moving_records_;
+  std::vector<ksl_SE3f_t> rt_moving_poses_;
+  std::vector<bool> rt_moving_moved_;
+  /*! the boxes of flexible bodies or deformable terrains changed */
+  bool rt_boxes_changed_ = false;
   std::unique_ptr<QRhiTexture> rt_output_;
   std::unique_ptr<QRhiTexture> rt_accumulation_; /*!< progressive mean */
   /* the ray tracer's images made since its last frame, which it fills with
@@ -920,10 +1322,31 @@ private:
   /*! DLSS failed on this device; the viewport's own anti-aliasing from now
    * on */
   bool dlss_failed_ = false;
-  /*! the last ray traced frame used DLSS, for PrintGpuProfile */
-  bool dlss_profiled_ = false;
+  /*! how the last ray traced frame was finished, for PrintGpuProfile: 0
+   * the anti-aliasing pass, 1 DLSS, 2 Ray Reconstruction */
+  int dlss_profiled_ = 0;
   /*! \brief whether the next ray traced frame should use DLSS */
   bool WantsDlss() const;
+  // Ray Reconstruction (set_ray_reconstruction_enabled): while it is active,
+  // DLSS denoises too, from rr_prepare.comp's inputs and raytrace.comp's
+  // guides, and rr_tonemap.comp writes rt_output_ from dlss_output_
+  bool ray_reconstruction_enabled_ = false;
+  bool ray_reconstruction_active_ = false;
+  bool dlss_offscreen_ = false; /*!< set_dlss_offscreen */
+  /*! Ray Reconstruction failed on this device; DLSS without it from now
+   * on */
+  bool ray_reconstruction_failed_ = false;
+  /*! \brief whether the next ray traced frame should use Ray
+   * Reconstruction */
+  bool WantsRayReconstruction() const;
+  /*! raytrace.comp's guides, one pixel while Ray Reconstruction is off */
+  std::unique_ptr<QRhiTexture> rr_diffuse_;
+  std::unique_ptr<QRhiTexture> rr_specular_; /*!< w = roughness */
+  std::unique_ptr<QRhiTexture> rr_normals_;  /*!< w = roughness */
+  std::unique_ptr<QRhiShaderResourceBindings> rr_prepare_bindings_[2];
+  std::unique_ptr<QRhiComputePipeline> rr_prepare_pipeline_;
+  std::unique_ptr<QRhiShaderResourceBindings> rr_tonemap_bindings_;
+  std::unique_ptr<QRhiComputePipeline> rr_tonemap_pipeline_;
   std::unique_ptr<QRhiTexture> dlss_color_;  /*!< with gamma */
   std::unique_ptr<QRhiTexture> dlss_depth_;  /*!< R32F */
   std::unique_ptr<QRhiTexture> dlss_motion_; /*!< xy in pixels */
@@ -974,8 +1397,19 @@ private:
   std::unique_ptr<QRhiShaderResourceBindings> sun_shadow_bindings_[2];
   std::unique_ptr<QRhiComputePipeline> sun_shadow_pipeline_;
   std::unique_ptr<QRhiSampler> sampler_;
+  /*! bilinear, clamped: the ray traced output scaled up (upscale.frag) */
+  std::unique_ptr<QRhiSampler> linear_clamp_sampler_;
   std::unique_ptr<QRhiShaderResourceBindings> blit_bindings_;
   std::unique_ptr<QRhiGraphicsPipeline> blit_pipeline_;
+  /*! the overlay: its image (premultiplied RGBA, sRGB) at the size of the
+   * render target, blended over the frame by blit.frag */
+  std::unique_ptr<QRhiTexture> overlay_texture_;
+  std::unique_ptr<QRhiShaderResourceBindings> overlay_bindings_;
+  std::unique_ptr<QRhiGraphicsPipeline> overlay_pipeline_;
+  bool overlay_visible_ = true;
+  bool overlay_drawn_ = false; /*!< whether this frame draws it */
+  bool overlay_uploaded_ = false; /*!< whether the texture holds the text */
+  std::vector<OverlayText> overlay_texts_; /*!< the text it holds */
   int rt_frame_ = 0;  /*!< frames in the progressive mean */
   int rt_sample_ = 0; /*!< frames rendered, seeds the random numbers */
   int rt_parity_ = 0;
@@ -987,10 +1421,59 @@ private:
    * resize, floor toggled, switching to ray tracing) */
   bool rt_history_valid_ = false;
   QMatrix4x4 rt_previous_view_projection_;
-  std::vector<ksl_SE3f_t> rt_previous_poses_; /*!< per instance */
-  /*! the last upload had a previous pose different from the current one, so
-   * the instances must be uploaded again with previous = current */
-  bool rt_instances_moving_ = false;
+
+  // motion blur (set_motion_blur)
+  MotionBlur motion_blur_ = MotionBlur::kOff;
+  float shutter_angle_ = 180.f;
+  double blur_frame_rate_ = 30.0;
+  double blur_speed_ = 1.0;
+  /*! whether the ray traced view blurs, with its images made */
+  bool WantsMotionBlur() const;
+  bool blur_active_ = false;
+  /*! the sub-frames of the image being rendered (RenderOffscreen), each
+   * blurred over its share of the exposure */
+  int blur_subframes_ = 1;
+  /*! this sub-frame and how many are averaged (0: none) */
+  int film_sample_ = 0;
+  int film_samples_ = 0;
+  /*! the bodies' poses at the opening and closing of the shutter, about
+   * the time of poses_, again when the poses or the exposure change */
+  std::vector<ksl_SE3f_t> blur_open_bodies_;
+  std::vector<ksl_SE3f_t> blur_close_bodies_;
+  bool blur_bodies_dirty_ = true;
+  bool blur_records_dirty_ = true;
+  void UpdateBlurPoses();
+  /*! the instances' motions over the shutter, those that may move */
+  void UploadBlurInstances(QRhiResourceUpdateBatch* batch);
+  /*! the camera's view projection and simulated time at the last frame of
+   * another time, and its rate of change (per simulated second), measured
+   * at blur_rate_view_projection_ */
+  QMatrix4x4 blur_camera_view_projection_;
+  double blur_camera_time_ = 0.0;
+  bool blur_camera_set_ = false;
+  QMatrix4x4 blur_camera_rate_;
+  QMatrix4x4 blur_rate_view_projection_;
+  int blur_tile_ = 16;       /*!< ray traced pixels a side */
+  unsigned blur_frame_ = 0;  /*!< the noise's pattern */
+  std::unique_ptr<QRhiBuffer> blur_ubo_;
+  /*! BlurInstance of blur_motion.comp, each instance's */
+  std::unique_ptr<QRhiBuffer> rt_blur_buffer_;
+  std::unique_ptr<QRhiTexture> blur_velocity_;  /*!< ray traced size */
+  /*! the motion of each pixel's body as a whole, ray traced size */
+  std::unique_ptr<QRhiTexture> blur_outline_;
+  std::unique_ptr<QRhiTexture> blur_tiles_;     /*!< a texel a tile */
+  std::unique_ptr<QRhiTexture> blur_neighbors_; /*!< a texel a tile */
+  std::unique_ptr<QRhiTexture> film_accumulation_; /*!< output size */
+  std::unique_ptr<QRhiTexture> film_output_;       /*!< output size */
+  std::unique_ptr<QRhiShaderResourceBindings> blur_motion_bindings_[2];
+  std::unique_ptr<QRhiShaderResourceBindings> blur_tile_bindings_;
+  std::unique_ptr<QRhiShaderResourceBindings> blur_neighbor_bindings_;
+  std::unique_ptr<QRhiShaderResourceBindings> film_bindings_;
+  std::unique_ptr<QRhiComputePipeline> blur_motion_pipeline_;
+  std::unique_ptr<QRhiComputePipeline> blur_tile_pipeline_;
+  std::unique_ptr<QRhiComputePipeline> blur_neighbor_pipeline_;
+  std::unique_ptr<QRhiComputePipeline> film_pipeline_;
+  bool film_input_linear_ = false;
 };
 
 } // namespace gui

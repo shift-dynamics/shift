@@ -28,9 +28,8 @@ Its targets are given and checked as a schedule's, by their paths from the
 assembly of the map, and must be changeable while the model runs; an input
 of another component, such as the intensity of a light
 ("bodies/chassis/lights/brake_lamp/intensity"), is one. The map is evaluated
-with the other controllers, in the order of the model file, after the
-schedules; it reads an output of another controller of that kind as that
-controller left it, so it should come after it in the model file.
+after the component it reads and before those it sets, wherever they are in
+the model file (Context::SortSignalChain).
 
 JSON:
 \code
@@ -64,11 +63,6 @@ public:
   void Connect() override;
   void Service(const double* y, double* dy) override;
   void UpdateOutputs(double t, const double* y) override;
-
-  /*! \brief evaluated with the other controllers, not before them */
-  bool runs_first() const override {
-    return false;
-  }
 
   /*! \brief the value of the curve at x, the output it reads */
   double Curve(double x) const;

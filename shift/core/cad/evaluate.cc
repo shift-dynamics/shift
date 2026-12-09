@@ -150,10 +150,9 @@ static std::array<double, D> NurbsPoint(const NurbsCurve<D>& c, double t,
 template <int D>
 std::array<double, D> CurvePoint(const Curve<D>& curve, double t,
                                  std::array<double, D>* derivative) {
-  using Type = typename Curve<D>::Type;
   std::array<double, D> p{};
   switch(curve.type) {
-  case Type::kLine:
+  case Curve<D>::Type::kLine:
     for(int k = 0; k < D; ++k) {
       p[k] = curve.origin[k] + t * curve.direction[k];
     }
@@ -161,7 +160,7 @@ std::array<double, D> CurvePoint(const Curve<D>& curve, double t,
       *derivative = curve.direction;
     }
     return p;
-  case Type::kConic: {
+  case Curve<D>::Type::kConic: {
     const double c = std::cos(t), s = std::sin(t);
     for(int k = 0; k < D; ++k) {
       p[k] = curve.origin[k] + c * curve.a[k] + s * curve.b[k];
@@ -173,7 +172,7 @@ std::array<double, D> CurvePoint(const Curve<D>& curve, double t,
     }
     return p;
   }
-  case Type::kNurbs:
+  case Curve<D>::Type::kNurbs:
     return NurbsPoint<D>(curve.nurbs, t, derivative);
   }
   return p;
@@ -181,14 +180,13 @@ std::array<double, D> CurvePoint(const Curve<D>& curve, double t,
 
 template <int D>
 Interval CurveDomain(const Curve<D>& curve) {
-  using Type = typename Curve<D>::Type;
   Interval i;
-  if(curve.type == Type::kConic) {
+  if(curve.type == Curve<D>::Type::kConic) {
     i.lo = 0.0;
     i.hi = kTwoPi;
     i.bounded = true;
     i.periodic = true;
-  } else if(curve.type == Type::kNurbs) {
+  } else if(curve.type == Curve<D>::Type::kNurbs) {
     i.lo = curve.nurbs.knots[curve.nurbs.degree];
     i.hi = curve.nurbs.knots[curve.nurbs.points.size()];
     i.bounded = true;

@@ -17,8 +17,8 @@ namespace controller {
 
 A schedule gives a value at each of its control points,
 \f$[t_0, v_0, t_1, v_1, \ldots]\f$, and sets the parameters it targets to the value at the time of each
-evaluation of the equations of motion, before the other controllers and the
-force modules that read them, wherever it is in the model file. Before the first point and after the last it holds
+evaluation of the equations of motion, before the components it sets,
+wherever it is in the model file (Context::SortSignalChain). Before the first point and after the last it holds
 that point's value. The value between points follows interpolation:
 
 - "linear": straight lines between the points. The value is continuous, its
@@ -95,12 +95,6 @@ public:
   /*! \brief the output value at the time t, and the targets set to it */
   void UpdateOutputs(double t, const double* y) override;
 
-  /*! \brief schedules are evaluated before the other controllers, so that
-   * what they set is what the other controllers and the force modules read in
-   * the same evaluation, wherever the schedule is in the model file */
-  bool runs_first() const override {
-    return true;
-  }
 
   /*! \brief the value of the schedule at time t */
   double Evaluate(double t) const;

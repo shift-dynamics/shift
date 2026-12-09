@@ -34,15 +34,69 @@ static void Grow(const ksl_SE3f_t& pose, const ksl_vec3f_t& local_min,
 
 void shift::gui::SceneBounds(const Scene& scene, const Poses& poses,
                              ksl_vec3f_t& box_min, ksl_vec3f_t& box_max) {
+  SceneBounds(scene, poses, SceneModelInstances(scene), box_min, box_max);
+}
+
+std::vector<int> shift::gui::SceneModelInstances(const Scene& scene) {
+  std::vector<int> model;
+  for(size_t i = 0; i < scene.instances.size(); i++) {
+    const SceneInstance& instance = scene.instances[i];
+    if(scene.meshes[instance.mesh_index].terrain < 0 && !instance.is_placed()) {
+      model.push_back(int(i));
+    }
+  }
+  return model;
+}
+
+void shift::gui::SceneBounds(const Scene& scene, const Poses& poses,
+                             const std::vector<int>& model_instances,
+                             ksl_vec3f_t& box_min, ksl_vec3f_t& box_max) {
   box_min = ksl_vec3f(1e30f, 1e30f, 1e30f);
   box_max = ksl_vec3f(-1e30f, -1e30f, -1e30f);
-  for(const auto& instance : scene.instances) {
-    const SceneMesh& mesh = scene.meshes[instance.mesh_index];
-    if(mesh.terrain >= 0 || instance.is_placed()) {
-      continue; // frame the model, not the ground and scenery about it
+  // frame the model, not the ground and scenery about it: first its moving
+  // bodies, then the fixed body's meshes of about their size and near them,
+  // not the land far larger about them (a backdrop of an environment), nor
+  // the small things of an environment far from them (its buildings, miles
+  // away)
+  for(int pass = 0; pass < 2; pass++) {
+    ksl_vec3f_t size;
+    ksl_subtract_vvf(&box_max, &box_min, &size);
+    const bool moving = box_min.x <= box_max.x;
+    const float largest =
+      moving
+        ? kSceneBoundsSurroundings * std::max(ksl_vec3f_l2norm(&size), 1.f)
+        : 1e30f;
+    const ksl_vec3f_t near_min = box_min, near_max = box_max;
+    for(const int i : model_instances) {
+      const SceneInstance& instance = scene.instances[size_t(i)];
+      const SceneMesh& mesh = scene.meshes[instance.mesh_index];
+      if((instance.body_index == 0) != (pass == 1)) {
+        continue;
+      }
+      if(pass == 1) {
+        ksl_vec3f_t side;
+        ksl_subtract_vvf(&mesh.bounds_max, &mesh.bounds_min, &side);
+        if(ksl_vec3f_l2norm(&side) > largest) {
+          continue;
+        }
+        if(moving) {
+          ksl_vec3f_t at_min = ksl_vec3f(1e30f, 1e30f, 1e30f);
+          ksl_vec3f_t at_max = ksl_vec3f(-1e30f, -1e30f, -1e30f);
+          Grow(poses.bodies.at(instance.body_index), mesh.bounds_min,
+               mesh.bounds_max, at_min, at_max);
+          bool far = false;
+          for(int k = 0; k < 3; k++) {
+            far = far || at_min.at[k] > near_max.at[k] + largest ||
+                  at_max.at[k] < near_min.at[k] - largest;
+          }
+          if(far) {
+            continue;
+          }
+        }
+      }
+      Grow(poses.bodies.at(instance.body_index), mesh.bounds_min,
+           mesh.bounds_max, box_min, box_max);
     }
-    Grow(poses.bodies.at(instance.body_index), mesh.bounds_min,
-         mesh.bounds_max, box_min, box_max);
   }
   for(const auto& cad : scene.cads) {
     if(cad.patches.empty()) {
@@ -57,6 +111,30 @@ void shift::gui::SceneBounds(const Scene& scene, const Poses& poses,
     box_min = ksl_vec3f(-1.f, -1.f, -1.f);
     box_max = ksl_vec3f(1.f, 1.f, 1.f);
   }
+}
+
+void shift::gui::SceneSphere(const Scene& scene, const Poses& poses,
+                             ksl_vec3f_t& center, float& radius) {
+  ksl_vec3f_t box_min = ksl_vec3f(1e30f, 1e30f, 1e30f);
+  ksl_vec3f_t box_max = ksl_vec3f(-1e30f, -1e30f, -1e30f);
+  for(const auto& instance : scene.instances) {
+    if(instance.is_placed()) {
+      continue; // scenery, on the ground
+    }
+    const SceneMesh& mesh = scene.meshes[instance.mesh_index];
+    Grow(poses.bodies.at(instance.body_index), mesh.bounds_min,
+         mesh.bounds_max, box_min, box_max);
+  }
+  if(box_min.x > box_max.x) {
+    center = ksl_vec3f(0.f, 0.f, 0.f);
+    radius = 0.f;
+    return;
+  }
+  ksl_vec3f_t size;
+  ksl_add_vvf(&box_min, &box_max, &center);
+  ksl_vec3f_scale(&center, 0.5f);
+  ksl_subtract_vvf(&box_max, &box_min, &size);
+  radius = 0.5f * ksl_vec3f_l2norm(&size);
 }
 
 void shift::gui::TextureLoader::AddEmbedded(
@@ -1011,4 +1089,22 @@ void shift::gui::AddSceneMeshImpostor(Scene& scene, int mesh,
   impostor.lod.material = int(scene.meshes.size());
   scene.meshes[size_t(mesh)].lods.push_back(std::move(impostor.lod));
   scene.meshes.push_back(std::move(look));
+}
+
+float shift::gui::SceneTerrain::x_extent() const {
+  float extent = x_scale * float(width - 1);
+  for(size_t l = 0; l < levels.size(); l++) {
+    extent = std::max(extent, std::ldexp(x_scale, int(l)) *
+                                float(levels[l].width - 1));
+  }
+  return extent;
+}
+
+float shift::gui::SceneTerrain::y_extent() const {
+  float extent = y_scale * float(height - 1);
+  for(size_t l = 0; l < levels.size(); l++) {
+    extent = std::max(extent, std::ldexp(y_scale, int(l)) *
+                                float(levels[l].height - 1));
+  }
+  return extent;
 }

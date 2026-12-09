@@ -9,6 +9,9 @@
 #include "shift/core/exception.h"
 #include "shift/core/log.h"
 
+bool shift::core::gpu::Device::validation_ = false;
+std::string shift::core::gpu::Device::default_name_;
+
 #if SHIFT_HAVE_GPU
 
 #include <vulkan/vulkan.h>
@@ -263,8 +266,7 @@ shift::core::gpu::Device::Device(const DeviceOptions& options)
   Impl& d = *impl_;
   try {
     /* the instance */
-    const char* validation = std::getenv("SHIFT_VULKAN_VALIDATION");
-    const bool validate = validation && std::atoi(validation) != 0;
+    const bool validate = validation_;
     if(options.instance) {
       d.instance = static_cast<VkInstance>(options.instance);
     } else {
@@ -278,7 +280,7 @@ shift::core::gpu::Device::Device(const DeviceOptions& options)
           layers.push_back("VK_LAYER_KHRONOS_validation");
           extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         } else {
-          SHIFT_WARNING("GPU: SHIFT_VULKAN_VALIDATION is set but the "
+          SHIFT_WARNING("GPU: validation was asked for but the "
                         "validation layer is not installed");
         }
       }
@@ -322,13 +324,8 @@ shift::core::gpu::Device::Device(const DeviceOptions& options)
     }
 
     /* the physical device: by name if asked, else the best kind */
-    std::string wanted = options.name;
-    if(wanted.empty()) {
-      const char* name = std::getenv("SHIFT_GPU_DEVICE");
-      if(name) {
-        wanted = name;
-      }
-    }
+    const std::string wanted =
+      options.name.empty() ? default_name_ : options.name;
     uint32_t count = 0;
     vkEnumeratePhysicalDevices(d.instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);

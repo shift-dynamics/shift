@@ -1,0 +1,182 @@
+#version 460
+
+// The instances of the top level acceleration structure of the hardware ray
+// tracer (hardware_ray_tracing.h), up to three for each instance of the ray
+// tracer, the active ones one after the other from the first (the rest left
+// inactive, as the host cleared them), written in every frame from the instances where they are and the
+// camera where it is: the level of detail camera rays see (mask 1), the
+// mesh itself for bounce rays (mask 2) and for shadow rays (mask 4), one
+// instance where they are the same. Those not needed, and all three of an
+// instance hidden or beyond the distance its scenery is drawn to, are left
+// inactive (no acceleration structure), which the build leaves out. They take no room: the structure is made for those
+// that may be active (p.control.w), not for all.
+
+layout(local_size_x = 64) in;
+
+struct Instance { // keep in sync with raytrace.comp
+  mat4 body_to_world;
+  mat4 world_to_body;
+  vec4 box_min;
+  vec4 box_max;
+  vec4 albedo;
+  vec4 material;
+  ivec4 offsets;
+  mat4 previous_body_to_world;
+  vec4 optical;
+  vec4 variation;
+  ivec4 surface_layers;
+  vec4 surface[2];
+  ivec4 lods;
+  ivec4 lod_roots;
+  vec4 lod_errors;
+  vec4 flex;
+  vec4 sphere;
+  vec4 reach;
+  ivec4 camera;
+  ivec4 owner;
+};
+
+struct CameraLod { // keep in sync with raytrace.comp
+  ivec4 lod;
+  float max_pixels;
+  int structure;
+  int unused0;
+  int unused1;
+};
+
+// a mesh's acceleration structure: its device address, the index of its
+// first triangle in the ray tracer's, and whether it has an opacity micromap
+struct Structure {
+  uvec2 address;
+  int first_triangle;
+  int micromap;
+};
+
+// VkAccelerationStructureInstanceKHR
+struct TopInstance {
+  vec4 rows[3];      // the 3 x 4 transform, by rows
+  uint index_mask;   // custom index (24 bits), mask (8)
+  uint offset_flags; // shader binding table offset (24 bits), flags (8)
+  uvec2 reference;   // the structure's address; 0: inactive
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Instances {
+  Instance instances[];
+};
+layout(std430, set = 0, binding = 1) readonly buffer CameraLods {
+  CameraLod camera_lods[];
+};
+layout(std430, set = 0, binding = 2) readonly buffer Structures {
+  Structure structures[];
+};
+layout(std430, set = 0, binding = 3) writeonly buffer TopInstances {
+  TopInstance top[];
+};
+layout(std430, set = 0, binding = 4) readonly buffer Visibility {
+  uint visibility[];
+};
+// how many of top[] are written, which the host sets to 0
+layout(std430, set = 0, binding = 5) buffer Written {
+  uint written;
+};
+
+layout(push_constant) uniform Push {
+  vec4 camera; // xyz = position, w = lod_scale of CameraEntry
+  ivec4 control; // x = instance count, y = room in top[]
+} p;
+
+#include "camera_lod.glsl"
+
+// VkGeometryInstanceFlagBitsKHR
+const uint kCullDisable = 0x1u;
+const uint kForceOpaque = 0x4u;
+const uint kForceNoOpaque = 0x8u;
+const uint kDisableMicromaps = 0x20u;
+
+// structure s seen by rays of mask; with_micromap: whether they see its
+// micromap, which decides its hits where it is not opaque
+TopInstance Active(int i, int s, uint mask, bool opaque, bool with_micromap) {
+  TopInstance out_instance;
+  mat4 m = instances[i].body_to_world;
+  for(int r = 0; r < 3; r++) {
+    out_instance.rows[r] = vec4(m[0][r], m[1][r], m[2][r], m[3][r]);
+  }
+  Structure structure = structures[s];
+  bool micromap = structure.micromap != 0;
+  uint flags = kCullDisable;
+  if(micromap && (opaque || !with_micromap)) {
+    flags |= kDisableMicromaps;
+  }
+  if(opaque) {
+    flags |= kForceOpaque;
+  } else if(!micromap || !with_micromap) {
+    flags |= kForceNoOpaque;
+  }
+  // else the micromap decides, and its unknown micro-triangles are not
+  // opaque, as the geometry is not
+  out_instance.index_mask = (uint(i) & 0xffffffu) | (mask << 24);
+  out_instance.offset_flags =
+    (uint(structure.first_triangle) & 0xffffffu) | (flags << 24);
+  out_instance.reference = structure.address;
+  return out_instance;
+}
+
+// whether structure s is built
+bool Built(int s) {
+  return s >= 0 && structures[s].address != uvec2(0u);
+}
+
+void main() {
+  int i = int(gl_GlobalInvocationID.x);
+  if(i >= p.control.x) {
+    return;
+  }
+  TopInstance slots[3];
+  int used = 0;
+  vec4 sphere = instances[i].sphere;
+  ivec4 camera = instances[i].camera;
+  if(Drawn(instances[i].owner) &&
+     !OutOfReach(sphere, instances[i].reach, p.camera.xyz)) {
+    CameraLod level =
+      camera_lods[CameraEntry(sphere, camera, p.camera.xyz, p.camera.w)];
+    int camera_structure = Built(level.structure) ? level.structure : -1;
+    int full = Built(camera.w) ? camera.w : -1;
+    // opaque where AcceptHit in raytrace.comp would accept every hit
+    bool cad = (camera.z & 1) != 0;
+    bool solid = instances[i].optical.x >= 1.0 && !cad;
+    bool cut = instances[i].variation.z > 0.0;
+    // fading out (ReachFade): every hit tested, AcceptHit taking its share
+    bool fading =
+      ReachFade(sphere, instances[i].reach, p.camera.xyz) < 1.0;
+    bool camera_opaque = solid && !(cut && level.lod.y >= 0) && !fading;
+    bool full_opaque =
+      solid && !(cut && instances[i].lods.y >= 0) && !fading;
+    // camera rays (mask 1) and bounce rays (mask 2) see the meshes through
+    // their micromaps, which decide their hits as the shader's alpha test at
+    // full resolution would; shadow rays (mask 4) test every hit, at the
+    // level of detail of their cone (AcceptHit in raytrace.comp)
+    bool full_micromap = full >= 0 && structures[full].micromap != 0 &&
+                         !full_opaque && !fading;
+    uint full_mask = full_micromap ? 2u : 6u;
+    if(camera_structure == full && camera_opaque == full_opaque) {
+      full_mask |= 1u;
+    } else if(camera_structure >= 0) {
+      slots[used++] =
+        Active(i, camera_structure, 1u, camera_opaque, !fading);
+    }
+    if(full >= 0) {
+      slots[used++] = Active(i, full, full_mask, full_opaque, !fading);
+      if(full_micromap) {
+        slots[used++] = Active(i, full, 4u, full_opaque, false);
+      }
+    }
+  }
+  if(used > 0) {
+    uint first = atomicAdd(written, uint(used));
+    for(int k = 0; k < used; k++) {
+      if(first + uint(k) < uint(p.control.y)) {
+        top[first + uint(k)] = slots[k];
+      }
+    }
+  }
+}

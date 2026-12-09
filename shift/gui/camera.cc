@@ -101,6 +101,44 @@ ksl_SE3f_t shift::gui::Camera::GroundFrame(const ksl_SE3f_t& pose,
   return frame;
 }
 
+void shift::gui::Camera::set_follow_looking(const ksl_vec3f_t& eye,
+                                            const ksl_vec3f_t& look_at) {
+  // the camera's axes (right, up, backward) wanted in the world, and those
+  // of the turntable in its coordinates: the motion turns the one into the
+  // other and puts the turntable's position at the eye
+  ksl_vec3f_t forward;
+  ksl_subtract_vvf(&look_at, &eye, &forward);
+  if(ksl_vec3f_l2norm(&forward) < 1e-4f) {
+    forward = get_forward();
+  }
+  ksl_vec3f_normalize(&forward);
+  ksl_vec3f_t right;
+  ksl_cross_vvf(&forward, &kWorldUp, &right);
+  if(ksl_vec3f_l2norm(&right) < 1e-4f) {
+    right = get_right(); // looking straight up or down
+  }
+  ksl_vec3f_normalize(&right);
+  ksl_vec3f_t up;
+  ksl_cross_vvf(&right, &forward, &up);
+  const ksl_vec3f_t tt_right = TurntableRight();
+  const ksl_vec3f_t tt_up = TurntableUp();
+  const ksl_vec3f_t tt_forward = TurntableForward();
+  // R = W T^T, W and T with the axes as their columns
+  ksl_SE3f_t motion;
+  for(int c = 0; c < 3; c++) {
+    for(int r = 0; r < 3; r++) {
+      motion.R.at[c][r] = right.at[r] * tt_right.at[c] +
+                          up.at[r] * tt_up.at[c] +
+                          forward.at[r] * tt_forward.at[c];
+    }
+  }
+  const ksl_vec3f_t position = TurntablePosition();
+  ksl_vec3f_t turned;
+  ksl_product_drvf(&motion.R, &position, &turned);
+  ksl_subtract_vvf(&eye, &turned, &motion.t);
+  follow_ = motion;
+}
+
 void shift::gui::Camera::ClearFollow() {
   const ksl_vec3f_t forward = get_forward();
   const ksl_vec3f_t target = target_;
@@ -115,10 +153,17 @@ QMatrix4x4 shift::gui::Camera::get_projection_matrix(float aspect) const {
   QMatrix4x4 projection;
   // the near plane follows the distance to the target, which zooming keeps
   // on the surface in view (ZoomTowards); the far plane reaches past the
-  // framed box, so that the rest of the model stays in view up close
+  // framed box, so that the rest of the model stays in view up close, and
+  // past all that is drawn (set_scene_sphere), the land far off too
   const float near_plane = distance_ * 0.01f;
-  const float far_plane =
-    std::max(distance_ * 100.f, distance_ + 4.f * radius_);
+  float far_plane = std::max(distance_ * 100.f, distance_ + 4.f * radius_);
+  if(scene_radius_ > 0.f) {
+    const ksl_vec3f_t eye = get_position();
+    ksl_vec3f_t offset;
+    ksl_subtract_vvf(&scene_center_, &eye, &offset);
+    far_plane =
+      std::max(far_plane, ksl_vec3f_l2norm(&offset) + scene_radius_);
+  }
   projection.perspective(fov_y_, aspect, near_plane, far_plane);
   return projection;
 }
@@ -126,6 +171,22 @@ QMatrix4x4 shift::gui::Camera::get_projection_matrix(float aspect) const {
 void shift::gui::Camera::set_direction(float azimuth, float elevation) {
   azimuth_ = azimuth;
   elevation_ = std::clamp(elevation, -kElevationLimit, kElevationLimit);
+}
+
+void shift::gui::Camera::set_turntable(const ksl_vec3f_t& eye,
+                                       const ksl_vec3f_t& target) {
+  ksl_vec3f_t forward;
+  ksl_subtract_vvf(&target, &eye, &forward);
+  const float length = ksl_vec3f_l2norm(&forward);
+  if(!(length > 1e-6f)) {
+    return;
+  }
+  ksl_vec3f_scale(&forward, 1.f / length);
+  target_ = target;
+  distance_ = std::clamp(length, distance_min_, distance_max_);
+  azimuth_ = std::atan2(-forward.y, -forward.x);
+  elevation_ = std::clamp(std::asin(std::clamp(forward.z, -1.f, 1.f)),
+                          -kElevationLimit, kElevationLimit);
 }
 
 void shift::gui::Camera::Orbit(float delta_azimuth, float delta_elevation) {

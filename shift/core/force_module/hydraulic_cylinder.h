@@ -155,6 +155,9 @@ public:
   void Service(const double* y, double* dy) override;
 
   void UpdateOutputs(double t, const double* y) override;
+  /*! \brief the head and rod pressures (states) and the extension, for a
+   * controller that reads them and sets the command */
+  void UpdateStateOutputs(const double* y) override;
 
   /*! \brief the stiffness and damping of the end stops and the seal
    * friction on the joint, and the derivatives of the pressure rates with

@@ -7,6 +7,7 @@
 #include "shift/core/context.h"
 #include "shift/core/factory.h"
 #include "shift/core/force_module/base.h"
+#include "shift/core/force_module/dem.h"
 #include "shift/core/logger/base.h"
 #include "shift/core/logger/hdf5.h"
 #include "shift/core/terrain/scm.h"
@@ -206,8 +207,10 @@ void shift::core::logger::HDF5::WriteStates(const double t,
   }
   if(rows_ == 0) {
     CreateTerrainLogs();
+    CreateDemLogs();
   }
   AppendTerrainLogs();
+  AppendDemLogs();
   Append(time_, &t);
   for(size_t k = 0; k < states_.size(); k++) {
     Append(states_[k], y.data() + state_offsets_[k]);
@@ -351,6 +354,119 @@ void shift::core::logger::HDF5::AppendTerrainLogs() {
   }
 }
 
+/* a dataset of rows x grains x columns values of type, a row a chunk,
+growing by rows */
+static H5::DataSet CreateGrainSeries(const H5::Group& group,
+                                     const std::string& name, hsize_t grains,
+                                     hsize_t columns,
+                                     const H5::PredType& type) {
+  const hsize_t dims[3] = {0, grains, columns};
+  const hsize_t max_dims[3] = {H5S_UNLIMITED, grains, columns};
+  const hsize_t chunk[3] = {1, std::max<hsize_t>(grains, 1), columns};
+  H5::DataSpace space(3, dims, max_dims);
+  H5::DSetCreatPropList properties;
+  properties.setChunk(3, chunk);
+  return group.createDataSet(name, type, space, properties);
+}
+
+/* row of a dataset of CreateGrainSeries, from values */
+static void AppendGrainRow(H5::DataSet& dataset, hsize_t row, hsize_t grains,
+                           hsize_t columns, const void* values,
+                           const H5::PredType& type) {
+  const hsize_t dims[3] = {row + 1, grains, columns};
+  dataset.extend(dims);
+  H5::DataSpace file_space = dataset.getSpace();
+  const hsize_t start[3] = {row, 0, 0};
+  const hsize_t count[3] = {1, grains, columns};
+  file_space.selectHyperslab(H5S_SELECT_SET, count, start);
+  H5::DataSpace memory_space(3, count);
+  dataset.write(values, type, memory_space, file_space);
+}
+
+void shift::core::logger::HDF5::CreateDemLogs() {
+  dem_logs_.clear();
+  H5::Group group;
+  for(auto module : context_->get_active_force_modules()) {
+    auto dem = dynamic_cast<shift::core::force_module::Dem*>(module);
+    if(!dem) {
+      continue;
+    }
+    if(dem_logs_.empty()) {
+      group = hdf5_file_.createGroup("/dem");
+    }
+    H5::Group node =
+      group.createGroup(dem->FullyQualifiedName(dem->get_name()));
+    const shift::core::dem::State& initial = dem->get_initial_grains();
+    DemLog log;
+    log.dem = dem;
+    log.grains = initial.size();
+    {
+      const int64_t count = int64_t(log.grains);
+      H5::Attribute a = node.createAttribute(
+        "grain_count", H5::PredType::NATIVE_INT64, H5::DataSpace(H5S_SCALAR));
+      a.write(H5::PredType::NATIVE_INT64, &count);
+    }
+    if(log.grains > 0) {
+      H5::DataSet shapes =
+        node.createDataSet("template_index", H5::PredType::NATIVE_UINT32,
+                           H5::DataSpace(1, &log.grains));
+      shapes.write(initial.template_index.data(), H5::PredType::NATIVE_UINT32);
+    }
+    log.position = CreateGrainSeries(node, "position", log.grains, 3,
+                                     H5::PredType::NATIVE_DOUBLE);
+    log.orientation = CreateGrainSeries(node, "orientation", log.grains, 4,
+                                        H5::PredType::NATIVE_FLOAT);
+    log.velocity = CreateGrainSeries(node, "velocity", log.grains, 3,
+                                     H5::PredType::NATIVE_FLOAT);
+    log.angular_velocity = CreateGrainSeries(
+      node, "angular_velocity", log.grains, 3, H5::PredType::NATIVE_FLOAT);
+    dem_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::AppendDemLogs() {
+  for(auto& log : dem_logs_) {
+    log.dem->GetGrains(log.state);
+    const shift::core::dem::State& s = log.state;
+    if(s.size() != log.grains) {
+      throw shift::core::Exception("HDF5 logger: DEM " +
+                                   log.dem->get_name() +
+                                   " changed its number of grains");
+    }
+    const size_t n = log.grains;
+    log.positions.resize(3 * n);
+    for(size_t g = 0; g < n; g++) {
+      for(int k = 0; k < 3; k++) {
+        log.positions[3 * g + k] = s.position[g][k];
+      }
+    }
+    AppendGrainRow(log.position, rows_, n, 3, log.positions.data(),
+                   H5::PredType::NATIVE_DOUBLE);
+    log.values.resize(4 * n);
+    for(size_t g = 0; g < n; g++) {
+      for(int k = 0; k < 4; k++) {
+        log.values[4 * g + k] = s.orientation[g][k];
+      }
+    }
+    AppendGrainRow(log.orientation, rows_, n, 4, log.values.data(),
+                   H5::PredType::NATIVE_FLOAT);
+    for(size_t g = 0; g < n; g++) {
+      for(int k = 0; k < 3; k++) {
+        log.values[3 * g + k] = s.velocity[g][k];
+      }
+    }
+    AppendGrainRow(log.velocity, rows_, n, 3, log.values.data(),
+                   H5::PredType::NATIVE_FLOAT);
+    for(size_t g = 0; g < n; g++) {
+      for(int k = 0; k < 3; k++) {
+        log.values[3 * g + k] = s.angular_velocity[g][k];
+      }
+    }
+    AppendGrainRow(log.angular_velocity, rows_, n, 3, log.values.data(),
+                   H5::PredType::NATIVE_FLOAT);
+  }
+}
+
 void shift::core::logger::HDF5::WriteModel() {
   H5::Group model = hdf5_file_.createGroup("/model");
   const std::filesystem::path model_file =
@@ -372,6 +488,12 @@ void shift::core::logger::HDF5::WriteModel() {
       model.createDataSet("json", type, H5::DataSpace(H5S_SCALAR));
     json.write(text.c_str(), type);
     write_string(json, "filename", model_file.filename().string());
+    /* where the parts of the model that come from included files come
+    from, which the model, its includes expanded, does not hold */
+    if(!context_->get_origins().empty()) {
+      write_string(json, "origins",
+                   Json::writeString(builder, context_->get_origins().ToJson()));
+    }
   }
   H5::Group files = model.createGroup("files");
   int k = 0;

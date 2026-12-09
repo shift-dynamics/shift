@@ -14,12 +14,16 @@
 #include "shift/core/light/base.h"
 #include "shift/core/parameter/array_base.h"
 #include "shift/core/parameter/list.h"
+#include "shift/core/parameter/model_writer.h"
 #include "shift/core/parameter/value.h"
 #include "shift/core/environment/scenery.h"
 #include "shift/core/terrain/base.h"
 #include "shift/core/terrain/scm.h"
 #include "shift/core/terrain/sph.h"
 #include "shift/gui/playback_slider.h"
+#ifdef SHIFT_HAVE_AUDIO
+#include "shift/gui/audio_player.h"
+#endif
 #include "shift/gui/video_encoder.h"
 #include "shift/gui/video_trimmer.h"
 #include "shift/core/body/flex.h"
@@ -30,6 +34,7 @@
 
 #include "ksl/axis.h"
 #include "ksl/mat3x3.h"
+#include "ksl/matrix.h"
 #include "ksl/quaternion.h"
 
 #include <QAction>
@@ -41,6 +46,7 @@
 #include <QComboBox>
 #include <QDial>
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QBuffer>
@@ -123,7 +129,8 @@ be shown or hidden (kVisibleRole); a click on it sets kToggleRole
 */
 class VisibilityDelegate : public QStyledItemDelegate {
 public:
-  using QStyledItemDelegate::QStyledItemDelegate;
+  explicit VisibilityDelegate(QObject* parent = nullptr)
+    : QStyledItemDelegate(parent) {}
 
   void paint(QPainter* painter, const QStyleOptionViewItem& option,
              const QModelIndex& index) const override {
@@ -234,6 +241,16 @@ shift::gui::Workspace::Workspace(QWidget* parent)
   }
   ApplySettings();
 
+#ifdef SHIFT_HAVE_AUDIO
+  audio_ = std::make_unique<AudioPlayer>(&simulation_.get_sound_tracks());
+  if(!audio_->Start()) {
+    audio_.reset();
+  }
+#endif
+  if(sound_action_) {
+    sound_action_->setEnabled(audio_ != nullptr);
+  }
+
   tick_timer_ = new QTimer(this);
   connect(tick_timer_, &QTimer::timeout, this, &Workspace::Tick);
   tick_timer_->start(kTickMilliseconds);
@@ -247,8 +264,47 @@ shift::gui::Workspace::~Workspace() {
   // CompilingPipelines, when it releases its device) must not reach slots
   // that use them
   disconnect(viewport_, nullptr, this, nullptr);
+#ifdef SHIFT_HAVE_AUDIO
+  audio_.reset();
+#endif
   simulation_.Stop();
   viewport_->set_simulation(nullptr);
+}
+
+shift::gui::SoundTracks::Listener
+shift::gui::Workspace::CameraListener() const {
+  SoundTracks::Listener listener;
+  const ksl_vec3f_t eye = viewport_->get_camera().get_position();
+  const ksl_vec3f_t right = viewport_->get_camera().get_right();
+  listener.position = ksl_vec3(eye.x, eye.y, eye.z);
+  listener.right = ksl_vec3(right.x, right.y, right.z);
+  return listener;
+}
+
+void shift::gui::Workspace::WriteVideoSound(
+  VideoEncoder& encoder, int frame, int frame_rate, double time,
+  double next_time, const SoundTracks::Listener& from,
+  const SoundTracks::Listener& to) {
+  if(!encoder.has_audio()) {
+    return;
+  }
+  /* the audio frames of the video frame, a whole number of them summing to
+  the video's length */
+  const int64_t rate = SoundTracks::kPlaybackRate;
+  const int64_t first = frame * rate / frame_rate;
+  const int64_t end = (frame + 1) * rate / frame_rate;
+  const size_t frames = static_cast<size_t>(end - first);
+  std::vector<float> stereo(2 * frames);
+  auto& tracks = simulation_.get_sound_tracks();
+  if(frame == 0) {
+    tracks.Restart();
+  }
+  /* the run's time over the frame, at the playback's speed: the sound of a
+  slowed video is slowed, and lower */
+  const double span = std::max(next_time - time, 1e-9);
+  tracks.Mix(time, frames, static_cast<double>(frames) / span, from, to,
+             SoundTracks::kFullScale, stereo.data());
+  encoder.WriteAudio(stereo.data(), frames);
 }
 
 // ------------------------------------------------------------------ layout
@@ -258,11 +314,20 @@ void shift::gui::Workspace::InitializeMenus() {
   QAction* open_action = file_menu->addAction("&Open…");
   open_action->setShortcut(QKeySequence::Open);
   connect(open_action, &QAction::triggered, this, &Workspace::OpenDialog);
-  QAction* save_action = file_menu->addAction("&Save model as…");
-  save_action->setShortcut(QKeySequence::SaveAs);
-  save_action->setToolTip("write the model, with the edits made to its "
-                          "parameters, to a JSON file");
-  connect(save_action, &QAction::triggered, this, &Workspace::SaveModelAs);
+  QAction* save_action = file_menu->addAction("&Save");
+  save_action->setShortcut(QKeySequence::Save);
+  save_action->setToolTip("write the edits made to the model's parameters "
+                          "to the files they belong to, keeping their "
+                          "includes");
+  connect(save_action, &QAction::triggered, this,
+          &Workspace::SaveModelInPlace);
+  QAction* flatten_action = file_menu->addAction("Save and &flatten…");
+  flatten_action->setShortcut(QKeySequence::SaveAs);
+  flatten_action->setToolTip(
+    "write the model, with its edits, to one new file without includes, "
+    "with copies of the files it names beside it");
+  connect(flatten_action, &QAction::triggered, this,
+          &Workspace::SaveFlattenedAs);
   QAction* revert_action = file_menu->addAction("&Revert model");
   revert_action->setToolTip("drop the edits and load the model file again");
   connect(revert_action, &QAction::triggered, this, &Workspace::RevertModel);
@@ -291,6 +356,29 @@ void shift::gui::Workspace::InitializeMenus() {
   floor_action_->setChecked(true);
   connect(floor_action_, &QAction::toggled, viewport_,
           &Viewport::set_floor_enabled);
+  overlay_action_ = view_menu->addAction("&Overlay");
+  overlay_action_->setCheckable(true);
+  overlay_action_->setChecked(true);
+  overlay_action_->setToolTip(
+    "the readouts of the model's overlay, as its speed and gear, drawn over "
+    "the view and in the images and video exported");
+  connect(overlay_action_, &QAction::toggled, viewport_,
+          &Viewport::set_overlay_visible);
+  sound_action_ = view_menu->addAction("&Sound");
+  sound_action_->setCheckable(true);
+  sound_action_->setChecked(true);
+  sound_action_->setToolTip(
+    "the sound of the model's sound sensors (engine_sound, tire_sound), as "
+    "heard from the camera, while playing at real time (1×)");
+  connect(sound_action_, &QAction::toggled, this, [this](bool on) {
+#ifdef SHIFT_HAVE_AUDIO
+    if(audio_) {
+      audio_->set_enabled(on);
+    }
+#else
+    (void)on;
+#endif
+  });
   view_menu->addSeparator();
   QAction* frame = view_menu->addAction("&Frame model");
   frame->setShortcut(Qt::Key_F);
@@ -508,8 +596,8 @@ void shift::gui::Workspace::InitializeLeftPanel() {
   body_panel_.apply->setToolTip(
     "write the changes to this flexible body (its mesh sizes, the modes "
     "checked in the mode window) to the model and load it again; a new "
-    "mesh size meshes and analyses the body again. File > Save model as... "
-    "keeps them");
+    "mesh size meshes and analyses the body again. File > Save keeps "
+    "them");
   body_layout->addWidget(body_panel_.apply, 12, 0, 1, 4);
   for(QLineEdit* edit :
       {body_panel_.element_size, body_panel_.minimum_element_size}) {
@@ -615,6 +703,8 @@ void shift::gui::Workspace::InitializeLeftPanel() {
   simulation_layout->setContentsMargins(0, 0, 0, 0);
   simulation_layout->addWidget(AddModelParametersBox());
   simulation_layout->addWidget(AddCameraBox());
+  simulation_layout->addWidget(AddSectionBox());
+  simulation_layout->addWidget(AddGrainBox());
   simulation_layout->addWidget(AddVideoBox());
   simulation_layout->addStretch();
   tab_widget_->addTab(simulation_box, QIcon(":/icons/clapper.png"),
@@ -779,11 +869,14 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
   camera.body->setToolTip("the body to follow; selecting a body in the tree "
                           "picks it here");
   camera.mode = new QComboBox;
-  camera.mode->addItems({"body", "ground"});
+  camera.mode->addItems({"body", "ground", "drone"});
   camera.mode->setToolTip(
     "body: move and turn with the body. ground: stay level, at the height of "
     "the ground under the body and turning with its heading, so the body is "
-    "seen to bounce and tilt");
+    "seen to bounce and tilt. drone: a camera drone takes off from where the "
+    "camera is and keeps that place from the body, behind it measured from "
+    "the direction it moves in, flying over the ground and around the "
+    "trees, keeping the body in sight");
   camera_layout->addWidget(camera.follow);
   camera_layout->addWidget(camera.body, 1);
   camera_layout->addWidget(camera.mode);
@@ -796,6 +889,167 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
   return camera.group_box;
 }
 
+QWidget* shift::gui::Workspace::AddSectionBox() {
+  auto& panel = section_panel_;
+  panel.group_box = new QGroupBox("Section");
+  panel.group_box->setCheckable(true);
+  panel.group_box->setChecked(false);
+  panel.group_box->setToolTip(
+    "cut the models with a plane to see inside them: the half of every body "
+    "on the side the plane is seen from is not drawn, and the insides of "
+    "the solids cut are lit as the face of the cut. The floor is not cut");
+  auto* layout = new QGridLayout(panel.group_box);
+  layout->addWidget(new QLabel("Plane"), 0, 0);
+  panel.plane = new QComboBox;
+  panel.plane->addItems({"x-y", "y-z", "z-x"});
+  panel.plane->setToolTip(
+    "the plane of the inertial frame that cuts, before the rotation");
+  layout->addWidget(panel.plane, 0, 1);
+  layout->addWidget(new QLabel("Seen from"), 0, 2);
+  panel.side = new QComboBox;
+  panel.side->addItems({"+", "-"});
+  panel.side->setToolTip(
+    "+: seen from the side the plane's normal (z of x-y, x of y-z, y of "
+    "z-x, rotated) points to, whose half is cut away; -: from the other "
+    "side");
+  layout->addWidget(panel.side, 0, 3);
+  layout->addWidget(new QLabel("Offset"), 1, 0);
+  panel.offset = new QDoubleSpinBox;
+  panel.offset->setRange(-1e6, 1e6);
+  panel.offset->setDecimals(4);
+  panel.offset->setSingleStep(0.01);
+  panel.offset->setToolTip(
+    "the distance of the plane from the origin, along its normal (z of x-y, "
+    "x of y-z, y of z-x, rotated), in the model's units of length");
+  layout->addWidget(panel.offset, 1, 1, 1, 3);
+  layout->addWidget(new QLabel("Rotation"), 2, 0);
+  panel.axis = new QComboBox;
+  panel.axis->addItems({"x", "y", "z"});
+  panel.axis->setToolTip("the axis of the inertial frame the plane turns "
+                         "about, through the origin");
+  layout->addWidget(panel.axis, 2, 1);
+  panel.angle = new QDoubleSpinBox;
+  panel.angle->setRange(-180.0, 180.0);
+  panel.angle->setDecimals(1);
+  panel.angle->setSingleStep(1.0);
+  panel.angle->setWrapping(true);
+  panel.angle->setSuffix("°");
+  panel.angle->setToolTip("the angle the plane turns about the axis");
+  layout->addWidget(panel.angle, 2, 2, 1, 2);
+  layout->setColumnStretch(1, 1);
+  layout->setColumnStretch(3, 1);
+  connect(panel.group_box, &QGroupBox::toggled, this,
+          &Workspace::UpdateSection);
+  for(QComboBox* box : {panel.plane, panel.side, panel.axis}) {
+    connect(box, &QComboBox::currentIndexChanged, this,
+            &Workspace::UpdateSection);
+  }
+  for(QDoubleSpinBox* box : {panel.offset, panel.angle}) {
+    connect(box, &QDoubleSpinBox::valueChanged, this,
+            &Workspace::UpdateSection);
+  }
+  panel.group_box->setVisible(false);
+  return panel.group_box;
+}
+
+QWidget* shift::gui::Workspace::AddGrainBox() {
+  auto& panel = grain_panel_;
+  panel.group_box = new QGroupBox("Grains colored by speed");
+  panel.group_box->setCheckable(true);
+  panel.group_box->setChecked(false);
+  panel.group_box->setToolTip(
+    "color the grains of the DEM by their speed, to see a wave move through "
+    "a bed: grains at rest in the color at 0 of the color map of Edit > "
+    "Settings > Flexible Bodies, and seen through; faster grains in the "
+    "colors further along it, and more opaque");
+  auto* layout = new QGridLayout(panel.group_box);
+  layout->addWidget(new QLabel("Full at"), 0, 0);
+  panel.full_speed = new QDoubleSpinBox;
+  panel.full_speed->setRange(1e-6, 1e6);
+  panel.full_speed->setDecimals(4);
+  panel.full_speed->setSingleStep(0.005);
+  panel.full_speed->setValue(0.05);
+  panel.full_speed->setSuffix(" /s");
+  panel.full_speed->setToolTip(
+    "the speed, in the model's units of length per second, from which a "
+    "grain is drawn opaque, in the color at 1 of the color map");
+  layout->addWidget(panel.full_speed, 0, 1);
+  layout->addWidget(new QLabel("At rest below"), 1, 0);
+  panel.rest_speed = new QDoubleSpinBox;
+  panel.rest_speed->setRange(0.0, 1e6);
+  panel.rest_speed->setDecimals(5);
+  panel.rest_speed->setSingleStep(0.0001);
+  panel.rest_speed->setValue(0.0);
+  panel.rest_speed->setSuffix(" /s");
+  panel.rest_speed->setToolTip(
+    "grains slower than this speed (model length units per second) are "
+    "drawn as at rest, so that grains that settle or creep do not hide a "
+    "wave; the colors run from it to the speed of Full at");
+  layout->addWidget(panel.rest_speed, 1, 1);
+  layout->addWidget(new QLabel("Opacity at rest"), 2, 0);
+  panel.least_opacity = new QDoubleSpinBox;
+  panel.least_opacity->setRange(0.001, 1.0);
+  panel.least_opacity->setDecimals(3);
+  panel.least_opacity->setSingleStep(0.01);
+  panel.least_opacity->setValue(0.05);
+  panel.least_opacity->setToolTip(
+    "the opacity of a grain at rest: 0 hides it, 1 draws it opaque");
+  layout->addWidget(panel.least_opacity, 2, 1);
+  layout->setColumnStretch(1, 1);
+  connect(panel.group_box, &QGroupBox::toggled, this,
+          &Workspace::UpdateGrainColors);
+  for(QDoubleSpinBox* box :
+      {panel.full_speed, panel.rest_speed, panel.least_opacity}) {
+    connect(box, &QDoubleSpinBox::valueChanged, this,
+            &Workspace::UpdateGrainColors);
+  }
+  panel.group_box->setVisible(false);
+  return panel.group_box;
+}
+
+void shift::gui::Workspace::UpdateGrainColors() {
+  const auto& panel = grain_panel_;
+  viewport_->set_grain_speed_colors(panel.group_box->isChecked(),
+                                    float(panel.full_speed->value()),
+                                    float(panel.least_opacity->value()),
+                                    float(panel.rest_speed->value()));
+}
+
+void shift::gui::Workspace::set_grain_speed_colors(double full_speed,
+                                                   double least_opacity,
+                                                   double rest_speed) {
+  auto& panel = grain_panel_;
+  panel.full_speed->setDecimals(10);
+  panel.full_speed->setValue(full_speed);
+  panel.rest_speed->setDecimals(10);
+  panel.rest_speed->setValue(rest_speed);
+  panel.least_opacity->setValue(least_opacity);
+  panel.group_box->setChecked(true);
+  UpdateGrainColors();
+}
+
+void shift::gui::Workspace::UpdateSection() {
+  const auto& panel = section_panel_;
+  // the normal of the plane: z of x-y, x of y-z, y of z-x
+  static const int kNormalAxis[3] = {2, 0, 1};
+  float a[3] = {0.f, 0.f, 0.f};
+  a[kNormalAxis[std::clamp(panel.plane->currentIndex(), 0, 2)]] = 1.f;
+  const ksl_vec3f_t normal = ksl_vec3f(a[0], a[1], a[2]);
+  float e[3] = {0.f, 0.f, 0.f};
+  e[std::clamp(panel.axis->currentIndex(), 0, 2)] = 1.f;
+  const ksl_vec3f_t axis = ksl_vec3f(e[0], e[1], e[2]);
+  ksl_mat3x3f_t rotation;
+  ksl_mat3x3f_setFromAxisAngle(&rotation, &axis,
+                               float(panel.angle->value() * M_PI / 180.0));
+  ksl_vec3f_t turned;
+  ksl_product_drvf(&rotation, &normal, &turned);
+  // seen from the - side, the other half is cut away
+  const float sign = panel.side->currentIndex() == 1 ? -1.f : 1.f;
+  ksl_vec3f_scale(&turned, sign);
+  viewport_->set_section(panel.group_box->isChecked(), turned,
+                         sign * float(panel.offset->value()));
+}
+
 void shift::gui::Workspace::UpdateFollow() {
   const auto& camera = camera_panel_;
   if(!camera.follow->isChecked()) {
@@ -804,10 +1058,12 @@ void shift::gui::Workspace::UpdateFollow() {
     }
     return;
   }
-  viewport_->set_follow_body(camera.body->currentIndex(),
-                             camera.mode->currentIndex() == 1
-                               ? Viewport::FollowMode::kGround
-                               : Viewport::FollowMode::kBody);
+  const Viewport::FollowMode modes[] = {Viewport::FollowMode::kBody,
+                                        Viewport::FollowMode::kGround,
+                                        Viewport::FollowMode::kDrone};
+  viewport_->set_follow_body(
+    camera.body->currentIndex(),
+    modes[std::clamp(camera.mode->currentIndex(), 0, 2)]);
 }
 
 QWidget* shift::gui::Workspace::AddVideoBox() {
@@ -867,7 +1123,8 @@ QWidget* shift::gui::Workspace::AddVideoBox() {
   panel.samples->setValue(16);
   panel.samples->setToolTip(
     "ray traced frames rendered and averaged for each video frame; the "
-    "raster renderer takes one");
+    "raster renderer takes one. With the Shutter motion blur they are "
+    "spread through the exposure");
   layout->addWidget(panel.samples, 4, 1, 1, 3);
 
   panel.trimmer = new VideoTrimmer;
@@ -912,6 +1169,13 @@ QWidget* shift::gui::Workspace::AddVideoBox() {
           &Workspace::UpdateVideoRange);
   connect(panel.speed, &QDoubleSpinBox::valueChanged, this,
           &Workspace::UpdateVideoRange);
+  // the motion blur's exposure is a share of the video's frames
+  auto blur_frame = [this] {
+    viewport_->set_motion_blur_frame(video_panel_.frame_rate->value(),
+                                     video_panel_.speed->value());
+  };
+  connect(panel.frame_rate, &QSpinBox::valueChanged, this, blur_frame);
+  connect(panel.speed, &QDoubleSpinBox::valueChanged, this, blur_frame);
 
   panel.export_button = new QPushButton("Export Video…");
   panel.export_button->setToolTip(
@@ -978,6 +1242,8 @@ void shift::gui::Workspace::RenderThumbnails() {
     viewport_->set_render_mode(Viewport::RenderMode::kRaster);
   }
   const double computed = simulation_.get_computed_time();
+  // the previews are of other times than the playback's: the drone stays
+  viewport_->set_drone_held(true);
   std::vector<QImage> thumbnails;
   std::vector<uint8_t> rgba;
   for(int i = 0; i < kThumbnails; i++) {
@@ -994,6 +1260,7 @@ void shift::gui::Workspace::RenderThumbnails() {
     viewport_->set_render_mode(mode);
   }
   simulation_.ShowTime(playback_time_);
+  viewport_->set_drone_held(false);
   viewport_->update();
   panel.trimmer->set_thumbnails(std::move(thumbnails));
   panel.thumbnails_time = computed;
@@ -1045,6 +1312,7 @@ void shift::gui::Workspace::ExportVideo() {
 
   playing_ = false;
   playback_panel_.play_pause_button->setIcon(playback_panel_.play_icon);
+  viewport_->set_motion_blur_frame(frame_rate, speed);
   QString error;
   if(!viewport_->BeginOffscreen(size, error)) {
     QMessageBox::warning(this, "Export failed", "Could not render the video: " + error);
@@ -1062,21 +1330,43 @@ void shift::gui::Workspace::ExportVideo() {
   bool cancelled = false;
   VideoEncoder encoder;
   std::vector<uint8_t> rgba;
+  /* the sound of the sound sensors, as View > Sound has it */
+  const bool sound = !simulation_.get_sound_tracks().empty() &&
+                     (!sound_action_ || sound_action_->isChecked());
   try {
     encoder.Open(filename.toStdString(), size.width(), size.height(),
-                 frame_rate);
+                 frame_rate, sound ? SoundTracks::kPlaybackRate : 0);
+    SoundTracks::Listener last;
+    double last_time = 0.0;
     for(int i = 0; i < frames; i++) {
       progress.setValue(i); // processes events, e.g. Cancel
       if(progress.wasCanceled()) {
         cancelled = true;
         break;
       }
-      simulation_.ShowTime(
-        VideoTrimmer::FrameTime(i, start, end, speed, frame_rate));
-      if(!viewport_->RenderOffscreen(panel.samples->value(), rgba)) {
+      const double time =
+        VideoTrimmer::FrameTime(i, start, end, speed, frame_rate);
+      simulation_.ShowTime(time);
+      // the shutter's sub-frames (Viewport::set_motion_blur)
+      const auto show_offset = [this, time](double offset) {
+        simulation_.ShowTime(time + offset);
+      };
+      if(!viewport_->RenderOffscreen(panel.samples->value(), rgba,
+                                     show_offset)) {
         throw std::runtime_error("could not render frame " + std::to_string(i));
       }
       encoder.Write(rgba.data(), 4 * size.width());
+      const SoundTracks::Listener listener = CameraListener();
+      if(i > 0) {
+        WriteVideoSound(encoder, i - 1, frame_rate, last_time, time, last,
+                        listener);
+      }
+      last = listener;
+      last_time = time;
+    }
+    if(!cancelled && frames > 0) {
+      WriteVideoSound(encoder, frames - 1, frame_rate, last_time,
+                      last_time + speed / frame_rate, last, last);
     }
     encoder.Close();
   } catch(const std::exception& e) {
@@ -1151,6 +1441,11 @@ void shift::gui::Workspace::InitializeLayout() {
   left_layout->setSpacing(0);
   left_layout->addWidget(tab_widget_);
   left_layout->addWidget(playback.group_box);
+  // a minimum of its own, so that the splitter keeps the panel's width while
+  // the text in it changes as a run is computed: otherwise the view is
+  // resized by a few pixels at a time, and its images and pipelines are
+  // made again each time, so that it flickers
+  left_panel->setMinimumWidth(200);
 
   auto* main_splitter = new QSplitter;
   main_splitter->setHandleWidth(1);
@@ -1407,11 +1702,14 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
     model_parameters_panel_.group_box->setVisible(false);
     camera_panel_.group_box->setVisible(false);
     video_panel_.group_box->setVisible(false);
+    section_panel_.group_box->setVisible(false);
+    grain_panel_.group_box->setVisible(false);
     UpdateStatus();
     return false;
   }
   if(!model) {
     model_json_ = simulation_.get_context()->get_model_json();
+    saved_json_ = model_json_;
     model_edited_ = false;
     model_filename_ = filename;
   }
@@ -1434,6 +1732,19 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
     camera_panel_.body->addItem(QString::fromStdString(body->get_name()));
   }
   camera_panel_.group_box->setVisible(true);
+  // the offset steps by a hundredth of the floor's grid, a power of ten
+  // near a quarter of the size of the model
+  {
+    const double step = 0.01 * viewport_->get_grid_spacing();
+    section_panel_.offset->setDecimals(
+      std::max(section_panel_.offset->decimals(),
+               std::clamp(int(std::ceil(-std::log10(step))) + 1, 2, 10)));
+    section_panel_.offset->setSingleStep(step);
+  }
+  section_panel_.group_box->setVisible(true);
+  UpdateSection();
+  grain_panel_.group_box->setVisible(simulation_.get_scene().grain_count > 0);
+  UpdateGrainColors();
   if(!reselect.follow_body.isEmpty()) {
     const int index = camera_panel_.body->findText(reselect.follow_body);
     if(index >= 0) {
@@ -1731,46 +2042,75 @@ void shift::gui::Workspace::UpdateWindowTitle() {
                         model_edited_ ? " (edited)" : ""));
 }
 
-void shift::gui::Workspace::SaveModelAs() {
-  if(!simulation_.is_loaded()) {
-    return;
-  }
-  // the files the model names are found relative to it: save it beside the
-  // file it was read from
-  const QFileInfo info(model_filename_);
-  const QString suggestion =
-    info.dir().filePath(info.completeBaseName() + ".json");
-  const QString filename = QFileDialog::getSaveFileName(
-    this, "Save model as", suggestion, "Shift models (*.json)");
+void shift::gui::Workspace::SaveModelInPlace() {
   QString error;
-  if(!filename.isEmpty() && !SaveModel(filename, &error)) {
+  if(simulation_.is_loaded() && !SaveModel(&error)) {
     QMessageBox::critical(this, "Save failed", error);
   }
 }
 
-bool shift::gui::Workspace::SaveModel(const QString& filename,
-                                      QString* error) {
+void shift::gui::Workspace::SaveFlattenedAs() {
+  if(!simulation_.is_loaded()) {
+    return;
+  }
+  const QFileInfo info(model_filename_);
+  /* in the language of the model file */
+  const QString suffix = info.suffix().toLower();
+  const QString suggestion = info.dir().filePath(
+    info.completeBaseName() + "_flat." +
+    (suffix == "yaml" || suffix == "yml" ? info.suffix() : QString("json")));
+  const QString filename =
+    QFileDialog::getSaveFileName(this, "Save and flatten", suggestion,
+                                 "Shift models (*.json *.yaml *.yml)");
+  QString error;
+  if(!filename.isEmpty() && !SaveFlattenedModel(filename, &error)) {
+    QMessageBox::critical(this, "Save failed", error);
+  }
+}
+
+bool shift::gui::Workspace::SaveModel(QString* error) {
   if(!simulation_.is_loaded()) {
     if(error) {
       *error = "no model is loaded";
     }
     return false;
   }
-  // the elements of each array keep their order; the keys of an object are
-  // written in alphabetical order
-  std::ofstream file(filename.toStdString());
-  Json::StreamWriterBuilder builder;
-  builder.settings_["indentation"] = "  ";
-  file << Json::writeString(builder, model_json_) << std::endl;
-  if(!file) {
+  try {
+    shift::core::parameter::ModelWriter::SaveInPlace(
+      saved_json_, model_json_, model_filename_.toStdString(),
+      simulation_.get_context()->get_origins());
+  } catch(const std::exception& e) {
     if(error) {
-      *error = "Could not write " + filename;
+      *error = QString::fromStdString(e.what());
     }
     return false;
   }
-  model_filename_ = filename;
+  saved_json_ = model_json_;
   model_edited_ = false;
   UpdateWindowTitle();
+  return true;
+}
+
+bool shift::gui::Workspace::SaveFlattenedModel(const QString& filename,
+                                               QString* error) {
+  if(!simulation_.is_loaded()) {
+    if(error) {
+      *error = "no model is loaded";
+    }
+    return false;
+  }
+  const shift::core::Context* context = simulation_.get_context();
+  try {
+    shift::core::parameter::ModelWriter::SaveFlattened(
+      model_json_, model_filename_.toStdString(), context->get_origins(),
+      context->get_files_found(), context->get_files_read(),
+      filename.toStdString());
+  } catch(const std::exception& e) {
+    if(error) {
+      *error = QString::fromStdString(e.what());
+    }
+    return false;
+  }
   return true;
 }
 
@@ -1792,8 +2132,56 @@ void shift::gui::Workspace::set_tone_curve(Viewport::ToneCurve curve) {
   viewport_->set_tone_curve(curve);
 }
 
+void shift::gui::Workspace::set_gpu_profile(bool profile) {
+  viewport_->set_gpu_profile(profile);
+}
+
 void shift::gui::Workspace::set_exposure(float stops) {
   viewport_->set_exposure(stops);
+}
+
+void shift::gui::Workspace::set_dlss(bool enabled, Dlss::Quality quality) {
+  settings_.set_dlss_enabled(enabled);
+  settings_.set_dlss_quality(quality);
+  viewport_->set_dlss_enabled(enabled);
+  viewport_->set_dlss_quality(quality);
+  viewport_->set_dlss_offscreen(true);
+}
+
+void shift::gui::Workspace::set_output_scale(float scale) {
+  settings_.set_output_scale(scale);
+  viewport_->set_output_scale(scale);
+}
+
+void shift::gui::Workspace::set_ray_reconstruction(bool enabled) {
+  settings_.set_ray_reconstruction_enabled(enabled);
+  viewport_->set_ray_reconstruction_enabled(enabled);
+  viewport_->set_dlss_offscreen(true);
+}
+
+void shift::gui::Workspace::set_motion_blur(Viewport::MotionBlur blur) {
+  settings_.set_motion_blur(int(blur));
+  viewport_->set_motion_blur(blur);
+}
+
+void shift::gui::Workspace::set_shutter_angle(float degrees) {
+  settings_.set_shutter_angle(degrees);
+  viewport_->set_shutter_angle(degrees);
+}
+
+void shift::gui::Workspace::set_section(int plane, int side, double offset,
+                                        int axis, double angle) {
+  auto& panel = section_panel_;
+  panel.plane->setCurrentIndex(plane);
+  panel.side->setCurrentIndex(side);
+  // the decimals the offset is shown with change with the model: as many
+  // as the offset typed needs
+  panel.offset->setDecimals(10);
+  panel.offset->setValue(offset);
+  panel.axis->setCurrentIndex(axis);
+  panel.angle->setValue(angle);
+  panel.group_box->setChecked(true);
+  UpdateSection();
 }
 
 void shift::gui::Workspace::SaveImage(const ImageRequest& request) {
@@ -1806,6 +2194,17 @@ void shift::gui::Workspace::SaveImage(const ImageRequest& request) {
   }
   if(request.hide_floor) {
     floor_action_->setChecked(false);
+  }
+  if(request.hide_overlay) {
+    overlay_action_->setChecked(false);
+  }
+  if(request.lod_tolerance >= 0.0 || request.draw_distance_scale >= 0.0) {
+    viewport_->set_export_quality(
+      request.lod_tolerance >= 0.0 ? float(request.lod_tolerance)
+                                   : viewport_->get_export_lod_tolerance(),
+      request.draw_distance_scale >= 0.0
+        ? float(request.draw_distance_scale)
+        : viewport_->get_export_draw_distance_scale());
   }
   if(request.deformation_scale >= 0.0) {
     simulation_.set_deformation_scale(request.deformation_scale);
@@ -1892,7 +2291,9 @@ bool shift::gui::Workspace::AdvanceImage() {
     viewport_->FrameSphere(request.frame_center, request.frame_radius);
   }
   if(!request.follow_body.isEmpty()) {
-    viewport_->set_follow_body(follow, request.follow_ground
+    viewport_->set_follow_body(follow, request.follow_drone
+                                         ? Viewport::FollowMode::kDrone
+                                       : request.follow_ground
                                          ? Viewport::FollowMode::kGround
                                          : Viewport::FollowMode::kBody);
     if(!request.video) {
@@ -1910,7 +2311,34 @@ bool shift::gui::Workspace::AdvanceImage() {
     return true;
   }
   std::vector<uint8_t> rgba;
-  const bool rendered = viewport_->RenderOffscreen(request.samples, rgba);
+  if(request.frame_times > 0) {
+    // each frame waits for the GPU to finish it: its time is that of the
+    // CPU and the GPU together
+    std::vector<double> times;
+    for(int i = 0; i < request.frame_times; i++) {
+      QElapsedTimer timer;
+      timer.start();
+      if(!viewport_->RenderOffscreen(request.samples, rgba)) {
+        viewport_->EndOffscreen();
+        return fail("could not render the image");
+      }
+      times.push_back(double(timer.nsecsElapsed()) * 1e-6);
+    }
+    std::sort(times.begin(), times.end());
+    std::printf("shift: %d frames of %dx%d: median %.2f ms, least %.2f ms, "
+                "greatest %.2f ms\n",
+                request.frame_times, request.size.width(),
+                request.size.height(), times[times.size() / 2], times.front(),
+                times.back());
+  }
+  // the shutter's sub-frames about the time shown (Viewport::set_motion_blur)
+  viewport_->set_motion_blur_frame(request.frame_rate, 1.0);
+  const double shown = simulation_.get_shown_time();
+  const auto show_offset = [this, shown](double offset) {
+    simulation_.ShowTime(shown + offset);
+  };
+  const bool rendered =
+    viewport_->RenderOffscreen(request.samples, rgba, show_offset);
   viewport_->EndOffscreen();
   if(!rendered) {
     return fail("could not render the image");
@@ -1929,6 +2357,7 @@ bool shift::gui::Workspace::AdvanceImage() {
 bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
   const ImageRequest& request = image_request_;
   const QSize size = request.size;
+  viewport_->set_motion_blur_frame(request.frame_rate, 1.0);
   std::vector<uint8_t> rgba;
   // the view as it would be had it been still this long before playing
   if(request.settle > 0 && !viewport_->RenderOffscreen(request.settle, rgba)) {
@@ -1941,18 +2370,43 @@ bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
   const int frames = VideoTrimmer::FrameCount(request.start, request.time, 1.0,
                                               request.frame_rate);
   VideoEncoder encoder;
+  const bool sound = !images && !request.no_audio &&
+                     !simulation_.get_sound_tracks().empty();
   try {
     if(!images) {
       encoder.Open(request.filename.toStdString(), size.width(), size.height(),
-                   request.frame_rate);
+                   request.frame_rate,
+                   sound ? SoundTracks::kPlaybackRate : 0);
     }
+    SoundTracks::Listener last;
+    double last_time = 0.0;
+    /* the wall-clock time of the frames, and of their rendering */
+    QElapsedTimer clock;
+    clock.start();
+    qint64 rendering = 0;
     for(int i = 0; i < frames; i++) {
-      simulation_.ShowTime(VideoTrimmer::FrameTime(
-        i, request.start, request.time, 1.0, request.frame_rate));
+      const double time = VideoTrimmer::FrameTime(
+        i, request.start, request.time, 1.0, request.frame_rate);
+      simulation_.ShowTime(time);
       viewport_->UpdatePoses();
-      if(!viewport_->RenderOffscreen(std::max(request.samples, 1), rgba)) {
+      const qint64 before = clock.nsecsElapsed();
+      const auto show_offset = [this, time](double offset) {
+        simulation_.ShowTime(time + offset);
+      };
+      if(!viewport_->RenderOffscreen(std::max(request.samples, 1), rgba,
+                                     show_offset)) {
         error = QString("could not render frame %1").arg(i);
         return false;
+      }
+      rendering += clock.nsecsElapsed() - before;
+      if(sound) {
+        const SoundTracks::Listener listener = CameraListener();
+        if(i > 0) {
+          WriteVideoSound(encoder, i - 1, request.frame_rate, last_time, time,
+                          last, listener);
+        }
+        last = listener;
+        last_time = time;
       }
       if(images) {
         const QString name =
@@ -1967,8 +2421,19 @@ bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
         encoder.Write(rgba.data(), 4 * size.width());
       }
     }
+    if(sound && frames > 0) {
+      WriteVideoSound(encoder, frames - 1, request.frame_rate, last_time,
+                      last_time + 1.0 / request.frame_rate, last, last);
+    }
     if(!images) {
       encoder.Close();
+    }
+    if(frames > 0) {
+      std::printf("shift: %.1f ms a frame, %.1f ms of it rendering (%d "
+                  "samples)\n",
+                  1e-6 * double(clock.nsecsElapsed()) / frames,
+                  1e-6 * double(rendering) / frames,
+                  std::max(request.samples, 1));
     }
   } catch(const std::exception& e) {
     error = QString("could not write %1: %2").arg(request.filename, e.what());
@@ -2655,7 +3120,11 @@ void shift::gui::Workspace::ApplySettings() {
   viewport_->set_frame_axes_scale(float(settings_.get_frame_scale()));
   viewport_->set_joint_thickness(float(settings_.get_joint_thickness()));
   viewport_->set_lod_tolerance(float(settings_.get_lod_tolerance()));
+  viewport_->set_export_quality(
+    float(settings_.get_export_lod_tolerance()),
+    float(settings_.get_export_draw_distance_scale()));
   viewport_->set_render_scale(float(settings_.get_render_scale()));
+  viewport_->set_output_scale(float(settings_.get_output_scale()));
   const QColor& color = settings_.get_joint_color();
   viewport_->set_joint_color(ksl_vec3f(
     float(color.redF()), float(color.greenF()), float(color.blueF())));
@@ -2664,10 +3133,15 @@ void shift::gui::Workspace::ApplySettings() {
   ApplyStresses();
   viewport_->set_dlss_enabled(settings_.is_dlss_enabled());
   viewport_->set_dlss_quality(settings_.get_dlss_quality());
+  viewport_->set_ray_reconstruction_enabled(
+    settings_.is_ray_reconstruction_enabled());
   viewport_->set_tone_curve(settings_.is_tone_aces()
                               ? Viewport::ToneCurve::kAces
                               : Viewport::ToneCurve::kReinhard);
   viewport_->set_exposure(float(settings_.get_exposure()));
+  viewport_->set_motion_blur(
+    static_cast<Viewport::MotionBlur>(settings_.get_motion_blur()));
+  viewport_->set_shutter_angle(float(settings_.get_shutter_angle()));
   smooth_terrain_action_->setChecked(settings_.is_smooth_terrain());
   particle_surface_action_->setChecked(settings_.is_soil_surface());
 }
@@ -2787,6 +3261,39 @@ void shift::gui::Workspace::SettingsDialog() {
   exposure->setToolTip("brightness of the image in stops: each stop doubles "
                        "the light before the tone curve");
   image->addRow("Exposure", exposure);
+  QFormLayout* blur_group = add_group(
+    rendering_page, "Motion blur",
+    "Of the ray traced view: what moves while the camera's shutter is "
+    "open blurs. The exposure is the shutter angle's share of a frame of "
+    "the Video panel (its frame rate and speed).");
+  auto* motion_blur = new QComboBox;
+  motion_blur->addItem("Off", int(Viewport::MotionBlur::kOff));
+  motion_blur->addItem("Fast", int(Viewport::MotionBlur::kFast));
+  motion_blur->addItem("Shutter", int(Viewport::MotionBlur::kShutter));
+  motion_blur->setCurrentIndex(
+    motion_blur->findData(int(viewport_->get_motion_blur())));
+  motion_blur->setToolTip(
+    "<p>Blur of what moves while the shutter is open.</p><ul>"
+    "<li><b>Off</b> (default): every frame sharp, as at an instant</li>"
+    "<li><b>Fast</b>: each frame blurred along the motion of its pixels, "
+    "in real time: the bodies' motion while the shutter is open, the "
+    "camera's from frame to frame</li>"
+    "<li><b>Shutter</b>: images and videos are the mean of their ray traced "
+    "samples, spread through the exposure, as a sensor gathers light while "
+    "the shutter is open: wheels turn and the camera moves during it. The "
+    "view shows Fast.</li></ul>");
+  blur_group->addRow("Motion blur", motion_blur);
+  auto* shutter_angle = new QDoubleSpinBox;
+  shutter_angle->setRange(1.0, 360.0);
+  shutter_angle->setDecimals(0);
+  shutter_angle->setSingleStep(15.0);
+  shutter_angle->setSuffix(" °");
+  shutter_angle->setValue(viewport_->get_shutter_angle());
+  shutter_angle->setToolTip(
+    "<p>The share of each frame's time that the shutter is open, of 360°: "
+    "180° (default) is the film look, open half the frame; 360° open the "
+    "whole frame, the most blur; 45° a crisp, stuttering look.</p>");
+  blur_group->addRow("Shutter angle", shutter_angle);
   QFormLayout* scene = add_group(rendering_page, "Terrain and soil");
   auto* smooth_terrain = new QCheckBox("Smooth deformable terrain");
   smooth_terrain->setChecked(smooth_terrain_action_->isChecked());
@@ -2822,6 +3329,37 @@ void shift::gui::Workspace::SettingsDialog() {
     "of copies</li></ul>"
     "<p>Shadows and reflected light allow four times as much.</p>");
   quality->addRow("Level of detail tolerance", lod_tolerance);
+  auto* export_lod_tolerance = new QDoubleSpinBox;
+  export_lod_tolerance->setRange(0.0, 64.0);
+  export_lod_tolerance->setDecimals(1);
+  export_lod_tolerance->setSingleStep(0.5);
+  export_lod_tolerance->setSuffix(" px");
+  export_lod_tolerance->setSpecialValueText("off (full detail)");
+  export_lod_tolerance->setValue(settings_.get_export_lod_tolerance());
+  export_lod_tolerance->setToolTip(
+    "<p>The level of detail tolerance of images and videos, in place of the "
+    "viewer's.</p>"
+    "<p>A lower tolerance than the viewer's keeps far away scenery in finer "
+    "copies, so that it changes copies less visibly as the camera moves.</p>"
+    "<ul><li><b>2</b> (default): a quarter of the viewer's default</li>"
+    "<li><b>0</b>: always the meshes themselves (slowest)</li></ul>");
+  quality->addRow("Export level of detail tolerance", export_lod_tolerance);
+  auto* export_draw_distance = new QDoubleSpinBox;
+  export_draw_distance->setRange(1.0, 20.0);
+  export_draw_distance->setDecimals(1);
+  export_draw_distance->setSingleStep(0.5);
+  export_draw_distance->setSuffix(" \u00d7");
+  export_draw_distance->setValue(settings_.get_export_draw_distance_scale());
+  export_draw_distance->setToolTip(
+    "<p>The factor of the draw distance of scenery (grass, plants, trees, "
+    "the model's draw_distance) in images and videos.</p>"
+    "<p>Scenery appears where it comes within its draw distance; drawn "
+    "farther away in a video, it appears where it covers fewer pixels, and "
+    "is less noticed.</p>"
+    "<ul><li><b>3</b> (default): three times as far as in the viewer</li>"
+    "<li><b>1</b>: as in the viewer</li></ul>"
+    "<p>Videos take longer to render the more scenery there is.</p>");
+  quality->addRow("Export draw distance", export_draw_distance);
   auto* render_scale = new QSpinBox;
   render_scale->setRange(int(std::lround(Settings::kMinimumRenderScale * 100)),
                          100);
@@ -2841,6 +3379,22 @@ void shift::gui::Workspace::SettingsDialog() {
     "<li><b>50 %</b>: softer while moving, about three times as fast</li>"
     "</ul>"
     "<p>Images and videos are always rendered at their full size.</p>");
+  auto* output_scale = new QSpinBox;
+  output_scale->setRange(int(std::lround(Settings::kMinimumRenderScale * 100)),
+                         100);
+  output_scale->setSingleStep(5);
+  output_scale->setSuffix(" %");
+  output_scale->setValue(int(std::lround(settings_.get_output_scale() * 100)));
+  output_scale->setToolTip(
+    "<p>Lower is faster on a large screen.</p>"
+    "<p>The share of the window's width and height that the ray traced "
+    "view is made at, before it is scaled up to fill the window. DLSS and "
+    "the ray tracing resolution then work from that size, so the number of "
+    "rays traced goes about as the square of it: 50 % traces a quarter of "
+    "the rays. Text and the overlay are still drawn at the window's "
+    "resolution.</p>"
+    "<p>Images and videos are always rendered at their full size.</p>");
+  quality->addRow("Ray traced output", output_scale);
   quality->addRow("Ray tracing resolution", render_scale);
   // upscaling of the ray traced view with NVIDIA DLSS, where the GPU and
   // driver support it; only the modes DLSS offers at the window's size are
@@ -2872,25 +3426,71 @@ void shift::gui::Workspace::SettingsDialog() {
     }
     dlss_mode->addItem(name, i);
   }
+  // the traced sizes of the modes follow the output scale
+  auto label_modes = [this, dlss_mode, dlss_available] {
+    if(!dlss_available) {
+      return;
+    }
+    for(int k = 0; k < dlss_mode->count(); k++) {
+      const auto mode = static_cast<Dlss::Quality>(dlss_mode->itemData(k).toInt());
+      const QSize render = viewport_->get_dlss_render_size(mode);
+      dlss_mode->setItemText(
+        k, Dlss::get_quality_name(mode) +
+             (render.isEmpty() ? QString()
+                               : QString(" (traces %1×%2)")
+                                   .arg(render.width())
+                                   .arg(render.height())));
+    }
+  };
   const int mode_index =
     dlss_mode->findData(static_cast<int>(settings_.get_dlss_quality()));
   if(mode_index >= 0) {
     dlss_mode->setCurrentIndex(mode_index);
   }
+  // the denoiser of the ray traced view with DLSS: the viewer's own, or
+  // DLSS Ray Reconstruction, which denoises and upscales in one
+  auto* denoiser = new QComboBox;
+  denoiser->addItem("Shift's own", false);
+  denoiser->addItem("NVIDIA DLSS Ray Reconstruction", true);
+  denoiser->setCurrentIndex(settings_.is_ray_reconstruction_enabled() ? 1 : 0);
+  denoiser->setToolTip(
+    "<p>How the noise of the ray traced view is removed when DLSS is on.</p>"
+    "<ul><li><b>Shift's own</b>: the viewer's denoiser, then DLSS "
+    "upscales the result.</li>"
+    "<li><b>NVIDIA DLSS Ray Reconstruction</b>: one neural network "
+    "denoises and upscales the ray traced image, guided by the colors, "
+    "normals and roughness of the surfaces seen. Reflections and fine "
+    "lighting detail are kept sharper; it costs more GPU time than DLSS "
+    "alone.</li></ul>");
   quality->addRow("Ray traced upscaling", dlss);
   quality->addRow("DLSS mode", dlss_mode);
+  quality->addRow("Denoiser", denoiser);
+  const bool ray_reconstruction_available =
+    viewport_->is_ray_reconstruction_available();
   if(dlss_available) {
     // DLSS's mode sets the resolution it traces at, in place of the
     // ray tracing resolution
-    auto enable_mode = [dlss, dlss_mode, render_scale] {
+    auto enable_mode = [dlss, dlss_mode, denoiser, render_scale,
+                        ray_reconstruction_available] {
       dlss_mode->setEnabled(dlss->currentData().toBool());
+      denoiser->setEnabled(dlss->currentData().toBool() &&
+                           ray_reconstruction_available);
       render_scale->setEnabled(!dlss->currentData().toBool());
     };
     enable_mode();
     connect(dlss, &QComboBox::currentIndexChanged, &dialog, enable_mode);
+    if(!ray_reconstruction_available) {
+      auto* reason =
+        new QLabel("DLSS Ray Reconstruction is not available: " +
+                   viewport_->get_ray_reconstruction_reason());
+      reason->setWordWrap(true);
+      reason->setStyleSheet("color: gray");
+      quality->addRow(reason);
+    }
   } else {
     dlss->setEnabled(false);
     dlss_mode->setEnabled(false);
+    denoiser->setEnabled(false);
     auto* reason = new QLabel("DLSS is not available: " +
                               viewport_->get_dlss_reason());
     reason->setWordWrap(true);
@@ -3037,12 +3637,14 @@ void shift::gui::Workspace::SettingsDialog() {
     flex_before.push_back(toggle.action->isChecked());
   }
   auto preview = [this, frame_scale, joint_thickness, lod_tolerance,
-                  render_scale, &joint_color, dlss, dlss_mode, tone, exposure,
+                  render_scale, output_scale, &joint_color, dlss, dlss_mode,
+                  denoiser, tone, exposure, motion_blur, shutter_angle,
                   smooth_terrain, soil_surface] {
     viewport_->set_frame_axes_scale(float(frame_scale->value()));
     viewport_->set_joint_thickness(float(joint_thickness->value()));
     viewport_->set_lod_tolerance(float(lod_tolerance->value()));
     viewport_->set_render_scale(float(render_scale->value()) / 100.f);
+    viewport_->set_output_scale(float(output_scale->value()) / 100.f);
     viewport_->set_joint_color(ksl_vec3f(float(joint_color.redF()),
                                          float(joint_color.greenF()),
                                          float(joint_color.blueF())));
@@ -3051,10 +3653,15 @@ void shift::gui::Workspace::SettingsDialog() {
       viewport_->set_dlss_quality(
         static_cast<Dlss::Quality>(dlss_mode->currentData().toInt()));
     }
+    viewport_->set_ray_reconstruction_enabled(
+      denoiser->currentData().toBool());
     viewport_->set_tone_curve(tone->currentData().toBool()
                                 ? Viewport::ToneCurve::kAces
                                 : Viewport::ToneCurve::kReinhard);
     viewport_->set_exposure(float(exposure->value()));
+    viewport_->set_motion_blur(
+      static_cast<Viewport::MotionBlur>(motion_blur->currentData().toInt()));
+    viewport_->set_shutter_angle(float(shutter_angle->value()));
     smooth_terrain_action_->setChecked(smooth_terrain->isChecked());
     particle_surface_action_->setChecked(soil_surface->isChecked());
   };
@@ -3062,10 +3669,15 @@ void shift::gui::Workspace::SettingsDialog() {
   connect(joint_thickness, &QDoubleSpinBox::valueChanged, &dialog, preview);
   connect(lod_tolerance, &QDoubleSpinBox::valueChanged, &dialog, preview);
   connect(render_scale, &QSpinBox::valueChanged, &dialog, preview);
+  connect(output_scale, &QSpinBox::valueChanged, &dialog, preview);
+  connect(output_scale, &QSpinBox::valueChanged, &dialog, label_modes);
   connect(dlss, &QComboBox::currentIndexChanged, &dialog, preview);
   connect(dlss_mode, &QComboBox::currentIndexChanged, &dialog, preview);
+  connect(denoiser, &QComboBox::currentIndexChanged, &dialog, preview);
   connect(tone, &QComboBox::currentIndexChanged, &dialog, preview);
   connect(exposure, &QDoubleSpinBox::valueChanged, &dialog, preview);
+  connect(motion_blur, &QComboBox::currentIndexChanged, &dialog, preview);
+  connect(shutter_angle, &QDoubleSpinBox::valueChanged, &dialog, preview);
   connect(smooth_terrain, &QCheckBox::toggled, &dialog, preview);
   connect(soil_surface, &QCheckBox::toggled, &dialog, preview);
   connect(color_button, &QPushButton::clicked, &dialog, [&] {
@@ -3154,14 +3766,20 @@ void shift::gui::Workspace::SettingsDialog() {
   settings_.set_joint_color(joint_color);
   settings_.set_joint_thickness(joint_thickness->value());
   settings_.set_lod_tolerance(lod_tolerance->value());
+  settings_.set_export_lod_tolerance(export_lod_tolerance->value());
+  settings_.set_export_draw_distance_scale(export_draw_distance->value());
   settings_.set_render_scale(render_scale->value() / 100.0);
+  settings_.set_output_scale(output_scale->value() / 100.0);
   settings_.set_dlss_enabled(dlss->currentData().toBool());
   if(dlss_mode->currentIndex() >= 0) {
     settings_.set_dlss_quality(
       static_cast<Dlss::Quality>(dlss_mode->currentData().toInt()));
   }
+  settings_.set_ray_reconstruction_enabled(denoiser->currentData().toBool());
   settings_.set_tone_aces(tone->currentData().toBool());
   settings_.set_exposure(exposure->value());
+  settings_.set_motion_blur(motion_blur->currentData().toInt());
+  settings_.set_shutter_angle(shutter_angle->value());
   settings_.set_smooth_terrain(smooth_terrain->isChecked());
   settings_.set_soil_surface(soil_surface->isChecked());
   settings_.set_deformation_scale(deformation->value());
@@ -4330,7 +4948,7 @@ void shift::gui::Workspace::ApplyParameterEdit() {
     }
     UpdateParameterPanel();
     // what is drawn of it (a flexible body's yield strength)
-    viewport_->requestUpdate();
+    viewport_->update();
     return;
   }
   if(!row.in_file) {
@@ -5111,6 +5729,12 @@ void shift::gui::Workspace::Tick() {
     // a frame only if the poses moved, e.g. not while waiting for the worker
     viewport_->RequestPoses();
   }
+#ifdef SHIFT_HAVE_AUDIO
+  if(audio_) {
+    audio_->Update(playback_time_, playing_ && has_results,
+                   playback_panel_.speed->value(), CameraListener());
+  }
+#endif
 
   if(was_computing_ && !computing) {
     // the run ended: report a failure once

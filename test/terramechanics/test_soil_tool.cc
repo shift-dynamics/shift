@@ -14,13 +14,10 @@ earth-pressure theory, the draft and lift of a blade, and its pile */
 #include "shift/core/exception.h"
 #include "shift/core/force_module/soil_tool.h"
 
-using shift::core::force_module::SoilProperties;
-using shift::core::force_module::SoilTool;
-
 TEST(SoilTool, AVerticalSmoothBladeIsRankinesPassivePressure) {
   const double phi = 30.0 * M_PI / 180.0;
-  const SoilTool::Factors n = SoilTool::ComputeFactors(0.5 * M_PI, phi, 0.0);
-  SoilProperties soil;
+  const shift::core::force_module::SoilTool::Factors n = shift::core::force_module::SoilTool::ComputeFactors(0.5 * M_PI, phi, 0.0);
+  shift::core::force_module::SoilProperties soil;
   soil.friction_angle = phi;
   const double k = soil.PassiveCoefficient();
   EXPECT_NEAR(2.0 * n.weight, k, 1e-9);
@@ -31,10 +28,10 @@ TEST(SoilTool, AVerticalSmoothBladeIsRankinesPassivePressure) {
 TEST(SoilTool, AVerticalRoughBladeIsCoulombsPassivePressure) {
   // the thrust along its line: the coefficient of the normal part over
   // cos(delta)
-  SoilProperties soil;
+  shift::core::force_module::SoilProperties soil;
   soil.friction_angle = 30.0 * M_PI / 180.0;
   soil.wall_friction = 15.0 * M_PI / 180.0;
-  const SoilTool::Factors n = SoilTool::ComputeFactors(
+  const shift::core::force_module::SoilTool::Factors n = shift::core::force_module::SoilTool::ComputeFactors(
     0.5 * M_PI, soil.friction_angle, soil.wall_friction);
   EXPECT_NEAR(2.0 * n.weight,
               soil.PassiveCoefficient() / std::cos(soil.wall_friction), 1e-9);
@@ -43,14 +40,14 @@ TEST(SoilTool, AVerticalRoughBladeIsCoulombsPassivePressure) {
 TEST(SoilTool, ALeaningBladeCutsMoreEasily) {
   const double phi = 0.5, delta = 0.25;
   const double upright =
-    SoilTool::ComputeFactors(0.5 * M_PI, phi, delta).weight;
+    shift::core::force_module::SoilTool::ComputeFactors(0.5 * M_PI, phi, delta).weight;
   const double leaning =
-    SoilTool::ComputeFactors(0.25 * M_PI, phi, delta).weight;
+    shift::core::force_module::SoilTool::ComputeFactors(0.25 * M_PI, phi, delta).weight;
   EXPECT_LT(leaning, upright);
 }
 
 TEST(SoilTool, BackwardsRakeStaysFinite) {
-  const SoilTool::Factors n = SoilTool::ComputeFactors(3.0, 0.6, 0.3);
+  const shift::core::force_module::SoilTool::Factors n = shift::core::force_module::SoilTool::ComputeFactors(3.0, 0.6, 0.3);
   EXPECT_TRUE(std::isfinite(n.weight));
   EXPECT_GT(n.weight, 0.0);
 }
@@ -96,7 +93,7 @@ protected:
     std::remove(path.c_str());
     context_.UpdateDHVA();
     for(auto module : context_.get_active_force_modules()) {
-      if(auto m = dynamic_cast<SoilTool*>(module)) {
+      if(auto m = dynamic_cast<shift::core::force_module::SoilTool*>(module)) {
         tool_ = m;
       }
     }
@@ -112,14 +109,14 @@ protected:
   }
 
   shift::core::Context context_;
-  SoilTool* tool_ = nullptr;
+  shift::core::force_module::SoilTool* tool_ = nullptr;
 };
 
 TEST_F(SoilToolTest, DraftAndLiftFollowTheEquation) {
   const double rake = 1.0, depth = 0.2;
   Load(depth, rake, 2.0);
   Evaluate();
-  const auto n = SoilTool::ComputeFactors(rake, 0.5, 0.25);
+  const auto n = shift::core::force_module::SoilTool::ComputeFactors(rake, 0.5, 0.25);
   const double f =
     3.0 * (16000.0 * depth * depth * n.weight + 2000.0 * depth * n.cohesion);
   EXPECT_NEAR(tool_->get_depth(), depth, 1e-12);
@@ -133,7 +130,7 @@ TEST_F(SoilToolTest, APileAddsItsWeight) {
   Evaluate();
   const double bare = tool_->get_draft();
   Evaluate(0.5);
-  const auto n = SoilTool::ComputeFactors(1.0, 0.5, 0.25);
+  const auto n = shift::core::force_module::SoilTool::ComputeFactors(1.0, 0.5, 0.25);
   EXPECT_NEAR(tool_->get_draft() - bare,
               3.0 * 16000.0 * 0.5 * n.surcharge * std::sin(1.25), 1.0);
 }

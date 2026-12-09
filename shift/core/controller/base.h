@@ -20,8 +20,10 @@ namespace controller {
 
 A controller reads signals from sensors and drives actuators, e.g. a PID
 controller that applies a joint force to track a measured speed. Controllers
-are evaluated each time the equations of motion are set up, after the sensors
-are updated and before the force modules.
+are evaluated each time the equations of motion are set up, with the sensors
+and force modules, in the order of the signal graph
+(Context::SortSignalChain): a component whose output another reads, or that
+sets another's input, is serviced before it.
 
 A controller may have internal states (e.g. the integral of a PID
 controller), which are integrated along with the generalized coordinates:
@@ -65,12 +67,11 @@ public:
     return q_0_;
   }
 
-  /*! \brief whether the controller is evaluated before the other controllers
-   * (and the force modules), as a source of values that they read in the same
-   * evaluation: a schedule. Those that do are evaluated in the order of the
-   * model file, then the others in theirs. */
-  virtual bool runs_first() const {
-    return false;
+  /*! \brief compute the outputs that depend only on the state y (those
+   * marked Value::set_feedthrough(false)); Context calls it before servicing
+   * any component that reads them. None by default. */
+  virtual void UpdateStateOutputs(const double* y) {
+    (void)y;
   }
 
   /*! \brief index of the first internal state in the state vector y */

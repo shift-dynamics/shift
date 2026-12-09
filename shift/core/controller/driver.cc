@@ -58,6 +58,16 @@ void shift::core::controller::Driver::DeclareParameters() {
                    "greatest lateral acceleration in bends (m/s^2); defaults "
                    "to 4",
                    false);
+  DeclareParameter("lateral_acceleration_aero", &lateral_acceleration_aero_,
+                   "lateral acceleration added per (m/s)^2 of speed by "
+                   "downforce (1/m): a_lat = lateral_acceleration + it v^2, "
+                   "about the tires' friction coefficient times the "
+                   "downforce per (m/s)^2 over the mass; defaults to 0",
+                   false);
+  DeclareParameter("deceleration_aero", &deceleration_aero_,
+                   "deceleration added per (m/s)^2 of speed by drag and "
+                   "downforce (1/m); defaults to 0",
+                   false);
   DeclareParameter("acceleration", &acceleration_,
                    "greatest acceleration of the speed profile (m/s^2); "
                    "defaults to 3",
@@ -65,6 +75,24 @@ void shift::core::controller::Driver::DeclareParameters() {
   DeclareParameter("deceleration", &deceleration_,
                    "greatest deceleration of the speed profile (m/s^2); "
                    "defaults to 5",
+                   false);
+  DeclareParameter("speed_scale", &speed_scale_,
+                   "factors of the bends' speeds along the path, [s0, f0, s1, "
+                   "f1, ...] (station m, factor), the stations increasing, "
+                   "linear between them and held beyond; optional, 1 "
+                   "throughout if none",
+                   false)
+    .set_row_dim(-1);
+  DeclareParameter("friction_ellipse", &friction_ellipse_,
+                   "whether the profile brakes and accelerates within what "
+                   "the bend leaves of the tires, the longitudinal "
+                   "acceleration a share sqrt(1 - (v / v_bend)^4) of "
+                   "deceleration or acceleration (a friction ellipse), at "
+                   "least friction_ellipse_floor of it; defaults to false",
+                   false);
+  DeclareParameter("friction_ellipse_floor", &friction_ellipse_floor_,
+                   "least share of deceleration or acceleration with "
+                   "friction_ellipse, at the bend's speed; defaults to 0.3",
                    false);
   DeclareParameter("throttle_gain", &throttle_gain_,
                    "throttle per m/s below the target speed; defaults to 0.5",
@@ -142,6 +170,27 @@ void shift::core::controller::Driver::Connect() {
       prefix + "speed and the gains must not be negative, the "
                "accelerations must be positive");
   }
+  if(!(lateral_acceleration_aero_ >= 0.0) || !(deceleration_aero_ >= 0.0)) {
+    throw shift::core::Exception(prefix + "lateral_acceleration_aero and "
+                                          "deceleration_aero must not be "
+                                          "negative");
+  }
+  if(speed_scale_.size() % 2 != 0) {
+    throw shift::core::Exception(prefix + "speed_scale must be pairs [s0, "
+                                          "f0, s1, f1, ...]");
+  }
+  for(size_t k = 0; k < speed_scale_.size(); k += 2) {
+    if(!(speed_scale_[k + 1] > 0.0) ||
+       (k > 0 && !(speed_scale_[k] > speed_scale_[k - 2]))) {
+      throw shift::core::Exception(prefix + "speed_scale's stations must "
+                                            "increase and its factors be "
+                                            "positive");
+    }
+  }
+  if(!(friction_ellipse_floor_ > 0.0) || !(friction_ellipse_floor_ <= 1.0)) {
+    throw shift::core::Exception(prefix + "friction_ellipse_floor must be "
+                                          "in (0, 1]");
+  }
   for(size_t k = 1; k < shift_speeds_.size(); k++) {
     if(!(shift_speeds_[k] > shift_speeds_[k - 1])) {
       throw shift::core::Exception(prefix + "shift_speeds must increase");
@@ -189,9 +238,22 @@ void shift::core::controller::Driver::Connect() {
     turns from x toward y, to the right */
     curvature_[k] = cross < 0.0 ? -curvature : curvature;
   }
+  /* each bend's speed, by speed_scale at its station */
+  std::vector<double> bend(n);
   for(size_t k = 0; k < n; k++) {
-    profile_[k] = std::min(profile_[k], CornerSpeed(curvature_[k]));
+    bend[k] = CornerSpeed(curvature_[k]) * SpeedScale(stations_[k]);
+    profile_[k] = std::min(profile_[k], bend[k]);
   }
+  /* the share of the longitudinal acceleration the bend leaves at speed v
+  at point k: all of it without friction_ellipse */
+  auto share = [&](size_t k, double v) {
+    if(!friction_ellipse_ || !std::isfinite(bend[k]) || !(bend[k] > 0.0)) {
+      return 1.0;
+    }
+    const double r = std::min(v / bend[k], 1.0);
+    return std::max(std::sqrt(std::max(1.0 - r * r * r * r, 0.0)),
+                    friction_ellipse_floor_);
+  };
   if(!closed_) {
     profile_.back() = 0.0;
   }
@@ -203,7 +265,11 @@ void shift::core::controller::Driver::Connect() {
       const double ds = stations_[k + 1] - stations_[k];
       profile_[k] = std::min(
         profile_[k],
-        std::sqrt(profile_[k + 1] * profile_[k + 1] + 2.0 * deceleration_ * ds));
+        std::sqrt(profile_[k + 1] * profile_[k + 1] +
+                  2.0 *
+                    (deceleration_ +
+                     deceleration_aero_ * profile_[k + 1] * profile_[k + 1]) *
+                    share(k + 1, profile_[k + 1]) * ds));
     }
     if(closed_) {
       profile_.back() = std::min(profile_.back(), profile_.front());
@@ -215,7 +281,9 @@ void shift::core::controller::Driver::Connect() {
       const double ds = stations_[k] - stations_[k - 1];
       profile_[k] = std::min(
         profile_[k],
-        std::sqrt(profile_[k - 1] * profile_[k - 1] + 2.0 * acceleration_ * ds));
+        std::sqrt(profile_[k - 1] * profile_[k - 1] +
+                  2.0 * ProfileAcceleration(profile_[k - 1]) *
+                    share(k - 1, profile_[k - 1]) * ds));
     }
     if(closed_) {
       profile_.front() = std::min(profile_.front(), profile_.back());
@@ -230,7 +298,9 @@ void shift::core::controller::Driver::Connect() {
       const double ds = stations_[k] - stations_[k - 1];
       profile_[k] = std::min(
         profile_[k],
-        std::sqrt(profile_[k - 1] * profile_[k - 1] + 2.0 * acceleration_ * ds));
+        std::sqrt(profile_[k - 1] * profile_[k - 1] +
+                  2.0 * ProfileAcceleration(profile_[k - 1]) *
+                    share(k - 1, profile_[k - 1]) * ds));
     }
   }
   /* the outputs before the first evaluation: at rest, braked */
@@ -283,8 +353,27 @@ double shift::core::controller::Driver::ProfileSpeed(double s) const {
   return profile_[k] + u * (profile_[k + 1] - profile_[k]);
 }
 
+double shift::core::controller::Driver::SpeedScale(double s) const {
+  const size_t n = speed_scale_.size() / 2;
+  if(n == 0) {
+    return 1.0;
+  }
+  if(s <= speed_scale_[0]) {
+    return speed_scale_[1];
+  }
+  for(size_t k = 1; k < n; k++) {
+    if(s <= speed_scale_[2 * k]) {
+      const double s0 = speed_scale_[2 * k - 2], s1 = speed_scale_[2 * k];
+      const double f0 = speed_scale_[2 * k - 1], f1 = speed_scale_[2 * k + 1];
+      return f0 + (s - s0) / (s1 - s0) * (f1 - f0);
+    }
+  }
+  return speed_scale_[2 * n - 1];
+}
+
 double shift::core::controller::Driver::CornerSpeed(double curvature) const {
-  const double k = std::fabs(curvature);
+  /* v^2 |k| = a_lat + c v^2, of c lateral_acceleration_aero */
+  const double k = std::fabs(curvature) - lateral_acceleration_aero_;
   return k > 0.0 ? std::sqrt(lateral_acceleration_ / k) : INFINITY;
 }
 

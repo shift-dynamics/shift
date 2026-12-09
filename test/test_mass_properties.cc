@@ -5,11 +5,6 @@
 
 #include "shift/core/geometry/mass_properties.h"
 
-using shift::core::geometry::CloseHoles;
-using shift::core::geometry::ComputeMassProperties;
-using shift::core::geometry::IsClosedSurface;
-using shift::core::geometry::MassProperties;
-
 /* a unit cube with its minimum corner at (x, y, z), triangles counterclockwise
 seen from outside; corner i is at (i & 1, (i >> 1) & 1, (i >> 2) & 1) */
 static void AddCube(double x, double y, double z,
@@ -37,9 +32,9 @@ TEST(MassProperties, TwoCubes) {
   std::vector<unsigned int> faces;
   AddCube(0.0, 0.0, 0.0, vertices, faces);
   AddCube(2.0, 2.0, 0.0, vertices, faces);
-  ASSERT_TRUE(IsClosedSurface(vertices, faces));
-  MassProperties p;
-  ASSERT_TRUE(ComputeMassProperties(vertices, faces, p));
+  ASSERT_TRUE(shift::core::geometry::IsClosedSurface(vertices, faces));
+  shift::core::geometry::MassProperties p;
+  ASSERT_TRUE(shift::core::geometry::ComputeMassProperties(vertices, faces, p));
   EXPECT_NEAR(p.volume, 2.0, 1e-12);
   EXPECT_NEAR(p.centroid.x, 1.5, 1e-12);
   EXPECT_NEAR(p.centroid.y, 1.5, 1e-12);
@@ -61,8 +56,8 @@ TEST(MassProperties, ClockwiseIsReversed) {
   for(size_t f = 0; f < faces.size(); f += 3) {
     std::swap(faces[f + 1], faces[f + 2]);
   }
-  MassProperties p;
-  ASSERT_TRUE(ComputeMassProperties(vertices, faces, p));
+  shift::core::geometry::MassProperties p;
+  ASSERT_TRUE(shift::core::geometry::ComputeMassProperties(vertices, faces, p));
   EXPECT_NEAR(p.volume, 1.0, 1e-12);
   EXPECT_NEAR(p.centroid.x, 2.5, 1e-12);
   EXPECT_NEAR(p.centroid.y, -0.5, 1e-12);
@@ -76,13 +71,13 @@ TEST(MassProperties, CloseHoles) {
   std::vector<unsigned int> faces;
   AddCube(0.0, 0.0, 0.0, vertices, faces, false);
   AddCube(3.0, 0.0, 0.0, vertices, faces, false);
-  EXPECT_FALSE(IsClosedSurface(vertices, faces));
-  ASSERT_EQ(CloseHoles(vertices, faces), 2);
-  ASSERT_TRUE(IsClosedSurface(vertices, faces));
-  MassProperties p;
-  ASSERT_TRUE(ComputeMassProperties(vertices, faces, p));
+  EXPECT_FALSE(shift::core::geometry::IsClosedSurface(vertices, faces));
+  ASSERT_EQ(shift::core::geometry::CloseHoles(vertices, faces), 2);
+  ASSERT_TRUE(shift::core::geometry::IsClosedSurface(vertices, faces));
+  shift::core::geometry::MassProperties p;
+  ASSERT_TRUE(shift::core::geometry::ComputeMassProperties(vertices, faces, p));
   EXPECT_NEAR(p.volume, 2.0, 1e-12);
   EXPECT_NEAR(p.centroid.x, 2.0, 1e-12);
   EXPECT_NEAR(p.centroid.z, 0.5, 1e-12);
-  EXPECT_EQ(CloseHoles(vertices, faces), 0);
+  EXPECT_EQ(shift::core::geometry::CloseHoles(vertices, faces), 0);
 }

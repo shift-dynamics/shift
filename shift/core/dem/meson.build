@@ -8,7 +8,8 @@ core_src += files(
 # (shift/core/dem/<name>.comp.inc)
 if gpu_found
   foreach name : ['dem_spheres', 'dem_count', 'dem_scatter', 'dem_cell_sort',
-                  'dem_neighbors', 'dem_flags', 'dem_forces', 'dem_grains',
+                  'dem_neighbor_count', 'dem_neighbors', 'dem_neighbor_copy',
+                  'dem_flags', 'dem_forces', 'dem_grains',
                   'dem_triangles', 'dem_triangle_count', 'nsc_contacts',
                   'nsc_reverse', 'nsc_prepare', 'nsc_velocities',
                   'nsc_body_reduce', 'nsc_body_sum', 'nsc_gradient',

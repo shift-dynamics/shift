@@ -16,8 +16,6 @@ shear of the oil, the friction of the surfaces and the lift of the pads */
 #include "shift/core/exception.h"
 #include "shift/core/force_module/thrust_collar.h"
 
-using shift::core::force_module::ThrustCollar;
-
 static const double kGravity = 9.81;
 static const double kInner = 0.02, kOuter = 0.05;
 static const double kViscosity = 0.05;
@@ -82,7 +80,7 @@ static double SqueezeFactor() {
 }
 
 TEST(ThrustCollar, FilmNeverCloses) {
-  ThrustCollar collar;
+  shift::core::force_module::ThrustCollar collar;
   EXPECT_NEAR(collar.FilmThickness(1.0), 1.0 + 1e-6, 1e-9);
   EXPECT_NEAR(collar.FilmThickness(-1.0), 1e-6, 1e-9);
   EXPECT_NEAR(collar.FilmThickness(0.0), 1.5e-6, 1e-12);
@@ -168,7 +166,7 @@ TEST(ThrustCollar, PadsLiftTheRotor) {
     R"("viscosity": 0.05, "pads": 6, "taper": 3e-5, "roughness": 1e-7,
        "film_damping_limit": 1e5)";
   LoadModel(context, "tc_pads", 5e-5, speed, module, span);
-  auto* collar = dynamic_cast<ThrustCollar*>(
+  auto* collar = dynamic_cast<shift::core::force_module::ThrustCollar*>(
     (*context.get_assemblies()[0])["force_modules"]["collar"]
       .get_data<shift::core::force_module::Base>());
   ASSERT_NE(collar, nullptr);

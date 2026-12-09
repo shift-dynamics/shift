@@ -193,22 +193,21 @@ void CadPacker::Sample(const cad::Surface& s, const cad::Face& face,
                        const cad::TrimLoop& loop,
                        std::vector<cad::Vec2>& points,
                        std::vector<bool>& lines) const {
-  using Kind = cad::TrimCurve::Kind;
   for(const cad::TrimCurve& c : loop.curves) {
     // an edge bounding the face on both sides is a seam of a periodic
     // surface
-    bool line = c.kind != Kind::kSingular && c.kind != Kind::kSeam;
-    if(line && c.kind == Kind::kEdge) {
+    bool line = c.kind != shift::core::cad::TrimCurve::Kind::kSingular && c.kind != shift::core::cad::TrimCurve::Kind::kSeam;
+    if(line && c.kind == shift::core::cad::TrimCurve::Kind::kEdge) {
       int uses = 0;
       for(const cad::TrimLoop& other : face.trims) {
         for(const cad::TrimCurve& d : other.curves) {
-          uses += d.kind == Kind::kEdge && d.edge == c.edge;
+          uses += d.kind == shift::core::cad::TrimCurve::Kind::kEdge && d.edge == c.edge;
         }
       }
       line = uses < 2;
     }
     int n = 1;
-    if(c.kind == cad::TrimCurve::Kind::kEdge &&
+    if(c.kind == shift::core::cad::TrimCurve::Kind::kEdge &&
        model_.edges[c.edge].pcurves[c.pcurve].curve.type !=
          cad::Curve2::Type::kLine) {
       n = 4;
@@ -226,7 +225,6 @@ void CadPacker::Sample(const cad::Surface& s, const cad::Face& face,
 
 std::vector<double> CadPacker::Breaks(const cad::Surface& s, int dim,
                                       double lo, double hi) const {
-  using Type = cad::Surface::Type;
   std::vector<double> b{lo};
   auto angle = [&]() {
     const int n = std::max(1, int(std::ceil((hi - lo) / kQuarterTurn - 1e-9)));
@@ -253,32 +251,32 @@ std::vector<double> CadPacker::Breaks(const cad::Surface& s, int dim,
   };
   if(dim == 0) {
     switch(s.type) {
-    case Type::kCylinder:
-    case Type::kCone:
-    case Type::kSphere:
-    case Type::kTorus:
-    case Type::kRevolution:
+    case shift::core::cad::Surface::Type::kCylinder:
+    case shift::core::cad::Surface::Type::kCone:
+    case shift::core::cad::Surface::Type::kSphere:
+    case shift::core::cad::Surface::Type::kTorus:
+    case shift::core::cad::Surface::Type::kRevolution:
       angle();
       break;
-    case Type::kNurbs:
+    case shift::core::cad::Surface::Type::kNurbs:
       knots(s.nurbs.u_knots);
       break;
-    case Type::kExtrusion:
+    case shift::core::cad::Surface::Type::kExtrusion:
       swept();
       break;
-    case Type::kPlane:
+    case shift::core::cad::Surface::Type::kPlane:
       break;
     }
   } else {
     switch(s.type) {
-    case Type::kSphere:
-    case Type::kTorus:
+    case shift::core::cad::Surface::Type::kSphere:
+    case shift::core::cad::Surface::Type::kTorus:
       angle();
       break;
-    case Type::kNurbs:
+    case shift::core::cad::Surface::Type::kNurbs:
       knots(s.nurbs.v_knots);
       break;
-    case Type::kRevolution:
+    case shift::core::cad::Surface::Type::kRevolution:
       swept();
       break;
     default:
@@ -292,13 +290,13 @@ std::vector<double> CadPacker::Breaks(const cad::Surface& s, int dim,
 int CadPacker::Span(const cad::Surface& s, int dim, double lo,
                     double hi) const {
   const double t = 0.5 * (lo + hi);
-  if(s.type == cad::Surface::Type::kNurbs) {
+  if(s.type == shift::core::cad::Surface::Type::kNurbs) {
     const auto& n = s.nurbs;
     return dim == 0 ? SpanOf(n.u_knots, n.u_degree, n.u_count, t)
                     : SpanOf(n.v_knots, n.v_degree, n.v_count, t);
   }
-  const bool swept = (dim == 0 && s.type == cad::Surface::Type::kExtrusion) ||
-                     (dim == 1 && s.type == cad::Surface::Type::kRevolution);
+  const bool swept = (dim == 0 && s.type == shift::core::cad::Surface::Type::kExtrusion) ||
+                     (dim == 1 && s.type == shift::core::cad::Surface::Type::kRevolution);
   if(swept && model_.curves[s.curve].type == cad::Curve3::Type::kNurbs) {
     const auto& n = model_.curves[s.curve].nurbs;
     return SpanOf(n.knots, n.degree, int(n.points.size()), t);
@@ -373,11 +371,10 @@ void CadPacker::AddPatches(const cad::Surface& s, const cad::Transform& t,
 
 int CadPacker::GridSize(const cad::Surface& s, int dim,
                         const CadGpuPatch& p) const {
-  using Type = cad::Surface::Type;
   // straight along the parameter
-  if(s.type == Type::kPlane ||
-     (dim == 1 && (s.type == Type::kCylinder || s.type == Type::kCone ||
-                   s.type == Type::kExtrusion))) {
+  if(s.type == shift::core::cad::Surface::Type::kPlane ||
+     (dim == 1 && (s.type == shift::core::cad::Surface::Type::kCylinder || s.type == shift::core::cad::Surface::Type::kCone ||
+                   s.type == shift::core::cad::Surface::Type::kExtrusion))) {
     return 1;
   }
   // the largest distance of the surface from the chords along three lines
@@ -478,7 +475,7 @@ void CadPacker::AddFace(int fi, const cad::Transform& t,
   const cad::Color& color = face.color.set ? face.color : body_color;
   const cad::Vec3 rgb{color.r, color.g, color.b};
   Copy4(g.color, rgb, color.set ? 1.0 : 0.0);
-  if(s.type == cad::Surface::Type::kNurbs) {
+  if(s.type == shift::core::cad::Surface::Type::kNurbs) {
     const auto& n = s.nurbs;
     g.nurbs[0] = n.u_degree;
     g.nurbs[1] = n.v_degree;
@@ -500,8 +497,8 @@ void CadPacker::AddFace(int fi, const cad::Transform& t,
     }
   }
   g.offsets[2] = -1;
-  if(s.type == cad::Surface::Type::kRevolution ||
-     s.type == cad::Surface::Type::kExtrusion) {
+  if(s.type == shift::core::cad::Surface::Type::kRevolution ||
+     s.type == shift::core::cad::Surface::Type::kExtrusion) {
     g.offsets[2] = AddCurve(model_.curves[s.curve], t);
   }
 

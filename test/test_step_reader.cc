@@ -15,14 +15,6 @@ examples/cad: units, geometry, topology, pcurves, colors and assemblies */
 #include "shift/core/cad/step_reader.h"
 #include "shift/core/exception.h"
 
-using shift::core::cad::Coedge;
-using shift::core::cad::Curve2;
-using shift::core::cad::Curve3;
-using shift::core::cad::Model;
-using shift::core::cad::NurbsSurface;
-using shift::core::cad::Surface;
-using shift::core::cad::Vec3;
-
 class StepReader : public testing::Test {
 protected:
   void SetUp() override {
@@ -31,7 +23,7 @@ protected:
     }
   }
 
-  static Model Read(const std::string& name) {
+  static shift::core::cad::Model Read(const std::string& name) {
     return shift::core::cad::ReadStep(std::string(SHIFT_EXAMPLES_DIR) +
                                       "/cad/" + name);
   }
@@ -46,18 +38,18 @@ protected:
     return -1;
   }
 
-  static int StartOf(const Model& m, const Coedge& c) {
+  static int StartOf(const shift::core::cad::Model& m, const shift::core::cad::Coedge& c) {
     const auto& e = m.edges[c.edge];
     return c.orientation ? e.start : e.end;
   }
 
-  static int EndOf(const Model& m, const Coedge& c) {
+  static int EndOf(const shift::core::cad::Model& m, const shift::core::cad::Coedge& c) {
     const auto& e = m.edges[c.edge];
     return c.orientation ? e.end : e.start;
   }
 
   /* every loop is a closed chain: each coedge ends where the next starts */
-  static void ExpectConnectedLoops(const Model& m) {
+  static void ExpectConnectedLoops(const shift::core::cad::Model& m) {
     for(const auto& f : m.faces) {
       for(const auto& l : f.loops) {
         const size_t n = l.coedges.size();
@@ -71,7 +63,7 @@ protected:
 
   /* in a closed shell, every edge is used twice, in opposite directions, and
    * vertices - edges + faces = 2 (a shell without handles) */
-  static void ExpectClosedShell(const Model& m, int shell) {
+  static void ExpectClosedShell(const shift::core::cad::Model& m, int shell) {
     std::map<int, std::vector<bool>> uses;
     std::map<int, int> vertices;
     const auto& s = m.shells[shell];
@@ -94,7 +86,7 @@ protected:
               2);
   }
 
-  static void ExpectNear(const Vec3& a, const Vec3& b, double tolerance) {
+  static void ExpectNear(const shift::core::cad::Vec3& a, const shift::core::cad::Vec3& b, double tolerance) {
     for(int i = 0; i < 3; ++i) {
       EXPECT_NEAR(a[i], b[i], tolerance) << "coordinate " << i;
     }
@@ -126,10 +118,10 @@ protected:
     return n;
   }
 
-  static Vec3 Evaluate(const NurbsSurface& s, double u, double v) {
+  static shift::core::cad::Vec3 Evaluate(const shift::core::cad::NurbsSurface& s, double u, double v) {
     auto nu = Basis(s.u_knots, s.u_degree, s.u_count, u);
     auto nv = Basis(s.v_knots, s.v_degree, s.v_count, v);
-    Vec3 p{0.0, 0.0, 0.0};
+    shift::core::cad::Vec3 p{0.0, 0.0, 0.0};
     double w = 0.0;
     for(int i = 0; i < s.u_count; ++i) {
       for(int j = 0; j < s.v_count; ++j) {
@@ -150,7 +142,7 @@ protected:
 };
 
 TEST_F(StepReader, BoxInMillimeters) {
-  Model m = Read("box_mm.step");
+  shift::core::cad::Model m = Read("box_mm.step");
   EXPECT_TRUE(m.warnings.empty()) << m.warnings.front();
   ASSERT_EQ(m.roots.size(), 1u);
   EXPECT_EQ(m.shapes[m.roots[0]].name, "box");
@@ -164,7 +156,7 @@ TEST_F(StepReader, BoxInMillimeters) {
   EXPECT_EQ(m.vertices.size(), 8u);
   EXPECT_EQ(m.surfaces.size(), 6u);
   for(const auto& s : m.surfaces) {
-    EXPECT_EQ(s.type, Surface::Type::kPlane);
+    EXPECT_EQ(s.type, shift::core::cad::Surface::Type::kPlane);
   }
 
   // millimeters to meters
@@ -173,8 +165,8 @@ TEST_F(StepReader, BoxInMillimeters) {
   ExpectNear(m.vertices[v].point, {0.01, 0.02, 0.03}, 1e-15);
   int e = IndexOf(m.edges, 121);
   ASSERT_GE(e, 0);
-  const Curve3& line = m.curves[m.edges[e].curve];
-  EXPECT_EQ(line.type, Curve3::Type::kLine);
+  const shift::core::cad::Curve3& line = m.curves[m.edges[e].curve];
+  EXPECT_EQ(line.type, shift::core::cad::Curve3::Type::kLine);
   ExpectNear(line.direction, {0.01, 0.0, 0.0}, 1e-15);
 
   // the plane of the left face: its z axis along -x, its x axis along y
@@ -212,7 +204,7 @@ TEST_F(StepReader, BoxInMillimeters) {
 }
 
 TEST_F(StepReader, CylinderInInchesAndDegrees) {
-  Model m = Read("cylinder_inch.step");
+  shift::core::cad::Model m = Read("cylinder_inch.step");
   EXPECT_TRUE(m.warnings.empty()) << m.warnings.front();
   ASSERT_EQ(m.bodies.size(), 1u);
   EXPECT_EQ(m.faces.size(), 3u);
@@ -222,8 +214,8 @@ TEST_F(StepReader, CylinderInInchesAndDegrees) {
 
   int side = IndexOf(m.faces, 50);
   ASSERT_GE(side, 0);
-  const Surface& cylinder = m.surfaces[m.faces[side].surface];
-  EXPECT_EQ(cylinder.type, Surface::Type::kCylinder);
+  const shift::core::cad::Surface& cylinder = m.surfaces[m.faces[side].surface];
+  EXPECT_EQ(cylinder.type, shift::core::cad::Surface::Type::kCylinder);
   EXPECT_NEAR(cylinder.radius, inch, 1e-15);
   int v = IndexOf(m.vertices, 73);
   ASSERT_GE(v, 0);
@@ -234,13 +226,13 @@ TEST_F(StepReader, CylinderInInchesAndDegrees) {
   // both)
   int bottom = IndexOf(m.edges, 100);
   ASSERT_GE(bottom, 0);
-  const Curve3& circle = m.curves[m.edges[bottom].curve];
-  EXPECT_EQ(circle.type, Curve3::Type::kConic);
+  const shift::core::cad::Curve3& circle = m.curves[m.edges[bottom].curve];
+  EXPECT_EQ(circle.type, shift::core::cad::Curve3::Type::kConic);
   ExpectNear(circle.a, {inch, 0.0, 0.0}, 1e-15);
   ExpectNear(circle.b, {0.0, inch, 0.0}, 1e-15);
   ASSERT_EQ(m.edges[bottom].pcurves.size(), 1u);
-  const Curve2& on_cylinder = m.edges[bottom].pcurves[0].curve;
-  EXPECT_EQ(on_cylinder.type, Curve2::Type::kLine);
+  const shift::core::cad::Curve2& on_cylinder = m.edges[bottom].pcurves[0].curve;
+  EXPECT_EQ(on_cylinder.type, shift::core::cad::Curve2::Type::kLine);
   EXPECT_NEAR(on_cylinder.direction[0], 1.0, 1e-15);
   EXPECT_NEAR(on_cylinder.direction[1], 0.0, 1e-15);
 
@@ -249,8 +241,8 @@ TEST_F(StepReader, CylinderInInchesAndDegrees) {
   ASSERT_GE(top, 0);
   ASSERT_EQ(m.edges[top].pcurves.size(), 2u);
   EXPECT_NEAR(m.edges[top].pcurves[0].curve.origin[1], 2.0 * inch, 1e-15);
-  const Curve2& on_plane = m.edges[top].pcurves[1].curve;
-  EXPECT_EQ(on_plane.type, Curve2::Type::kConic);
+  const shift::core::cad::Curve2& on_plane = m.edges[top].pcurves[1].curve;
+  EXPECT_EQ(on_plane.type, shift::core::cad::Curve2::Type::kConic);
   EXPECT_NEAR(on_plane.a[0], inch, 1e-15);
   EXPECT_NEAR(on_plane.b[1], inch, 1e-15);
 
@@ -289,7 +281,7 @@ TEST_F(StepReader, CylinderInInchesAndDegrees) {
 }
 
 TEST_F(StepReader, RationalBSplinePatch) {
-  Model m = Read("rational_patch.step");
+  shift::core::cad::Model m = Read("rational_patch.step");
   EXPECT_TRUE(m.warnings.empty()) << m.warnings.front();
   ASSERT_EQ(m.bodies.size(), 1u);
   EXPECT_FALSE(m.bodies[0].solid);
@@ -298,9 +290,9 @@ TEST_F(StepReader, RationalBSplinePatch) {
   ASSERT_EQ(m.faces.size(), 1u);
   EXPECT_EQ(m.edges.size(), 4u);
 
-  const Surface& s = m.surfaces[m.faces[0].surface];
-  ASSERT_EQ(s.type, Surface::Type::kNurbs);
-  const NurbsSurface& n = s.nurbs;
+  const shift::core::cad::Surface& s = m.surfaces[m.faces[0].surface];
+  ASSERT_EQ(s.type, shift::core::cad::Surface::Type::kNurbs);
+  const shift::core::cad::NurbsSurface& n = s.nurbs;
   EXPECT_EQ(n.u_degree, 2);
   EXPECT_EQ(n.v_degree, 1);
   EXPECT_EQ(n.u_count, 3);
@@ -312,7 +304,7 @@ TEST_F(StepReader, RationalBSplinePatch) {
   ExpectNear(n.points[1 * 2 + 1], {1.0, 1.0, 1.0}, 1e-15);
   // the surface is a quarter of the cylinder of radius 1
   for(double u : {0.0, 0.25, 0.5, 0.8, 1.0}) {
-    Vec3 p = Evaluate(n, u, 0.5);
+    shift::core::cad::Vec3 p = Evaluate(n, u, 0.5);
     EXPECT_NEAR(std::hypot(p[0], p[1]), 1.0, 1e-14) << "u " << u;
     EXPECT_NEAR(p[2], 0.5, 1e-14) << "u " << u;
   }
@@ -321,8 +313,8 @@ TEST_F(StepReader, RationalBSplinePatch) {
   int arcs = 0;
   for(const auto& e : m.edges) {
     ASSERT_GE(e.curve, 0);
-    const Curve3& c = m.curves[e.curve];
-    if(c.type == Curve3::Type::kNurbs) {
+    const shift::core::cad::Curve3& c = m.curves[e.curve];
+    if(c.type == shift::core::cad::Curve3::Type::kNurbs) {
       EXPECT_TRUE(c.nurbs.rational());
       EXPECT_EQ(c.nurbs.degree, 2);
       ++arcs;
@@ -332,8 +324,8 @@ TEST_F(StepReader, RationalBSplinePatch) {
   EXPECT_EQ(arcs, 2);
   int bc = IndexOf(m.edges, 111);
   ASSERT_GE(bc, 0);
-  const Curve2& p = m.edges[bc].pcurves[0].curve;
-  EXPECT_EQ(p.type, Curve2::Type::kNurbs);
+  const shift::core::cad::Curve2& p = m.edges[bc].pcurves[0].curve;
+  EXPECT_EQ(p.type, shift::core::cad::Curve2::Type::kNurbs);
   EXPECT_EQ(p.nurbs.degree, 1);
   EXPECT_EQ(p.nurbs.points.size(), 2u);
   for(const auto& c : m.faces[0].loops[0].coedges) {
@@ -343,7 +335,7 @@ TEST_F(StepReader, RationalBSplinePatch) {
 }
 
 TEST_F(StepReader, AssemblyPlacements) {
-  Model m = Read("assembly_mm.step");
+  shift::core::cad::Model m = Read("assembly_mm.step");
   EXPECT_TRUE(m.warnings.empty()) << m.warnings.front();
   ASSERT_EQ(m.roots.size(), 1u);
   EXPECT_EQ(m.shapes[m.roots[0]].name, "assembly");
@@ -352,7 +344,7 @@ TEST_F(StepReader, AssemblyPlacements) {
   auto placed = m.Flatten();
   ASSERT_EQ(placed.size(), 3u);
   // the cube's corner at (10, 0, 0) mm, in the assembly
-  std::vector<Vec3> corners;
+  std::vector<shift::core::cad::Vec3> corners;
   for(const auto& p : placed) {
     EXPECT_EQ(p.path, "assembly/cube");
     corners.push_back(p.transform.Apply({0.01, 0.0, 0.0}));

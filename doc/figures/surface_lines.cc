@@ -519,8 +519,10 @@ static int Terrain(const std::string& model, const std::string& path,
   for(long j = 0; j < ny; j++) {
     out << (j ? "," : "") << "[";
     for(long i = 0; i < nx; i++) {
+      // the surface passes through the samples
+      double s_x, s_y;
       out << (i ? "," : "")
-          << Point(i * dx, j * dy, terrain->get_samples()[j * nx + i]);
+          << Point(i * dx, j * dy, terrain->LocalZ(i * dx, j * dy, s_x, s_y));
     }
     out << "]";
   }
@@ -529,7 +531,7 @@ static int Terrain(const std::string& model, const std::string& path,
     out << (j ? "," : "") << "[";
     for(long i = 0; i < nx; i++) {
       out << (i ? "," : "")
-          << Point(i * dx, j * dy, terrain->get_control_points()[j * nx + i]);
+          << Point(i * dx, j * dy, terrain->get_control_points().At(i, j));
     }
     out << "]";
   }

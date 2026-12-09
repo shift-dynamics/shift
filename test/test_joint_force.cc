@@ -13,8 +13,6 @@ force_module::JointMap), and a bushing as the spring of a spherical joint */
 #include "shift/core/exception.h"
 #include "shift/core/force_module/joint_force.h"
 
-using shift::core::force_module::JointMap;
-
 static const double kMass = 2.0, kWeight = 2.0 * 9.81;
 
 static const char* kSlider =
@@ -149,9 +147,9 @@ TEST(JointMap, PassesThroughItsPoints) {
             std::string(R"({"type": "joint_map", "name": "m", "joint": "j", )") +
               kGrid + "}",
             0.0);
-  JointMap* map = nullptr;
+  shift::core::force_module::JointMap* map = nullptr;
   for(auto module : context.get_active_force_modules()) {
-    map = dynamic_cast<JointMap*>(module);
+    map = dynamic_cast<shift::core::force_module::JointMap*>(module);
   }
   ASSERT_NE(map, nullptr);
   EXPECT_DOUBLE_EQ(map->Force(-1.0, -1.0), -3.0);
@@ -172,9 +170,9 @@ TEST(JointMap, ReadsAFile) {
                 "map_file": "jm.map"})",
             0.0);
   std::remove(path.c_str());
-  JointMap* map = nullptr;
+  shift::core::force_module::JointMap* map = nullptr;
   for(auto module : context.get_active_force_modules()) {
-    map = dynamic_cast<JointMap*>(module);
+    map = dynamic_cast<shift::core::force_module::JointMap*>(module);
   }
   ASSERT_NE(map, nullptr);
   EXPECT_DOUBLE_EQ(map->Force(1.0, 1.0), 40.0);

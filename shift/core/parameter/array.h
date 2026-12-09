@@ -27,6 +27,9 @@ public:
   std::vector<std::unique_ptr<T>>& get_data() {
     return object_specializations_;
   }
+  const std::vector<std::unique_ptr<T>>& get_data() const {
+    return object_specializations_;
+  }
 
   void set_context(Context* context) {
     context_ = context;

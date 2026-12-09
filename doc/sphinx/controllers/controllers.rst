@@ -7,11 +7,29 @@ Controllers
 A controller reads signals from :ref:`sensors` and drives actuators, for
 example a PID controller that applies a torque to a joint to hold a measured
 speed. Controllers are listed in the ``controllers`` array of an assembly
-and are evaluated each time the equations of motion are set up, after the
-sensors are updated and before the force modules (a schedule, below, before
-the other controllers too). A controller may have
+and are evaluated each time the equations of motion are set up. A controller may have
 internal states, such as the integral of a PID controller's error, which are
 integrated with the joint coordinates.
+
+Order of evaluation
+-------------------
+
+Sensors, controllers and force modules form a signal graph, as bodies and
+joints form the kinematic graph. A component that sets an input or a
+parameter of another (a schedule, a map or a PID controller), or whose
+output another reads (the ``component`` and ``output`` of a map), is the
+parent of that component and is evaluated before it, whatever their order
+in the model file. A component's level is one more than the highest level of
+its parents. Where the connections leave the order free, it is that of the
+model file: sensors, then controllers, then force modules.
+
+An output that depends only on the state, such as the head and rod
+pressures and the extension of a hydraulic cylinder, makes no edge: the
+component computes it from the state before anything else is evaluated, so
+a controller may read it and set an input of the same component. An output
+that depends on the inputs of its component, such as the force of a
+hydraulic cylinder, makes an edge, and connections that close a loop of
+such outputs are an error that names the components in the loop.
 
 Keys of every controller:
 
@@ -267,8 +285,8 @@ When it is evaluated
 ^^^^^^^^^^^^^^^^^^^^
 
 A schedule sets its targets every time the equations of motion are evaluated,
-with the time of that evaluation, and does so before all other controllers and
-the force modules, wherever it is in the file. A PID controller or a force module
+with the time of that evaluation, and does so before the components it sets,
+wherever it is in the file (see `Order of evaluation`_). A PID controller or a force module
 that reads a scheduled parameter therefore always uses the value for the
 time it is evaluating, and not the value from the step before. The value is
 not recorded in the logs by the schedule; log the quantity that depends on it
@@ -328,13 +346,14 @@ value of the nearest point. Without ``points`` the value is the output
 itself. The targets are given, and checked, as a schedule's (see
 :ref:`schedule`).
 
-A map is evaluated with the other controllers, in the order of the model
-file, after the schedules. It reads the output of a schedule, a sensor or a
-force module as it is at that evaluation; the output of another controller
-that is not a schedule is the one that controller left, so put the map after
-it in the file. Its own ``value`` is an output, which the loggers record.
+A map is evaluated after the component whose output it reads and before
+the components it sets, wherever they are in the file (see `Order of
+evaluation`_), so it reads the output as it is at that evaluation. Its own
+``value`` is an output, which the loggers record.
 
-The stop lamps of :source:`examples/polo_r_wrc/polo_r_wrc.json` are lights of
+The stop lamps of the Polo R WRC of the
+`vehicles <https://github.com/shift-dynamics/vehicles>`__ repository
+(``offroad/polo_r_wrc/polo_r_wrc.json``) are lights of
 the chassis that start dark; this map lights them, at full brightness (an
 intensity of 8) once the brake pedal is pressed 5 %:
 
@@ -401,7 +420,34 @@ point from the one before at no more than ``acceleration`` :math:`a`, and
 slows to the next at no more than ``deceleration`` :math:`d`:
 :math:`v_k \le \sqrt{v_{k-1}^2 + 2 a \Delta s}` and
 :math:`v_k \le \sqrt{v_{k+1}^2 + 2 d \Delta s}` for points :math:`\Delta s`
-apart. An open path starts and ends at rest. From the error of the speed,
+apart. An open path starts and ends at rest.
+
+Three optional keys shape the profile further. ``speed_scale``, pairs of
+station and factor, multiplies the speed of each bend by a factor along the
+path, linear between its stations: a factor learned run after run lets bends
+with room to spare be taken faster and slows those where the vehicle ran
+wide. With ``lateral_acceleration_aero`` :math:`c_y`, downforce raises the
+grip with the square of the speed, :math:`a_y + c_y v^2`, so that
+
+.. math::
+
+   v = \sqrt{\frac{a_y}{\kappa - c_y}}, \qquad \kappa > c_y,
+
+unbounded otherwise; ``deceleration_aero`` :math:`c_d` likewise raises the
+deceleration to :math:`d + c_d v^2`, of the drag and the downforce. With
+``friction_ellipse``, the tires share their friction between the bend and
+the braking or the acceleration: at the speed :math:`v` of a point whose
+bend allows :math:`v_b`, the profile brakes and accelerates at the share
+
+.. math::
+
+   \sqrt{1 - (v / v_b)^4}
+
+of :math:`d` and :math:`a`, at least ``friction_ellipse_floor``, so that
+the vehicle brakes in a straight line before a bend and eases off the brake
+as it turns in (trail braking).
+
+From the error of the speed,
 :math:`e = v_t - v`, the throttle is :math:`k_t e` and the brake
 :math:`-k_b e`, each from 0 to 1, with :math:`k_t` ``throttle_gain`` and
 :math:`k_b` ``brake_gain``; once the goal point is past the end of an open
@@ -409,15 +455,17 @@ path the target is 0 and the brake full. The gear is 1 plus the number of
 ``shift_speeds`` below the speed.
 
 The driver sets nothing itself. Its outputs, ``steering``, ``throttle``,
-``brake`` and ``gear``, are read by :ref:`maps <map>` after it in the model
-file, which set the inputs of the vehicle through a curve: the steering angle
+``brake`` and ``gear``, are read by :ref:`maps <map>`, which set the inputs
+of the vehicle through a curve: the steering angle
 to the target of the steering rack's controller, by the steering ratio; the
 throttle to the engine; the brake to the pressures of the brakes; the gear
 to the transmission. Its other outputs, ``target_speed``, ``vehicle_speed``,
 ``station`` (the distance along the path) and ``lateral_error`` (the
 distance of the frame to the right of the path), are for the loggers.
 
-:source:`examples/forest/polo_r_wrc_forest.json` drives the Polo R WRC along
+The forest scene of
+`demo <https://github.com/shift-dynamics/demo>`__
+(``scenes/forest/polo_r_wrc_forest.json``) drives the Polo R WRC along
 the middle of a gravel road through a forest; the steering map turns the
 angle into the rack's travel, 0.135 m per radian of the front wheels, a
 positive rack position turning the car left:

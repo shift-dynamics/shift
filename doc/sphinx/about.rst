@@ -241,17 +241,27 @@ Granular materials on the GPU
 
 .. raw:: html
 
-    <video src="_static/rocks_hull.webm" width="640" controls>
+    <video src="_static/asteroid_impact_section.webm" width="640" controls>
+    </video>
+
+.. raw:: html
+
+    <video src="_static/asteroid_impact_speed.webm" width="640" controls>
     </video>
 
 
-100,000 rocks about 1 cm across, the convex hulls of 16 rock shapes, fall from
-a lattice into a steel box and settle into a bed in 1.5 s. The discrete
-element method computes the contacts between the rocks with Vulkan compute
-shaders on the GPU, where a step of 29 µs takes 3.4 ms on an NVIDIA RTX 5060
-Ti. The grains are coupled to the bodies of a model: a 20 kg block dropped on
-the bed feels the force of every rock it touches, and sinks into it, making
-a crater.
+A probe, a cube 5 cm on a side of 200 g, strikes a bed of 93,742 rocks like
+the regolith of the asteroid Bennu at 10 cm/s, 45° from the vertical, in
+Bennu's gravity of 7e-5 m/s². The rocks, convex hulls 3 to 25 mm across,
+follow the size distribution of the rocks counted on Bennu's surface. The
+first video cuts the bed with a section plane along the probe's path; the
+second colors the rocks by their speed, translucent at rest and opaque in
+motion, so that the disturbance spreading from the probe can be seen. The
+probe loses 72 % of its kinetic energy in the bed and leaves it after about
+2 s. The discrete element method computes the contacts between the rocks
+with Vulkan compute shaders on the GPU, and couples the rocks to the bodies
+of the model, so the probe feels the force of every rock it touches. See
+:ref:`examples` for the models.
 
 
 Mobility analysis and interactive positioning

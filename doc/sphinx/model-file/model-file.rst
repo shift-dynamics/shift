@@ -45,6 +45,7 @@ Layout
      "environment": {...},        // sky, sun, fog and water
      "contact": {...},            // contact model of the environment
      "collision_geometry": [...], // collision geometry of the fixed body
+     "overlay": [...],            // readouts drawn over the 3D view
      "assemblies": [              // the model itself
        {
          "name": "machine",
@@ -87,6 +88,171 @@ give the fully qualified name, such as ``machine__left__load``, to choose one.
 Sensors, controllers and force
 modules that name a joint or a sensor look for it in their own assembly.
 Each body has a frame ``origin`` at its origin, which needs no entry.
+
+Including other files
+---------------------
+
+A model file may include other model files, so that a vehicle, a robot or an
+environment is written once and used by many models. ``include`` is allowed
+only in an assembly. It is a file name, an object that names a file with
+``"file"`` and may give an ``"override"`` (see `Overrides`_), or an array of
+either. A relative name is
+taken from the directory of the file the ``include`` is written in, and an
+included file, JSON or YAML, may include others in the same way.
+
+Each file included is a model file. The assemblies at its top level become
+subassemblies of the assembly that includes it, after the subassemblies it
+lists itself; their bodies and joints stay in their own assembly. Its
+``model_parameters`` are folded into the model's, so a model needs only the
+one ``include``, and the other keys at its top level (``terrain``,
+``surface_materials``, ``scenery``, ``environment``, ``frames``, ``lights``,
+...) are merged into the top level of the model:
+
+.. code:: javascript
+
+   // rally.json
+   {
+     "model_parameters": {...},
+     "assemblies": [
+       {"name": "rally",
+        "bodies": [...],
+        "joints": [...],
+        "include": ["../vehicles/polo.json",
+                    "../environments/forest/forest.json"]}
+     ]
+   }
+
+   // as read: polo.json's assembly "polo" is a subassembly of "rally", and
+   // the forest's terrain, scenery and environment are the model's
+   {
+     "model_parameters": {...},   // rally.json's, then polo.json's, then the forest's
+     "terrain": [...], "surface_materials": [...], "scenery": [...],
+     "environment": {...},
+     "assemblies": [
+       {"name": "rally", "bodies": [...], "joints": [...],
+        "assemblies": [{"name": "polo", ...}]}
+     ]
+   }
+
+When merging, the including file comes first: objects are merged key by key;
+two arrays of objects (``terrain``, ``loggers``, ...) are joined, the
+including file's elements first, and an element that the same place of the
+same file gives twice alike (a file included twice) is kept once; anything else (a
+number, a string, a vector such as ``gravity`` or a frame's ``T``, a list of
+names) is the including file's when it gives one, so the model file's own
+value wins where both give one. ``solvers`` and ``integrators`` are settings,
+not collections: every solver listed runs, so each is taken whole, the model
+file's if it gives them, else those of the first included file that does. A
+warning names each value of an included file's ``model_parameters`` that the
+model's replaces. Names must still be unique at each level (see Names_): two
+included files that give frames or terrain of the same name do not load.
+
+The files that an included file names, such as meshes, textures and elevation
+maps, are found next to it, then in its own ``include_directories`` (in the
+``model_parameters`` at its top level), taken from its directory. They are not
+added to the model's include directories: each file finds what it names from
+where it is, so two included files may each name a ``textures/sand.jpg`` of
+their own. The program keeps, beside the model, the file and the place in it
+that each included part comes from; the model as printed, logged or saved
+holds only what its files hold. The viewer's *File > Save* writes each edit to
+the file, and the place in it, that the edited value comes from.
+
+Overrides
+*********
+
+``"override"`` in an include gives values that replace the included file's in
+the model that includes it, leaving the file as it is. The override is laid
+out as the file is: its keys are the file's keys, and an array of objects in
+the override (``assemblies``, ``bodies``, ``joints``, ``lights``, ...) gives
+the file's elements in order, by position. An empty object ``{}`` leaves an
+element as it is, and an array shorter than the file's leaves the elements
+after it as they are. Any other value, a vector such as ``T`` or ``axis``
+among them, replaces the file's whole:
+
+.. code:: javascript
+
+   {"name": "left",
+    "include": {
+      "file": "../arm/arm.json",
+      "override": {
+        "assemblies": [{                     // the file's first assembly
+          "bodies": [{}, {"inertia": {"mass": 2.0}}],   // its second body
+          "joints": [{"initial_displacement": 0.5}]}],  // its first joint
+        "lights": [{"name": "headlamp", "intensity": 200}]}}}
+
+Two rules let an override add and replace whole objects:
+
+* An element past the end of the file's array is added: an override of
+  ``controllers`` with one more element than the file has gives the model one
+  more controller. An added element is a whole object, so ``{}`` past the end
+  is an error.
+* An object given another ``"type"`` than the file's is replaced whole: none
+  of the file's keys are kept, so the override gives every key that the new
+  type needs, its ``name`` among them. A key the new type requires and the
+  override leaves out is an error that names the object and the key.
+
+.. code:: javascript
+
+   "override": {"assemblies": [{
+     "force_modules": [{"name": "left_front_tire", "type": "tire", ...}],
+     "controllers": [
+       {"name": "throttle", "type": "map", ...},   // replaces a schedule
+       {}, {},
+       {"name": "driver", "type": "driver", ...}]}]}   // added past the file's three
+
+An override is applied after the included file's own includes are expanded,
+so it reaches into the files that the file includes through their
+subassemblies, and before the file's ``model_parameters`` are folded into the
+model's, whose own values still win. An object or an array where the file has
+something else, and ``include_directories`` (which are the file's own), are
+errors. The file names that an override gives are found as the included
+file's are.
+
+Elements are matched by position, so an override follows the file it is
+written for: when that file gains, loses or reorders elements of an array the
+override reaches into, the override applies to whichever elements are then in
+those positions, without an error. An override is best kept with the file it
+overrides in view, and checked when that file changes.
+
+An edit in the viewer to a value that an override gives is saved to the
+override; an edit to any other value of the included file is saved to that
+file, and so changes every model that includes it.
+
+Including a file more than once
+*******************************
+
+An included model is attached to the fixed body through the frames at the
+top level of its file (``[["fixed"], "pivot"]``). Overriding those frames
+places it, so one file can be included several times at different places.
+Names are unique on the fixed body, so each copy also overrides the names of
+its frames and lights, and the names that refer to them:
+
+.. code:: javascript
+
+   // arm.json: an arm hung from the frame "pivot", lit by the lamp "lamp"
+   {"frames": [{"name": "pivot", "T": [0.0, 0.0, -2.0]}],
+    "lights": [{"name": "lamp", "type": "point", "parent": ["fixed", "pivot"]}],
+    "assemblies": [{"name": "arm", "bodies": [...],
+                    "joints": [{"name": "hinge", "parent": [["fixed"], "pivot"], ...}]}]}
+
+   // the arm twice, three meters apart
+   "assemblies": [
+     {"name": "left", "include": {"file": "../arm/arm.json", "override": {
+        "frames": [{"name": "left_pivot", "T": [0.0, -3.0, -2.0]}],
+        "lights": [{"name": "left_lamp", "parent": ["fixed", "left_pivot"]}],
+        "assemblies": [{"joints": [{"parent": [["fixed"], "left_pivot"]}]}]}}},
+     {"name": "right", "include": {"file": "../arm/arm.json", "override": {
+        "frames": [{"name": "right_pivot", "T": [0.0, 3.0, -2.0]}],
+        "lights": [{"name": "right_lamp", "parent": ["fixed", "right_pivot"]}],
+        "assemblies": [{"joints": [{"parent": [["fixed"], "right_pivot"]}]}]}}}
+   ]
+
+A copy whose names are not overridden gives frames and lights of the same
+name as the other copy, which do not load (see Names_), unless they are
+alike, in which case both copies share them. A model that is to be placed
+attaches to frames of its own, not to ``[["fixed"], "origin"]``, which no
+override moves. The expanded model holds only the keys of its files, so
+*File > Save and flatten* writes each copy with its frames as overridden.
 
 Model parameters
 ----------------
@@ -181,7 +347,7 @@ the coordinates and internal states that take part in it most:
 
 .. code:: bash
 
-   build/shift/main/shift-cli --linearize 8 --modes 5 examples/polo_r_wrc/polo_r_wrc.json
+   build/shift/main/shift-cli --linearize 8 --modes 5 examples/vehicle/vehicle_terrain.json
 
 A model with closed loops is linearized without Baumgarte stabilization, so
 the motions that would break a loop show up as eigenvalues of 0 and do not
@@ -424,6 +590,8 @@ time span shown:
 
 The double pendulum starts both joints at 1000 rad/s, so the second-order
 method needs steps of about :math:`2 \times 10^{-6}` s at its tolerance.
+
+.. _loggers:
 
 Loggers
 *******
@@ -932,12 +1100,40 @@ Geometry
 Geometry is what the viewer draws, and what collision geometry is fitted
 to. Files are found next to the model file or in its
 ``include_directories``; a relative include directory is taken from the
-directory of the model file.
+directory of the model file. The files named in an included file are also
+found next to it and in its own include directories (see `Including other
+files`_).
 
 .. shift-parameters:: shift/core/geometry/base.cc
 
 ``"type": "mesh"``: a mesh file (OBJ with its MTL, glTF, ... anything
-assimp reads).
+assimp reads). A material of a glTF file may be retroreflective, as the
+sheeting of road signs and markers is: its ``extras`` give
+``retroreflective``, the share (0 to 1) of the light falling on the surface
+that is returned toward the light, in the color of the surface. The viewer
+and the ray tracer draw it as the road's pavement markers are drawn
+(see the roads of a terrain, below).
+
+.. code-block:: javascript
+
+   "materials": [
+     {"name": "postmile", "extras": {"retroreflective": 0.05},
+      "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}]
+
+A material of a glTF file may also give off its own light, as the lit
+lenses of a traffic signal do: its ``emissiveFactor`` (linear RGB), scaled
+by the ``emissiveStrength`` of the ``KHR_materials_emissive_strength``
+extension when it is given, is added to the light the surface reflects, in
+the viewer and in the ray tracer. The surface glows; it does not light
+the surfaces about it.
+
+.. code-block:: javascript
+
+   "materials": [
+     {"name": "lens_green_on", "emissiveFactor": [0.02, 0.8, 0.35],
+      "extensions": {"KHR_materials_emissive_strength":
+                       {"emissiveStrength": 1.0}},
+      "pbrMetallicRoughness": {"baseColorFactor": [0.02, 0.8, 0.35, 1]}}]
 
 .. shift-parameters:: shift/core/geometry/mesh.cc
 
@@ -988,6 +1184,42 @@ Terrains lie on frames of the fixed body. Tires drive on terrain (see
 ``"type": "basic"``: an elevation map from a TIFF image.
 
 .. shift-parameters:: shift/core/terrain/base.cc shift/core/terrain/basic.cc
+
+The image may be tiled, and may leave out the tiles that hold no samples, as
+GDAL writes a GeoTIFF with the options ``TILED=YES`` and ``SPARSE_OK=TRUE``.
+Only the tiles with samples are kept in memory, so that an elevation map of
+the ground along a winding road takes the memory of that ground, not of the
+rectangle around it. The samples left out, the samples equal to the image's
+no-data value (its ``GDAL_NODATA`` tag) and NaN samples are missing: the
+terrain has no surface over a cell that needs one of them, and a tire there
+finds no ground. The bilinear surface over a cell needs its four corners,
+the bicubic surface the 4 by 4 samples around it. The viewer draws only the
+tiles with samples. From a map with no-data samples, GDAL writes such an
+image as
+
+.. code-block:: bash
+
+   gdal_translate -co TILED=YES -co SPARSE_OK=TRUE -co COMPRESS=DEFLATE \
+     -co PREDICTOR=3 -a_nodata nan road_dense.tif road.tif
+
+An elevation map may hold coarser levels of samples, so that a road
+surveyed at 0.5 m lies in mountains of 30 m samples within one surface. The
+reduced resolution images of the TIFF, as GDAL writes the overviews of an
+image, are its levels: level :math:`l`, the :math:`l`-th of them, has its
+samples :math:`2^l` ``x_scale`` by :math:`2^l` ``y_scale`` apart, and its
+sample :math:`(i, j)` lies where sample :math:`(2^l i, 2^l j)` of the first
+image does. A level may be empty, or leave out tiles as the first image may.
+Each place takes its surface from the finest level that has the samples
+around it. Where a finer level ends, the control points it lacks within the
+reach of its own are those of the coarser surface, subdivided to its
+spacing, so that the surfaces of the two meet without a step or a kink
+(the bicubic surface keeps its curvature across the edge). The levels need
+not agree where they overlap: a map blends each level into the coarser one
+over a band at its edge, else the surface changes there over a few samples
+of the finer level. Tires, the soil models and the viewer see the same
+surface. GDAL writes the levels from a VRT of the finest level that lists
+the coarser ones as the ``<Overview>`` of its band, with
+``-co COPY_SRC_OVERVIEWS=YES``.
 
 A texture tiled over a large terrain repeats, and the eye picks out the
 pattern. With ``texture_variation`` the viewer shifts the tiles by random
@@ -1165,7 +1397,8 @@ the material of the nearest sample, or the terrain's ``soil`` where the
 material has none. The samples are ``x_scale`` by ``y_scale`` apart from the
 origin of the terrain frame, laid out as the elevation map's
 (``coordinate_type``), and a region takes the map of the terrain that holds
-it.
+it. A material map may be tiled and leave out tiles as an elevation map may;
+where it has no sample, the ground has no material and no soil.
 
 The viewer and the ray tracer blend neighboring materials over
 ``blend_width`` on either side of a boundary. Where a material has a
@@ -1203,10 +1436,159 @@ loading.
 .. shift-parameters:: shift/core/terrain/material_map.cc
    :function: MaterialMap::DeclareParameters
 
+A material map's ``image`` is an aerial image of the land, which the viewer
+and the ray tracer draw over the materials; the physics does not read it.
+It is an 8 bit RGB or RGBA TIFF of sRGB colors, laid out as the material
+map, with levels as an elevation map has: its reduced resolution images,
+level :math:`l` spaced :math:`2^l` ``x_scale`` by :math:`2^l` ``y_scale``.
+Its alpha is the share of the image over the materials, 0 for the materials
+alone and 255 for the image alone, so that the materials of a surveyed
+corridor fade into the image of the land around it. Where a level has no
+samples (beyond it, its tiles left out, or samples of transparent black, 0
+in every channel) the next coarser level shows, and where none has, the
+materials alone. Farther off, the viewer reads the level whose samples are
+about the size of a pixel, and blends the two nearest.
+
+The image's ``height_filename`` gives what it shows depth: an 8 bit, single
+channel TIFF of the height above the ground of what stands up in it (trees,
+hedges, walls), in units of ``height_scale`` (m), laid out as the image and
+with its levels. The viewer and the ray tracer follow the line of sight
+from where it meets the terrain back toward the eye, up to 40 m along the
+ground, find where it first passes below those heights, and draw the image
+and its slope there. What stands up then rises in front of what lies behind
+it and moves against it as the camera moves. The heights change neither the
+outline of the terrain against the sky, nor its shadows, nor the physics.
+
+.. code-block:: javascript
+
+   "material_map": {"filename": "road_materials.tiff",
+                    "x_scale": 0.5, "y_scale": 0.5, "materials": [...],
+                    "image": {"filename": "road_image.tiff",
+                              "x_scale": 2.0, "y_scale": 2.0,
+                              "height_filename": "road_heights.tiff",
+                              "height_scale": 0.2}}
+
+.. shift-parameters:: shift/core/terrain/material_map.cc
+   :function: MapImage::DeclareParameters
+
 Each material of ``materials``:
 
 .. shift-parameters:: shift/core/terrain/material_map.cc
    :function: MappedMaterial::DeclareParameters
+
+The ``roads`` of a material map are paved roads whose lane markings the
+viewer and the ray tracer paint on the terrain; the physics does not read
+them. Each gives only the middle of the road, as control points ``points``
+(:math:`x`, :math:`y` of the terrain frame), its ``width`` from edge to
+edge, and the linear RGB colors of its lines. The middle is the centripetal
+Catmull-Rom spline through the control points: the curve passes through
+each point, and at the ends it leaves along the line to the next point. A
+double solid line runs along the middle, two lines 0.10 m wide with a gap of
+0.10 m between them, of ``center_color`` (left out where ``center_line``
+is false, as on the streets of a town), and a solid line 0.12 m wide runs
+0.15 m inside each edge, of ``edge_color``. The road's asphalt, the
+material of the map found most under its middle, is laid along the road: its
+texture is read at the distance along the road and across it, so that it
+turns with the road, and it ends about the road's width at an irregular,
+worn edge, out to 0.5 m beyond the width and in to 0.3 m inside it. Beyond
+that edge the viewer draws the map's other materials in its place, while the
+physics keeps the map as it is.
+
+Where ``marker_spacing`` is given (m), pavement markers are placed along
+the road, the first half a spacing along and one every spacing after, of
+``marker_color`` (yellow, [0.75, 0.5, 0.04]). With ``marker_shape``
+``"block"`` (the default) they are retroreflective markers, each a block
+``marker_length`` along the road (0.10 m if not given), ``marker_width``
+across it (0.10 m) and ``marker_height`` high (0.018 m), whose faces return
+the light of the sun and of the model's lights toward where it came from:
+lit by headlamps, they glow for the driver behind them, unless something
+between them and the lamp blocks its light (the ray tracer finds all that
+blocks it; the other view, only a crest of the terrain). With
+``"dome"`` they are non-reflective ceramic domes (Botts' dots, Caltrans
+Types A and AY), ``marker_length`` across and ``marker_height`` high, of
+height :math:`h = h_0 (1 - s^2)^{3/2}` at the share :math:`s` of the
+radius out from the middle. The yellow domes of a centre line in pairs
+every 3 ft, as on the streets of a town:
+
+.. code-block:: json
+
+   "marker_spacing": 0.9144, "marker_shape": "dome", "marker_offset": 0.065,
+   "marker_length": 0.102, "marker_height": 0.018
+
+With ``marker_offset`` 0 (the default) each marker sits on the middle of the
+road. With ``marker_offset`` more than 0 they come in pairs, one on each
+side of the double line at that distance from the middle: the right one at
+the station and the left one ``marker_stagger`` further along (0 m). With
+``recess_depth`` more than 0, each marker sits in a recess ground into the
+pavement, so that snowplow blades pass over it, as in Caltrans Standard Plan
+A20D (Type 2 recess). The recess is ``recess_width`` wide (0.146 m) and
+``recess_length`` long (1.524 m). Its floor lies ``recess_depth`` below the
+surface over ``recess_flat`` (0.305 m) about the marker, and from there the
+floor rises to the surface at each end; the top of the marker lies
+``recess_depth`` − ``marker_height`` below the surface. For the
+recessed yellow markers beside a double line of Caltrans Standard Plan
+A20A, Detail 22, with the stagger seen on Glendora Mountain Road:
+
+.. code-block:: json
+
+   "marker_spacing": 7.3152, "marker_offset": 0.30, "marker_stagger": 0.55,
+   "marker_length": 0.057, "marker_width": 0.119, "marker_height": 0.0103,
+   "recess_length": 1.524, "recess_flat": 0.305, "recess_width": 0.146,
+   "recess_depth": 0.0127
+
+Unlike the lines, the markers and their recesses are part of the surface:
+the terrain adds them where tires and contact points query it, so that a
+wheel running over one feels it. The sides of a marker rise over 0.02 m,
+the walls of a recess over 0.01 m, and its ends as smooth steps over the
+length between its floor and its ends.
+
+Asphalt berms (dikes) can run along the edges, to keep water off the slope
+below the road. ``berms`` lists their stretches as triples, side, start and
+end: side 1 on the right of the middle and −1 on the left, start and end
+the distance along the road from its first point (m). Stretches on the same
+side may not overlap. Each berm has the section of a hot mix asphalt dike of
+Caltrans Standard Plan A87B, its toe ``berm_offset`` beyond the edge of the
+road (0 m). The section rises from the toe to ``berm_height`` (0.1524 m) at
+``berm_crest`` (0.508 m), stays level for ``berm_top`` (0 m), and falls
+back to the ground at ``berm_base`` (0.6604 m) from the toe. Its corners are
+rounded over 0.0254 m either side, about the 1 in. radius of the standard
+plan, and its ends rise over 1.5 m. The defaults are those of Type D, the
+mountable dike 6 in. high; for Type E, 4 in. high:
+
+.. code-block:: json
+
+   "berms": [1, 120.0, 180.0, -1, 300.0, 342.5],
+   "berm_height": 0.1016, "berm_crest": 0.3048, "berm_base": 0.4064
+
+Like the markers, berms are part of the surface that tires and contact
+points query. The viewer lays the road's asphalt over them and shades them
+with the slopes of their section.
+
+Thin, jagged cracks sealed with tar run
+across the asphalt every 8 m or so, some all the way across and some from one
+edge part of the way, with branches splitting off at a slant, and a sealed
+seam wanders along the middle in places. Each line is filtered over the
+pixel's extent across it, so that the lines stay sharp when seen from low
+over the road.
+
+The viewer divides the spline into straight pieces within 2 mm of it and
+lists those near each square of an 8 m grid. For each point of the ground it
+shades, the graphics processor finds the distance from the nearest piece and
+paints the lines at their distances from the middle, as wide as they cover of
+the pixel. The lines are therefore drawn from the curve itself, sharp at any
+distance of the camera, rather than from samples of a map.
+
+.. code-block:: javascript
+
+   "material_map": {"filename": "road_materials.tiff",
+                    "x_scale": 0.5, "y_scale": 0.5, "materials": [...],
+                    "roads": [{"points": [0.0, 0.0, 20.0, 1.5, 40.0, 6.0],
+                               "width": 6.8,
+                               "center_color": [0.76, 0.43, 0.024],
+                               "edge_color": [0.8, 0.8, 0.76]}]}
+
+.. shift-parameters:: shift/core/terrain/road.cc
+   :function: Road::DeclareParameters
 
 Scenery
 *******
@@ -1226,10 +1608,13 @@ of a slope, upright (``tilt`` 0, trees) or on the slope (``tilt`` 1, grass
 and stones). The same ``seed`` gives the same items every time.
 
 The scenery is drawn and seen by cameras, by the viewer and the ray tracer;
-it does not collide. A mesh is loaded once for all its items. The viewer's
-rasterizer leaves out the items beyond ``draw_distance`` from the camera,
-such as grass that would cover too few pixels to matter; the ray tracer
-draws them all. Meshes of foliage are cut out by the alpha of their textures
+it does not collide. A mesh is loaded once for all its items. The viewer
+leaves out the items beyond ``draw_distance`` from the camera, such as grass
+that would cover too few pixels to matter, in the rasterized and the ray
+traced view alike. Images and videos draw the scenery farther, three times
+``draw_distance`` by default (*Settings > Rendering > Export draw distance*,
+or ``--draw-distance-scale``), so that items appear where they cover fewer
+pixels. Meshes of foliage are cut out by the alpha of their textures
 (glTF's ``"alphaMode": "MASK"``).
 
 .. code-block:: javascript
@@ -1240,20 +1625,21 @@ draws them all. Meshes of foliage are cut out by the alpha of their textures
       "density": 0.06, "spacing": 3.5, "scale": [0.75, 1.15], "depth": 0.25,
       "seed": 1, "draw_distance": 250.0,
       "geometry": [
-        {"type": "mesh", "filename": ["../../assets/scenery/fir_a.glb"]},
-        {"type": "mesh", "filename": ["../../assets/scenery/pine_a.glb"]}]},
+        {"type": "mesh", "filename": ["../scenery/fir_a.glb"]},
+        {"type": "mesh", "filename": ["../scenery/pine_a.glb"]}]},
      {"name": "verge_grass", "terrain": "forest_stage",
       "materials": ["verge"], "density": 6.0, "spacing": 0.3,
       "scale": [1.4, 2.4], "tilt": 1.0, "seed": 4, "draw_distance": 45.0,
       "geometry": [
-        {"type": "mesh", "filename": ["../../assets/scenery/grass_a.glb"]}]}]
+        {"type": "mesh", "filename": ["../scenery/grass_a.glb"]}]}]
 
 .. shift-parameters:: shift/core/environment/scenery.cc
    :function: Scenery::DeclareParameters
 
-:source:`assets/scenery` holds trees, saplings, shrubs, ferns, grass and
-rocks to strew (CC0, from Poly Haven), and :source:`assets/environments`
-a beach and a forest rally stage built with them, to use in any model. Tests:
+The `environments <https://github.com/shift-dynamics/environments>`__
+repository holds trees, saplings, shrubs, ferns, grass and rocks to strew
+(CC0, from Poly Haven, in ``scenery/``), and a beach and a forest rally stage
+built with them, to include in any model. Tests:
 :source:`test/test_scenery.cc`.
 
 Environment
@@ -1396,3 +1782,98 @@ pressed. A mesh file that several bodies load is drawn once for all of
 them, and glows on all of them.
 
 .. shift-parameters:: shift/core/light/base.cc shift/core/light/spot.cc shift/core/light/ies.cc
+
+.. _overlay:
+
+Overlay
+-------
+
+The overlay lists quantities of the model that the viewer draws over the 3D
+view and over the images and video it exports, as the speed of a vehicle and
+the gear it is in. Each element of ``overlay`` is created from its ``type``;
+``readout``, the default and the one type at present, writes a number with a
+label before it and units after it:
+
+.. code:: javascript
+
+   "overlay": [
+     {"type": "readout", "name": "speed",
+      "source": ["sensors", "polo__ground_speed", "value"],
+      "scale": 2.2369363, "format": "%.0f", "units": " mph",
+      "position": [0.96, 0.92], "anchor": "bottom_right", "size": 0.06},
+     {"type": "readout", "name": "gear",
+      "source": ["force_modules", "polo__powertrain", "gear"],
+      "format": "%d", "label": "GEAR ",
+      "labels": [{"value": 0, "text": "N"}, {"value": -1, "text": "R"}],
+      "position": [0.96, 0.80], "anchor": "bottom_right", "size": 0.04,
+      "interpolation": "hold"}
+   ]
+
+``source`` names the value shown as a logger names the outputs it records
+(see :ref:`loggers`): the kind of the component (``force_modules``,
+``sensors`` or ``controllers``), its name, or its fully qualified name where
+the name is not unique, and the key of the output; or ``["time"]``, the
+simulated time. A component's description lists its outputs. A model with a
+source that does not exist is not loaded.
+
+Shift computes in SI units and has no unit system for display. The value
+:math:`v` of the source is shown as
+
+.. math::
+
+   w = s \, v + o
+
+with the ``scale`` :math:`s` and ``offset`` :math:`o`, the magnitude
+:math:`|v|` in place of :math:`v` where ``absolute`` is true. ``units`` is
+text written after the number, exactly as given, and ``label`` text written
+before it:
+
+========================== ================ ================
+Conversion                 ``scale``        ``offset``
+========================== ================ ================
+m/s to mph                 2.2369363        0
+m/s to km/h                3.6              0
+rad/s to rpm               9.5492966        0
+rad to degrees             57.295780        0
+K to degrees Celsius       1                -273.15
+K to degrees Fahrenheit    1.8              -459.67
+Pa to bar                  1e-5             0
+N m to lb ft               0.73756215       0
+========================== ================ ================
+
+``format`` is a printf conversion of :math:`w`: one of ``%f``, ``%e``,
+``%g`` or ``%d``, with flags, width and precision (``%.0f``, ``%+5.1f``),
+and ``%%`` for a percent sign. Where :math:`w`, rounded, equals the
+``value`` of one of ``labels``, its ``text`` is written in place of the
+number. A value that is not finite is written as an em dash.
+
+The viewer records the sources at every output time of a run (see
+``time_step`` of the integrator) and shows them at the time shown:
+interpolated linearly between output times, or, with ``interpolation``
+``hold``, as they were at the last output time before it, for a value that
+steps, as a gear. With ``update_rate``, the number shown changes at most
+that often, as on a real display: it is the value at the last multiple of
+:math:`1 / \mathrm{update\_rate}` before the time shown, so that playback
+and the video show the same. An HDF5 log gives the outputs it recorded; a
+readout of an output that the log does not hold shows an em dash.
+
+A readout is placed at ``position``, fractions of the width and height of
+the frame from its top left, by its ``anchor``, the point of the readout at
+that position (``top_left``, ``top``, ``top_right``, ``left``, ``center``,
+``right``, ``bottom_left``, ``bottom`` or ``bottom_right``). ``size`` is the
+height of the number as a fraction of the height of the frame, so that a
+readout looks the same in the window and in a video of any size; the label
+and the units are ``label_size`` and ``units_size`` of it. The text is set
+in Inter (SIL Open Font License 1.1), which the viewer holds, unless
+``font`` names another family, with tabular figures, so that a number keeps
+its width as its digits change; the number in ``weight``, the label in
+capitals. A readout stands on a rounded panel of color ``background``, or,
+where the background is transparent, over a shadow of the text, of color
+``shadow``.
+
+The viewer draws the overlay after tone mapping, so its colors are those
+given, unaffected by exposure, and its edges are sharp in both render
+modes. View > Overlay hides it, and the command-line option
+``--no-overlay`` renders images and video without it.
+
+.. shift-parameters:: shift/core/overlay/base.cc shift/core/overlay/readout.cc

@@ -108,6 +108,9 @@ HDF5
    * - ``/terrain/<name>``
      - for each deformable terrain (``"type": "scm"``), the nodes whose level
        changed at each output step (see below)
+   * - ``/dem/<assembly>__<module>``
+     - for each ``dem`` force module, its grains at each output step (see
+       below)
 
 The datasets grow as the simulation runs, and the file is flushed after
 every row, so it can be read while the simulation is still running.
@@ -157,6 +160,43 @@ row ``r``, start from a grid of zeros and apply the changes of rows 0 to
        nodes, last = np.unique(index[:end][::-1], return_index=True)
        levels[nodes] = level[:end][::-1][last]
        z = g["undisturbed_z"][:] + levels.reshape(ny, nx)
+
+The grains of a ``dem`` force module are logged whole at every row, in the
+order of the module's grains, so that the viewer plays them back from the log
+without simulating them again. Each grain takes 64 bytes a row, so 100,000
+grains logged every 0.01 s for 2 s take some 1.3 GB.
+
+.. list-table::
+   :header-rows: 1
+
+   * - entry
+     - contents
+   * - attribute ``grain_count``
+     - the number of grains ``n``
+   * - ``template_index``
+     - ``n`` (uint32): the shape of each grain, its index among the module's
+       ``grains``, written once
+   * - ``position``
+     - rows x ``n`` x 3 (float64): the center of mass (m)
+   * - ``orientation``
+     - rows x ``n`` x 4 (float32): a unit quaternion, scalar last
+   * - ``velocity``
+     - rows x ``n`` x 3 (float32): the velocity of the center of mass (m/s)
+   * - ``angular_velocity``
+     - rows x ``n`` x 3 (float32): the angular velocity in the grain's
+       principal axes (rad/s)
+
+These are the columns of a file the module's ``save`` writes, so the grains
+of any row can be written as one to start another model from:
+
+.. code:: python
+
+   import h5py
+
+   with h5py.File("impact.h5") as f:
+       g = f["/dem/impact__regolith"]
+       r = -1  # the last row
+       position, orientation = g["position"][r], g["orientation"][r]
 
 .. shift-parameters:: shift/core/logger/hdf5.cc
 

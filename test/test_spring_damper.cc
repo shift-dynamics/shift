@@ -16,9 +16,6 @@ torsion past a full turn, and Bouc-Wen hysteresis */
 #include "shift/core/exception.h"
 #include "shift/core/force_module/spring_damper.h"
 
-using shift::core::force_module::BoucWen;
-using shift::core::force_module::SpringDamper;
-
 static const char* kBody =
   R"({"name": "body", "center_of_mass": [0, 0, 0],
       "frames": [{"name": "tip", "T": [1, 0, 0]}],
@@ -62,9 +59,9 @@ static void LoadModel(shift::core::Context& context, const std::string& name,
   }
 }
 
-static SpringDamper* Find(shift::core::Context& context) {
+static shift::core::force_module::SpringDamper* Find(shift::core::Context& context) {
   for(auto module : context.get_active_force_modules()) {
-    if(auto m = dynamic_cast<SpringDamper*>(module)) {
+    if(auto m = dynamic_cast<shift::core::force_module::SpringDamper*>(module)) {
       return m;
     }
   }
@@ -91,7 +88,7 @@ TEST(SpringDamper, CurvesDifferInCompressionAndRebound) {
     "force_curve": [-0.1, -500, 0, 0, 0.1, 100],
     "damping_curve": [-1, -300, 0, 0, 1, 900])"),
             0.0);
-  SpringDamper* s = Find(context);
+  shift::core::force_module::SpringDamper* s = Find(context);
   EXPECT_DOUBLE_EQ(s->Force(-0.1, 0.0, 0.0), -500.0);
   EXPECT_DOUBLE_EQ(s->Force(0.1, 0.0, 0.0), 100.0);
   EXPECT_DOUBLE_EQ(s->Force(0.0, -1.0, 0.0), -300.0);
@@ -104,7 +101,7 @@ TEST(SpringDamper, ACompressionStop) {
     "acts": "compression", "gap": 0.1, "stiffness": 1000, "damping": 10,
     "smoothing": 0.01)"),
             0.0);
-  SpringDamper* s = Find(context);
+  shift::core::force_module::SpringDamper* s = Find(context);
   EXPECT_EQ(s->Force(0.0, 0.0, 0.0), 0.0);
   EXPECT_EQ(s->Force(1.0, 0.0, 0.0), 0.0);     // does not act in tension
   EXPECT_EQ(s->Force(-0.09, -5.0, 0.0), 0.0);  // short of the edge
@@ -127,7 +124,7 @@ TEST(SpringDamper, ADeadZoneActsOnBothSides) {
   LoadModel(context, "sd_dead_zone", kSlider, Module(R"(
     "gap": 0.1, "stiffness": 1000, "smoothing": 0.01)"),
             0.0);
-  SpringDamper* s = Find(context);
+  shift::core::force_module::SpringDamper* s = Find(context);
   EXPECT_EQ(s->Force(0.0, 0.0, 0.0), 0.0);
   EXPECT_DOUBLE_EQ(s->Force(0.2, 0.0, 0.0), 100.0);
   EXPECT_DOUBLE_EQ(s->Force(-0.2, 0.0, 0.0), -100.0);
@@ -193,7 +190,7 @@ TEST(SpringDamper, TorsionCountsFullTurns) {
 TEST(BoucWen, TheLoopFollowsItsClosedForm) {
   // with n = 1, beta = gamma = 1/2: z = 1 - exp(-x / x_y) on the way up, and
   // a straight line of slope 1 / x_y back from there
-  BoucWen h;
+  shift::core::force_module::BoucWen h;
   h.yield_force = 1.0;
   h.yield_displacement = 0.01;
   const int steps = 200000;
@@ -211,7 +208,7 @@ TEST(BoucWen, TheLoopFollowsItsClosedForm) {
 }
 
 TEST(BoucWen, TheRateDoesNotChangeTheLoop) {
-  BoucWen h;
+  shift::core::force_module::BoucWen h;
   h.yield_force = 1.0;
   h.yield_displacement = 0.01;
   h.exponent = 2.0;
@@ -243,7 +240,7 @@ TEST(SpringDamper, AStructureCrushesAndStaysCrushed) {
   LoadModel(context, "sd_crush_law", kSlider, Module(R"(
     "force_curve": [-1, -1000, 0, 0, 1, 1000], "unloading_stiffness": 50000)"),
             0.0);
-  SpringDamper* s = Find(context);
+  shift::core::force_module::SpringDamper* s = Find(context);
   // loading follows the curve
   EXPECT_NEAR(s->Force(-0.2, 0.0, 0.0, 0.0), -200.0, 1e-9);
   // back from 0.2: down the stiff line to zero at 0.196, then nothing
@@ -262,7 +259,7 @@ TEST(SpringDamper, AStructureAbsorbsTheEnergyOfTheBlow) {
                 "acts": "compression", "stiffness": 400,
                 "unloading_stiffness": 40000, "smoothing": 1e-4})",
             2.0);
-  SpringDamper* s = Find(context);
+  shift::core::force_module::SpringDamper* s = Find(context);
   double z = 0.0, crush = 0.0, absorbed = 0.0;
   context.set_state_observer([&](double, const std::vector<double>& y) {
     z = y[0];

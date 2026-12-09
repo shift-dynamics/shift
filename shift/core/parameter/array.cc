@@ -9,11 +9,13 @@
 #include "shift/core/force_module/powertrain.h"
 #include "shift/core/force_module/track.h"
 #include "shift/core/logger/base.h"
+#include "shift/core/overlay/readout.h"
 #include "shift/core/terrain/material_map.h"
 #include "shift/core/terrain/soil_map.h"
 #include "shift/core/terrain/surface_texture.h"
 
 /* define specializations of Array class */
+template class shift::core::parameter::Array<shift::core::overlay::Label>;
 template class shift::core::parameter::Array<shift::core::Assembly>;
 template class shift::core::parameter::Array<shift::core::Frame>;
 template class shift::core::parameter::Array<
@@ -41,6 +43,8 @@ template class shift::core::parameter::Array<
 template class shift::core::parameter::Array<
   shift::core::force_module::DemFill>;
 template class shift::core::parameter::Array<
+  shift::core::force_module::DemFrozen>;
+template class shift::core::parameter::Array<
   shift::core::force_module::DemWall>;
 template class shift::core::parameter::Array<
   shift::core::force_module::DemBody>;
@@ -58,6 +62,7 @@ template class shift::core::parameter::Array<
   shift::core::environment::SurfaceMaterial>;
 template class shift::core::parameter::Array<
   shift::core::terrain::MappedMaterial>;
+template class shift::core::parameter::Array<shift::core::terrain::Road>;
 template class shift::core::parameter::Array<
   shift::core::terrain::MappedSoil>;
 template class shift::core::parameter::Array<

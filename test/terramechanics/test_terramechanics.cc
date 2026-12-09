@@ -15,19 +15,12 @@
 #include "shift/core/force_module/track_soil.h"
 #include "shift/core/force_module/tire/bekker_wong.h"
 
-using shift::core::force_module::LookupSoil;
-using shift::core::force_module::Soil;
-using shift::core::force_module::SoilProperties;
-using shift::core::force_module::TrackSoil;
-using shift::core::force_module::tire::BekkerWong;
-using shift::core::force_module::tire::Contact;
-
 /* a wheel of radius 0.5 sunk by depth, its hub moving forward at v_x, its
 rim turning at v_r about the hub, and slipping sideways at v_y: the contact
 point, on the terrain, is 0.5 - depth from the hub */
-static Contact WheelContact(double depth, double v_x, double v_r,
+static shift::core::force_module::tire::Contact WheelContact(double depth, double v_x, double v_r,
                             double v_y = 0.0, double radius = 0.5) {
-  Contact c;
+  shift::core::force_module::tire::Contact c;
   c.in_contact = true;
   c.depth = depth;
   c.vx = v_x;
@@ -40,9 +33,9 @@ static Contact WheelContact(double depth, double v_x, double v_r,
 /* the same with the axle tilted by the camber gamma out of the terrain
 plane (positive when its +y end is lower), the wheel rolling straight along
 the heading: the hub moves at v_x and the rim at v_r */
-static Contact CamberedContact(double depth, double gamma, double v_x,
+static shift::core::force_module::tire::Contact CamberedContact(double depth, double gamma, double v_x,
                                double v_r, double radius = 0.5) {
-  Contact c = WheelContact(depth, v_x, v_r, 0.0, radius);
+  shift::core::force_module::tire::Contact c = WheelContact(depth, v_x, v_r, 0.0, radius);
   c.spin_axis_w = {{0.0, std::cos(gamma), std::sin(gamma)}};
   c.angular_velocity_w = {{0.0, 0.0, 0.0}};
   for(int i = 0; i < 3; i++) {
@@ -51,24 +44,24 @@ static Contact CamberedContact(double depth, double gamma, double v_x,
   return c;
 }
 
-static ksl_coscrew_t Evaluate(BekkerWong& wheel, const Contact& contact) {
+static ksl_coscrew_t Evaluate(shift::core::force_module::tire::BekkerWong& wheel, const shift::core::force_module::tire::Contact& contact) {
   ksl_coscrew_t f;
   wheel.Evaluate(contact, nullptr, nullptr, &f);
   return f;
 }
 
 TEST(Soil, Table) {
-  SoilProperties s;
-  ASSERT_TRUE(LookupSoil("lete_sand", s));
+  shift::core::force_module::SoilProperties s;
+  ASSERT_TRUE(shift::core::force_module::LookupSoil("lete_sand", s));
   EXPECT_EQ(s.n, 0.79);
   EXPECT_DOUBLE_EQ(s.k_c, 102e3);
   EXPECT_DOUBLE_EQ(s.k_phi, 5301e3);
   EXPECT_DOUBLE_EQ(s.cohesion, 1.3e3);
   EXPECT_DOUBLE_EQ(s.friction_angle, 31.1 * M_PI / 180.0);
   EXPECT_EQ(s.shear_modulus, 0.01); // the default: not in the table
-  ASSERT_TRUE(LookupSoil("tri1_lunar_simulant", s));
+  ASSERT_TRUE(shift::core::force_module::LookupSoil("tri1_lunar_simulant", s));
   EXPECT_EQ(s.shear_modulus, 0.0103);
-  EXPECT_FALSE(LookupSoil("moon_cheese", s));
+  EXPECT_FALSE(shift::core::force_module::LookupSoil("moon_cheese", s));
   // Rankine: Kp = tan^2(45 + phi/2), 3 for 30 degrees
   s.friction_angle = M_PI / 6.0;
   s.cohesion = 0.0;
@@ -82,7 +75,7 @@ TEST(Soil, Table) {
 TEST(Soil, CoulombEarthPressure) {
   // the thrust along its line, tabulated for phi 30, delta 15 degrees, is
   // Kp 4.98 and Ka 0.301: the coefficients are its part normal to the face
-  SoilProperties s;
+  shift::core::force_module::SoilProperties s;
   s.friction_angle = M_PI / 6.0;
   s.wall_friction = M_PI / 12.0;
   EXPECT_NEAR(s.PassiveCoefficient() / std::cos(s.wall_friction), 4.98, 5e-3);
@@ -94,19 +87,19 @@ TEST(Soil, CoulombEarthPressure) {
   EXPECT_NEAR(s.PassiveForce(0.1), 0.5 * 16000.0 * 0.01 * 3.5, 1e-9);
 }
 
-static SoilProperties ResolveSoil(const std::string& json) {
+static shift::core::force_module::SoilProperties ResolveSoil(const std::string& json) {
   Json::Value value;
   std::istringstream stream(json);
   std::string errors;
   EXPECT_TRUE(Json::parseFromStream(Json::CharReaderBuilder(), stream, &value,
                                     &errors));
-  Soil soil;
+  shift::core::force_module::Soil soil;
   soil.ReadJSON(value);
   return soil.Resolve("test");
 }
 
 TEST(Soil, EarthPressureKeys) {
-  const SoilProperties s =
+  const shift::core::force_module::SoilProperties s =
     ResolveSoil(R"({"name": "lete_sand", "wall_friction": 0.2})");
   EXPECT_EQ(s.wall_friction, 0.2);
   EXPECT_EQ(
@@ -129,10 +122,10 @@ TEST(Soil, EarthPressureKeys) {
 
 /* a frictionless, cohesionless soil (no shear) with the greatest stress at
 the bottom (c1 = c2 = 0) and no rebound: Bekker's rigid wheel */
-static void Bekker(BekkerWong& p, double radius, double width) {
+static void Bekker(shift::core::force_module::tire::BekkerWong& p, double radius, double width) {
   p.radius = radius;
   p.width = width;
-  LookupSoil("lete_sand", p.soil);
+  shift::core::force_module::LookupSoil("lete_sand", p.soil);
   p.soil.cohesion = 0.0;
   p.soil.friction_angle = 0.0;
   p.c1 = p.c2 = 0.0;
@@ -142,10 +135,10 @@ static void Bekker(BekkerWong& p, double radius, double width) {
 TEST(BekkerWong, CompactionResistance) {
   // the horizontal force of the normal stress is Bekker's compaction
   // resistance exactly, b k z^(n+1) / (n+1), as dz = r sin(theta) dtheta
-  BekkerWong p;
+  shift::core::force_module::tire::BekkerWong p;
   Bekker(p, 0.5, 0.3);
   p.Prepare();
-  BekkerWong& wheel = p;
+  shift::core::force_module::tire::BekkerWong& wheel = p;
   const double k = p.soil.k_c / p.width + p.soil.k_phi;
   const double n = p.soil.n;
   for(double z : {0.002, 0.02, 0.1}) {
@@ -167,10 +160,10 @@ TEST(BekkerWong, BekkerSinkage) {
   // the load b k sqrt(2 r) z^(n + 1/2) integral_0^1 (1 - u^2)^n du, the
   // integral sqrt(pi) / 2 Gamma(n + 1) / Gamma(n + 3/2); Bekker's (3 - n)
   // / 3 approximates it (0.737 for 0.711 here)
-  BekkerWong p;
+  shift::core::force_module::tire::BekkerWong p;
   Bekker(p, 0.5, 0.3);
   p.Prepare();
-  BekkerWong& wheel = p;
+  shift::core::force_module::tire::BekkerWong& wheel = p;
   const double k = p.soil.k_c / p.width + p.soil.k_phi;
   const double n = p.soil.n;
   const double z = 1e-3;
@@ -192,12 +185,12 @@ TEST(BekkerWong, PublishedAngles) {
                                                   14.82},
        std::tuple<double, double, double, double>{0.210, 0.050, 3.0e-3,
                                                   13.73}}) {
-    BekkerWong p;
+    shift::core::force_module::tire::BekkerWong p;
     p.radius = 0.5 * d;
     p.width = b;
-    ASSERT_TRUE(LookupSoil("tri1_lunar_simulant", p.soil));
+    ASSERT_TRUE(shift::core::force_module::LookupSoil("tri1_lunar_simulant", p.soil));
     p.Prepare();
-    BekkerWong& wheel = p;
+    shift::core::force_module::tire::BekkerWong& wheel = p;
     Evaluate(wheel, WheelContact(z, 0.0, 0.0, 0.0, p.radius));
     EXPECT_NEAR(wheel.get_entry_angle() * 180.0 / M_PI, entry, 0.005);
     EXPECT_NEAR(wheel.get_max_stress_angle(), 0.4 * wheel.get_entry_angle(),
@@ -212,13 +205,13 @@ TEST(BekkerWong, DrawbarPullGrowsWithSlip) {
   // more slip, and never beyond the soil's shear strength over the rim;
   // with theta_m fixed (c2 = 0), as at a fixed sinkage its moving back
   // with the slip lowers the pull at high slip
-  BekkerWong p;
+  shift::core::force_module::tire::BekkerWong p;
   p.radius = 0.5;
   p.width = 0.3;
   p.c2 = 0.0;
-  ASSERT_TRUE(LookupSoil("lete_sand", p.soil));
+  ASSERT_TRUE(shift::core::force_module::LookupSoil("lete_sand", p.soil));
   p.Prepare();
-  BekkerWong& wheel = p;
+  shift::core::force_module::tire::BekkerWong& wheel = p;
   const double z = 0.03;
   double last = -HUGE_VAL;
   double strength = 0.0;
@@ -255,12 +248,12 @@ TEST(BekkerWong, DrawbarPullGrowsWithSlip) {
 }
 
 TEST(BekkerWong, BrakingAndSideSlip) {
-  BekkerWong p;
+  shift::core::force_module::tire::BekkerWong p;
   p.radius = 0.5;
   p.width = 0.3;
-  ASSERT_TRUE(LookupSoil("lete_sand", p.soil));
+  ASSERT_TRUE(shift::core::force_module::LookupSoil("lete_sand", p.soil));
   p.Prepare();
-  BekkerWong& wheel = p;
+  shift::core::force_module::tire::BekkerWong& wheel = p;
   // a locked wheel is pushed back by the shear, harder than a rolling one
   const double rolling = Evaluate(wheel, WheelContact(0.03, 2.0, 2.0)).lin.x;
   const ksl_coscrew_t locked = Evaluate(wheel, WheelContact(0.03, 2.0, 0.0));
@@ -274,12 +267,12 @@ TEST(BekkerWong, BrakingAndSideSlip) {
 TEST(BekkerWong, Standstill) {
   // at rest the shear is zero, and it grows from zero with the slip: no
   // division by a zero speed
-  BekkerWong p;
+  shift::core::force_module::tire::BekkerWong p;
   p.radius = 0.5;
   p.width = 0.3;
-  ASSERT_TRUE(LookupSoil("lete_sand", p.soil));
+  ASSERT_TRUE(shift::core::force_module::LookupSoil("lete_sand", p.soil));
   p.Prepare();
-  BekkerWong& wheel = p;
+  shift::core::force_module::tire::BekkerWong& wheel = p;
   const ksl_coscrew_t rest = Evaluate(wheel, WheelContact(0.03, 0.0, 0.0));
   EXPECT_EQ(wheel.get_shear_torque(), 0.0);
   EXPECT_LT(rest.lin.z, 0.0);
@@ -362,7 +355,7 @@ protected:
     std::remove(path.c_str());
     context_.UpdateDHVA();
     for(auto module : context_.get_active_force_modules()) {
-      if(auto m = dynamic_cast<TrackSoil*>(module)) {
+      if(auto m = dynamic_cast<shift::core::force_module::TrackSoil*>(module)) {
         soil_ = m;
       }
     }
@@ -401,13 +394,13 @@ protected:
   }
 
   shift::core::Context context_;
-  TrackSoil* soil_ = nullptr;
+  shift::core::force_module::TrackSoil* soil_ = nullptr;
   std::vector<double> y_;
 };
 
 TEST_F(TrackSoilTest, LoadingUnloadingAndPlasticity) {
   Load(0.03);
-  const SoilProperties& s = soil_->get_soil();
+  const shift::core::force_module::SoilProperties& s = soil_->get_soil();
   const double k = s.k_c / 0.2 + s.k_phi; // b, the smaller side
   // loading: Bekker's pressure under the whole shoe, at its six stations
   std::vector<double> out = Outputs();
@@ -446,7 +439,7 @@ TEST_F(TrackSoilTest, LoadingUnloadingAndPlasticity) {
 
 TEST_F(TrackSoilTest, TractionAndSideForce) {
   Load(0.03);
-  const SoilProperties& s = soil_->get_soil();
+  const shift::core::force_module::SoilProperties& s = soil_->get_soil();
   const double k = s.k_c / 0.2 + s.k_phi;
   const double p = k * std::pow(0.03, s.n);
   const double c = s.cohesion * -std::expm1(-0.03 / 1e-3);
@@ -509,7 +502,7 @@ with the terrain's soil and the sinkage below its undisturbed surface, and
 its stations forget their plastic sinkage */
 TEST_F(TrackSoilTest, OnDeformableSoilOnlyTheEarthPressure) {
   Load(0.03, R"("x": [-1, 1], "y": [-1, 1])", false);
-  const SoilProperties s =
+  const shift::core::force_module::SoilProperties s =
     ResolveSoil(R"({"name": "lete_sand", "unit_weight": 16000})");
   const double kp = std::pow(std::tan(M_PI / 4 + s.friction_angle / 2), 2);
   auto passive = [&](double h) {
@@ -545,9 +538,9 @@ TEST_F(TrackSoilTest, BeyondTheGridAllOfTheForces) {
     context.LoadJSON(path);
     std::remove(path.c_str());
     context.UpdateDHVA();
-    TrackSoil* soil = nullptr;
+    shift::core::force_module::TrackSoil* soil = nullptr;
     for(auto module : context.get_active_force_modules()) {
-      if(auto m = dynamic_cast<TrackSoil*>(module)) {
+      if(auto m = dynamic_cast<shift::core::force_module::TrackSoil*>(module)) {
         soil = m;
       }
     }
@@ -559,7 +552,7 @@ TEST_F(TrackSoilTest, BeyondTheGridAllOfTheForces) {
     for(const auto& key : soil->get_output_keys()) {
       out.push_back(soil->GetOutput(key));
     }
-    const SoilProperties s =
+    const shift::core::force_module::SoilProperties s =
     ResolveSoil(R"({"name": "lete_sand", "unit_weight": 16000})");
     const double load =
       (s.k_c / 0.2 + s.k_phi) * std::pow(0.03, s.n) * 0.2 * 0.5;
@@ -599,10 +592,10 @@ TEST(BekkerWong, CamberedCompactionResistance) {
   // tilted by gamma, -k / ((n + 1) cos(gamma)) integral(H(y)^(n+1) dy), the
   // sinkage H(y) = depth + y sin(gamma) over the part of the width in the
   // soil: integrating the stress along the radius gives dz / cos(gamma)
-  BekkerWong p;
+  shift::core::force_module::tire::BekkerWong p;
   Bekker(p, 0.5, 0.3);
   p.Prepare();
-  BekkerWong& wheel = p;
+  shift::core::force_module::tire::BekkerWong& wheel = p;
   const double k = p.soil.k_c / p.width + p.soil.k_phi;
   const double n = p.soil.n;
   for(double gamma : {0.0, 0.1, -0.1, 0.3}) {
@@ -645,10 +638,10 @@ TEST(BekkerWong, CamberThrust) {
   // the lateral force is the load times tan(gamma), towards +y when the +y
   // end of the axle is lower: the top of the wheel leans that way, and the
   // soil pushes the wheel up along its plane
-  BekkerWong p;
+  shift::core::force_module::tire::BekkerWong p;
   Bekker(p, 0.5, 0.3);
   p.Prepare();
-  BekkerWong& wheel = p;
+  shift::core::force_module::tire::BekkerWong& wheel = p;
   for(double gamma : {0.05, 0.2, -0.2}) {
     SCOPED_TRACE(gamma);
     const ksl_coscrew_t f =
@@ -667,12 +660,12 @@ TEST(BekkerWong, CamberThrust) {
 TEST(BekkerWong, CamberMirror) {
   // mirrored in y: the same drawbar pull, load and torque, the lateral
   // force opposite
-  BekkerWong p;
+  shift::core::force_module::tire::BekkerWong p;
   p.radius = 0.5;
   p.width = 0.3;
-  ASSERT_TRUE(LookupSoil("lete_sand", p.soil));
+  ASSERT_TRUE(shift::core::force_module::LookupSoil("lete_sand", p.soil));
   p.Prepare();
-  BekkerWong& wheel = p;
+  shift::core::force_module::tire::BekkerWong& wheel = p;
   const ksl_coscrew_t a = Evaluate(wheel, CamberedContact(0.03, 0.15, 2.0, 2.5));
   const double torque = wheel.get_shear_torque();
   const ksl_coscrew_t b = Evaluate(wheel, CamberedContact(0.03, -0.15, 2.0, 2.5));
@@ -690,10 +683,10 @@ TEST(BekkerWong, BulldozingOfTheSide) {
   // push; the other side is not touched. The segment's first moment about
   // the wheel's center is chord^3 / 12, chord = 2 sqrt(2 r H - H^2), so
   // the depth h below the terrain integrates to chord^3 / 12 - (r - H) A
-  BekkerWong p;
+  shift::core::force_module::tire::BekkerWong p;
   p.radius = 0.5;
   p.width = 0.3;
-  ASSERT_TRUE(LookupSoil("lete_sand", p.soil));
+  ASSERT_TRUE(shift::core::force_module::LookupSoil("lete_sand", p.soil));
   p.soil.unit_weight = 16000.0;
   p.stations = 8;
   const double depth = 0.04;
@@ -707,7 +700,7 @@ TEST(BekkerWong, BulldozingOfTheSide) {
                             (chord * chord * chord / 12.0 -
                              (p.radius - depth) * area);
   p.Prepare();
-  BekkerWong& wheel = p;
+  shift::core::force_module::tire::BekkerWong& wheel = p;
   Evaluate(wheel, WheelContact(depth, 0.0, 0.0, 1.0));
   EXPECT_NEAR(wheel.get_bulldozing_force(), -expected, 2e-3 * expected);
   Evaluate(wheel, WheelContact(depth, 0.0, 0.0, -1.0));
@@ -743,13 +736,13 @@ TEST(BekkerWong, PublishedWheelsAtTheirMeasuredSinkage) {
       {std::tuple<double, double, double>{0.160, 0.032, 2.66e-3},
        std::tuple<double, double, double>{0.210, 0.050, 3.0e-3}}) {
     SCOPED_TRACE(d);
-    BekkerWong p;
+    shift::core::force_module::tire::BekkerWong p;
     p.radius = 0.5 * d;
     p.width = b;
-    ASSERT_TRUE(LookupSoil("tri1_lunar_simulant", p.soil));
+    ASSERT_TRUE(shift::core::force_module::LookupSoil("tri1_lunar_simulant", p.soil));
     p.c1 = p.c2 = 0.0;
     p.Prepare();
-    BekkerWong& wheel = p;
+    shift::core::force_module::tire::BekkerWong& wheel = p;
     const ksl_coscrew_t f =
       Evaluate(wheel, WheelContact(z, 0.0, 0.0, 0.0, p.radius));
     const double n = p.soil.n;

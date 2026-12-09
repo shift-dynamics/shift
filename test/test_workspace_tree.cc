@@ -12,6 +12,7 @@ parameters panel lists every parameter of the selected object */
 #include <QApplication>
 #include <QColor>
 #include <QDoubleSpinBox>
+#include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -42,6 +43,20 @@ static void EnsureWorkspaceApplication() {
     new QApplication(argc, argv);
   }
 }
+
+/* the application deleted after the last test, before the process exits:
+Qt Multimedia, which the workspace's audio player starts, tears down its
+audio backend with the application, and crashes in its exit handlers when
+the application is still there at exit */
+class WorkspaceApplicationTeardown : public ::testing::Environment {
+public:
+  void TearDown() override {
+    delete QApplication::instance();
+  }
+};
+
+static ::testing::Environment* const kWorkspaceApplicationTeardown =
+  ::testing::AddGlobalTestEnvironment(new WorkspaceApplicationTeardown);
 
 static std::vector<std::string> ChildTexts(const QTreeWidgetItem* item) {
   std::vector<std::string> texts;
@@ -559,24 +574,28 @@ static void ArrayOrders(const Json::Value& json, const std::string& path,
 TEST(WorkspaceTree, SavedModelKeepsTheOrderOfArrays) {
   EnsureWorkspaceApplication();
   InBuildDirectory directory;
-  // a model with many arrays: saved without edits it is the model file
+  // a model with many arrays: saved without edits, nothing is written
   {
     shift::gui::Workspace workspace;
     QString error;
     const std::string original =
-      std::string(SHIFT_EXAMPLES_DIR) + "/raptor/raptor.json";
+      std::string(SHIFT_EXAMPLES_DIR) + "/excavator/excavator_drive.json";
+    const auto time = std::filesystem::last_write_time(original);
     ASSERT_TRUE(workspace.Open(QString::fromStdString(original), &error))
       << error.toStdString();
-    ASSERT_TRUE(workspace.SaveModel("raptor_saved.json", &error))
-      << error.toStdString();
-    EXPECT_EQ(ReadJson("raptor_saved.json"), ReadJson(original));
+    ASSERT_TRUE(workspace.SaveModel(&error)) << error.toStdString();
+    EXPECT_EQ(std::filesystem::last_write_time(original), time);
   }
-  // with an edit: only the edited value differs, every array in its order
-  shift::gui::Workspace workspace;
-  QString error;
+  // with an edit, saved in place to a copy: only the edited value differs,
+  // every array in its order
   const std::string original =
     std::string(SHIFT_EXAMPLES_DIR) + "/force_modules/gear_mesh.json";
-  ASSERT_TRUE(workspace.Open(QString::fromStdString(original), &error))
+  std::filesystem::copy_file(
+    original, "gear_mesh_saved.json",
+    std::filesystem::copy_options::overwrite_existing);
+  shift::gui::Workspace workspace;
+  QString error;
+  ASSERT_TRUE(workspace.Open("gear_mesh_saved.json", &error))
     << error.toStdString();
   QTreeWidget* tree;
   QTreeWidget* parameters;
@@ -586,8 +605,7 @@ TEST(WorkspaceTree, SavedModelKeepsTheOrderOfArrays) {
   QTreeWidgetItem* row = FindItem(parameters, "initial_displacement");
   ASSERT_TRUE(row);
   EditParameter(parameters, "initial_displacement", "0.25");
-  ASSERT_TRUE(workspace.SaveModel("gear_mesh_saved.json", &error))
-    << error.toStdString();
+  ASSERT_TRUE(workspace.SaveModel(&error)) << error.toStdString();
   Json::Value expected = ReadJson(original);
   for(auto& joint : expected["assemblies"][0]["joints"]) {
     if(joint["name"].asString() == "wheel_bearing") {
@@ -700,6 +718,85 @@ TEST(WorkspaceTree, EyeShowsTheAxesOfFrames) {
   ASSERT_TRUE(workspace.Open(
     QString(SHIFT_EXAMPLES_DIR) + "/force_modules/gear_mesh.json", &error));
   EXPECT_EQ(FramesShown(workspace), 0u);
+}
+
+/* the Section box of the Simulation tab gives the viewport the plane cut:
+ * its normal, towards the half cut away, turned by the rotation, and its
+ * offset along it */
+TEST(WorkspaceTree, SectionBoxCutsTheModels) {
+  EnsureWorkspaceApplication();
+  InBuildDirectory directory;
+  shift::gui::Workspace workspace;
+  QString error;
+  ASSERT_TRUE(workspace.Open(
+    QString(SHIFT_EXAMPLES_DIR) + "/force_modules/gear_mesh.json", &error))
+    << error.toStdString();
+  const shift::gui::Viewport* viewport = workspace.get_viewport();
+  EXPECT_FALSE(viewport->get_section_enabled());
+
+  // z-x seen from -: the half at -y is cut away, the plane at y = 0.02
+  workspace.set_section(2, 1, 0.02, 0, 0.0);
+  EXPECT_TRUE(viewport->get_section_enabled());
+  EXPECT_NEAR(viewport->get_section_normal().x, 0.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_normal().y, -1.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_normal().z, 0.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_offset(), -0.02f, 1e-6f);
+
+  // x-y seen from +, turned 90 degrees about x: z turns to -y
+  workspace.set_section(0, 0, 0.5, 0, 90.0);
+  EXPECT_NEAR(viewport->get_section_normal().x, 0.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_normal().y, -1.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_normal().z, 0.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_offset(), 0.5f, 1e-6f);
+
+  // unchecking the box shows the whole models
+  QGroupBox* box = nullptr;
+  for(QGroupBox* b : workspace.findChildren<QGroupBox*>()) {
+    if(b->title() == "Section") {
+      box = b;
+    }
+  }
+  ASSERT_TRUE(box);
+  box->setChecked(false);
+  EXPECT_FALSE(viewport->get_section_enabled());
+}
+
+/* the grains box of the Simulation tab is shown for a model with the grains
+ * of a DEM, and colors them by their speed (Viewport::
+ * set_grain_speed_colors) */
+TEST(WorkspaceTree, GrainBoxColorsGrainsBySpeed) {
+  EnsureWorkspaceApplication();
+  InBuildDirectory directory;
+  shift::gui::Workspace workspace;
+  QGroupBox* box = nullptr;
+  for(QGroupBox* b : workspace.findChildren<QGroupBox*>()) {
+    if(b->title() == "Grains colored by speed") {
+      box = b;
+    }
+  }
+  ASSERT_TRUE(box);
+  QString error;
+  ASSERT_TRUE(workspace.Open(
+    QString(SHIFT_EXAMPLES_DIR) + "/dem/grain_shapes.json", &error))
+    << error.toStdString();
+  EXPECT_FALSE(box->isHidden());
+  const shift::gui::Viewport* viewport = workspace.get_viewport();
+  EXPECT_FALSE(viewport->get_grain_speed_colors());
+
+  workspace.set_grain_speed_colors(0.2, 0.1, 0.01);
+  EXPECT_TRUE(box->isChecked());
+  EXPECT_TRUE(viewport->get_grain_speed_colors());
+  EXPECT_FLOAT_EQ(viewport->get_grain_full_speed(), 0.2f);
+  EXPECT_FLOAT_EQ(viewport->get_grain_least_opacity(), 0.1f);
+  EXPECT_FLOAT_EQ(viewport->get_grain_rest_speed(), 0.01f);
+  box->setChecked(false);
+  EXPECT_FALSE(viewport->get_grain_speed_colors());
+
+  // a model without grains: no box
+  ASSERT_TRUE(workspace.Open(
+    QString(SHIFT_EXAMPLES_DIR) + "/force_modules/gear_mesh.json", &error))
+    << error.toStdString();
+  EXPECT_TRUE(box->isHidden());
 }
 
 TEST(WorkspaceTree, EyeHidesTerrainAndSoil) {
@@ -1103,6 +1200,32 @@ TEST(WorkspaceTree, SettingsPersist) {
   EXPECT_EQ(full.get_lod_tolerance(), 0.0);
   read.set_lod_tolerance(shift::gui::Settings::kDefaultLodTolerance);
 
+  // of images and videos: the tolerance, 0 allowed, and the factor of the
+  // draw distance, at least 1
+  EXPECT_EQ(json["rendering"]["export_lod_tolerance"].asDouble(),
+            shift::gui::Settings::kDefaultExportLodTolerance);
+  EXPECT_EQ(json["rendering"]["export_draw_distance_scale"].asDouble(),
+            shift::gui::Settings::kDefaultExportDrawDistanceScale);
+  read.set_export_lod_tolerance(0.0);
+  read.set_export_draw_distance_scale(5.0);
+  ASSERT_TRUE(read.Save(path));
+  shift::gui::Settings exported;
+  ASSERT_TRUE(exported.Load(path));
+  EXPECT_EQ(exported.get_export_lod_tolerance(), 0.0);
+  EXPECT_EQ(exported.get_export_draw_distance_scale(), 5.0);
+  read.set_export_lod_tolerance(
+    shift::gui::Settings::kDefaultExportLodTolerance);
+  read.set_export_draw_distance_scale(
+    shift::gui::Settings::kDefaultExportDrawDistanceScale);
+  for(const char* bad : {"{\"export_lod_tolerance\": -1}",
+                         "{\"export_draw_distance_scale\": 0.5}"}) {
+    std::ofstream(path) << bad;
+    shift::gui::Settings refused;
+    std::string refused_error;
+    EXPECT_FALSE(refused.Load(path, &refused_error)) << bad;
+    EXPECT_NE(refused_error.find("export_"), std::string::npos) << bad;
+  }
+
   // the ray tracer's render scale, from kMinimumRenderScale to 1
   EXPECT_EQ(json["rendering"]["render_scale"].asDouble(),
             shift::gui::Settings::kDefaultRenderScale);
@@ -1112,6 +1235,23 @@ TEST(WorkspaceTree, SettingsPersist) {
   ASSERT_TRUE(scaled.Load(path));
   EXPECT_EQ(scaled.get_render_scale(), 0.5);
   read.set_render_scale(shift::gui::Settings::kDefaultRenderScale);
+
+  // the ray traced view's output scale, 1 by default, from
+  // kMinimumRenderScale to 1
+  EXPECT_EQ(json["rendering"]["output_scale"].asDouble(), 1.0);
+  read.set_output_scale(0.5);
+  ASSERT_TRUE(read.Save(path));
+  shift::gui::Settings output_scaled;
+  ASSERT_TRUE(output_scaled.Load(path));
+  EXPECT_EQ(output_scaled.get_output_scale(), 0.5);
+  read.set_output_scale(1.0);
+  for(const char* scale : {"0.1", "1.5"}) {
+    std::ofstream(path) << "{\"output_scale\": " << scale << "}";
+    shift::gui::Settings bad_output;
+    std::string output_error;
+    EXPECT_FALSE(bad_output.Load(path, &output_error)) << scale;
+    EXPECT_NE(output_error.find("output_scale"), std::string::npos);
+  }
 
   // the joint color, as #rrggbb
   read.set_joint_color(QColor(0x20, 0x80, 0x40));
@@ -1153,11 +1293,14 @@ TEST(WorkspaceTree, SettingsPersist) {
               shift::gui::Settings::kDefaultRenderScale);
   }
 
-  // DLSS for the ray traced view: on, in Quality mode, by default
+  // DLSS for the ray traced view: on, in Quality mode, by default, without
+  // Ray Reconstruction
   EXPECT_TRUE(thick.is_dlss_enabled());
   EXPECT_EQ(thick.get_dlss_quality(), shift::gui::Dlss::Quality::kQuality);
+  EXPECT_FALSE(thick.is_ray_reconstruction_enabled());
   thick.set_dlss_enabled(false);
   thick.set_dlss_quality(shift::gui::Dlss::Quality::kUltraPerformance);
+  thick.set_ray_reconstruction_enabled(true);
   ASSERT_TRUE(thick.Save(path));
   {
     std::ifstream saved_file(path);
@@ -1166,12 +1309,20 @@ TEST(WorkspaceTree, SettingsPersist) {
     EXPECT_FALSE(saved_json["rendering"]["dlss"].asBool());
     EXPECT_EQ(saved_json["rendering"]["dlss_mode"].asString(),
               "ultra_performance");
+    EXPECT_TRUE(saved_json["rendering"]["ray_reconstruction"].asBool());
   }
   shift::gui::Settings upscaled;
   ASSERT_TRUE(upscaled.Load(path));
   EXPECT_FALSE(upscaled.is_dlss_enabled());
   EXPECT_EQ(upscaled.get_dlss_quality(),
             shift::gui::Dlss::Quality::kUltraPerformance);
+  EXPECT_TRUE(upscaled.is_ray_reconstruction_enabled());
+  std::ofstream(path) << "{\"ray_reconstruction\": \"yes\"}";
+  shift::gui::Settings bad_reconstruction;
+  std::string reconstruction_error;
+  EXPECT_FALSE(bad_reconstruction.Load(path, &reconstruction_error));
+  EXPECT_NE(reconstruction_error.find("ray_reconstruction"),
+            std::string::npos);
   std::ofstream(path) << "{\"dlss_mode\": \"fast\"}";
   shift::gui::Settings bad_mode;
   std::string mode_error;

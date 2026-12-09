@@ -27,10 +27,10 @@ struct Contact {
   ksl_SE3_t w_frame;    //!< contact frame in the fixed frame
   /*! velocity of the material point of the wheel at the contact point, in
    * the w frame (the slip velocities in x and y) */
-  ksl_vec3_t contact_velocity_w;
+  ksl_vec3_t contact_velocity_w = {{0.0, 0.0, 0.0}};
   /*! velocity of the contact center C, the w frame origin moving with the
    * wheel carrier (the wheel without its spin), in the w frame */
-  ksl_vec3_t center_velocity_w;
+  ksl_vec3_t center_velocity_w = {{0.0, 0.0, 0.0}};
   ksl_vec3_t spin_axis_w = {{0.0, 1.0, 0.0}}; //!< wheel spin axis (hub y
                                               //!< axis), in the w frame
   ksl_vec3_t hub_w = {{0.0, 0.0, 0.0}}; //!< the hub, in the w frame

@@ -1,3 +1,6 @@
+#include "shift/core/gpu/device.h"
+#include "shift/gui/dlss.h"
+#include "shift/gui/hardware_ray_tracing.h"
 #include "shift/gui/workspace.h"
 #include "shift/core/gpu/device.h"
 
@@ -29,13 +32,6 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
         return false;
       }
     }
-    if(parser.isSet("fps")) {
-      request.frame_rate = parser.value("fps").toInt(&ok);
-      if(!ok || request.frame_rate < 1) {
-        error = "--fps takes a number of frames per second of at least 1";
-        return false;
-      }
-    }
     if(parser.isSet("settle")) {
       request.settle = parser.value("settle").toInt(&ok);
       if(!ok || request.settle < 0) {
@@ -43,10 +39,17 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
         return false;
       }
     }
-  } else if(parser.isSet("start") || parser.isSet("fps") ||
-            parser.isSet("settle")) {
-    error = "--start, --fps and --settle need --video";
+  } else if(parser.isSet("start") || parser.isSet("settle")) {
+    error = "--start and --settle need --video";
     return false;
+  }
+  // an image's too: the exposure of the motion blur is a share of a frame
+  if(parser.isSet("fps")) {
+    request.frame_rate = parser.value("fps").toInt(&ok);
+    if(!ok || request.frame_rate < 1) {
+      error = "--fps takes a number of frames per second of at least 1";
+      return false;
+    }
   }
   if(parser.isSet("time")) {
     request.time = parser.value("time").toDouble(&ok);
@@ -116,18 +119,55 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
       return false;
     }
   }
+  if(parser.isSet("lod-tolerance")) {
+    request.lod_tolerance = parser.value("lod-tolerance").toDouble(&ok);
+    if(!ok || request.lod_tolerance < 0.0) {
+      error = "--lod-tolerance takes a number of pixels of at least 0";
+      return false;
+    }
+  }
+  if(parser.isSet("draw-distance-scale")) {
+    request.draw_distance_scale =
+      parser.value("draw-distance-scale").toDouble(&ok);
+    if(!ok || request.draw_distance_scale < 1.0) {
+      error = "--draw-distance-scale takes a factor of at least 1";
+      return false;
+    }
+  }
+  if(parser.isSet("frame-times")) {
+    if(request.video) {
+      error = "--frame-times needs --image, not --video";
+      return false;
+    }
+    request.frame_times = parser.value("frame-times").toInt(&ok);
+    if(!ok || request.frame_times < 1) {
+      error = "--frame-times takes a number of frames of at least 1";
+      return false;
+    }
+  }
   request.flex_mesh_surface = parser.isSet("mesh-surface");
   request.flex_mesh_edges = parser.isSet("mesh-edges");
   request.shell_facets = parser.isSet("shell-facets");
   request.flex_constrained_nodes = parser.isSet("constrained-nodes");
   request.flex_stresses = parser.isSet("stresses");
   request.hide_floor = parser.isSet("no-floor");
+  request.hide_overlay = parser.isSet("no-overlay");
+  request.no_audio = parser.isSet("no-audio");
   request.bilinear_terrain = parser.isSet("no-smooth-terrain");
   request.particle_spheres = parser.isSet("particle-spheres");
   request.follow_body = parser.value("follow");
   request.follow_ground = parser.isSet("follow-ground");
+  request.follow_drone = parser.isSet("follow-drone");
   if(request.follow_ground && request.follow_body.isEmpty()) {
     error = "--follow-ground needs --follow";
+    return false;
+  }
+  if(request.follow_drone && request.follow_body.isEmpty()) {
+    error = "--follow-drone needs --follow";
+    return false;
+  }
+  if(request.follow_drone && request.follow_ground) {
+    error = "--follow-drone and --follow-ground cannot be given together";
     return false;
   }
   return true;
@@ -152,7 +192,10 @@ int main(int argc, char* argv[]) {
      "file"},
     {"start", "with --video: the time of the first frame (default 0 s)",
      "seconds"},
-    {"fps", "with --video: frames per second (default 30)", "n"},
+    {"fps",
+     "with --video: frames per second (default 30); with --image, those of "
+     "the camera whose exposure --motion-blur takes",
+     "n"},
     {"settle",
      "with --video and --samples: ray trace the first frame this many times "
      "before recording, as if the view had been still that long",
@@ -174,6 +217,28 @@ int main(int argc, char* argv[]) {
      "this many for each frame of the video",
      "n"},
     {"no-floor", "with --image: hide the floor"},
+    {"no-overlay",
+     "with --image or --video: do not draw the model's overlay (its "
+     "readouts, as speed and gear)"},
+    {"no-audio",
+     "with --video: no sound track (the sound of the model's sound "
+     "sensors, as heard from the camera)"},
+    {"lod-tolerance",
+     "with --image or --video: the level of detail tolerance, pixels (0: "
+     "the meshes themselves); Settings > Rendering > Export level of detail "
+     "tolerance by default (2)",
+     "pixels"},
+    {"draw-distance-scale",
+     "with --image or --video: the factor of the draw distance of scenery; "
+     "Settings > Rendering > Export draw distance by default (3)",
+     "factor"},
+    {"gpu-profile",
+     "print the mean GPU time of each pass of the ray traced frames: after "
+     "an --image or --video, or every 300 frames in the viewer"},
+    {"frame-times",
+     "with --image: render the image this many times more first, and print "
+     "the time each frame takes (ms): the median, least and greatest",
+     "n"},
     {"deformation-scale",
      "with --image: draw the deformation of flexible bodies this many times "
      "as large",
@@ -212,11 +277,78 @@ int main(int argc, char* argv[]) {
      "the curve from the light of the scene to the colors of the screen: "
      "reinhard (default) or aces (filmic)",
      "curve"},
+    {"dlss",
+     "NVIDIA DLSS for the ray traced view in this session, in place of the "
+     "setting, and for --image and --video too (which otherwise do without "
+     "it): off, dlaa, quality, balanced, performance or ultra_performance",
+     "mode"},
+    {"output-scale",
+     "the share (0.25 to 1) of the window's width and height that the ray "
+     "traced view is made at before it is scaled up to the window, in this "
+     "session in place of the setting; for --image and --video only with "
+     "--dlss or --denoiser",
+     "share"},
+    {"denoiser",
+     "the denoiser of the ray traced view with DLSS in this session, in "
+     "place of the setting, and for --image and --video too: shift "
+     "(Shift's own) or ray_reconstruction (NVIDIA DLSS Ray Reconstruction)",
+     "denoiser"},
+    {"motion-blur",
+     "the motion blur of the ray traced view, in this session in place of "
+     "the setting, and for --image and --video: off, fast (each frame "
+     "blurred along the motion of its pixels) or shutter (images and "
+     "videos the mean of their --samples spread through the exposure)",
+     "blur"},
+    {"shutter-angle",
+     "the share of each frame, of 360 degrees, that the shutter is open "
+     "for --motion-blur, in this session in place of the setting (default "
+     "180)",
+     "degrees"},
+    {"section",
+     "show a section of the models, as the Section box of the Simulation "
+     "tab: the plane x-y, y-z or z-x, seen from its + or - side (the half "
+     "on that side is cut away), offset from the origin along its normal, "
+     "and turned by ANGLE degrees about the x, y or z AXIS, e.g. "
+     "z-x,+,0.01 or x-y,-,0,x,30",
+     "PLANE,SIDE,OFFSET[,AXIS,ANGLE]"},
+    {"grain-speed",
+     "color the grains of DEMs by their speed, as the Grains box of the "
+     "Simulation tab: opaque, in the color at 1 of the color map, from "
+     "FULL (model length units per second) on; at rest, and slower than "
+     "REST (default 0), seen through with OPACITY (default 0.05)",
+     "FULL[,OPACITY[,REST]]"},
     {"follow-ground",
      "with --follow: follow the ground under the body, level, so that the "
      "body is seen to bounce and tilt"},
+    {"follow-drone",
+     "with --follow: follow the body with a camera drone, which takes off "
+     "from the start's view and keeps that place from the body, behind it "
+     "measured from the direction it moves in, flying over the ground and "
+     "around the trees"},
+    {"no-hardware-ray-tracing",
+     "ray trace with compute shaders, not the GPU's ray tracing hardware"},
+    {"no-opacity-micromaps",
+     "with hardware ray tracing: test alpha-cut-out leaves in a shader, "
+     "without opacity micromaps"},
+    {"dlss-log", "log the NVIDIA NGX (DLSS) runtime verbosely"},
+    {"vulkan-validation",
+     "enable the Khronos Vulkan validation layer; its messages are logged "
+     "as warnings"},
+    {"gpu-device",
+     "the Vulkan device for GPU computation (SPH soil, DEM particles): the "
+     "first whose name contains this, e.g. llvmpipe (default: a discrete "
+     "GPU, else an integrated one, else any)",
+     "name"},
   });
   parser.process(app);
+  shift::gui::HardwareRayTracing::set_enabled(
+    !parser.isSet("no-hardware-ray-tracing"));
+  shift::gui::HardwareRayTracing::set_opacity_micromaps(
+    !parser.isSet("no-opacity-micromaps"));
+  shift::gui::Dlss::set_logging(parser.isSet("dlss-log"));
+  shift::core::gpu::Device::set_validation(parser.isSet("vulkan-validation"));
+  shift::core::gpu::Device::set_default_name(
+    parser.value("gpu-device").toStdString());
 
   shift::gui::Workspace::ImageRequest request;
   const bool image = parser.isSet("image") || parser.isSet("video");
@@ -252,6 +384,7 @@ int main(int argc, char* argv[]) {
   QApplication::setPalette(palette);
 
   shift::gui::Workspace window;
+  window.set_gpu_profile(parser.isSet("gpu-profile"));
   if(parser.isSet("exposure")) {
     bool ok = false;
     const double stops = parser.value("exposure").toDouble(&ok);
@@ -269,6 +402,103 @@ int main(int argc, char* argv[]) {
       std::fprintf(stderr, "shift: --tone-map takes reinhard or aces\n");
       return 1;
     }
+  }
+  if(parser.isSet("dlss")) {
+    const std::string mode = parser.value("dlss").toStdString();
+    shift::gui::Dlss::Quality quality = shift::gui::Dlss::Quality::kQuality;
+    if(mode == "off") {
+      window.set_dlss(false, quality);
+    } else if(shift::gui::Dlss::FindQuality(mode, quality)) {
+      window.set_dlss(true, quality);
+    } else {
+      std::fprintf(stderr, "shift: --dlss takes off, dlaa, quality, "
+                           "balanced, performance or ultra_performance\n");
+      return 1;
+    }
+  }
+  if(parser.isSet("output-scale")) {
+    bool ok = false;
+    const double scale = parser.value("output-scale").toDouble(&ok);
+    if(!ok || scale < 0.25 || scale > 1.0) {
+      std::fprintf(stderr, "shift: --output-scale takes a share from 0.25 "
+                           "to 1\n");
+      return 1;
+    }
+    window.set_output_scale(float(scale));
+  }
+  if(parser.isSet("denoiser")) {
+    const QString denoiser = parser.value("denoiser");
+    if(denoiser != "shift" && denoiser != "ray_reconstruction") {
+      std::fprintf(stderr,
+                   "shift: --denoiser takes shift or ray_reconstruction\n");
+      return 1;
+    }
+    window.set_ray_reconstruction(denoiser == "ray_reconstruction");
+  }
+  if(parser.isSet("motion-blur")) {
+    const QString blur = parser.value("motion-blur");
+    if(blur == "off") {
+      window.set_motion_blur(shift::gui::Viewport::MotionBlur::kOff);
+    } else if(blur == "fast") {
+      window.set_motion_blur(shift::gui::Viewport::MotionBlur::kFast);
+    } else if(blur == "shutter") {
+      window.set_motion_blur(shift::gui::Viewport::MotionBlur::kShutter);
+    } else {
+      std::fprintf(stderr,
+                   "shift: --motion-blur takes off, fast or shutter\n");
+      return 1;
+    }
+  }
+  if(parser.isSet("shutter-angle")) {
+    bool ok = false;
+    const double degrees = parser.value("shutter-angle").toDouble(&ok);
+    if(!ok || degrees < 1.0 || degrees > 360.0) {
+      std::fprintf(stderr, "shift: --shutter-angle takes degrees from 1 to "
+                           "360\n");
+      return 1;
+    }
+    window.set_shutter_angle(float(degrees));
+  }
+  if(parser.isSet("section")) {
+    const QStringList section = parser.value("section").split(',');
+    const QStringList planes = {"x-y", "y-z", "z-x"};
+    const QStringList sides = {"+", "-"};
+    const QStringList axes = {"x", "y", "z"};
+    bool ok_offset = false, ok_angle = true;
+    const int size = int(section.size());
+    const int plane = size > 0 ? int(planes.indexOf(section[0])) : -1;
+    const int side = size > 1 ? int(sides.indexOf(section[1])) : -1;
+    const double offset = size > 2 ? section[2].toDouble(&ok_offset) : 0.0;
+    const int axis = size == 5 ? int(axes.indexOf(section[3])) : 0;
+    const double angle = size == 5 ? section[4].toDouble(&ok_angle) : 0.0;
+    if((size != 3 && size != 5) || plane < 0 || side < 0 || !ok_offset ||
+       axis < 0 || !ok_angle) {
+      std::fprintf(stderr, "shift: --section takes PLANE,SIDE,OFFSET or "
+                           "PLANE,SIDE,OFFSET,AXIS,ANGLE: PLANE x-y, y-z or "
+                           "z-x, SIDE + or -, AXIS x, y or z, e.g. "
+                           "z-x,+,0.01\n");
+      return 1;
+    }
+    window.set_section(plane, side, offset, axis, angle);
+  }
+  if(parser.isSet("grain-speed")) {
+    const QStringList grain = parser.value("grain-speed").split(',');
+    bool ok_full = false, ok_opacity = true;
+    const double full = grain[0].toDouble(&ok_full);
+    const double opacity =
+      grain.size() > 1 ? grain[1].toDouble(&ok_opacity) : 0.05;
+    bool ok_rest = true;
+    const double rest = grain.size() > 2 ? grain[2].toDouble(&ok_rest) : 0.0;
+    if(grain.size() > 3 || !ok_full || !(full > 0.0) || !ok_opacity ||
+       !(opacity > 0.0 && opacity <= 1.0) || !ok_rest ||
+       !(rest >= 0.0 && rest < full)) {
+      std::fprintf(stderr, "shift: --grain-speed takes "
+                           "FULL[,OPACITY[,REST]]: a speed above 0, an "
+                           "opacity above 0, at most 1, and a speed of rest "
+                           "from 0 to below FULL, e.g. 0.02,0.05,0.001\n");
+      return 1;
+    }
+    window.set_grain_speed_colors(full, opacity, rest);
   }
   window.show();
   if(!parser.positionalArguments().isEmpty()) {

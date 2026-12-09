@@ -18,7 +18,7 @@ layout(std430, binding = 1) readonly buffer SphereOffset { vec4 sphere_offset[];
 layout(std430, binding = 2) readonly buffer SphereArm { vec4 sphere_arm[]; };
 layout(std430, binding = 3) readonly buffer SphereVelocity { vec4 sphere_velocity[]; };
 layout(std430, binding = 4) readonly buffer SphereOmega { vec4 sphere_omega[]; };
-layout(std430, binding = 5) readonly buffer NeighborCount { uint neighbor_count[]; };
+layout(std430, binding = 5) readonly buffer NeighborList { uvec2 neighbor_list[]; }; // start, count
 layout(std430, binding = 6) readonly buffer Neighbor { uint neighbor[]; };
 layout(std430, binding = 7) buffer History { vec4 history[]; };
 layout(std430, binding = 8) buffer WallHistory { vec4 wall_history[]; };
@@ -87,7 +87,7 @@ void Write(uint c, vec3 n, float bias, float mu, float rolling, vec3 la,
 
 void main() {
   const uint s = gl_GlobalInvocationID.x;
-  if(s >= spheres) {
+  if(s >= spheres || (flags[1] & kOutOfRoom) != 0u) {
     return;
   }
   writing = mode == 1u;
@@ -98,8 +98,8 @@ void main() {
   const vec3 va = sphere_velocity[s].xyz, wa = sphere_omega[s].xyz;
   const vec3 zero = vec3(0.0);
   /* the pairs, by the lower sphere */
-  const uint base = s * max_neighbors;
-  for(uint k = 0u; k < neighbor_count[s]; k++) {
+  const uint base = neighbor_list[s].x;
+  for(uint k = 0u; k < neighbor_list[s].y; k++) {
     const uint t = neighbor[base + k];
     if(t < s) {
       continue;

@@ -13,9 +13,7 @@ than the limit, kBvhMaxDepth by default */
 
 #include "shift/gui/bvh.h"
 
-using shift::gui::BvhNode;
-
-static bool Contains(const BvhNode& outer, const BvhNode& inner) {
+static bool Contains(const shift::gui::BvhNode& outer, const shift::gui::BvhNode& inner) {
   for(int k = 0; k < 3; k++) {
     if(inner.box_min[k] < outer.box_min[k] ||
        inner.box_max[k] > outer.box_max[k]) {
@@ -58,14 +56,14 @@ protected:
 
   static constexpr int kCount = 5000;
   std::vector<float> box_min_, box_max_;
-  std::vector<BvhNode> nodes_;
+  std::vector<shift::gui::BvhNode> nodes_;
 };
 
 TEST_F(InstanceBvh, EveryInstanceInOneLeaf) {
   ASSERT_EQ(nodes_.size(), size_t(2 * kCount - 1));
   std::multiset<int> leaves;
   for(size_t i = 0; i < nodes_.size(); i++) {
-    const BvhNode& node = nodes_[i];
+    const shift::gui::BvhNode& node = nodes_[i];
     if(node.triangle_count < 0) {
       ASSERT_LT(size_t(node.right_or_first), nodes_.size());
       EXPECT_TRUE(Contains(node, nodes_[i + 1]));
@@ -109,7 +107,7 @@ TEST_F(InstanceBvh, RayQueriesMatchBruteForce) {
     while(!stack.empty()) {
       const int index = stack.back();
       stack.pop_back();
-      const BvhNode& node = nodes_[index];
+      const shift::gui::BvhNode& node = nodes_[index];
       if(!BoxHit(origin, inverse_direction, node.box_min, node.box_max)) {
         continue;
       }
@@ -125,7 +123,7 @@ TEST_F(InstanceBvh, RayQueriesMatchBruteForce) {
 }
 
 /* the deepest level of a leaf, the root at 0 */
-static int MaxDepth(const std::vector<BvhNode>& nodes) {
+static int MaxDepth(const std::vector<shift::gui::BvhNode>& nodes) {
   int deepest = 0;
   std::vector<std::pair<int, int>> stack = {{0, 0}}; // node, depth
   while(!stack.empty()) {
@@ -167,7 +165,7 @@ TEST(TriangleBvh, DepthIsLimited) {
   }
   std::vector<shift::gui::RtTriangle> unlimited = triangles;
   EXPECT_GT(MaxDepth(shift::gui::BuildBvh(unlimited, nullptr, 1000)), kLimit);
-  const std::vector<BvhNode> nodes =
+  const std::vector<shift::gui::BvhNode> nodes =
     shift::gui::BuildBvh(triangles, nullptr, kLimit);
   ASSERT_FALSE(nodes.empty());
   EXPECT_EQ(MaxDepth(nodes), kLimit);
@@ -175,7 +173,7 @@ TEST(TriangleBvh, DepthIsLimited) {
   // every triangle in one leaf, inside its box, and children inside parents
   std::multiset<int> leaves;
   for(size_t i = 0; i < nodes.size(); i++) {
-    const BvhNode& node = nodes[i];
+    const shift::gui::BvhNode& node = nodes[i];
     if(node.triangle_count < 0) {
       ASSERT_LT(size_t(node.right_or_first), nodes.size());
       EXPECT_TRUE(Contains(node, nodes[i + 1]));
@@ -210,7 +208,7 @@ TEST(InstanceBvhEdge, EmptyAndSingle) {
 
 /* the tight box of the triangles under node i */
 static void TightBox(const std::vector<shift::gui::RtTriangle>& triangles,
-                     const std::vector<BvhNode>& nodes, size_t i, float lo[3],
+                     const std::vector<shift::gui::BvhNode>& nodes, size_t i, float lo[3],
                      float hi[3]) {
   std::fill(lo, lo + 3, 1e30f);
   std::fill(hi, hi + 3, -1e30f);
@@ -250,9 +248,9 @@ TEST(TriangleBvh, RefitFollowsTheTriangles) {
       v[2] = 0.01f * unit(random);
     }
   }
-  std::vector<BvhNode> nodes = shift::gui::BuildBvh(triangles);
+  std::vector<shift::gui::BvhNode> nodes = shift::gui::BuildBvh(triangles);
   ASSERT_GT(nodes.size(), 3u);
-  const std::vector<BvhNode> built = nodes;
+  const std::vector<shift::gui::BvhNode> built = nodes;
   // bent out of its plane
   for(auto& t : triangles) {
     for(float* v : {t.v0, t.v1, t.v2}) {

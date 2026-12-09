@@ -27,6 +27,10 @@ struct Instance { // keep in sync with raytrace.comp
                       // of detail, finest first, for shadow and bounce rays
   vec4 lod_errors;    // how far each level strays from the mesh (m, world)
   vec4 flex;          // as in raytrace.comp
+  vec4 sphere;        // as in raytrace.comp
+  vec4 reach;
+  ivec4 camera;
+  ivec4 owner;
 };
 
 layout(std140, binding = 0) uniform Denoise { // keep in sync with svgf_*.comp

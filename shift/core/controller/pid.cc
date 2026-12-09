@@ -98,7 +98,7 @@ void shift::core::controller::PID::Connect() {
                                    ": cannot set an input of itself");
     }
     try {
-      component_->ConnectInput(input_name_, FullyQualifiedName(get_name()));
+      component_->ConnectInput(input_name_, FullyQualifiedName(get_name()), this);
     } catch(const shift::core::Exception& e) {
       throw shift::core::Exception("Controller " + get_name() + ": " +
                                    e.what());

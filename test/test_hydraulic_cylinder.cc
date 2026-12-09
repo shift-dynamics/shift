@@ -17,12 +17,9 @@ load, the speed of an open valve, and the relief valve */
 #include "shift/core/force_module/hydraulic_cylinder.h"
 #include "shift/core/force_module/table.h"
 
-using shift::core::force_module::HydraulicCylinder;
-using shift::core::force_module::Table;
-
 TEST(Table, PassesThroughItsPointsWithoutOvershoot) {
-  const Table table({0.0, 1.0, 2.0, 3.0, 4.0}, {0.0, 0.0, 1.0, 1.0, 3.0},
-                    Table::Extrapolation::kHold);
+  const shift::core::force_module::Table table({0.0, 1.0, 2.0, 3.0, 4.0}, {0.0, 0.0, 1.0, 1.0, 3.0},
+                    shift::core::force_module::Table::Extrapolation::kHold);
   const std::vector<double> x = {0.0, 1.0, 2.0, 3.0, 4.0};
   const std::vector<double> y = {0.0, 0.0, 1.0, 1.0, 3.0};
   for(size_t k = 0; k < x.size(); k++) {
@@ -46,8 +43,8 @@ TEST(Table, PassesThroughItsPointsWithoutOvershoot) {
 }
 
 TEST(Table, SlopeIsTheDerivativeAndContinuous) {
-  const Table table({0.0, 0.5, 2.0, 2.5}, {1.0, 2.0, 2.5, 5.0},
-                    Table::Extrapolation::kLinear);
+  const shift::core::force_module::Table table({0.0, 0.5, 2.0, 2.5}, {1.0, 2.0, 2.5, 5.0},
+                    shift::core::force_module::Table::Extrapolation::kLinear);
   const double h = 1e-6;
   for(double x = -0.5; x <= 3.0; x += 0.0625) {
     double slope;
@@ -65,10 +62,10 @@ TEST(Table, SlopeIsTheDerivativeAndContinuous) {
 }
 
 TEST(Table, RejectsUnorderedPoints) {
-  EXPECT_THROW(Table::FromPairs({0, 1, 0, 2}, Table::Extrapolation::kHold,
+  EXPECT_THROW(shift::core::force_module::Table::FromPairs({0, 1, 0, 2}, shift::core::force_module::Table::Extrapolation::kHold,
                                 "test"),
                shift::core::Exception);
-  EXPECT_THROW(Table::FromPairs({0, 1, 1}, Table::Extrapolation::kHold,
+  EXPECT_THROW(shift::core::force_module::Table::FromPairs({0, 1, 1}, shift::core::force_module::Table::Extrapolation::kHold,
                                 "test"),
                shift::core::Exception);
 }
@@ -122,9 +119,9 @@ static void LoadCylinder(shift::core::Context& context, const std::string& name,
   }
 }
 
-static HydraulicCylinder* FindCylinder(shift::core::Context& context) {
+static shift::core::force_module::HydraulicCylinder* FindCylinder(shift::core::Context& context) {
   for(auto module : context.get_active_force_modules()) {
-    if(auto cylinder = dynamic_cast<HydraulicCylinder*>(module)) {
+    if(auto cylinder = dynamic_cast<shift::core::force_module::HydraulicCylinder*>(module)) {
       return cylinder;
     }
   }
@@ -202,9 +199,9 @@ TEST(HydraulicCylinder, HoldSharesALoadEqually) {
                   "name": "second", "joint": "slide", "stroke": 0.5,
                   "bore_diameter": 0.05, "rod_diameter": 0.03, )") +
                  kHanging + "}");
-  std::vector<HydraulicCylinder*> cylinders;
+  std::vector<shift::core::force_module::HydraulicCylinder*> cylinders;
   for(auto module : context.get_active_force_modules()) {
-    if(auto cylinder = dynamic_cast<HydraulicCylinder*>(module)) {
+    if(auto cylinder = dynamic_cast<shift::core::force_module::HydraulicCylinder*>(module)) {
       cylinders.push_back(cylinder);
     }
   }

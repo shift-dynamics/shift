@@ -19,10 +19,11 @@ layout(std430, binding = 4) buffer WallHistory { vec4 wall_history[]; };
 layout(std430, binding = 5) buffer TriangleHistory { vec4 triangle_history[]; };
 layout(std430, binding = 6) buffer BodyImpulse { float body_impulse[]; };
 layout(std430, binding = 7) readonly buffer Control { NscControl control; };
+layout(std430, binding = 8) readonly buffer Flags { uint flags[]; };
 
 void main() {
   const uint s = gl_GlobalInvocationID.x;
-  if(s >= spheres) {
+  if(s >= spheres || (flags[1] & kOutOfRoom) != 0u) {
     return;
   }
   const uint end = min(contact_start[s + 1u], control.count);

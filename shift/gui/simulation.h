@@ -2,8 +2,10 @@
 #define SHIFT_GUI_SIMULATION_H_
 
 #include "shift/core/dem/dem.h"
+#include "shift/core/parameter/include.h"
 #include "shift/core/topology.h"
 #include "shift/gui/scene.h"
+#include "shift/gui/sound_tracks.h"
 
 #include <QFloat16>
 
@@ -32,6 +34,9 @@ class Dem;
 }
 namespace light {
 class Base;
+}
+namespace overlay {
+class Readout;
 }
 namespace terrain {
 class Base;
@@ -73,8 +78,16 @@ Follows the conventions of the original OpenGL workspace:
   normalized) and draws each grain as an instance of the mesh of its shape
   (Scene::grain_count). Run and AdoptShownState restart the grains from
   those shown (Dem::SetGrains), without the history of their contacts,
-  Reset from the grains as the model placed them. An HDF5 log holds no
-  grains: they are shown as the model placed them.
+  Reset from the grains as the model placed them. An HDF5 log holds the
+  grains of each row (/dem, see logger::HDF5), which become those of its
+  knot points; in a log without them, the grains are shown as the model
+  placed them.
+- The readouts of the overlay (shift::core::overlay::Readout) are recorded
+  at each knot point, the values of their sources, and shown as their text
+  (Poses::overlay) at the time shown, at their sample times
+  (shift::core::overlay::Base::SampleTime), interpolated linearly or held.
+  An HDF5 log gives the outputs it recorded (/<kind>/<component>/<output>);
+  a readout of one it did not record shows an em dash.
 - The workspace jogs joints by editing q in the context directly. That is
   only possible while no simulation is being computed; AdoptShownState
   first moves the context to the configuration shown and discards the
@@ -123,6 +136,11 @@ public:
 
   shift::core::Context* get_context() {
     return context_.get();
+  }
+
+  /*! \brief the sounds of the run, from its sound sensors */
+  SoundTracks& get_sound_tracks() {
+    return sound_tracks_;
   }
 
   const Scene& get_scene() const {
@@ -181,6 +199,14 @@ public:
   double get_shown_time() const {
     return shown_time_;
   }
+
+  /*! \brief the poses of the bodies (Poses::bodies, without the grains) at
+   * time t, interpolated between the knot points as ShowTime does, without
+   * changing what is shown; t is clamped to the computed range and returned
+   * in time. False without recorded results. The motion blur of the
+   * viewport takes the poses at the opening and the closing of the
+   * shutter from it (Viewport::set_motion_blur) */
+  bool BodyPosesAt(double t, std::vector<ksl_SE3f_t>& bodies, double& time);
 
   // ------------------------------------------------------- editing q
 
@@ -443,10 +469,12 @@ private:
   struct StopRequested {};
 
   /*! \brief load the model file path, with Context::set_file_map; from
-   * model if it is given, as if read from path */
+   * model if it is given, as if read from path; with origins, those of the
+   * model when its includes were expanded, if given (Context::LoadJSON) */
   void LoadModel(const std::string& path,
                  std::map<std::string, std::string> file_map,
-                 const Json::Value* model = nullptr);
+                 const Json::Value* model = nullptr,
+                 const shift::core::parameter::Origins* origins = nullptr);
   /*! \brief load the model of an HDF5 log and its rows */
   void LoadLog(const std::string& filename);
   /*! \brief no model loaded: the context, the scene and the results
@@ -464,6 +492,11 @@ private:
   void JoinWorker();
   void Work();
   void Observe(double time, const std::vector<double>& y);
+  /*! \brief the readouts of the overlay of the context, into readouts_ and
+   * scene_.readouts */
+  void AddReadouts();
+  /*! \brief shown_overlay_ at time t from the knot points; mutex_ held */
+  void ShowOverlay(double t);
   void ClearResults();
   /*! \brief poses of the bodies from the displacements in dhva */
   void UpdatePoses(const shift::core::topology::DHVA& dhva);
@@ -499,6 +532,7 @@ private:
   // shared with the worker, guarded by mutex_
   std::thread worker_;
   std::mutex mutex_;
+  SoundTracks sound_tracks_; //!< the sound sensors' output, by output time
   bool computing_ = false;
   bool stop_requested_ = false;
   std::string error_;
@@ -514,18 +548,31 @@ private:
   /*! the intensity of each light of the scene at each knot point,
    * light_sources_.size() each */
   std::vector<float> light_values_;
+  /*! the values of the sources of the readouts at each knot point,
+   * overlay_value_count_ each */
+  std::vector<double> overlay_values_;
   double wall_start_ = 0.0;
   double real_time_factor_ = 0.0;
 
   // GUI thread only
   shift::core::topology::DHVA playback_dhva_;
   std::vector<double> interpolated_;
+  /*! BodyPosesAt's, apart from those of the time shown */
+  shift::core::topology::DHVA other_dhva_;
+  std::vector<double> other_state_;
   double shown_time_ = 0.0;
   Poses poses_;
   bool poses_changed_ = false;
   /*! the light of the model of each of the scene's lights */
   std::vector<const shift::core::light::Base*> light_sources_;
   std::vector<float> shown_lights_; /*!< their intensities at the time shown */
+  /*! the readouts of the overlay of the model, those of Scene::readouts */
+  std::vector<const shift::core::overlay::Readout*> readouts_;
+  /*! the first of the values of each readout's sources in a knot point's
+   * row of overlay_values_, which holds overlay_value_count_ */
+  std::vector<size_t> readout_first_;
+  size_t overlay_value_count_ = 0;
+  std::vector<OverlayText> shown_overlay_; /*!< their text at the time shown */
   std::vector<ScmView> scm_views_;
   std::vector<DemView> dem_views_;
   shift::core::dem::State worker_grains_; /*!< worker thread */

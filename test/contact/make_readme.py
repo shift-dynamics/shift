@@ -89,14 +89,14 @@ for name,text in NO_FIGURE:
 out.append('''
 ## Making the figures
 
-`contact_record.cc` writes what each test computed when `SHIFT_CONTACT_RECORD` names a
-directory, and `make_figures.py` turns those records into models and renders them with the
+`contact_record.cc` writes what each test computed to the directory given to
+`--contact-record`, and `make_figures.py` turns those records into models and renders them with the
 viewer. It needs a release build, a display and ImageMagick, and windows appear as it
 renders. The records of the track models are over 1 GB each.
 
 ```bash
 mkdir -p /tmp/contact
-SHIFT_CONTACT_RECORD=/tmp/contact build-release/test/shift-test --gtest_filter='%s'
+build-release/test/shift-test --contact-record /tmp/contact --gtest_filter='%s'
 python3 test/contact/make_figures.py /tmp/contact test/contact/images
 ```
 
