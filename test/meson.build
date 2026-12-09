@@ -49,6 +49,7 @@ test_sources = [
   'test_refactor_criterion.cc',
   'test_mesh_scale.cc',
   'test_simplify.cc',
+  'test_aerodynamics.cc',
   'test_applied_load.cc',
   'test_sensors.cc',
   'test_bushing.cc',

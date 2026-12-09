@@ -1,4 +1,6 @@
 core_src += files(
+  'aerodynamic_downforce.cc',
+  'aerodynamic_drag.cc',
   'applied_load.cc',
   'base.cc',
   'beam.cc',
