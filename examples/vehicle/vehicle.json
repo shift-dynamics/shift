@@ -24,43 +24,12 @@
         "absolute_error": 0.0001,
         "omega_n": 50.0
       }
-    ],
-    "loggers": [
-      {
-        "type": "csv",
-        "csv_logfile": "vehicle.csv",
-        "timestamp_logfile": false
-      }
     ]
   },
   "frames": [
     {
-      "name": "overhead_1",
-      "T": [6.0, -6.0, -24.0],
-      "R": [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]]
-    },
-    {
-      "name": "overhead_2",
-      "T": [-6.0, -6.0, -24.0],
-      "R": [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]]
-    }
-  ],
-  "lights": [
-    {
-      "name": "overhead_1",
-      "type": "point",
-      "parent": ["fixed", "overhead_1"],
-      "Ka": [0.1, 0.1, 0.1],
-      "Kd": [0.6, 0.6, 0.6],
-      "Ks": [0.2, 0.2, 0.2]
-    },
-    {
-      "name": "overhead_2",
-      "type": "point",
-      "parent": ["fixed", "overhead_2"],
-      "Ka": [0.1, 0.1, 0.1],
-      "Kd": [0.6, 0.6, 0.6],
-      "Ks": [0.2, 0.2, 0.2]
+      "name": "vehicle",
+      "T": [0.0, 0.0, 0.0]
     }
   ],
   "assemblies": [
@@ -173,7 +142,9 @@
           "name": "chassis",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["frame.obj", "frame.mtl"]
             }
           ],
@@ -200,12 +171,20 @@
             },
             {
               "name": "left_trailing_arm",
-              "R": [[-0.5, -0.8660254037844387, 0], [0.8660254037844387, -0.5, 0], [0, 0, 1]],
+              "R": [
+                [-0.5, -0.8660254037844387, 0],
+                [0.8660254037844387, -0.5, 0],
+                [0, 0, 1]
+              ],
               "T": [-1.05670201, -0.48986, 0]
             },
             {
               "name": "left_rear_shock",
-              "R": [[-0.5, -0.8660254037844387, 0], [0.8660254037844387, -0.5, 0], [0, 0, 1]],
+              "R": [
+                [-0.5, -0.8660254037844387, 0],
+                [0.8660254037844387, -0.5, 0],
+                [0, 0, 1]
+              ],
               "T": [-1.18001585, -0.57627416, -0.37]
             },
             {
@@ -234,7 +213,9 @@
           "name": "left_control_arm",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["left_control_arm.obj", "left_control_arm.mtl"]
             }
           ],
@@ -259,7 +240,9 @@
           "name": "right_control_arm",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["right_control_arm.obj", "right_control_arm.mtl"]
             }
           ],
@@ -284,19 +267,29 @@
           "name": "left_trailing_arm",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["left_trailing_arm.obj", "left_trailing_arm.mtl"]
             }
           ],
           "frames": [
             {
               "name": "chassis",
-              "R": [[-0.5, -0.8660254037844387, 0], [0.8660254037844387, -0.5, 0], [0, 0, 1]],
+              "R": [
+                [-0.5, -0.8660254037844387, 0],
+                [0.8660254037844387, -0.5, 0],
+                [0, 0, 1]
+              ],
               "T": [0.33774991, 0.3246, 0.0762]
             },
             {
               "name": "left_rear_shock",
-              "R": [[-0.5, -0.8660254037844387, 0], [0.8660254037844387, -0.5, 0], [0, 0, 1]],
+              "R": [
+                [-0.5, -0.8660254037844387, 0],
+                [0.8660254037844387, -0.5, 0],
+                [0, 0, 1]
+              ],
               "T": [0.15472432, 0.20160962, 0.0612]
             }
           ],
@@ -315,19 +308,29 @@
           "name": "right_trailing_arm",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["right_trailing_arm.obj", "right_trailing_arm.mtl"]
             }
           ],
           "frames": [
             {
               "name": "chassis",
-              "R": [[0.5, -0.8660254037844386, 0], [0.8660254037844386, 0.5, 0], [0, 0, 1.0]],
+              "R": [
+                [0.5, -0.8660254037844386, 0],
+                [0.8660254037844386, 0.5, 0],
+                [0, 0, 1.0]
+              ],
               "T": [0.33774991, -0.3246, 0.0762]
             },
             {
               "name": "right_rear_shock",
-              "R": [[0.5, -0.8660254037844386, 0], [0.8660254037844386, 0.5, 0], [0, 0, 1.0]],
+              "R": [
+                [0.5, -0.8660254037844386, 0],
+                [0.8660254037844386, 0.5, 0],
+                [0, 0, 1.0]
+              ],
               "T": [0.1259797, -0.1770484, 0.0386536]
             }
           ],
@@ -346,7 +349,9 @@
           "name": "left_steering_knuckle",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["left_steering_knuckle.obj", "left_steering_knuckle.mtl"]
             }
           ],
@@ -384,7 +389,9 @@
           "name": "right_steering_knuckle",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["right_steering_knuckle.obj", "right_steering_knuckle.mtl"]
             }
           ],
@@ -422,7 +429,9 @@
           "name": "left_front_shock",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["front_shock.obj", "front_shock.mtl"]
             }
           ],
@@ -441,7 +450,9 @@
           "name": "right_front_shock",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["front_shock.obj", "front_shock.mtl"]
             }
           ],
@@ -460,7 +471,9 @@
           "name": "left_front_wheel",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["left_wheel.obj", "left_wheel.mtl"]
             }
           ],
@@ -479,7 +492,9 @@
           "name": "left_rear_wheel",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["left_wheel.obj", "left_wheel.mtl"]
             }
           ],
@@ -498,7 +513,9 @@
           "name": "right_front_wheel",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["right_wheel.obj", "right_wheel.mtl"]
             }
           ],
@@ -517,7 +534,9 @@
           "name": "right_rear_wheel",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["right_wheel.obj", "right_wheel.mtl"]
             }
           ],
@@ -536,7 +555,9 @@
           "name": "steering_rack",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["steering_rack.obj", "steering_rack.mtl"]
             }
           ],
@@ -565,7 +586,9 @@
           "name": "left_rear_shock_lower",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["rear_shock_lower.obj", "rear_shock_lower.mtl"]
             }
           ],
@@ -584,7 +607,9 @@
           "name": "right_rear_shock_lower",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["rear_shock_lower.obj", "rear_shock_lower.mtl"]
             }
           ],
@@ -603,7 +628,9 @@
           "name": "left_rear_shock_upper",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["rear_shock_upper.obj", "rear_shock_upper.mtl"]
             }
           ],
@@ -622,7 +649,9 @@
           "name": "right_rear_shock_upper",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["rear_shock_upper.obj", "rear_shock_upper.mtl"]
             }
           ],
@@ -641,7 +670,9 @@
           "name": "right_steering_link",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["steering_link.obj", "steering_link.mtl"]
             }
           ],
@@ -666,7 +697,9 @@
           "name": "left_steering_link",
           "geometry": [
             {
-              "type": "mesh", "texture_mapping": "triplanar", "texture_scale": 0.5,
+              "type": "mesh",
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.5,
               "filename": ["steering_link.obj", "steering_link.mtl"]
             }
           ],
@@ -692,14 +725,8 @@
         {
           "name": "A",
           "type": "prismatic",
-          "parent": [
-            ["fixed"],
-            "origin"
-          ],
-          "child": [
-            ["1"],
-            "origin"
-          ],
+          "parent": [["fixed"], "vehicle"],
+          "child": [["1"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 5.0
@@ -707,14 +734,8 @@
         {
           "name": "B",
           "type": "prismatic",
-          "parent": [
-            ["1"],
-            "origin"
-          ],
-          "child": [
-            ["2"],
-            "origin"
-          ],
+          "parent": [["1"], "origin"],
+          "child": [["2"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -722,14 +743,8 @@
         {
           "name": "C",
           "type": "prismatic",
-          "parent": [
-            ["2"],
-            "origin"
-          ],
-          "child": [
-            ["3"],
-            "origin"
-          ],
+          "parent": [["2"], "origin"],
+          "child": [["3"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": -0.28,
           "initial_velocity": 0.0
@@ -737,14 +752,8 @@
         {
           "name": "D",
           "type": "revolute",
-          "parent": [
-            ["3"],
-            "origin"
-          ],
-          "child": [
-            ["4"],
-            "origin"
-          ],
+          "parent": [["3"], "origin"],
+          "child": [["4"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -752,14 +761,8 @@
         {
           "name": "E",
           "type": "revolute",
-          "parent": [
-            ["4"],
-            "origin"
-          ],
-          "child": [
-            ["5"],
-            "origin"
-          ],
+          "parent": [["4"], "origin"],
+          "child": [["5"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -767,14 +770,8 @@
         {
           "name": "F",
           "type": "revolute",
-          "parent": [
-            ["5"],
-            "origin"
-          ],
-          "child": [
-            ["chassis"],
-            "origin"
-          ],
+          "parent": [["5"], "origin"],
+          "child": [["chassis"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -782,14 +779,8 @@
         {
           "name": "G",
           "type": "revolute",
-          "parent": [
-            ["chassis"],
-            "right_trailing_arm"
-          ],
-          "child": [
-            ["right_trailing_arm"],
-            "chassis"
-          ],
+          "parent": [["chassis"], "right_trailing_arm"],
+          "child": [["right_trailing_arm"], "chassis"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -797,14 +788,8 @@
         {
           "name": "H",
           "type": "revolute",
-          "parent": [
-            ["23"],
-            "origin"
-          ],
-          "child": [
-            ["right_rear_shock_upper"],
-            "origin"
-          ],
+          "parent": [["23"], "origin"],
+          "child": [["right_rear_shock_upper"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -812,14 +797,8 @@
         {
           "name": "I",
           "type": "revolute",
-          "parent": [
-            ["chassis"],
-            "right_control_arm"
-          ],
-          "child": [
-            ["right_control_arm"],
-            "origin"
-          ],
+          "parent": [["chassis"], "right_control_arm"],
+          "child": [["right_control_arm"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.148,
           "initial_velocity": 0.0
@@ -827,14 +806,8 @@
         {
           "name": "J",
           "type": "revolute",
-          "parent": [
-            ["chassis"],
-            "right_front_shock"
-          ],
-          "child": [
-            ["10"],
-            "origin"
-          ],
+          "parent": [["chassis"], "right_front_shock"],
+          "child": [["10"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -842,14 +815,8 @@
         {
           "name": "K",
           "type": "revolute",
-          "parent": [
-            ["chassis"],
-            "left_front_shock"
-          ],
-          "child": [
-            ["8"],
-            "origin"
-          ],
+          "parent": [["chassis"], "left_front_shock"],
+          "child": [["8"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -857,14 +824,8 @@
         {
           "name": "L",
           "type": "prismatic",
-          "parent": [
-            ["chassis"],
-            "steering_rack"
-          ],
-          "child": [
-            ["steering_rack"],
-            "origin"
-          ],
+          "parent": [["chassis"], "steering_rack"],
+          "child": [["steering_rack"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0,
@@ -874,14 +835,8 @@
         {
           "name": "M",
           "type": "revolute",
-          "parent": [
-            ["chassis"],
-            "left_control_arm"
-          ],
-          "child": [
-            ["left_control_arm"],
-            "origin"
-          ],
+          "parent": [["chassis"], "left_control_arm"],
+          "child": [["left_control_arm"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": -0.148,
           "initial_velocity": 0.0
@@ -889,14 +844,8 @@
         {
           "name": "N",
           "type": "revolute",
-          "parent": [
-            ["25"],
-            "origin"
-          ],
-          "child": [
-            ["left_rear_shock_upper"],
-            "origin"
-          ],
+          "parent": [["25"], "origin"],
+          "child": [["left_rear_shock_upper"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -904,14 +853,8 @@
         {
           "name": "O",
           "type": "revolute",
-          "parent": [
-            ["chassis"],
-            "left_trailing_arm"
-          ],
-          "child": [
-            ["left_trailing_arm"],
-            "chassis"
-          ],
+          "parent": [["chassis"], "left_trailing_arm"],
+          "child": [["left_trailing_arm"], "chassis"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -919,14 +862,8 @@
         {
           "name": "P",
           "type": "prismatic",
-          "parent": [
-            ["15"],
-            "origin"
-          ],
-          "child": [
-            ["left_rear_shock_lower"],
-            "origin"
-          ],
+          "parent": [["15"], "origin"],
+          "child": [["left_rear_shock_lower"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.3618,
           "initial_velocity": 0.0,
@@ -936,14 +873,8 @@
         {
           "name": "Q",
           "type": "revolute",
-          "parent": [
-            ["24"],
-            "origin"
-          ],
-          "child": [
-            ["left_rear_shock_lower"],
-            "origin"
-          ],
+          "parent": [["24"], "origin"],
+          "child": [["left_rear_shock_lower"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -951,14 +882,8 @@
         {
           "name": "R",
           "type": "revolute",
-          "parent": [
-            ["left_trailing_arm"],
-            "origin"
-          ],
-          "child": [
-            ["left_rear_wheel"],
-            "origin"
-          ],
+          "parent": [["left_trailing_arm"], "origin"],
+          "child": [["left_rear_wheel"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -966,14 +891,8 @@
         {
           "name": "S",
           "type": "revolute",
-          "parent": [
-            ["right_trailing_arm"],
-            "origin"
-          ],
-          "child": [
-            ["right_rear_wheel"],
-            "origin"
-          ],
+          "parent": [["right_trailing_arm"], "origin"],
+          "child": [["right_rear_wheel"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -981,14 +900,8 @@
         {
           "name": "T",
           "type": "revolute",
-          "parent": [
-            ["22"],
-            "origin"
-          ],
-          "child": [
-            ["right_rear_shock_lower"],
-            "origin"
-          ],
+          "parent": [["22"], "origin"],
+          "child": [["right_rear_shock_lower"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -996,14 +909,8 @@
         {
           "name": "U",
           "type": "prismatic",
-          "parent": [
-            ["17"],
-            "origin"
-          ],
-          "child": [
-            ["right_rear_shock_lower"],
-            "origin"
-          ],
+          "parent": [["17"], "origin"],
+          "child": [["right_rear_shock_lower"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.3618,
           "initial_velocity": 0.0,
@@ -1013,14 +920,8 @@
         {
           "name": "V",
           "type": "revolute",
-          "parent": [
-            ["left_control_arm"],
-            "left_steering_knuckle"
-          ],
-          "child": [
-            ["6"],
-            "origin"
-          ],
+          "parent": [["left_control_arm"], "left_steering_knuckle"],
+          "child": [["6"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.148,
           "initial_velocity": 0.0
@@ -1028,14 +929,8 @@
         {
           "name": "W",
           "type": "revolute",
-          "parent": [
-            ["6"],
-            "origin"
-          ],
-          "child": [
-            ["7"],
-            "origin"
-          ],
+          "parent": [["6"], "origin"],
+          "child": [["7"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1043,14 +938,8 @@
         {
           "name": "X",
           "type": "revolute",
-          "parent": [
-            ["7"],
-            "origin"
-          ],
-          "child": [
-            ["left_steering_knuckle"],
-            "left_control_arm"
-          ],
+          "parent": [["7"], "origin"],
+          "child": [["left_steering_knuckle"], "left_control_arm"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1058,14 +947,8 @@
         {
           "name": "Y",
           "type": "revolute",
-          "parent": [
-            ["8"],
-            "origin"
-          ],
-          "child": [
-            ["9"],
-            "origin"
-          ],
+          "parent": [["8"], "origin"],
+          "child": [["9"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1073,14 +956,8 @@
         {
           "name": "Z",
           "type": "revolute",
-          "parent": [
-            ["9"],
-            "origin"
-          ],
-          "child": [
-            ["left_front_shock"],
-            "origin"
-          ],
+          "parent": [["9"], "origin"],
+          "child": [["left_front_shock"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1088,14 +965,8 @@
         {
           "name": "AA",
           "type": "revolute",
-          "parent": [
-            ["10"],
-            "origin"
-          ],
-          "child": [
-            ["11"],
-            "origin"
-          ],
+          "parent": [["10"], "origin"],
+          "child": [["11"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1103,14 +974,8 @@
         {
           "name": "AB",
           "type": "revolute",
-          "parent": [
-            ["11"],
-            "origin"
-          ],
-          "child": [
-            ["right_front_shock"],
-            "origin"
-          ],
+          "parent": [["11"], "origin"],
+          "child": [["right_front_shock"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1118,14 +983,8 @@
         {
           "name": "AC",
           "type": "revolute",
-          "parent": [
-            ["right_control_arm"],
-            "right_steering_knuckle"
-          ],
-          "child": [
-            ["12"],
-            "origin"
-          ],
+          "parent": [["right_control_arm"], "right_steering_knuckle"],
+          "child": [["12"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": -0.148,
           "initial_velocity": 0.0
@@ -1133,14 +992,8 @@
         {
           "name": "AD",
           "type": "revolute",
-          "parent": [
-            ["12"],
-            "origin"
-          ],
-          "child": [
-            ["13"],
-            "origin"
-          ],
+          "parent": [["12"], "origin"],
+          "child": [["13"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1148,14 +1001,8 @@
         {
           "name": "AE",
           "type": "revolute",
-          "parent": [
-            ["13"],
-            "origin"
-          ],
-          "child": [
-            ["right_steering_knuckle"],
-            "right_control_arm"
-          ],
+          "parent": [["13"], "origin"],
+          "child": [["right_steering_knuckle"], "right_control_arm"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1163,14 +1010,8 @@
         {
           "name": "AF",
           "type": "revolute",
-          "parent": [
-            ["left_steering_knuckle"],
-            "origin"
-          ],
-          "child": [
-            ["left_front_wheel"],
-            "origin"
-          ],
+          "parent": [["left_steering_knuckle"], "origin"],
+          "child": [["left_front_wheel"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1179,14 +1020,8 @@
           "name": "AG",
           "active": true,
           "type": "prismatic",
-          "parent": [
-            ["left_front_shock"],
-            "origin"
-          ],
-          "child": [
-            ["left_steering_knuckle"],
-            "left_front_shock"
-          ],
+          "parent": [["left_front_shock"], "origin"],
+          "child": [["left_steering_knuckle"], "left_front_shock"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.216,
           "initial_velocity": 0.0,
@@ -1197,14 +1032,8 @@
           "name": "AH",
           "active": true,
           "type": "prismatic",
-          "parent": [
-            ["right_front_shock"],
-            "origin"
-          ],
-          "child": [
-            ["right_steering_knuckle"],
-            "right_front_shock"
-          ],
+          "parent": [["right_front_shock"], "origin"],
+          "child": [["right_steering_knuckle"], "right_front_shock"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.216,
           "initial_velocity": 0.0,
@@ -1214,14 +1043,8 @@
         {
           "name": "AI",
           "type": "revolute",
-          "parent": [
-            ["right_steering_knuckle"],
-            "origin"
-          ],
-          "child": [
-            ["right_front_wheel"],
-            "origin"
-          ],
+          "parent": [["right_steering_knuckle"], "origin"],
+          "child": [["right_front_wheel"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1230,14 +1053,8 @@
           "name": "AJ",
           "active": true,
           "type": "revolute",
-          "parent": [
-            ["left_steering_knuckle"],
-            "steering_link"
-          ],
-          "child": [
-            ["14"],
-            "origin"
-          ],
+          "parent": [["left_steering_knuckle"], "steering_link"],
+          "child": [["14"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1245,14 +1062,8 @@
         {
           "name": "AK",
           "type": "revolute",
-          "parent": [
-            ["left_rear_shock_upper"],
-            "origin"
-          ],
-          "child": [
-            ["15"],
-            "origin"
-          ],
+          "parent": [["left_rear_shock_upper"], "origin"],
+          "child": [["15"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1261,14 +1072,8 @@
           "name": "AL",
           "active": true,
           "type": "revolute",
-          "parent": [
-            ["14"],
-            "origin"
-          ],
-          "child": [
-            ["left_steering_link"],
-            "origin"
-          ],
+          "parent": [["14"], "origin"],
+          "child": [["left_steering_link"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.295,
           "initial_velocity": 0.0
@@ -1277,14 +1082,8 @@
           "name": "AM",
           "active": true,
           "type": "revolute",
-          "parent": [
-            ["right_steering_knuckle"],
-            "steering_link"
-          ],
-          "child": [
-            ["16"],
-            "origin"
-          ],
+          "parent": [["right_steering_knuckle"], "steering_link"],
+          "child": [["16"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1292,14 +1091,8 @@
         {
           "name": "AN",
           "type": "revolute",
-          "parent": [
-            ["right_rear_shock_upper"],
-            "origin"
-          ],
-          "child": [
-            ["17"],
-            "origin"
-          ],
+          "parent": [["right_rear_shock_upper"], "origin"],
+          "child": [["17"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1308,14 +1101,8 @@
           "name": "AO",
           "active": true,
           "type": "revolute",
-          "parent": [
-            ["16"],
-            "origin"
-          ],
-          "child": [
-            ["right_steering_link"],
-            "right_steering_knuckle"
-          ],
+          "parent": [["16"], "origin"],
+          "child": [["right_steering_link"], "right_steering_knuckle"],
           "axis": [0, 0, 1],
           "initial_displacement": -0.295,
           "initial_velocity": 0.0
@@ -1324,14 +1111,8 @@
           "name": "AP",
           "active": true,
           "type": "revolute",
-          "parent": [
-            ["18"],
-            "origin"
-          ],
-          "child": [
-            ["left_steering_link"],
-            "steering_rack"
-          ],
+          "parent": [["18"], "origin"],
+          "child": [["left_steering_link"], "steering_rack"],
           "axis": [0, 0, 1],
           "initial_displacement": 0.295,
           "initial_velocity": 0.0
@@ -1339,14 +1120,8 @@
         {
           "name": "AQ",
           "type": "revolute",
-          "parent": [
-            ["19"],
-            "origin"
-          ],
-          "child": [
-            ["18"],
-            "origin"
-          ],
+          "parent": [["19"], "origin"],
+          "child": [["18"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1354,14 +1129,8 @@
         {
           "name": "AR",
           "type": "revolute",
-          "parent": [
-            ["steering_rack"],
-            "left_steering_link"
-          ],
-          "child": [
-            ["19"],
-            "origin"
-          ],
+          "parent": [["steering_rack"], "left_steering_link"],
+          "child": [["19"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1370,14 +1139,8 @@
           "name": "AS",
           "active": true,
           "type": "revolute",
-          "parent": [
-            ["20"],
-            "origin"
-          ],
-          "child": [
-            ["right_steering_link"],
-            "origin"
-          ],
+          "parent": [["20"], "origin"],
+          "child": [["right_steering_link"], "origin"],
           "axis": [0, 0, 1],
           "initial_displacement": -0.295,
           "initial_velocity": 0.0
@@ -1385,14 +1148,8 @@
         {
           "name": "AT",
           "type": "revolute",
-          "parent": [
-            ["21"],
-            "origin"
-          ],
-          "child": [
-            ["20"],
-            "origin"
-          ],
+          "parent": [["21"], "origin"],
+          "child": [["20"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1400,14 +1157,8 @@
         {
           "name": "AU",
           "type": "revolute",
-          "parent": [
-            ["steering_rack"],
-            "right_steering_link"
-          ],
-          "child": [
-            ["21"],
-            "origin"
-          ],
+          "parent": [["steering_rack"], "right_steering_link"],
+          "child": [["21"], "origin"],
           "axis": [1, 0, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1415,14 +1166,8 @@
         {
           "name": "AV",
           "type": "revolute",
-          "parent": [
-            ["right_trailing_arm"],
-            "right_rear_shock"
-          ],
-          "child": [
-            ["22"],
-            "origin"
-          ],
+          "parent": [["right_trailing_arm"], "right_rear_shock"],
+          "child": [["22"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1430,14 +1175,8 @@
         {
           "name": "AW",
           "type": "revolute",
-          "parent": [
-            ["chassis"],
-            "right_rear_shock"
-          ],
-          "child": [
-            ["23"],
-            "origin"
-          ],
+          "parent": [["chassis"], "right_rear_shock"],
+          "child": [["23"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1445,14 +1184,8 @@
         {
           "name": "AX",
           "type": "revolute",
-          "parent": [
-            ["left_trailing_arm"],
-            "left_rear_shock"
-          ],
-          "child": [
-            ["24"],
-            "origin"
-          ],
+          "parent": [["left_trailing_arm"], "left_rear_shock"],
+          "child": [["24"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0
@@ -1460,14 +1193,8 @@
         {
           "name": "AY",
           "type": "revolute",
-          "parent": [
-            ["chassis"],
-            "left_rear_shock"
-          ],
-          "child": [
-            ["25"],
-            "origin"
-          ],
+          "parent": [["chassis"], "left_rear_shock"],
+          "child": [["25"], "origin"],
           "axis": [0, 1, 0],
           "initial_displacement": 0.0,
           "initial_velocity": 0.0

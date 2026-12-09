@@ -1,0 +1,66 @@
+{
+  "model_parameters": {
+    "gravity": [0.0, 0.0, 9.81],
+    "solvers": [
+      {
+        "type": "rnca"
+      }
+    ],
+    "integrators": [
+      {
+        "type": "ode113",
+        "time_span": 1.0,
+        "time_step": 0.03
+      }
+    ]
+  },
+  "frames": [
+    {
+      "name": "overhead_1",
+      "T": [6.0, -6.0, -6.0],
+      "R": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    },
+    {
+      "name": "overhead_2",
+      "T": [-6.0, -6.0, -6.0],
+      "R": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    },
+    {
+      "name": "terrain",
+      "T": [-20.0, -40.0, 0.0]
+    }
+  ],
+  "lights": [
+    {
+      "name": "overhead_1",
+      "type": "point",
+      "parent": ["fixed", "overhead_1"],
+      "Ka": [0.1, 0.1, 0.1],
+      "Kd": [0.6, 0.6, 0.6],
+      "Ks": [0.2, 0.2, 0.2]
+    },
+    {
+      "name": "overhead_2",
+      "type": "point",
+      "parent": ["fixed", "overhead_2"],
+      "Ka": [0.1, 0.1, 0.1],
+      "Kd": [0.6, 0.6, 0.6],
+      "Ks": [0.2, 0.2, 0.2]
+    }
+  ],
+  "terrain": [
+    {
+      "type": "basic",
+      "name": "rally_stage",
+      "filename": "rally_stage.tiff",
+      "parent": [["fixed"], "terrain"],
+      "x_scale": 0.5,
+      "y_scale": 0.5,
+      "coordinate_type": "sae",
+      "interpolation_type": "bicubic",
+      "texture_filename": "qrc:/textures/cracked_sand.jpg",
+      "texture_scale": 4.0
+    }
+  ],
+  "assemblies": []
+}

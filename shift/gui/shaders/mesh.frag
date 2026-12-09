@@ -75,6 +75,38 @@ layout(std140, binding = 0) uniform Frame {
   vec4 section;
 } frame;
 
+#ifdef TERRAIN
+// of a terrain drawn by tessellation: its surface, to find what of the
+// lights a crest hides
+#include "terrain_common.glsl"
+
+// the share of the light from l (unit, toward the light) that reaches p
+// (world) past the terrain, the light distance away: 0 where the line to
+// it passes under the surface (beyond a crest), marching out from 0.5 m in
+// steps growing by a tenth, kTerrainShadowReach m at most. Within
+// kTerrainShadowSlack of the surface counts as above it, for the facets
+// drawn about the exact surface.
+const float kTerrainShadowReach = 400.0;
+const float kTerrainShadowSlack = 0.05;
+float TerrainLightPassed(vec3 p, vec3 l, float distance) {
+  mat3 to_terrain = transpose(mat3(terrain.pose));
+  vec3 origin = to_terrain * (p - terrain.pose[3].xyz);
+  vec3 d = to_terrain * l;
+  float reach = min(distance, kTerrainShadowReach);
+  float t = 0.5;
+  for(int k = 0; k < 64 && t < reach; k++) {
+    vec3 q = origin + d * t;
+    vec2 slope;
+    float z = LocalZ(q.xy, slope);
+    if(z < kMissingZ && q.z > z + kTerrainShadowSlack) {
+      return 0.0; // below the surface, z down
+    }
+    t = t * 1.1 + 0.1;
+  }
+  return 1.0;
+}
+#endif
+
 #include "tonemap.glsl"
 
 layout(std140, binding = 1) uniform Material {
@@ -92,7 +124,8 @@ layout(std140, binding = 1) uniform Material {
   vec4 surface[2];    // x = 1 / texture scale, y = normal scale, z = noise
                       // level, w = 1 / patch size
   vec4 emission;      // rgb: factor of the base color emitted (a lamp's
-                      // lens, lit)
+                      // lens, lit); w = retroreflective share of a mesh's
+                      // sheeting (signs, markers)
   vec4 holes[4];      // of a terrain, in its uv: x0, y0, x1, y1
   vec4 flex;          // x = 1: a flexible body's stress drawn, its color
                       // map at uv.x (a CAD's: at cad_stress)
@@ -479,12 +512,22 @@ void main() {
   HexPlanes hex_planes = HexPlanesSetup(p, w, dFdx(p), dFdy(p));
 
   float below_brightness = 0.5; // of the texture, for the surfaces' edges
+  // the retroreflective faces of the pavement markers of a road
+  float retro = 0.0;
+  vec3 retro_color = vec3(0.0);
+  vec3 retro_face = vec3(0.0, 0.0, 1.0);
   int ground_map = triplanar ? int(mesh.variation.y + 0.5) - 1 : -1;
   if(ground_map >= 0) {
     // the materials of the map in place of the mesh's own textures
     ivec4 k;
     vec4 weight;
     int count = GroundWeights(ground_map, world_position, k, weight);
+    // a road of the map: its asphalt only on the road
+    float footprint = max(length(dbx), length(dby));
+    GroundRoadPoint road = GroundRoadAt(ground_map, world_position,
+                                        body_rotation * dbx,
+                                        body_rotation * dby);
+    weight = GroundRoadWeights(count, k, weight, road);
     // the point of the relief seen, sunk into the surface
     vec3 relief = GroundParallax(
       count, k, weight, body_position,
@@ -534,13 +577,64 @@ void main() {
       brightness_sum += weight[e] * brightness;
     }
     albedo = albedo_sum;
+    // the aerial image over the materials, by its share, where the line of
+    // sight meets what it shows standing up
+    vec3 relief_normal;
+    vec3 seen_at = GroundImageRelief(
+      ground_map, world_position, -v, n, footprint,
+      length(frame.camera_position.xyz - world_position), relief_normal);
+    vec4 image = GroundImage(ground_map, seen_at, footprint);
+    albedo = mix(albedo, SrgbToLinear(image.rgb), image.w);
     roughness = roughness_sum;
     metallic = 0.0;
-    n = normalize(normal_sum);
+    n = normalize(mix(normalize(normal_sum), relief_normal, image.w));
     below_brightness = brightness_sum;
     if(vary) {
       albedo *= MacroBrightness(body_position.xy);
     }
+    // on a road of the map, its asphalt laid along the road (its texture
+    // turning with it), the paint of its lines and its cracks sealed with
+    // tar, over the map's materials
+    if(road.cover > 0.0 && road.material >= 0) {
+      GroundMaterial g = ground_materials[road.material];
+      mat3 to_world = transpose(mat3(ground_maps[ground_map].world_to_map));
+      vec3 along = to_world * vec3(road.along, 0.0);
+      vec3 across = to_world * vec3(-road.along.y, road.along.x, 0.0);
+      vec3 dwx = body_rotation * dbx, dwy = body_rotation * dby;
+      float scale = g.scale.x;
+      vec2 q = road.uv * scale;
+      vec2 dqx = vec2(dot(dwx, along), dot(dwx, across)) * scale;
+      vec2 dqy = vec2(dot(dwy, along), dot(dwy, across)) * scale;
+      vec3 c = g.color.rgb;
+      if(g.layers.x >= 0) {
+        c *= SrgbToLinear(SamplePlane(g.layers.x, q, dqx, dqy, vary).rgb);
+      }
+      float r = g.color.w;
+      if(g.layers.z >= 0) {
+        r *= SamplePlane(g.layers.z, q, dqx, dqy, vary).g;
+      }
+      vec3 nr = n;
+      if(g.layers.y >= 0) {
+        vec3 t = SamplePlane(g.layers.y, q, dqx, dqy, vary).xyz * 2.0 - 1.0;
+        nr = normalize(n * abs(t.z) + g.scale.y * (t.x * along + t.y * across));
+      }
+      if(vary) {
+        c *= MacroBrightness(body_position.xy);
+      }
+      albedo = mix(albedo, c, road.cover);
+      roughness = mix(roughness, r, road.cover);
+      n = normalize(mix(n, nr, road.cover));
+      retro = road.retro;
+      retro_color = road.retro_color;
+      retro_face = GroundRetroFace(n, along, v);
+      // the relief of the pavement markers and their recesses: the
+      // surface h(along, across) up, its normal n - h_a along - h_b across
+      n = normalize(n - road.slope.x * along - road.slope.y * across);
+    }
+    albedo = mix(albedo, road.marking.rgb, road.marking.w);
+    // the sealant: the surface darkened, its texture showing through
+    albedo *= 1.0 - 0.8 * road.tar;
+    roughness = mix(roughness, 0.7, road.tar);
   }
   if(ground_map < 0 && mesh.layers.x >= 0) {
     vec4 s = hex ? HexPlanesColor(hex_planes, mesh.layers.x)
@@ -637,6 +731,43 @@ void main() {
     }
   }
   color += lights.ambient.rgb * (1.0 - metallic) * albedo;
+  // a mesh's retroreflective sheeting (signs, markers): its faces return
+  // the light toward where it came from, as the pavement markers do, in
+  // their color
+  if(mesh.emission.w > 0.0) {
+    retro = mesh.emission.w;
+    retro_color = albedo;
+    retro_face = n;
+  }
+  // the faces of the road's pavement markers return the light of the sun
+  // and of each light toward where it came from, where it reaches them:
+  // past a crest of the terrain it does not (the meshes cast no shadows
+  // here; the ray tracer's shadow rays find all that blocks the light)
+  if(retro > 0.0) {
+    vec3 returned = vec3(0.0);
+    float lobe = GroundRetroLobe(retro_face, v, frame.sun_direction.xyz);
+    if(lobe > 0.0) {
+      float passed = 1.0;
+#ifdef TERRAIN
+      passed = TerrainLightPassed(world_position, frame.sun_direction.xyz,
+                                  kTerrainShadowReach);
+#endif
+      returned += passed * lobe * sun;
+    }
+    for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
+      vec3 l;
+      float distance;
+      float factor = LightAt(i, world_position, l, distance);
+      lobe = factor > 0.0 ? GroundRetroLobe(retro_face, v, l) : 0.0;
+      if(lobe > 0.0) {
+#ifdef TERRAIN
+        factor *= TerrainLightPassed(world_position, l, distance);
+#endif
+        returned += factor * lobe * lights.light[i].diffuse.rgb;
+      }
+    }
+    color += retro * retro_color * returned;
+  }
 
   // sky light, split sum approximation
   vec3 r = reflect(-v, n);

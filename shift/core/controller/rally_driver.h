@@ -249,6 +249,14 @@ public:
    * elsewhere that of the driver controller */
   double CornerSpeed(double curvature) const override;
 
+  /*! \brief with powertrain_acceleration, its share of the most torque at
+   * the wheels at full throttle, over the mass and the tire's radius,
+   * within the driver controller's acceleration */
+  double ProfileAcceleration(double speed) const override;
+  /*! \brief the car's most acceleration (m/s^2) at full throttle in any gear
+   *  at the given speed (m/s), from the powertrain's torque at the wheels */
+  double FullAcceleration(double speed) const;
+
   /*! \brief the slip angle (rad, of the sign of f) at which the front axle
    * carries the lateral force f (N), from the tire's lateral force; at most
    * that of the peak force */
@@ -306,6 +314,10 @@ private:
   void DeclareRallyParameters();
   /*! \brief the greatest lateral force of the front axle (N) */
   double FrontFriction() const;
+  /*! \brief the throttle and the brake, with longitudinal_gains, from the
+   * speed along the car (m/s), the path's curvature (1/m) and the front's
+   * lateral force asked for (N) */
+  void DriveTorque(double vx, double curvature, double wanted_force);
   /*! \brief the held gear, or the next one up or down if it has a share
    * gear_hysteresis more torque at the wheels at full throttle, at the
    * wheels' planned speed (wheel_speed, rad/s: the car's with the planned
@@ -356,6 +368,12 @@ private:
   /* the slide */
   double slide_angle_ = 0.25;
   double slide_curvature_ = 0.025;
+  double slide_table_curvature_ = 0.0;
+  double grip_sideslip_limit_ = 0.0;
+  /* on grip, the drive torque within the axles' traction ellipse */
+  double grip_traction_ellipse_ = 0.0;
+  /* on grip, the curvature from which the handbrake turns the car */
+  double grip_handbrake_curvature_ = 0.0;
   double slide_speed_ = 8.0;
   double heading_gain_ = 2.0;
   double lateral_gain_ = 1.0;
@@ -369,6 +387,10 @@ private:
   double spin_throttle_gain_ = 0.0;
   double spin_sideslip_gain_ = 1.0;
   double gear_hysteresis_ = 0.2;
+  /* gear_hysteresis for shifts up, below 0 for gear_hysteresis */
+  double upshift_hysteresis_ = -1.0;
+  /* no shift up while the target speed is below the car's */
+  bool upshift_braking_hold_ = false;
   double shift_interval_ = 0.3;
   double last_shift_ = -INFINITY; //!< time of the last shift (s)
   double steering_rate_ = 1.0;
@@ -378,6 +400,8 @@ private:
   std::string minimum_time_file_; //!< the run of least time's CSV, if any
   double minimum_time_end_ = 0.0;  //!< its last station (m); 0: the path's
   double minimum_time_step_ = 0.5; //!< between its stations (m)
+  /*! the Runge-Kutta steps of each step between its stations */
+  int minimum_time_substeps_ = 1;
   double minimum_time_half_width_ = 3.4; //!< of the road (m)
   /*! the car's outline about the frame: rear, front, half width (m) */
   std::vector<double> minimum_time_outline_ = {0.0, 0.0, 0.0};
@@ -475,6 +499,44 @@ private:
   double next_pull_ = -INFINITY;  //!< earliest time of the next pull (s)
   bool sliding_ = false;          //!< in a slide bend at the last outputs
   bool in_slide_ = false;         //!< in a slide bend at the last evaluation
+  /*! braking for a bend on grip (UpdateOutputs): the profile's speed
+   * falling ahead, until it stops falling */
+  bool braking_ = false;
+  bool on_throttle_ = false; //!< braking for a bend: on the throttle
+  bool coast_to_bend_ = false;     //!< coast when the profile falls again
+  double mode_blend_time_ = 0.0; //!< pedals' lag after a mode change (s)
+  double brake_rate_ = 0.0;      //!< greatest rate of the brake (1/s)
+  /*! the driver's modes, whose changes blend the pedals (mode_blend_time) */
+  static constexpr int kGripMode = 0;
+  static constexpr int kBrakingMode = 1;
+  static constexpr int kSlideMode = 3;
+  static constexpr int kTorqueMode = 4;
+  /*! [proportional (1/s), integral (1/s^2), integral bound (m/s^2)] */
+  std::vector<double> longitudinal_gains_ = {0.0, 0.0, 0.0};
+  double longitudinal_jerk_ = 0.0;   //!< of the acceleration asked (m/s^3)
+  double balance_torque_ = 0.0;      //!< drive kept in a bend (share)
+  double coast_time_ = 0.0;          //!< coast before a fall this ahead (s)
+  bool traction_ellipse_steady_ = false;  //!< ellipse from the steady force
+  double drive_ceiling_share_ = 0.0;  //!< share of full throttle's, asked
+  /*! lags of the drive's limits (s) [tightening, letting go] */
+  std::vector<double> limit_time_ = {0.0, 0.0};
+  double powertrain_acceleration_ = 0.0; //!< profile's share of full drive
+  double speed_integral_ = 0.0;      //!< the speed error's integral (m/s^2)
+  double acceleration_asked_ = 0.0;  //!< at the last evaluation (m/s^2)
+  double drive_share_ = 1.0;         //!< the drive's limits, lagged
+  double brake_share_ = 1.0;         //!< the brakes' limit, lagged
+  bool torque_limited_ = false;      //!< a limit held the drive back
+  int control_mode_ = kGripMode; //!< the mode of the last evaluation
+  int last_mode_ = kGripMode;    //!< the mode of the last outputs
+  double blend_until_ = -INFINITY; //!< end of the pedals' blend (s)
+  /*! m/s^2, the fall of the profile's speed that starts braking for a bend,
+   * and m/s, the band of the speed's error about the pedal asked for within
+   * which the pedal stays the one it is (brake or throttle) */
+  static constexpr double kBrakingRate = 1.0;
+  static constexpr double kBrakingBand = 0.5;
+  /*! s, how far ahead (at the car's speed) a fall of the profile below the
+   * car's speed keeps the throttle shut */
+  static constexpr double kCoastTime = 0.75;
   bool started_ = false;          //!< outputs given since Connect
   double integral_ = 0.0;         //!< the throttle's integral, u_i
   double speed_error_ = 0.0;      //!< v_p - v_x at the last evaluation

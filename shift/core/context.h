@@ -17,6 +17,7 @@
 #include "shift/core/factory.h"
 #include "shift/core/jacobian.h"
 #include "shift/core/model_parameters.h"
+#include "shift/core/parameter/include.h"
 #include "shift/core/topology.h"
 #include "shift/core/body/fixed.h"
 #include "shift/core/joint/base.h"
@@ -103,6 +104,23 @@ public:
   body::Base* FindActiveBody(const std::string& name,
                              const Assembly* assembly = nullptr);
 
+  /*! \brief the active force module, sensor or controller of name, kind
+   * "force_modules", "sensors" or "controllers", as a logger finds the
+   * components whose outputs it records: the one of that fully qualified
+   * name (<assembly>__<name>), else the one of that name. Throws a
+   * shift::core::Exception, its message without the asker's prefix, if
+   * there is none or several have the name. qualified, if given, receives
+   * the fully qualified name of the one found. */
+  const shift::core::parameter::List*
+  FindActiveComponent(const std::string& kind, const std::string& name,
+                      std::string* qualified = nullptr) const;
+
+  /*! \brief the elements of the overlay ("overlay" at the root of the model
+   * file), connected to their sources once the model is loaded */
+  std::vector<std::unique_ptr<shift::core::overlay::Base>>& get_overlay() {
+    return overlay_.get_data();
+  }
+
   /*! \brief the active lights, connected to their frames */
   const std::vector<light::Base*>& get_active_lights() const {
     return active_lights_;
@@ -179,6 +197,49 @@ public:
   const std::vector<shift::core::controller::Base*>&
   get_active_controllers() const {
     return active_controllers_;
+  }
+
+  /*!
+  @brief an entry of the signal chain: a sensor, controller or force module to
+  service, or the outputs of one that depend only on the state (state_outputs,
+  UpdateStateOutputs), and its level in the signal graph
+  */
+  struct SignalNode {
+    shift::core::sensor::Base* sensor = nullptr;
+    shift::core::controller::Base* controller = nullptr;
+    shift::core::force_module::Base* force_module = nullptr;
+    bool state_outputs = false;
+    int level = 0;
+    /*! \brief of a force module, its index in active_force_modules_ (that
+     * of applied_forces_) */
+    size_t force_module_index = 0;
+    /*! \brief the fully qualified name of the component */
+    std::string get_name() const;
+  };
+
+  /*!
+  @brief order the active sensors, controllers and force modules by the
+  signal graph, as the bodies are ordered by the joints (LevelOrderSort)
+
+  The components are the nodes. A component that sets an input (or a
+  parameter changeable at run time) of another, or whose output another
+  reads, is its parent and is serviced first; an output that depends only on
+  the state (Value::set_feedthrough(false)) makes no edge, and its component
+  computes it from the state (UpdateStateOutputs) before anything is
+  serviced. A component's level is one more than the highest of its
+  parents'. The order is that of the model file (sensors, then controllers,
+  then force modules) wherever the graph leaves it free, so that a model
+  whose order already respects its connections is serviced as it was.
+  Connect calls it, and the evaluation of the equations of motion again when
+  the active components change. Throws if the connections form a loop of
+  outputs that depend on inputs (an algebraic loop), naming the components
+  in it.
+  */
+  void SortSignalChain();
+
+  /*! \brief the components in the order they are serviced (SortSignalChain) */
+  const std::vector<SignalNode>& get_signal_chain() const {
+    return signal_chain_;
   }
 
   const std::vector<int>& get_pcl() const {
@@ -513,6 +574,14 @@ public:
    * set_file_map is found where the map puts it. */
   std::string FindFile(const std::string& name);
 
+  /*! \brief the path of a file named in the included model file source
+   * (see parameter::Include): next to it, then in its include directories;
+   * a name given to set_file_map by the path it was found at, or by itself,
+   * is found where the map puts it. A null source is the model file itself
+   * (FindFile(name)). */
+  std::string FindFile(const std::string& name,
+                       const shift::core::parameter::List::Source* source);
+
   /*! \brief note that the model read the file at path, such as a texture
    * that a mesh file names, so that a logger can keep a copy of every file
    * the model needs (get_files_read) */
@@ -530,6 +599,14 @@ public:
     return file_names_;
   }
 
+  /*! \brief the path at which each name was found, by the included model
+   * file that names it (its absolute path; empty for the model file), as
+   * {file, name} -> the absolute path; see FindFile */
+  const std::map<std::pair<std::string, std::string>, std::string>&
+  get_files_found() const {
+    return files_found_;
+  }
+
   /*! \brief the paths of files by the names the model gives them, which
    * FindFile takes before looking for them, such as those of a model taken
    * from a log (set before LoadJSON) */
@@ -537,9 +614,16 @@ public:
     file_map_ = std::move(file_map);
   }
 
-  /*! \brief the model as read from its file (YAML as JSON) */
+  /*! \brief the model as read from its file (YAML as JSON), its includes
+   * expanded */
   const Json::Value& get_model_json() const {
     return root_;
+  }
+
+  /*! \brief where the parts of get_model_json that come from included files
+   * come from (see parameter::Origins) */
+  const shift::core::parameter::Origins& get_origins() const {
+    return origins_;
   }
 
   inline const std::vector<shift::core::joint::Base*>* get_active_joints_ptr() {
@@ -574,11 +658,17 @@ public:
   void ActivateObject(solver::Base*, bool);
   void ActivateObject(logger::Base*, bool);
 
-  void LoadJSON(const std::string);
+  /*! \brief load the model file filename. origins, when given, are those
+   * of a model expanded before and written to filename (a log's, see
+   * get_origins). */
+  void LoadJSON(const std::string filename,
+                const shift::core::parameter::Origins* origins = nullptr);
   /*! \brief load a model given as JSON, as if read from filename: the
    * files it names are found relative to filename (e.g. a model edited in
-   * the viewer, see get_model_json) */
-  void LoadJSON(const Json::Value& model, const std::string& filename);
+   * the viewer, see get_model_json); origins, when given, are those of the
+   * model when its includes were expanded (get_origins) */
+  void LoadJSON(const Json::Value& model, const std::string& filename,
+                const shift::core::parameter::Origins* origins = nullptr);
   void WriteJSON();
   void WriteJSON(std::ostream&);
   void WriteJSON(const std::string&);
@@ -895,6 +985,18 @@ private:
    * them up */
   void ReadModel(const std::string& filename);
 
+  /* origins, those of a model expanded before, added to origins_; the files
+  included and those origins come from recorded as read */
+  void AddOrigins(const shift::core::parameter::Origins* origins,
+                  const std::vector<std::string>& included);
+
+  /* sources, for List::set_reading_sources: each object inside value, at
+  pointer in the model, with the source of the file it comes from */
+  void BindSources(
+    Json::Value& value, const std::string& pointer,
+    std::shared_ptr<const shift::core::parameter::List::Source> inherited,
+    std::map<const Json::Value*, std::shared_ptr<const shift::core::parameter::List::Source>>& sources);
+
   /*! \brief collect the fitted collision geometry for contact detection */
   void SetupContactDetection();
 
@@ -954,6 +1056,9 @@ private:
 
   virtual void DeclareParameters() override;
   void ActivateLoggers();
+  /*! \brief check the elements of the overlay and connect them to their
+   * sources (overlay::Base::Connect), after the loggers */
+  void ConnectOverlay();
   void AppendActiveObject(controller::Base*);
   void AppendActiveObject(body::Base*);
   void AppendActiveObject(collision_geometry::Base*);
@@ -1102,6 +1207,8 @@ private:
   /*! \brief User defined terrain attached to fixed inertial reference frame
    */
   shift::core::parameter::Array<shift::core::Assembly> assemblies_;
+  /*! the elements of the overlay, see get_overlay */
+  shift::core::parameter::FactoryArray<shift::core::overlay::Base> overlay_;
 
   shift::core::topology::DHVA
     dhva_; /*!< displacements, influence coefficient matrices,
@@ -1174,9 +1281,11 @@ private:
 
   std::string filename_;
   Json::Value root_;
+  shift::core::parameter::Origins origins_;
   std::vector<std::string> files_read_;
   std::map<std::string, std::string> file_map_;
   std::map<std::string, std::string> file_names_;
+  std::map<std::pair<std::string, std::string>, std::string> files_found_;
   std::string indentation_ = "  ";
 
   /*! \brief Parameters used to configure a simulation */
@@ -1308,6 +1417,12 @@ private:
   std::vector<joint::Base*> active_joints_ = {};
   std::vector<light::Base*> active_lights_ = {};
   std::vector<sensor::Base*> active_sensors_ = {};
+  std::vector<SignalNode> signal_chain_ = {}; /*!< SortSignalChain */
+  /*! the active sensors, controllers and force modules the chain was sorted
+   * from; the chain is sorted again when they change */
+  std::vector<const void*> signal_chain_sources_ = {};
+  /*! \brief sort the signal chain if the active components changed */
+  void EnsureSignalChain();
   std::vector<terrain::Base*> active_terrain_ = {};
   std::shared_ptr<gpu::Device> gpu_device_;
 

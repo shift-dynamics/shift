@@ -61,6 +61,15 @@ namespace gui {
     /*! glTF alphaMode MASK: the surface is cut out where the base color
      * texture's alpha is below this; 0 for an opaque surface */
     float alpha_cutoff = 0.0;
+    /* the share of the light on it that its retroreflective sheeting
+     * returns toward where it came from (a glTF material's extras,
+     * "retroreflective"), 0 for none */
+    float retroreflective = 0.0;
+    /* the light it gives off of itself (linear RGB): a glTF material's
+     * emissive factor times its emissive strength
+     * (KHR_materials_emissive_strength), as the lit lens of a traffic
+     * signal; none for other files, whose Ke is left alone */
+    float emissive[3] = {0.0, 0.0, 0.0};
 
     /*! map textures by triplanar projection in body coordinates instead of
      * texture coordinates, with one texture tile per texture_scale length */

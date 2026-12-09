@@ -17,14 +17,19 @@ namespace shift {
 namespace gui {
 
 /*!
-@brief NVIDIA DLSS Super Resolution for the ray traced view
+@brief NVIDIA DLSS Super Resolution and Ray Reconstruction for the ray traced
+view
 
-The viewport ray traces and denoises at a lower render size, and DLSS
-upscales the result to the size of the window, in place of the viewport's own
-temporal anti-aliasing. It comes from the NVIDIA DLSS SDK (NGX), the meson
+With Super Resolution, the viewport ray traces and denoises at a lower render
+size, and DLSS upscales the result to the size of the window, in place of the
+viewport's own temporal anti-aliasing. With Ray Reconstruction (DLSS-RR), the
+viewport hands over the noisy ray traced image with guides (the albedos,
+normals and roughness of the surfaces seen), and one network both denoises
+and upscales it, in place of the viewport's denoiser and anti-aliasing; its
+output is linear radiance, which the viewport then tone maps. It comes from the NVIDIA DLSS SDK (NGX), the meson
 subproject dlss (subprojects/dlss.wrap, meson option dlss). The SDK's
 loader is linked into the viewer, and the NVIDIA driver loads the DLSS
-library, libnvidia-ngx-dlss.so, from the SDK's directory in the build tree or
+libraries, libnvidia-ngx-dlss.so and libnvidia-ngx-dlssd.so, from the SDK's directory in the build tree or
 from the directory of the executable.
 
 DLSS needs an NVIDIA RTX GPU and a recent driver. Anywhere else, or in a
@@ -58,6 +63,15 @@ public:
   /*! \brief true if the viewer was built with the DLSS SDK */
   static bool is_built();
 
+  /*! \brief whether the NVIDIA NGX runtime logs verbosely (the viewer's
+   * --dlss-log); set before the first Dlss is made */
+  static void set_logging(bool logging) {
+    logging_ = logging;
+  }
+  static bool get_logging() {
+    return logging_;
+  }
+
   /*! \brief the instance extensions DLSS needs that instance supports, to
    * enable before it is created */
   static QByteArrayList InstanceExtensions(QVulkanInstance& instance);
@@ -83,6 +97,14 @@ public:
   const QString& get_reason() const {
     return reason_;
   }
+  /*! \brief whether Ray Reconstruction is available too (it needs DLSS) */
+  bool is_ray_reconstruction_available() const {
+    return ray_reconstruction_available_;
+  }
+  /*! \brief why Ray Reconstruction is not available, empty if it is */
+  const QString& get_ray_reconstruction_reason() const {
+    return ray_reconstruction_reason_;
+  }
 
   /*! \brief the render size DLSS recommends for an output (window) size
    * in a mode; empty if the mode is not offered at that size */
@@ -93,17 +115,28 @@ public:
    * (RGBA16F, colors in [0, 1] with gamma applied), depth (R32F, 0 at the
    * near plane), motion (RGBA16F, xy the motion in pixels of the render
    * size from this frame to the previous one, without jitter) and output
-   * (RGBA16F). */
+   * (RGBA16F).
+   *
+   * Ray Reconstruction takes color as linear radiance instead, not denoised,
+   * writes linear radiance to output, and needs the guides at the render
+   * size too: diffuse_albedo and specular_albedo (RGBA16F, rgb the
+   * reflectances of the surface seen) and normals (RGBA16F, xyz the unit
+   * world normal, w the linear roughness). */
   struct Images {
     QRhiTexture* color = nullptr;
     QRhiTexture* depth = nullptr;
     QRhiTexture* motion = nullptr;
     QRhiTexture* output = nullptr;
+    QRhiTexture* diffuse_albedo = nullptr;
+    QRhiTexture* specular_albedo = nullptr;
+    QRhiTexture* normals = nullptr;
   };
-  /*! \brief prepare to upscale images in a mode: the render size is
-   * images.color's size, the output size images.output's. Releases what
-   * an earlier call prepared; false with get_reason() on failure. */
-  bool Prepare(const Images& images, Quality quality);
+  /*! \brief prepare to upscale images in a mode, with Ray Reconstruction
+   * if ray_reconstruction: the render size is images.color's size, the
+   * output size images.output's. Releases what an earlier call prepared;
+   * false with get_reason() on failure. */
+  bool Prepare(const Images& images, Quality quality,
+               bool ray_reconstruction = false);
   /*! \brief release what Prepare made (waits for the device to be idle),
    * before its images are released or resized */
   void Release();
@@ -118,10 +151,14 @@ public:
                 bool reset);
 
 private:
+  static bool logging_;
+
   struct State;
   std::unique_ptr<State> state_; /*!< NGX objects, in dlss.cc */
   bool available_ = false;
   QString reason_ = "not initialized";
+  bool ray_reconstruction_available_ = false;
+  QString ray_reconstruction_reason_ = "not initialized";
 };
 
 } // namespace gui

@@ -1,0 +1,294 @@
+#ifndef SHIFT_GUI_DRONE_H_
+#define SHIFT_GUI_DRONE_H_
+
+#include <cstdint>
+#include <functional>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "ksl/SE3.h"
+#include "ksl/vec3.h"
+#include "shift/gui/scene.h"
+
+namespace shift {
+namespace gui {
+
+/*!
+@brief A camera drone that flies after a point, clear of the ground and the
+trees
+
+The drone is a point mass flown toward a goal, the place of the camera that
+the viewer's follow mode asks for (Viewport::FollowMode::kDrone), as a
+quadcopter's position controller does: the acceleration of a critically
+damped spring of natural frequency kNaturalFrequency toward the goal, with
+the goal's velocity and acceleration fed forward, limited to
+kMaxAcceleration, the speed to kMaxSpeed. Without the acceleration fed
+forward, the drone would trail a goal accelerating at a (a body cornering,
+the place behind it swinging with it) by a / kNaturalFrequency^2. It does not take the straight way through what stands in it:
+
+- the ground (the height map of the terrains, a GroundQuery): the goal is
+  raised to kClearance above the ground under it; where the ground along the
+  way to the goal, or under where the drone will be over the next
+  kLookAhead seconds, rises within kClearance of the drone's way, the drone
+  climbs over it first; it keeps the point it looks at in sight, climbing
+  until the line to it passes kSightClearance above the ground over the
+  first kSightShare of the way, the point taken no lower than
+  kSightClearance over the ground under it; and it never
+  comes within kFloor of the ground;
+- whatever the model fixes in place (Structures, the meshes of the fixed
+  body other than terrains and scenery, as a grid of their tops): as the
+  ground, the grid's top taken
+  where it is higher than the terrain. The drone previews the way it will
+  fly (Predict: after the goal on the arc it is turning on, its miss of the
+  goal closing as the spring closes it), kPreview seconds, every
+  kPreviewSpacing m and
+  kCorridor m to each side, and climbs before it gets to what stands there
+  with the upward acceleration that takes it kPassClearance over it in time,
+  that climb taking precedence over its acceleration across; where even its
+  greatest acceleration cannot, it brakes as it climbs, whatever stands there,
+  thin or tall, a post or a span over the way. Where the ground
+  still rises more than kStepUp from where the drone was, as against a wall,
+  the drone stops at it rather than jumping up;
+- the trees (Obstacles, vertical cylinders): the goal is moved out of them,
+  over their tops if that is nearer, the drone is pushed away from those
+  within kTreeMargin of where it is and will be over the next second, and up
+  over them, and it never enters one.
+
+The viewer looks from its camera (get_camera) and does not draw it.
+Coordinates are the world's, z down.
+*/
+class Drone {
+public:
+  /*! the height z (down) of the ground at x, y; false where there is none */
+  typedef std::function<bool(float x, float y, float& z)> GroundQuery;
+
+  /*! \brief the trees and other upright things the drone keeps clear of:
+   * vertical cylinders, found by a grid of kCell m squares */
+  class Obstacles {
+  public:
+    /*! the scenery of the scene, its placed instances standing at least
+     * kLeastHeight high, as cylinders about their meshes' boxes; poses the
+     * bodies' (those of the fixed bodies the scenery is placed on) */
+    void Build(const Scene& scene, const std::vector<ksl_SE3f_t>& poses);
+    bool empty() const {
+      return cylinders_.empty();
+    }
+    /*! \brief calls visit(x, y, radius, top) for each cylinder whose axis is
+     * within reach of x, y (top: the z of its top, up being -z) */
+    void Visit(float x, float y, float reach,
+               const std::function<void(float, float, float, float)>& visit)
+      const;
+
+  private:
+    struct Cylinder {
+      float x, y, radius, top;
+    };
+    static int64_t Key(int i, int j) {
+      return (int64_t(i) << 32) ^ int64_t(uint32_t(j));
+    }
+    std::vector<Cylinder> cylinders_; /*!< sorted by cell */
+    /*! the cell of each run of cylinders and its first; sorted by cell */
+    std::vector<std::pair<int64_t, int>> cells_;
+    float largest_ = 0.f; /*!< the largest radius */
+  };
+
+  /*! \brief what the model fixes in place, that the drone keeps clear of: the meshes of the fixed body (not the scenery placed on it,
+   * nor terrains) as the top (least z) of what stands in each kGrid m
+   * square, kMargin wider than they are, in tiles of kTile squares made
+   * where there is something */
+  class Structures {
+  public:
+    static constexpr float kGrid = 1.f;   /*!< m */
+    static constexpr float kMargin = 1.f; /*!< m */
+    static constexpr int kTile = 64;
+
+    void Build(const Scene& scene, const std::vector<ksl_SE3f_t>& poses);
+    bool empty() const {
+      return tiles_.empty();
+    }
+    /*! \brief the top z of what stands at x, y; false if nothing */
+    bool Top(float x, float y, float& z) const;
+
+  private:
+    static int64_t Key(int i, int j) {
+      return (int64_t(i) << 32) ^ int64_t(uint32_t(j));
+    }
+    /*! kTile by kTile tops, i fastest, +infinity where nothing stands */
+    std::unordered_map<int64_t, std::vector<float>> tiles_;
+  };
+
+  static constexpr float kNaturalFrequency = 1.2f; /*!< rad/s */
+  static constexpr float kMaxAcceleration = 20.f;  /*!< m/s^2 */
+  static constexpr float kMaxSpeed = 70.f;         /*!< m/s */
+  static constexpr float kClearance = 3.f; /*!< m over the ground */
+  static constexpr float kFloor = 1.2f;    /*!< m, the least over the ground */
+  static constexpr float kLookAhead = 2.f; /*!< s */
+  /*! s, how far ahead the drone looks along the way it is going for what
+   * it must climb over (the ground and Structures), every
+   * kPreviewSpacing m, at most kPreviewSamples points, kCorridor m to each
+   * side */
+  static constexpr float kPreview = 3.f;
+  static constexpr float kPreviewSpacing = 0.75f; /*!< m */
+  static constexpr int kPreviewSamples = 320;
+  static constexpr float kCorridor = 1.f; /*!< m */
+  /*! m, the least it passes over what it previews */
+  static constexpr float kPassClearance = 2.f;
+  /*! of kMaxAcceleration, the braking where it cannot climb in time */
+  static constexpr float kBrakeShare = 0.6f;
+  static constexpr float kSightClearance = 1.f; /*!< m */
+  /*! the share of the line to the point looked at that is kept clear of
+   * the ground, in kSightSamples points */
+  static constexpr float kSightShare = 0.8f;
+  static constexpr int kSightSamples = 8;
+  static constexpr float kTreeMargin = 2.5f;    /*!< m */
+  static constexpr float kLeastHeight = 1.5f;   /*!< m, of an obstacle */
+  static constexpr float kCell = 10.f;          /*!< m */
+  static constexpr float kStep = 1.f / 120.f;   /*!< s, of the integration */
+  /*! m, the rise of the ground from one step to the next taken as a wall */
+  static constexpr float kStepUp = 1.f;
+  /*! m below the drone's middle, the camera on its gimbal */
+  static constexpr float kGimbal = 0.09f;
+
+  /*! m, the distances out to each side of the frame followed at which the
+   * ground is compared (DownhillSide) */
+  static constexpr float kSideReach[3] = {8.f, 16.f, 24.f};
+  /*! m, how much lower the ground on the other side must be for the drone to
+   * cross to it, and s, the least time it stays on a side */
+  static constexpr float kSideDrop = 2.f;
+  static constexpr float kSideDwell = 4.f;
+  /*! s, the longest the playback may move on between two frames (a stall)
+   * for the drone to fly the time; a longer jump (the playback sought) puts
+   * it where it is asked to be */
+  static constexpr float kLongestFlight = 5.f;
+  /*! s, the time constant with which the frame the drone flies in turns
+   * after the body's heading, and rad/s, the fastest it turns: on a
+   * hairpin the place asked for, behind the body, then swings around it no
+   * faster than the drone flies */
+  static constexpr float kHeadingLag = 1.f;
+  /*! m, how far the body moves between the samples of the direction of its
+   * motion, which sets the frame the drone flies in: behind is where the
+   * body has come from */
+  static constexpr float kMotionStep = 1.f;
+  static constexpr float kTurnRate = 0.8f;
+  static constexpr float kSwingSpeed = 30.f; /*!< m/s */
+
+  /*! how far ahead of the body the drone looks (LookAhead): kLead times
+   * how far behind it the drone is */
+  static constexpr float kLead = 0.6f;
+  /*! m, the nearest and the farthest the drone starts from the body, and
+   * rad, the most it starts above the body's level (Start) */
+  static constexpr float kStartNearest = 15.f;
+  static constexpr float kStartFarthest = 80.f;
+  static constexpr float kStartElevation = 0.44f;
+
+  /*! \brief where the drone starts, from where the camera is (eye, in the
+   * frame followed, the body at target): on the camera's bearing from the
+   * body, no nearer than kStartNearest nor farther than kStartFarthest, and
+   * no more than kStartElevation above the body, so that a camera placed
+   * high over the body still starts the drone where it sees the road ahead */
+  static ksl_vec3f_t Start(const ksl_vec3f_t& eye, const ksl_vec3f_t& target);
+
+  /*! \brief the point the drone looks at, from eye, in the frame followed,
+   * to show the road ahead with the body (at target): ahead of it by kLead
+   * times how far behind it eye is, so that the body stands
+   * in the lower part of the view and what is coming up above it */
+  static ksl_vec3f_t LookAhead(const ksl_vec3f_t& eye,
+                               const ksl_vec3f_t& target);
+
+  /*! \brief the heading (rad) of the frame the drone flies in, after time
+   * (s) from heading, turned toward the body's, wanted: a first order lag
+   * of kHeadingLag, the shorter way around, no faster than kTurnRate, nor
+   * than swings the place asked for, reach (m) from the body, around it at
+   * kSwingSpeed: far from the body, the place asked for would otherwise
+   * swing around it faster than the drone can fly */
+  static float TurnHeading(float heading, float wanted, float time,
+                           float reach);
+
+  /*! \brief how much lower (m) the ground is on the +y side of the frame
+   * followed than on its -y side, out to kSideReach along its level y axis,
+   * and beside where it is 10 m ahead and behind: positive where the +y side
+   * faces down the mountain. The drone keeps to that side
+   * (Viewport::FollowMode::kDrone) so that the hill does not stand between
+   * it and the body. */
+  static float DownhillSide(const ksl_SE3f_t& frame, const GroundQuery& ground);
+
+  /*! s, the periods of the slow waves that move the drone about the place
+   * it is asked to be (Wander) */
+  static constexpr float kPullPeriods[2] = {29.f, 47.f};
+  static constexpr float kBobPeriod = 17.f;
+  /*! how far the drone pulls back at most: its distance from the point it
+   * looks at times 1 + kPullDistance, and higher by kPullHeight times that
+   * distance; and how far it bobs up and down, kBobHeight times the
+   * distance. In proportion to the distance, so that zooming (the distance
+   * asked for) does not turn the view up or down. */
+  static constexpr float kPullDistance = 1.5f;
+  static constexpr float kPullHeight = 0.22f;
+  static constexpr float kBobHeight = 0.045f;
+
+  /*! \brief the place eye asked for, looking at target, moved as a camera
+   * operator would over the time of the run: up and down a little, and now
+   * and then pulled back and up, to show more of the road ahead and behind.
+   * Two slow waves of incommensurate periods (kPullPeriods) make the pull,
+   * so that it comes at uneven times and lasts a few seconds to some tens of
+   * seconds; a third (kBobPeriod) the bob. The same time gives the same
+   * place, so that playback and rendering repeat it. z down. */
+  static ksl_vec3f_t Wander(const ksl_vec3f_t& eye, const ksl_vec3f_t& target,
+                            double time);
+
+  /*! \brief place the drone at position, at rest or moving at velocity */
+  void Reset(const ksl_vec3f_t& position,
+             const ksl_vec3f_t& velocity = ksl_vec3f(0.f, 0.f, 0.f));
+  /*! \brief the goal moved clear of the ground and the trees */
+  ksl_vec3f_t Clear(const ksl_vec3f_t& goal, const GroundQuery& ground,
+                    const Obstacles& obstacles) const;
+  /*! \brief fly for time (s) toward goal, which moves at goal_velocity and
+   * speeds up at goal_acceleration (both at the end of the time), looking
+   * at look_at */
+  void Fly(float time, const ksl_vec3f_t& goal,
+           const ksl_vec3f_t& goal_velocity,
+           const ksl_vec3f_t& goal_acceleration, const ksl_vec3f_t& look_at,
+           const GroundQuery& ground, const Obstacles& obstacles);
+
+  const ksl_vec3f_t& get_position() const {
+    return position_;
+  }
+  const ksl_vec3f_t& get_velocity() const {
+    return velocity_;
+  }
+  /*! the camera on its gimbal under the drone */
+  ksl_vec3f_t get_camera() const {
+    return ksl_vec3f(position_.x, position_.y, position_.z + kGimbal);
+  }
+
+private:
+  /*! rad/s, the fastest turn of the goal that Predict carries on */
+  static constexpr float kMaxTurnRate = 1.5f;
+
+  /*! where the drone will be t seconds on: the goal carried on at
+   * its speed, turning at the rate its acceleration across its velocity
+   * turns it (at most kMaxTurnRate), rising or falling as it does now,
+   * with the drone's miss of the goal now
+   * closing as the critically damped spring closes it. The way a drone
+   * close behind a body around a hairpin flies, where a straight line along
+   * its velocity runs into the hillside inside the bend */
+  ksl_vec3f_t Predict(float t, const ksl_vec3f_t& goal,
+                      const ksl_vec3f_t& goal_velocity,
+                      const ksl_vec3f_t& goal_acceleration) const;
+
+  /*! the acceleration toward goal from the state, avoiding what is in the
+   * way */
+  ksl_vec3f_t Command(const ksl_vec3f_t& goal,
+                      const ksl_vec3f_t& goal_velocity,
+                      const ksl_vec3f_t& goal_acceleration,
+                      const ksl_vec3f_t& look_at, const GroundQuery& ground,
+                      const Obstacles& obstacles) const;
+
+  ksl_vec3f_t position_ = ksl_vec3f(0.f, 0.f, 0.f);
+  ksl_vec3f_t velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+};
+
+} // namespace gui
+} // namespace shift
+
+#endif // SHIFT_GUI_DRONE_H_

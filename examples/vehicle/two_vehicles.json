@@ -1,0 +1,47 @@
+{
+  // two of the car in the studio, side by side: each in an assembly of its
+  // own (car_1__vehicle__..., car_2__vehicle__...); the second overrides the
+  // name and place of the frame the car hangs from, and the joint that
+  // names it, and drives at 3 m/s instead of 5 m/s
+  "model_parameters": {
+    "integrators": [
+      {
+        "type": "ode113",
+        "time_span": 4.0,
+        "time_step": 0.03,
+        "relative_error": 0.0001,
+        "absolute_error": 0.0001,
+        "omega_n": 50.0
+      }
+    ]
+  },
+  "assemblies": [
+    {
+      "name": "studio",
+      "include": "../environments/studio/studio.json"
+    },
+    {
+      "name": "car_1",
+      "include": "vehicle.json"
+    },
+    {
+      "name": "car_2",
+      "include": {
+        "file": "vehicle.json",
+        "override": {
+          "frames": [{"name": "vehicle_2", "T": [0.0, 4.0, 0.0]}],
+          "assemblies": [
+            {
+              "joints": [
+                {
+                  "parent": [["fixed"], "vehicle_2"],
+                  "initial_velocity": 3.0
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

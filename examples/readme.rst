@@ -20,7 +20,6 @@ Mechanisms and robots
 * `Slider crank with a flexible connecting rod <flex>`_
 * `Bricard's mechanism <bricard>`_
 * `Klann linkage and walker <klann_linkage>`_
-* `Strandbeest <strandbeest>`_
 * `Sarrus linkage <sarrus>`_
 * `Bicycle caliper brake <brake>`_
 * `Screw and gear joints <joints>`_
@@ -31,10 +30,6 @@ Vehicles and machines
 ---------------------
 
 * `Vehicle chassis and tires <vehicle>`_
-* `Ford F-150 Raptor R pickup truck <raptor>`_
-* `Volkswagen Polo R WRC rally car <polo_r_wrc>`_
-* `Wulf Revo rally car <wulf_revo>`_
-* `M1A2 Abrams tank <m1a2>`_
 * `Hydraulic excavator <excavator>`_
 * `Wheels on soft soil <terramechanics>`_
 
@@ -48,16 +43,23 @@ Forces, contact and geometry
 * `Discrete element method <dem>`_
 * `Regolith of an asteroid, for a probe's impact <asteroid>`_
 
-Environments
-------------
+Vehicles, environments and scenes
+---------------------------------
 
-* `Strandbeest on a sand beach <beach>`_
-* `Polo R WRC on a gravel rally stage through a forest <forest>`_
+* `A rally stage and a studio to include beside a model <environments>`_
 
-The beach and the forest stage themselves, and the trees, shrubs, grass and
-rocks strewn over them, are in `../assets/environments
-<../assets/environments>`_ and `../assets/scenery <../assets/scenery>`_, to
-use in other models.
+The vehicles made from downloaded 3D models (among them the Ford F-150
+Raptor R, the Volkswagen Polo R WRC, the Wulf Revo and the M1A2 Abrams) are
+in the `vehicles <https://github.com/shift-dynamics/vehicles>`_ repository,
+and the environments (a sand beach, a forest rally stage, a proving ground
+and others, with the trees, shrubs, grass and rocks strewn over them) in
+`environments <https://github.com/shift-dynamics/environments>`_.
+Larger mechanisms, the Strandbeest and a ratchet with STEP parts, are in
+`mechanisms <https://github.com/shift-dynamics/mechanisms>`_.
+`demo <https://github.com/shift-dynamics/demo>`_ holds the scenes that
+combine them, such as the Strandbeest on the beach, the Polo R WRC on the
+forest stage and on Glendora Mountain Road, and the Raptor up Lion's Back
+at Moab.
 
 Building models
 ---------------

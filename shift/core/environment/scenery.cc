@@ -102,11 +102,11 @@ void shift::core::environment::Scenery::Place(
   const std::vector<const Scenery*>& avoided) {
   const std::string prefix = "scenery " + name_ + ": ";
   items_.clear();
-  /* the area tried, in the terrain frame */
+  /* the area tried, in the terrain frame: over the samples of the finest
+  level of the map, not the land about it at coarser levels */
   double x0 = 0.0, x1 = 0.0, y0 = 0.0, y1 = 0.0;
   if(terrain.has_elevation_map()) {
-    x1 = terrain.get_x_extent();
-    y1 = terrain.get_y_extent();
+    terrain.GetSampleBounds(x0, y0, x1, y1);
   } else {
     throw shift::core::Exception(prefix + "terrain " + terrain.get_name() +
                                  " has no elevation map to stand on");
@@ -196,6 +196,9 @@ void shift::core::environment::Scenery::Place(
     }
     double z_x = 0.0, z_y = 0.0;
     const double z = terrain.LocalZ(x, y, z_x, z_y);
+    if(std::isnan(z)) {
+      continue; // missing from the elevation map
+    }
     /* the vertical (-z) leaned toward the upward normal of the surface */
     ksl_vec3_t up = ksl_vec3(z_x, z_y, -1.0);
     ksl_vec3_normalize(&up);

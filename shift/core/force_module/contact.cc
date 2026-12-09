@@ -652,12 +652,11 @@ the square root of the Gaussian curvature for an ellipsoid, 0 for a plane;
 false for a convex hull, which has none */
 static bool Curvature(const shift::core::collision_geometry::Base* geometry,
                       const ksl_vec3_t& local, double& curvature) {
-  using namespace shift::core::collision_geometry;
-  if(auto sphere = dynamic_cast<const Sphere*>(geometry)) {
+  if(auto sphere = dynamic_cast<const shift::core::collision_geometry::Sphere*>(geometry)) {
     curvature = 1.0 / sphere->get_radius();
     return true;
   }
-  if(auto ellipsoid = dynamic_cast<const Ellipsoid*>(geometry)) {
+  if(auto ellipsoid = dynamic_cast<const shift::core::collision_geometry::Ellipsoid*>(geometry)) {
     /* K = 1 / (a b c (x^2/a^4 + y^2/b^4 + z^2/c^4))^2 */
     const ksl_vec3_t& s = ellipsoid->get_semi_axes();
     double sum = 0.0;
@@ -671,15 +670,15 @@ static bool Curvature(const shift::core::collision_geometry::Base* geometry,
   /* a cylinder or a capsule against a shape other than a plane: Hertz
   contact at its deepest point as if round, of its radius (against a plane
   its contact is a line, see ComputeManifold) */
-  if(auto cylinder = dynamic_cast<const Cylinder*>(geometry)) {
+  if(auto cylinder = dynamic_cast<const shift::core::collision_geometry::Cylinder*>(geometry)) {
     curvature = 1.0 / cylinder->get_radius();
     return true;
   }
-  if(auto capsule = dynamic_cast<const Capsule*>(geometry)) {
+  if(auto capsule = dynamic_cast<const shift::core::collision_geometry::Capsule*>(geometry)) {
     curvature = 1.0 / capsule->get_radius();
     return true;
   }
-  if(dynamic_cast<const Plane*>(geometry)) {
+  if(dynamic_cast<const shift::core::collision_geometry::Plane*>(geometry)) {
     curvature = 0.0;
     return true;
   }

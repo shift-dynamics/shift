@@ -74,6 +74,7 @@ Keys of every force module:
    bushing
    spring-damper
    joint-forces
+   aerodynamics
    applied-load
    rubber-mount
    beam
@@ -114,6 +115,10 @@ Keys of every force module:
      - Coulomb and viscous friction on a joint, which can hold it at rest
    * - :doc:`joint_map <joint-forces>`
      - a force on a joint from a measured map of two variables
+   * - :doc:`aerodynamic_drag <aerodynamics>`
+     - the drag of the air on a body, against its velocity through the air
+   * - :doc:`aerodynamic_downforce <aerodynamics>`
+     - the downforce of a wing or a body, by its forward speed
    * - :doc:`applied_load <applied-load>`
      - a force and moment on a body or between two bodies, constant, over time, or as an impulse
    * - :doc:`rubber_mount <rubber-mount>`

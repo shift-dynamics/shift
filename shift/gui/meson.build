@@ -17,10 +17,22 @@ ffmpeg_dep = [
   dependency('libswscale'),
 ]
 
+# sound: the run's sound sensors played as heard from the camera, with Qt
+# Multimedia (LGPL, linked as a shared library), optional: without it the
+# viewer is silent
+audio_dep = dependency('qt6', modules: ['Multimedia'], required: false)
+audio_sources = []
+if audio_dep.found()
+  audio_sources += 'audio_player.cc'
+endif
+
 # HDR sky images (OpenEXR), optional: without it a sky image is drawn as the
 # gradient sky
 openexr_dep = dependency('OpenEXR', required: false)
 gui_cpp_args = []
+if audio_dep.found()
+  gui_cpp_args += '-DSHIFT_HAVE_AUDIO'
+endif
 
 # NVIDIA DLSS Super Resolution for the ray traced view (dlss.h), from the
 # NVIDIA DLSS SDK subproject (subprojects/dlss.wrap), whose libraries exist
@@ -72,10 +84,14 @@ shader_bundles = []
 foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                   'fluid_depth.vert', 'fluid_depth.frag', 'fluid_blur.frag',
                   'fullscreen.vert', 'sky.frag',
-                  'floor.vert', 'floor.frag', 'blit.frag', 'raytrace.comp',
+                  'floor.vert', 'floor.frag', 'blit.frag', 'upscale.frag',
+                  'raytrace.comp',
                   'svgf_temporal.comp', 'svgf_variance.comp', 'svgf_atrous.comp',
                   'svgf_composite.comp', 'svgf_taa.comp', 'sun_shadow.comp',
-                  'dlss_prepare.comp', 'axes.vert',
+                  'dlss_prepare.comp', 'rr_prepare.comp', 'rr_tonemap.comp',
+                  'blur_motion.comp', 'blur_tile_max.comp',
+                  'blur_neighbor_max.comp', 'motion_blur.comp',
+                  'axes.vert',
                   'axes.frag', 'mesh_edges.vert', 'mesh_edges.frag',
                   'mesh_points.vert', 'mesh_points.frag', 'spider.frag',
                   'flex_deform.comp', 'flex_normals.comp', 'flex_peak.comp',
@@ -91,7 +107,10 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                         'shaders/ground.glsl', 'shaders/water.glsl',
                         'shaders/fluid_common.glsl',
                         'shaders/hex_tiling.glsl',
-                        'shaders/flex_common.glsl', 'shaders/tonemap.glsl'),
+                        'shaders/flex_common.glsl', 'shaders/tonemap.glsl',
+                        'shaders/camera_lod.glsl',
+                        'shaders/dlss_motion.glsl',
+                        'shaders/blur_uniforms.glsl'),
   )
 endforeach
 
@@ -140,6 +159,19 @@ shader_bundles += custom_target(
   command: [qsb, '--glsl', '430', '-o', '@OUTPUT@', '@INPUT@'],
   depend_files: files('shaders/cad_common.glsl', 'shaders/flex_field.glsl'),
 )
+# the surface of a terrain drawn by tessellation (Vulkan only, as the
+# terrain): terrain.frag is mesh.frag with the terrain's surface, which
+# hides the lights past a crest from the faces of pavement markers
+shader_bundles += custom_target(
+  'terrain_frag_qsb',
+  input: 'shaders/mesh.frag',
+  output: 'terrain.frag.qsb',
+  command: [qsb, '-DTERRAIN', '-o', '@OUTPUT@', '@INPUT@'],
+  depend_files: files('shaders/terrain_common.glsl', 'shaders/lights.glsl',
+                      'shaders/surfaces.glsl', 'shaders/environment.glsl',
+                      'shaders/ground.glsl', 'shaders/water.glsl',
+                      'shaders/hex_tiling.glsl', 'shaders/tonemap.glsl'),
+)
 shader_bundles += custom_target(
   'cad_frag_qsb',
   input: 'shaders/mesh.frag',
@@ -166,7 +198,18 @@ if glslc.found()
     depend_files: files('shaders/lights.glsl', 'shaders/cad_common.glsl',
                         'shaders/surfaces.glsl', 'shaders/environment.glsl',
                         'shaders/ground.glsl', 'shaders/water.glsl',
-                        'shaders/flex_common.glsl'),
+                        'shaders/flex_common.glsl',
+                        'shaders/camera_lod.glsl'),
+  )
+  # the instances of its top level acceleration structure, written on the
+  # device in every frame
+  gui_sources += custom_target(
+    'rt_instances_spirv',
+    input: 'shaders/rt_instances.comp',
+    output: 'rt_instances.comp.inc',
+    command: [glslc, '--target-env=vulkan1.2', '-O', '-mfmt=c',
+              '-fshader-stage=compute', '-o', '@OUTPUT@', '@INPUT@'],
+    depend_files: files('shaders/camera_lod.glsl'),
   )
   gui_cpp_args += '-DSHIFT_HAVE_HARDWARE_RAY_TRACING'
 endif
@@ -204,6 +247,21 @@ foreach asset : ['textures', 'html', 'geometry']
   )
 endforeach
 
+# Inter, the typeface of the overlay, from the inter subproject
+# (subprojects/inter.wrap, the release of the Inter project, SIL Open Font
+# License 1.1), which copies the fonts next to the resource file it makes.
+# Without it the overlay is drawn in the system's sans serif.
+inter_proj = subproject('inter', required: false)
+if inter_proj.found()
+  asset_resources += custom_target(
+    'font_resources',
+    input: inter_proj.get_variable('inter_qrc'),
+    output: 'qrc_fonts.cc',
+    command: [rcc, '--name', 'fonts', '-o', '@OUTPUT@', '@INPUT@'],
+    depend_files: inter_proj.get_variable('inter_copies'),
+  )
+endif
+
 gui_moc = qt6.compile_moc(
   headers: ['playback_slider.h', 'video_trimmer.h', 'viewport.h', 'workspace.h'],
   include_directories: shift_inc,
@@ -216,27 +274,33 @@ shift_gui_lib = static_library(
   'cad_scene.cc',
   'camera.cc',
   'dlss.cc',
+  'drone.cc',
   'environment.cc',
   'flex_gpu.cc',
   'hardware_ray_tracing.cc',
   'mode_window.cc',
   'opacity_micromap.cc',
+  'overlay_layer.cc',
   'ocean_waves.cc',
   'playback_slider.cc',
   'scene.cc',
   'color_map.cc',
   'settings.cc',
   'simulation.cc',
+  'sound_tracks.cc',
+  'terrain_tree.cc',
   'video_encoder.cc',
   'video_trimmer.cc',
   'viewport.cc',
   'workspace.cc',
   gui_moc,
   gui_sources,
+  audio_sources,
   include_directories: [shift_inc, rhi_inc],
   implicit_include_directories: false,
   cpp_args: gui_cpp_args,
-  dependencies: [shift_core_dep, qt6_dep, ffmpeg_dep, openexr_dep, dlss_dep],
+  dependencies: [shift_core_dep, qt6_dep, ffmpeg_dep, openexr_dep, dlss_dep,
+                 audio_dep],
 )
 
 # resources are compiled into the executable so their static initializers
@@ -245,6 +309,7 @@ shift_gui_dep = declare_dependency(
   sources: [shader_resources, icon_resources, asset_resources],
   link_with: shift_gui_lib,
   include_directories: [shift_inc, rhi_inc],
-  dependencies: [shift_core_dep, qt6_dep, ffmpeg_dep, openexr_dep, dlss_dep],
+  dependencies: [shift_core_dep, qt6_dep, ffmpeg_dep, openexr_dep, dlss_dep,
+                 audio_dep],
   compile_args: gui_cpp_args, # SHIFT_HAVE_OPENEXR for the tests
 )

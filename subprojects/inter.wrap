@@ -1,0 +1,10 @@
+[wrap-file]
+directory = inter-4.1
+lead_directory_missing = true
+source_url = https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+source_filename = Inter-4.1.zip
+source_hash = 9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
+patch_directory = inter
+
+[provide]
+dependency_names = inter

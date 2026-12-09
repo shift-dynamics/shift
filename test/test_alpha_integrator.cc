@@ -545,7 +545,7 @@ TEST(AlphaIntegrator, ContactTangents) {
   shift::core::Context context;
   const shift::core::integrator::Alpha* alpha = nullptr;
   ASSERT_NO_FATAL_FAILURE(
-    CompareHHT("strandbeest/strandbeest.json", 0.3, 1e-3, context, alpha));
+    CompareHHT("klann_linkage/klann_walker.json", 0.3, 1e-3, context, alpha));
   EXPECT_GT(alpha->get_tangent_matrix_count(),
             alpha->get_iteration_matrix_count() / 2);
 }

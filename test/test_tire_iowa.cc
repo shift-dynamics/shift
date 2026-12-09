@@ -21,12 +21,7 @@ ground, on a slope and on a step smaller than the contact patch */
 #include "shift/core/force_module/tire/iowa.h"
 #include "shift/core/joint/base.h"
 
-using shift::core::force_module::tire::BekkerWong;
-using shift::core::force_module::tire::Contact;
-using shift::core::force_module::tire::Fiala;
-using shift::core::force_module::tire::Iowa;
-
-static void Configure(Iowa& tire) {
+static void Configure(shift::core::force_module::tire::Iowa& tire) {
   tire.unloaded_radius = 0.3;
   tire.vertical_stiffness = 2e5;
   tire.vertical_damping = 1000.0;
@@ -38,8 +33,8 @@ static void Configure(Iowa& tire) {
 
 /* a wheel 1 cm into the ground, at the speed v, 4 kN of load at rest; the
 spin gives the slip: negative rolling forward */
-static Contact Rolling(double v_x, double v_y, double slip) {
-  Contact c;
+static shift::core::force_module::tire::Contact Rolling(double v_x, double v_y, double slip) {
+  shift::core::force_module::tire::Contact c;
   c.in_contact = true;
   c.depth = 0.02;
   c.hub_velocity_w = {{v_x, v_y, 0.0}};
@@ -50,16 +45,16 @@ static Contact Rolling(double v_x, double v_y, double slip) {
   return c;
 }
 
-static ksl_coscrew_t Force(Iowa& tire, const Contact& contact) {
+static ksl_coscrew_t Force(shift::core::force_module::tire::Iowa& tire, const shift::core::force_module::tire::Contact& contact) {
   ksl_coscrew_t force;
   tire.Evaluate(contact, nullptr, nullptr, &force);
   return force;
 }
 
 TEST(IowaTire, TheLoadIsASpringAndADamperThatDoNotPull) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
-  Contact c = Rolling(0.0, 0.0, 0.0);
+  shift::core::force_module::tire::Contact c = Rolling(0.0, 0.0, 0.0);
   EXPECT_NEAR(Force(tire, c).lin.z, -4000.0, 1e-9); // z down: up on the wheel
   c.hub_velocity_w.z = 1.0; // moving into the ground
   EXPECT_NEAR(Force(tire, c).lin.z, -5000.0, 1e-9);
@@ -72,7 +67,7 @@ TEST(IowaTire, TheLoadIsASpringAndADamperThatDoNotPull) {
 }
 
 TEST(IowaTire, TheFrictionRisesToItsPeakAndFallsToItsSlidingValue) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   EXPECT_EQ(tire.LongitudinalFriction(0.0), 0.0);
   EXPECT_NEAR(tire.LongitudinalFriction(0.1), 0.42, 1e-12);
@@ -84,7 +79,7 @@ TEST(IowaTire, TheFrictionRisesToItsPeakAndFallsToItsSlidingValue) {
 }
 
 TEST(IowaTire, DrivingPushesForwardAndBrakingBack) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   // driving at a slip of 10 %: the rim is 10 % faster than the hub, so the
   // slip is 0.1 / 1.1, faded by |v_p| / (v_e + |v_p|)
@@ -95,7 +90,7 @@ TEST(IowaTire, DrivingPushesForwardAndBrakingBack) {
   const double rolling = 0.02 * 4000.0 * v / (0.0635 + v);
   EXPECT_NEAR(drive.lin.x, 4000.0 * 5.0 * 0.84 * slip - rolling, 1e-9);
   // locked: the slip is -1 and the tire slides at its sliding friction
-  Contact locked = Rolling(v, 0.0, 0.0);
+  shift::core::force_module::tire::Contact locked = Rolling(v, 0.0, 0.0);
   locked.omega = 0.0;
   const ksl_coscrew_t sliding = Force(tire, locked);
   EXPECT_NEAR(tire.get_slip(), -1.0 * v / (0.0635 + v), 1e-12);
@@ -103,7 +98,7 @@ TEST(IowaTire, DrivingPushesForwardAndBrakingBack) {
 }
 
 TEST(IowaTire, TheSlipsFadeOutAtRest) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   Force(tire, Rolling(1e-5, 1e-5, 0.0));
   EXPECT_NEAR(tire.get_slip(), 0.0, 1e-9);
@@ -114,7 +109,7 @@ TEST(IowaTire, TheSlipsFadeOutAtRest) {
 }
 
 TEST(IowaTire, TheLateralForceLeavesWithTheCorneringStiffnessAndSaturates) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   const double limit = 3200.0, stiffness = 5e4;
   EXPECT_NEAR(tire.LateralForce(1e-5, limit), stiffness * 1e-5, 1e-3);
@@ -135,7 +130,7 @@ TEST(IowaTire, TheLateralForceLeavesWithTheCorneringStiffnessAndSaturates) {
 }
 
 TEST(IowaTire, TheFrictionEllipseLimitsTheForces) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.rolling_resistance = 0.0;
   const ksl_coscrew_t f = Force(tire, Rolling(20.0, 3.0, 0.3));
@@ -145,14 +140,14 @@ TEST(IowaTire, TheFrictionEllipseLimitsTheForces) {
 }
 
 TEST(IowaTire, TheAligningMomentActsBehindTheContact) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.rolling_resistance = 0.0;
   const ksl_coscrew_t f = Force(tire, Rolling(20.0, 0.5, 0.0));
   // the force acts 3 cm behind the point of contact: x f_y, x = -t
   EXPECT_NEAR(f.ang.z, -0.03 * f.lin.y, 1e-9);
   // camber: the load across the wheel acts behind it the same way
-  Contact tilted = Rolling(0.0, 0.0, 0.0);
+  shift::core::force_module::tire::Contact tilted = Rolling(0.0, 0.0, 0.0);
   const double gamma = 0.1;
   tilted.spin_axis_w = {{0.0, std::cos(gamma), std::sin(gamma)}};
   const ksl_coscrew_t c = Force(tire, tilted);
@@ -162,7 +157,7 @@ TEST(IowaTire, TheAligningMomentActsBehindTheContact) {
 }
 
 TEST(IowaTire, TheRollingResistanceActsAtTheHub) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.aligning_coefficient = 0.0;
   const ksl_coscrew_t f = Force(tire, Rolling(20.0, 0.0, 0.0));
@@ -173,7 +168,7 @@ TEST(IowaTire, TheRollingResistanceActsAtTheHub) {
 }
 
 TEST(IowaTire, WhatItRefuses) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   EXPECT_NO_THROW(tire.Prepare());
   tire.friction_coefficient = 0.0;
@@ -184,7 +179,7 @@ TEST(IowaTire, WhatItRefuses) {
 }
 
 /* the relaxed slip ratio, the state of a tire with a relaxation length */
-static ksl_coscrew_t Relaxed(Iowa& tire, const Contact& contact, double kappa,
+static ksl_coscrew_t Relaxed(shift::core::force_module::tire::Iowa& tire, const shift::core::force_module::tire::Contact& contact, double kappa,
                              double* rate) {
   ksl_coscrew_t force;
   tire.Evaluate(contact, &kappa, rate, &force);
@@ -192,7 +187,7 @@ static ksl_coscrew_t Relaxed(Iowa& tire, const Contact& contact, double kappa,
 }
 
 TEST(IowaTire, ARelaxationLengthAddsTheRelaxedSlipAsAState) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   EXPECT_EQ(tire.get_state_count(), 0u);
   tire.relaxation_length = 0.3;
@@ -203,10 +198,10 @@ TEST(IowaTire, ARelaxationLengthAddsTheRelaxedSlipAsAState) {
 
 TEST(IowaTire, TheRelaxedSlipLagsTheSlipOfTheTread) {
   // l dk'/dt = -v_p - (|v_x| + v_eps) k', from rest of the state and settled
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.relaxation_length = 0.3;
-  const Contact c = Rolling(10.0, 0.0, 0.1); // driving: the tread slips back
+  const shift::core::force_module::tire::Contact c = Rolling(10.0, 0.0, 0.1); // driving: the tread slips back
   const double v_p = c.vx + c.omega * (0.3 - 0.02);
   double rate = 0.0;
   const ksl_coscrew_t start = Relaxed(tire, c, 0.0, &rate);
@@ -224,26 +219,26 @@ TEST(IowaTire, TheRelaxedSlipLagsTheSlipOfTheTread) {
 }
 
 TEST(IowaTire, TheRelaxedSlipIsHeldWithinOne) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.relaxation_length = 0.3;
-  const Contact spinning = Rolling(1.0, 0.0, 5.0);
+  const shift::core::force_module::tire::Contact spinning = Rolling(1.0, 0.0, 5.0);
   double rate = 0.0;
   Relaxed(tire, spinning, 1.0, &rate);
   EXPECT_EQ(rate, 0.0);
   Relaxed(tire, spinning, 0.9, &rate);
   EXPECT_GT(rate, 0.0);
-  const Contact locked = Rolling(10.0, 0.0, -1.5); // spun backwards
+  const shift::core::force_module::tire::Contact locked = Rolling(10.0, 0.0, -1.5); // spun backwards
   Relaxed(tire, locked, -1.0, &rate);
   EXPECT_EQ(rate, 0.0);
-  Contact flying = locked;
+  shift::core::force_module::tire::Contact flying = locked;
   flying.in_contact = false;
   Relaxed(tire, flying, 0.5, &rate);
   EXPECT_NEAR(rate, -(10.0 + 0.0635) * 0.5 / 0.3, 1e-9);
 }
 
 TEST(IowaTire, WithARelaxationLengthTheLongitudinalForceTakesTheFrictionFirst) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.relaxation_length = 0.3;
   tire.rolling_resistance = 0.0;
@@ -264,7 +259,7 @@ TEST(IowaTire, WithARelaxationLengthTheLongitudinalForceTakesTheFrictionFirst) {
 
 TEST(IowaTire, OnSoftSoilTheLoadAndTheResistanceAreBekkers) {
   // W = (3 - n)/3 b k sqrt(d) z^(n + 1/2), r_c = b k z^(n + 1)/(n + 1)
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.width = 0.2;
   shift::core::force_module::SoilProperties& soil = tire.soil;
@@ -467,7 +462,7 @@ TEST(IowaTireContact, AStepSmallerThanThePatchMovesTheForceAndTiltsTheNormal) {
     0.01, 601);
   LoadWheel(context, R"("segments": 40)", map, 3.0, -0.285, 0.0, 0.001);
   Simulate(context);
-  const Contact& c = Find(context)->get_contact();
+  const shift::core::force_module::tire::Contact& c = Find(context)->get_contact();
   EXPECT_TRUE(c.in_contact);
   EXPECT_GT(c.w_frame.t.x, 3.02);
   EXPECT_GT(c.w_frame.R.v2.x, 0.05);
@@ -490,7 +485,7 @@ TEST(IowaTireContact, WithARelaxationLengthALockedWheelStillSlidesAtItsFriction)
   const double v = Velocity(context, state, "x");
   EXPECT_NEAR(v, 10.0 - 0.5 * 9.81 * 1.0, 0.05);
   // settled at -v_p / (|v_x| + v_eps), with v_p = v_x for a locked wheel
-  EXPECT_NEAR(dynamic_cast<const Iowa*>(Find(context)->get_model())
+  EXPECT_NEAR(dynamic_cast<const shift::core::force_module::tire::Iowa*>(Find(context)->get_model())
                 ->get_slip(),
               -v / (v + 0.0635), 1e-3);
 }
@@ -514,7 +509,7 @@ TEST(IowaTireContact, OnSoftSoilTheWheelSinksToBekkersSinkage) {
   EXPECT_NEAR(Position(context, state, "z"), -(0.3 - depth), 1e-4);
   // the steady deflection the tire gives others (the rally driver's slides)
   // is the same, with the soil's compaction resistance and the tire's own
-  const auto* tire = dynamic_cast<const Iowa*>(Find(context)->get_model());
+  const auto* tire = dynamic_cast<const shift::core::force_module::tire::Iowa*>(Find(context)->get_model());
   ASSERT_NE(tire, nullptr);
   double deflection, resistance, ignored, compaction;
   tire->RestingDeflection(load, &deflection, &resistance);
@@ -532,14 +527,14 @@ TEST(IowaTireContact, WithoutASoilOfItsOwnTheTireTakesTheTerrains) {
   LoadWheel(context, R"("segments": 0, "saturation": "soil")", map, 3.0,
             -0.29, 0.0, 1.5);
   Simulate(context);
-  const Contact& c = Find(context)->get_contact();
+  const shift::core::force_module::tire::Contact& c = Find(context)->get_contact();
   ASSERT_NE(c.soil, nullptr);
   const double n = 0.7, k = 5270.0 / 0.235 + 1515040.0, load = 299.0 * 9.81;
   const double sinkage =
     std::pow(3.0 * load / ((3.0 - n) * 0.235 * k * std::sqrt(0.6)),
              1.0 / (n + 0.5));
   EXPECT_NEAR(c.depth, sinkage + load / 2e5, 1e-5);
-  const auto* tire = dynamic_cast<const Iowa*>(Find(context)->get_model());
+  const auto* tire = dynamic_cast<const shift::core::force_module::tire::Iowa*>(Find(context)->get_model());
   EXPECT_TRUE(tire->is_loose(c.soil != nullptr));
   EXPECT_FALSE(tire->is_loose(false));
   std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
@@ -550,7 +545,7 @@ TEST(TireParameters, EachModelReadsTheBlockOfItsName) {
     shift::core::Context context;
     LoadWheel(context, R"("cslip": 40000, "u_max": 0.7)", "", 0.0, -0.29, 0.0,
               0.1, "fiala");
-    const auto* tire = dynamic_cast<const Fiala*>(Find(context)->get_model());
+    const auto* tire = dynamic_cast<const shift::core::force_module::tire::Fiala*>(Find(context)->get_model());
     ASSERT_NE(tire, nullptr);
     EXPECT_EQ(tire->unloaded_radius, 0.3);
     EXPECT_EQ(tire->vertical_stiffness, 2e5);
@@ -565,7 +560,7 @@ TEST(TireParameters, EachModelReadsTheBlockOfItsName) {
                  "bulldozing": false, "soil": {"name": "lete_sand"})",
               "", 0.0, -0.29, 0.0, 0.1, "bekker_wong");
     const auto* tire =
-      dynamic_cast<const BekkerWong*>(Find(context)->get_model());
+      dynamic_cast<const shift::core::force_module::tire::BekkerWong*>(Find(context)->get_model());
     ASSERT_NE(tire, nullptr);
     EXPECT_EQ(tire->radius, 0.3);
     EXPECT_EQ(tire->vertical_damping, 50.0);
@@ -578,7 +573,7 @@ TEST(TireParameters, EachModelReadsTheBlockOfItsName) {
     shift::core::Context context;
     LoadWheel(context, R"("segments": 6, "aligning_coefficient": 0.04)", "",
               0.0, -0.29, 0.0, 0.1);
-    const auto* tire = dynamic_cast<const Iowa*>(Find(context)->get_model());
+    const auto* tire = dynamic_cast<const shift::core::force_module::tire::Iowa*>(Find(context)->get_model());
     ASSERT_NE(tire, nullptr);
     EXPECT_EQ(tire->segments, 6);
     EXPECT_EQ(tire->aligning_coefficient, 0.04);
@@ -600,12 +595,12 @@ TEST(TireParameters, AParameterBesideTheBlockIsRefusedNotIgnored) {
 }
 
 TEST(IowaTire, WithCombinedSlipEachSlipAloneGivesItsPureForce) {
-  Iowa plain, combined;
+  shift::core::force_module::tire::Iowa plain, combined;
   Configure(plain);
   Configure(combined);
   plain.rolling_resistance = combined.rolling_resistance = 0.0;
   combined.combined_slip = true;
-  for(const Contact& c : {Rolling(10.0, 0.0, 0.05), Rolling(10.0, 0.0, 0.5),
+  for(const shift::core::force_module::tire::Contact& c : {Rolling(10.0, 0.0, 0.05), Rolling(10.0, 0.0, 0.5),
                           Rolling(10.0, 0.3, 0.0), Rolling(10.0, 3.0, 0.0)}) {
     const ksl_coscrew_t a = Force(plain, c);
     const ksl_coscrew_t b = Force(combined, c);
@@ -617,12 +612,12 @@ TEST(IowaTire, WithCombinedSlipEachSlipAloneGivesItsPureForce) {
 TEST(IowaTire, WithCombinedSlipASpunWheelInASlideKeepsItsLateralForce) {
   // 25 degrees of slip angle, the wheel spun 20 % faster than it rolls: the
   // tread slides mostly sideways, and the force acts against its sliding
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.rolling_resistance = 0.0;
   tire.combined_slip = true;
   const double limit = 0.8 * 4000.0;
-  const Contact c = Rolling(10.0, 10.0 * std::tan(0.436), 0.2);
+  const shift::core::force_module::tire::Contact c = Rolling(10.0, 10.0 * std::tan(0.436), 0.2);
   const ksl_coscrew_t f = Force(tire, c);
   EXPECT_NEAR(std::hypot(f.lin.x, f.lin.y), limit, 1e-6);
   EXPECT_GT(f.lin.x, 0.0);
@@ -632,7 +627,7 @@ TEST(IowaTire, WithCombinedSlipASpunWheelInASlideKeepsItsLateralForce) {
               std::atan2(-c.hub_velocity_w.y, kappa * 10.0), 1e-9);
   // without it, the friction ellipse shares the force in proportion to the
   // two pure forces, and the longitudinal force first leaves less lateral
-  Iowa relaxed;
+  shift::core::force_module::tire::Iowa relaxed;
   Configure(relaxed);
   relaxed.rolling_resistance = 0.0;
   relaxed.relaxation_length = 0.3;
@@ -644,13 +639,13 @@ TEST(IowaTire, WithCombinedSlipASpunWheelInASlideKeepsItsLateralForce) {
 TEST(IowaTire, WithCombinedSlipALockedWheelLosesItsLateralForce) {
   // locked, sliding along the heading at 5 degrees: the force is mostly
   // back along the heading, where the ellipse leaves it most of its lateral
-  Iowa tire, ellipse;
+  shift::core::force_module::tire::Iowa tire, ellipse;
   Configure(tire);
   Configure(ellipse);
   tire.rolling_resistance = ellipse.rolling_resistance = 0.0;
   tire.combined_slip = true;
   const double limit = 0.8 * 4000.0;
-  const Contact c = Rolling(10.0, 10.0 * std::tan(0.087), -1.0);
+  const shift::core::force_module::tire::Contact c = Rolling(10.0, 10.0 * std::tan(0.087), -1.0);
   const ksl_coscrew_t f = Force(tire, c);
   EXPECT_NEAR(std::hypot(f.lin.x, f.lin.y), limit, 1e-6);
   EXPECT_LT(f.lin.x, -0.99 * limit);
@@ -665,11 +660,11 @@ TEST(IowaTire, TheTreadForcesAreThoseItAppliesLessTheRollingResistance) {
   // applies, with combined slip or without, and the rest gives the spring's
   // deflection and the rolling resistance
   for(bool combined : {false, true}) {
-    Iowa tire;
+    shift::core::force_module::tire::Iowa tire;
     Configure(tire);
     tire.combined_slip = combined;
     for(double slip : {-1.0, -0.1, 0.05, 0.3}) {
-      const Contact c = Rolling(10.0, 10.0 * std::tan(0.2), slip);
+      const shift::core::force_module::tire::Contact c = Rolling(10.0, 10.0 * std::tan(0.2), slip);
       const ksl_coscrew_t f = Force(tire, c);
       double f_x, f_y, aligning;
       tire.TreadForces(tire.get_slip(), tire.get_slip_angle(), 10.0,
@@ -680,7 +675,7 @@ TEST(IowaTire, TheTreadForcesAreThoseItAppliesLessTheRollingResistance) {
       EXPECT_NEAR(f.lin.y, f_y, 1e-9);
     }
   }
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   double deflection, resistance;
   tire.RestingDeflection(4000.0, &deflection, &resistance);
@@ -693,7 +688,7 @@ TEST(IowaTire, LoosePureForcesRiseToTheFrictionWithNoPeak) {
   // A. S. A. El-Razaz, Lateral Tyre Forces on Off-Road Surfaces, Leeds,
   // 1988, eq. 2.1): f = f_m (1 - exp(-c_alpha alpha / f_m)), with the same
   // slope at no slip as the peaked curves, and never above the friction
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   const double limit = 0.8 * 4000.0;
   double last = 0.0;
@@ -713,7 +708,7 @@ TEST(IowaTire, LoosePureForcesRiseToTheFrictionWithNoPeak) {
 TEST(IowaTire, WithALoadSensitivityTheFrictionFallsWithTheLoad) {
   // mu (f_n / f_0)^n: at the reference load the friction is mu; at twice it,
   // 2^n mu, which limits the sliding force
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.load_sensitivity = -0.1;
   tire.reference_load = 2000.0;
@@ -731,7 +726,7 @@ TEST(IowaTire, WithALoadSensitivityTheFrictionFallsWithTheLoad) {
 }
 
 TEST(IowaTire, CombinedSlipNeedsACorneringStiffness) {
-  Iowa tire;
+  shift::core::force_module::tire::Iowa tire;
   Configure(tire);
   tire.combined_slip = true;
   tire.Prepare();

@@ -87,55 +87,27 @@ void shift::core::logger::Base::ConnectOutputs() {
     return;
   }
   for(const auto& entry : force_modules_.get_data()) {
-    ConnectEntry(*entry, "force_modules",
-                 context_->get_active_force_modules());
+    ConnectEntry(*entry, "force_modules");
   }
   for(const auto& entry : sensors_.get_data()) {
-    ConnectEntry(*entry, "sensors", context_->get_active_sensors());
+    ConnectEntry(*entry, "sensors");
   }
   for(const auto& entry : controllers_.get_data()) {
-    ConnectEntry(*entry, "controllers", context_->get_active_controllers());
+    ConnectEntry(*entry, "controllers");
   }
 }
 
-/* the component of the name, as Context::FindActiveBody finds a body for an
-object outside the assemblies: the one of that fully qualified name, else the
-one of that name */
-template <class T>
-void shift::core::logger::Base::ConnectEntry(
-  const LoggedComponent& entry, const std::string& kind,
-  const std::vector<T*>& components) {
-  const std::string singular =
-    kind == "force_modules" ? "force module" : kind.substr(0, kind.size() - 1);
+/* the component of the name (Context::FindActiveComponent) */
+void shift::core::logger::Base::ConnectEntry(const LoggedComponent& entry,
+                                            const std::string& kind) {
   const std::string prefix = "Logger: " + kind + ": '" + entry.name + "': ";
-  const T* found = nullptr;
-  std::vector<const T*> matches;
-  for(const T* component : components) {
-    if(component->FullyQualifiedName(component->get_name()) == entry.name) {
-      found = component;
-    } else if(component->get_name() == entry.name) {
-      matches.push_back(component);
-    }
+  const shift::core::parameter::List* found = nullptr;
+  std::string component;
+  try {
+    found = context_->FindActiveComponent(kind, entry.name, &component);
+  } catch(const shift::core::Exception& e) {
+    throw shift::core::Exception(prefix + e.what());
   }
-  if(found == nullptr) {
-    if(matches.size() > 1) {
-      std::string candidates;
-      for(const T* component : matches) {
-        candidates += (candidates.empty() ? "'" : ", '") +
-                      component->FullyQualifiedName(component->get_name()) +
-                      "'";
-      }
-      throw shift::core::Exception(prefix + "the name is ambiguous: use the "
-                                            "fully qualified name, one of " +
-                                   candidates);
-    }
-    if(matches.empty()) {
-      throw shift::core::Exception(prefix + "there is no active " + singular +
-                                   " of that name");
-    }
-    found = matches.front();
-  }
-  const std::string component = found->FullyQualifiedName(found->get_name());
   const std::vector<std::string>& outputs =
     entry.outputs.empty() ? found->get_output_keys() : entry.outputs;
   for(const auto& output : outputs) {

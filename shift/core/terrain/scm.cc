@@ -162,6 +162,12 @@ void shift::core::terrain::Scm::Load() {
         double z_x, z_y;
         const size_t k = size_t(j) * node_count_x_ + i;
         undisturbed_[k] = LocalZ(NodeX(i), NodeY(j), z_x, z_y);
+        if(std::isnan(undisturbed_[k])) {
+          throw shift::core::Exception(
+            prefix + "the grid is over samples missing from the elevation "
+                     "map, at x = " + std::to_string(NodeX(i)) +
+            ", y = " + std::to_string(NodeY(j)));
+        }
         node_soils_[k] =
           static_cast<int16_t>(LocalSoilIndex(NodeX(i), NodeY(j)));
       }

@@ -58,6 +58,9 @@ class Value;
 
 namespace gui {
 
+class AudioPlayer;
+class VideoEncoder;
+
 class PlaybackSlider;
 class VideoTrimmer;
 class Viewport;
@@ -75,7 +78,8 @@ class ModeWindow;
   declares, read from the object as it is, and edits the selected one: a
   parameter that may change while the model runs is set at once, any other
   is written into the model's JSON and the model is loaded again from it
-  (File > Save model as writes it out). Orientations are edited as roll,
+  (File > Save writes it to the model's files, File > Save and flatten to
+  one new file). Orientations are edited as roll,
   pitch and yaw. Each coordinate frame, joint with an axis (revolute,
   prismatic, screw, gear) and body has an eye beside its icon that shows
   or hides its axes, the line of its axis, or its meshes in the viewport;
@@ -128,6 +132,13 @@ public:
     float elevation = 0.35f;   /*!< radians, see Camera */
     bool hide_floor = false;   /*!< hide the floor even if the model shows
                                 * it (a model with a terrain hides it) */
+    bool hide_overlay = false; /*!< View > Overlay off: no readouts drawn */
+    bool no_audio = false; /*!< a video without its sound track */
+    /*! the level of detail tolerance (pixels) and the factor of the draw
+     * distance of scenery of the image or video (Settings > Rendering >
+     * Export ...); below 0, as saved */
+    double lod_tolerance = -1.0;
+    double draw_distance_scale = -1.0;
     bool bilinear_terrain = false; /*!< View > Smooth deformable terrain
                                       off */
     bool particle_spheres = false; /*!< View > Soil surface off */
@@ -135,6 +146,8 @@ public:
                                 * start and follows this body to time */
     bool follow_ground = false; /*!< follow the ground under the body, see
                                  * Viewport::FollowMode */
+    bool follow_drone = false;  /*!< follow the body with the camera drone,
+                                 * see Viewport::FollowMode */
     int samples = 0;           /*!< ray traced frames; 0 renders raster */
     double deformation_scale = -1.0; /*!< Settings > Flexible Bodies >
                                       * Deformation scale; below 0, as
@@ -151,6 +164,10 @@ public:
     ksl_vec3f_t frame_center =
       ksl_vec3f(0.f, 0.f, 0.f); /*!< of the sphere, inertial frame */
     float frame_radius = 1.f;  /*!< of the sphere */
+    /*! render the image this many times more before saving it, and print
+     * how long each frame takes to render, CPU and GPU, to measure the
+     * viewer's speed */
+    int frame_times = 0;
   };
 
   /*! \brief render the open model at request.time to an image file, or
@@ -164,6 +181,26 @@ public:
   void set_tone_curve(Viewport::ToneCurve curve);
   /*! \brief the exposure of the image in stops, as View > Exposure */
   void set_exposure(float stops);
+  /*! \brief see Viewport::set_gpu_profile; before the window is shown */
+  void set_gpu_profile(bool profile);
+  /*! \brief DLSS on in a mode, or off, for this session, over the
+   * settings (Settings::is_dlss_enabled, Settings::get_dlss_quality), and
+   * for images and videos too (Viewport::set_dlss_offscreen) */
+  void set_dlss(bool enabled, Dlss::Quality quality);
+  /*! \brief DLSS Ray Reconstruction on or off for this session, over the
+   * settings (Settings::is_ray_reconstruction_enabled), and for images and
+   * videos too (Viewport::set_dlss_offscreen) */
+  void set_ray_reconstruction(bool enabled);
+  /*! \brief the motion blur for this session, over the settings
+   * (Settings::get_motion_blur), see Viewport::set_motion_blur */
+  void set_motion_blur(Viewport::MotionBlur blur);
+  /*! \brief the shutter angle (degrees) for this session, over the
+   * settings (Settings::get_shutter_angle) */
+  void set_shutter_angle(float degrees);
+  /*! \brief the output scale of the ray traced view for this session, over
+   * the settings (Settings::get_output_scale); images and videos use it
+   * with --dlss or --denoiser (Viewport::set_dlss_offscreen) */
+  void set_output_scale(float scale);
   /*! \brief show a section of the models, as the Section box of the
    * Simulation tab: plane 0, 1, 2 for x-y, y-z, z-x; side 0 seen from +,
    * 1 from -; offset along the plane's normal; turned by angle (degrees)
@@ -175,11 +212,19 @@ public:
   void set_grain_speed_colors(double full_speed, double least_opacity,
                               double rest_speed);
 
-  /*! \brief write the model, with the edits made to its parameters, to a
-   * JSON file (File > Save model as); the objects of each array keep the
-   * order of the model file. Returns false, with why in error, if it could
-   * not. */
-  bool SaveModel(const QString& filename, QString* error = nullptr);
+  /*! \brief write the edits made to the model's parameters to the files
+   * they belong to, in place (File > Save): the model file, or the model
+   * file an assembly includes that the edited object comes from, keeping
+   * their includes (parameter::ModelWriter::SaveInPlace). Returns false,
+   * with why in error, if it could not. */
+  bool SaveModel(QString* error = nullptr);
+
+  /*! \brief write the model, with its edits, to one model file without
+   * includes, with copies of the files it names in <name>_files beside it
+   * (File > Save and flatten; parameter::ModelWriter::SaveFlattened); the
+   * objects of each array keep the order of the model. The model open stays
+   * the one opened. Returns false, with why in error, if it could not. */
+  bool SaveFlattenedModel(const QString& filename, QString* error = nullptr);
 
   /*! \brief the settings of Edit > Settings, read at start from
    * Settings::get_default_path */
@@ -257,8 +302,10 @@ private:
   bool ReloadModel(const Json::Value& previous, QString& error);
   /*! \brief the file name, marked if the model has been edited */
   void UpdateWindowTitle();
-  /*! \brief File > Save model as: write model_json_ */
-  void SaveModelAs();
+  /*! \brief File > Save: SaveModel, saying why if it could not */
+  void SaveModelInPlace();
+  /*! \brief File > Save and flatten: SaveFlattenedModel to a file chosen */
+  void SaveFlattenedAs();
   /*! \brief File > Revert model: load the model file, dropping edits */
   void RevertModel();
   void OpenDialog();
@@ -384,8 +431,22 @@ private:
   bool SetRollPitchYaw(SliderHandle& handle, double value);
   void UpdateStatus();
 
+  /*! \brief the listener of the run's sound: the viewport's camera */
+  SoundTracks::Listener CameraListener() const;
+  /*! \brief the sound of video frame frame of a video's sound track, from
+   * its time to the next frame's, the camera moving from where it was for
+   * the frame to where it is for the next */
+  void WriteVideoSound(VideoEncoder& encoder, int frame, int frame_rate,
+                       double time, double next_time,
+                       const SoundTracks::Listener& from,
+                       const SoundTracks::Listener& to);
+
   Simulation simulation_;
   Viewport* viewport_ = nullptr;
+  /*! the run's sound, as heard from the camera; null without an audio
+   * output (or without Qt Multimedia) */
+  std::unique_ptr<AudioPlayer> audio_;
+  QAction* sound_action_ = nullptr; /*!< View > Sound */
 
   QTabWidget* tab_widget_ = nullptr;
   QTreeWidget* tree_widget_ = nullptr;
@@ -431,6 +492,9 @@ private:
 
   /*! the model as read from its file, with the edits made in the viewer */
   Json::Value model_json_;
+  /*! the model as read from its files (or as last saved to them), against
+   * which File > Save finds the edits */
+  Json::Value saved_json_;
   bool model_edited_ = false;
   /*! what LoadModel selects again when it keeps the view */
   struct Reselect {
@@ -646,6 +710,7 @@ private:
   } playback_panel_;
 
   QAction* floor_action_ = nullptr; /*!< View > Floor */
+  QAction* overlay_action_ = nullptr; /*!< View > Overlay */
   /*! View > Smooth deformable terrain */
   QAction* smooth_terrain_action_ = nullptr;
   QAction* particle_surface_action_ = nullptr;

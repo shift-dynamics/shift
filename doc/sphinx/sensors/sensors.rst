@@ -64,6 +64,17 @@ as their rate.
     "body_frame_pair": ["chassis", "origin"], "quantity": "velocity",
     "coordinate_system": "local", "dof": "Tx"}
 
+``"quantity": "speed"`` measures the magnitude :math:`|\underline{v}|` of
+the linear velocity of the frame's origin, the same in either coordinate
+system, and takes no ``dof``. On a vehicle it is the speed over the ground,
+which the velocity along the vehicle's own axis understates by the factor
+:math:`\cos\beta` of its slip angle :math:`\beta` while it slides:
+
+.. code:: javascript
+
+   {"type": "frame", "name": "ground_speed",
+    "body_frame_pair": ["chassis", "origin"], "quantity": "speed"}
+
 .. shift-parameters:: shift/core/sensor/frame.cc
 
 Body load
@@ -118,6 +129,102 @@ the default) or in the axes of each frame (``local``).
     "coordinate_system": "local"}
 
 .. shift-parameters:: shift/core/sensor/marker.cc
+
+Sound
+-----
+
+A sound sensor gives the sound a part of the model makes, as the sound
+pressure it would have 1 m from its source, together with where the source
+is. At each output time it computes the samples since the last output,
+``sample_rate`` of them a second, from the model's state at both output
+times. The samples are written to a WAV file (``file``, 32-bit floats in
+Pa) and, in the viewer, played as heard from the camera (View > Sound). The
+viewer hears each source at the time its sound left it, the distance
+:math:`r` before at the speed of sound :math:`c = 343` m/s, so a passing car
+drops in pitch, and with the pressure
+
+.. math::
+
+   p_{\mathrm{heard}}(t) = \frac{p_{1\,\mathrm{m}}(t - r/c)}{\max(r, 1\ \mathrm{m})}
+
+low-pass filtered as the air absorbs the high frequencies over the distance,
+and panned between the left and right by the side of the camera the source
+is on. The viewer plays the sound while the playback runs at real time
+(1×).
+
+Its outputs are the source's position, ``x``, ``y`` and ``z`` (m, fixed
+axes), and the rms pressure at 1 m over the last output interval, ``rms``
+(Pa). Keys of every sound sensor:
+
+.. shift-parameters:: shift/core/sensor/sound.cc
+   :function: Sound::DeclareParameters
+
+Engine sound
+^^^^^^^^^^^^
+
+``"type": "engine_sound"`` synthesizes the exhaust of a piston engine at
+the frame ``frame`` (the tailpipe). It reads the engine's speed (rad/s)
+from the output that ``speed`` names, as ``[component, output]``, and its
+load (0 to 1) from the one ``load`` names, if any: for the vehicle
+powertrain, ``["drive", "engine_speed"]`` and ``["drive", "fuel"]``. The
+sound is the train of exhaust pulses at the firing frequency
+
+.. math::
+
+   f = \frac{\omega}{2 \pi} \, \frac{2 n_{\mathrm{cylinders}}}{n_{\mathrm{strokes}}}
+
+each pulse's strength rising with the load, through the resonance of the
+exhaust pipe (a delay line of the pipe's length and reflection) and a
+muffler (a low pass), with intake and valve noise, the whine of a turbo
+and the hiss of its blow-off valve, and, with ``anti_lag``, the pops of the
+fuel that burns in the exhaust as the throttle closes. With an ignition cut,
+the share of the cylinders that fire is ``ignition`` (an output from 0 to 1)
+or, for cuts shorter than the interval between outputs, a cut as long as the
+rise of ``ignition_cut_time`` (the time cut since the start) over the
+interval, in its middle: the powertrain's outputs of a dog box. A cylinder
+whose ignition is cut does not fire, and its fuel may burn in the exhaust as
+a bang (``misfire_pop``), the crackle of a rally car's flat shift.
+
+.. code:: javascript
+
+   {"type": "engine_sound", "name": "engine_sound",
+    "frame": ["chassis", "tailpipe"],
+    "speed": ["drive", "engine_speed"], "load": ["drive", "fuel"],
+    "ignition_cut_time": ["drive", "ignition_cut_time"],
+    "turbo_frequency": 6500, "anti_lag": true}
+
+.. shift-parameters:: shift/core/sensor/sound.cc
+   :function: EngineSound::DeclareParameters
+
+Tire sound
+^^^^^^^^^^
+
+``"type": "tire_sound"`` gives the sound of a tire, the force module that
+``tire`` names (any ``tire_type``), at its contact patch: rolling noise,
+which rises with the speed of the contact and its load (scaled by
+``reference_load``); squeal, as the tread slides (the slip velocity of the
+contact past ``squeal_slip``); and impacts. For the impacts the sensor
+follows the contact's path between two output times and asks the terrain
+for the height of its surface every ``profile_spacing`` along it, as the
+tire meets it, pavement markers, their recesses and the joints of the
+elevation map included. The tread follows that profile averaged over the
+patch's length, ``patch_length``, and its vertical acceleration,
+
+.. math::
+
+   a = v^2 \, \frac{h(s) - 2 h(s - \Delta) + h(s - 2 \Delta)}{\Delta^2},
+   \qquad \Delta = \tfrac{1}{4} \, l_{\mathrm{patch}}
+
+drives a click and the ring of the tire's air cavity. The sensor needs
+nothing of what is on the surface: the tick of a tire crossing the
+reflectors of a center line comes from the profile alone.
+
+.. code:: javascript
+
+   {"type": "tire_sound", "name": "right_front_tire_sound",
+    "tire": "right_front_tire", "reference_load": 3600}
+
+.. shift-parameters:: shift/core/sensor/tire_sound.cc
 
 Examples
 --------

@@ -215,6 +215,12 @@ void shift::core::terrain::Sph::Load() {
       const double y = origin_[1] + (j + 0.5) * s;
       double z_x, z_y;
       const double top = LocalZ(x, y, z_x, z_y);
+      if(std::isnan(top)) {
+        throw shift::core::Exception(
+          "Terrain " + get_name() + ": the soil is over samples missing "
+          "from the elevation map, at x = " + std::to_string(x) +
+          ", y = " + std::to_string(y));
+      }
       const int index = column_soil(i, j);
       for(long k = 0; k < layers; k++) {
         state_.AddParticle({static_cast<float>((i + 0.5) * s),

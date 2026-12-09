@@ -7,10 +7,11 @@
  * test/meson.build registers one meson test per model so a crash in one model
  * does not hide the others.
  *
- * The regular suite only checks that each model loads and runs: meson sets
- * SHIFT_TEST_TIME_SPAN, and a model then runs for that many seconds (at least
- * three of its output intervals) instead of its whole time span. The
- * benchmarks leave it unset and run the models in full.
+ * A model without bodies (an environment on its own) is only loaded. The
+ * regular suite only checks that each model loads and runs: meson gives
+ * --time-span (test/options.h), and a model then runs for that many seconds
+ * (at least three of its output intervals) instead of its whole time span.
+ * The benchmarks leave it out and run the models in full.
  */
 #include "gtest/gtest.h"
 
@@ -25,6 +26,7 @@
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/integrator/base.h"
+#include "test/options.h"
 
 
 namespace fs = std::filesystem;
@@ -79,10 +81,14 @@ TEST_P(Model, Simulates) {
   try {
     shift::core::Context context;
     context.LoadJSON(json_file);
-    if(const char* cap = std::getenv("SHIFT_TEST_TIME_SPAN")) {
+    /* an environment on its own: loading it is the check, nothing moves */
+    if(context.get_state_count() == 0) {
+      return;
+    }
+    if(const double cap = shift::test::Options::get_time_span(); cap > 0.0) {
       auto integrator = context["model_parameters"]["integrators"][0]
                           .get_data<shift::core::integrator::Base>();
-      const double span = std::max(std::atof(cap),
+      const double span = std::max(cap,
                                    3.0 * integrator->get_time_step());
       integrator->set_time_span(std::min(integrator->get_time_span(), span));
     }

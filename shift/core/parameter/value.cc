@@ -960,18 +960,37 @@ void shift::core::parameter::Value::ReadJSON_POSE(Json::Value& json_value) {
   loaded_from_file_ = true;
 }
 
-void shift::core::parameter::Value::ConnectDriver(const std::string& driver) {
-  if(role_ != INPUT) {
-    throw shift::core::Exception("'" + key_ + "' is not an input" +
-                                 (role_ == OUTPUT ? " but an output" : "") +
-                                 ", so " + driver + " cannot set it");
+void shift::core::parameter::Value::ConnectDriver(const std::string& driver,
+                                                  const List* list) {
+  if(role_ != INPUT && !(role_ == PARAMETER && runtime_)) {
+    throw shift::core::Exception(
+      "'" + key_ + "' is not an input" +
+      (role_ == OUTPUT ? " but an output"
+                       : ", nor a parameter changeable at run time") +
+      ", so " + driver + " cannot set it");
   }
   if(!driver_.empty() && driver_ != driver) {
-    throw shift::core::Exception("input '" + key_ + "' is set by " + driver_ +
-                                 " already, so " + driver +
-                                 " cannot set it too");
+    throw shift::core::Exception(
+      std::string(role_ == INPUT ? "input" : "parameter") + " '" + key_ +
+      "' is set by " + driver_ + " already, so " + driver +
+      " cannot set it too");
   }
   driver_ = driver;
+  if(list != nullptr) {
+    driver_list_ = list;
+  }
+}
+
+void shift::core::parameter::Value::ConnectReader(const List* reader) {
+  if(role_ != OUTPUT) {
+    throw shift::core::Exception("'" + key_ + "' is not an output");
+  }
+  for(const List* known : readers_) {
+    if(known == reader) {
+      return;
+    }
+  }
+  readers_.push_back(reader);
 }
 
 const void* shift::core::parameter::Value::get_address() const {

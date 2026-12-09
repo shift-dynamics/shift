@@ -1,0 +1,142 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// Motion blur of the ray traced view, at the output's size, and the mean of
+// the sub-frames of an exposure.
+//
+// The blur is the reconstruction filter of McGuire, Hennessy, Bukowski and
+// Osman, "A reconstruction filter for plausible motion blur" (I3D 2012),
+// with the direction of each sample alternating between the tile's longest
+// motion and the pixel's own, as Jimenez gave it ("Next generation post
+// processing in Call of Duty: Advanced Warfare", SIGGRAPH 2014): each pixel X
+// gathers the pixels Y along the longest motion near it (blur_neighbor_max.comp),
+// and weighs each by whether Y, in front of X, moves far enough to cover X,
+// whether X, in front of Y, moves far enough to reach Y (where X blurs over a
+// background), or both move alike. Motion and depth come from the ray traced
+// pixels (blur_motion.comp): between the pixels of one body by their own
+// motion, between those of different bodies by the motion of their bodies
+// as a whole, so that a spinning wheel blurs within its disc. The colors are blurred as light, linear and
+// before the tone curve, so that a bright highlight streaks as it would on a
+// sensor; the image the view shows is turned back to light first unless it
+// is linear already (Ray Reconstruction's), and tone mapped again after.
+//
+// The mean of the sub-frames (u.control.z of them) is the light that reaches
+// a sensor while its shutter is open: each sub-frame is added to the sum in
+// accumulation, and the image written is the tone mapped mean so far. Each
+// sub-frame is blurred over its share of the exposure, which joins the
+// copies of a moving body that the sub-frames alone would leave.
+
+#include "blur_uniforms.glsl"
+#include "tonemap.glsl"
+
+layout(binding = 1) uniform sampler2D image; // the view's image, output size
+layout(rgba32f, binding = 2) uniform readonly image2D velocity;
+layout(rgba16f, binding = 6) uniform readonly image2D outline;
+layout(rgba16f, binding = 3) uniform readonly image2D neighbors;
+layout(rgba32f, binding = 4) uniform image2D accumulation;
+layout(rgba8, binding = 5) uniform writeonly image2D out_color;
+
+ivec2 output_size;
+ivec2 traced_size;
+
+vec3 Light(ivec2 p) {
+  vec3 c = texelFetch(image, p, 0).rgb;
+  if(u.control.w == 1) {
+    return c;
+  }
+  return InverseToneMap(pow(clamp(c, 0.0, 1.0), vec3(2.2)), u.tone.x);
+}
+
+// the ray traced pixel an output pixel lies in
+ivec2 Traced(vec2 p) {
+  return clamp(ivec2(p / u.scale.xy), ivec2(0), traced_size - 1);
+}
+
+// 1 where a is in front of b, or about as far, falling to 0 a few percent
+// of the distance behind it
+float InFront(float a, float b) {
+  return clamp(1.0 - (a - b) / (0.03 * min(a, b) + 0.02), 0.0, 1.0);
+}
+
+float Cone(float distance_xy, float radius) {
+  return clamp(1.0 - distance_xy / radius, 0.0, 1.0);
+}
+
+float Cylinder(float distance_xy, float radius) {
+  return 1.0 - smoothstep(0.95 * radius, 1.05 * radius, distance_xy);
+}
+
+// interleaved gradient noise (Jimenez 2014), a different pattern each frame
+float Noise(vec2 p) {
+  p += 5.588238 * u.tone.y;
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+void main() {
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  output_size = imageSize(out_color);
+  traced_size = imageSize(velocity);
+  if(pixel.x >= output_size.x || pixel.y >= output_size.y) {
+    return;
+  }
+  vec2 center = vec2(pixel) + 0.5;
+  ivec2 traced = Traced(center);
+  vec4 vx = imageLoad(velocity, traced);
+  ivec2 tile = clamp(traced / u.control.x, ivec2(0),
+                     imageSize(neighbors) - 1);
+  vec2 vn = imageLoad(neighbors, tile).xy;
+
+  vec3 cx = Light(pixel);
+  vec3 color = cx;
+  vec2 own_x = vx.xy;
+  vec2 whole_x = imageLoad(outline, traced).xy;
+  // the longest half motion near X: of the bodies about it, or its own
+  float reach = 0.5 * max(length(vn), length(own_x));
+  if(reach >= 0.5) {
+    float zx = vx.z;
+    float own_rx = max(0.5 * length(own_x), 0.5);
+    float whole_rx = max(0.5 * length(whole_x), 0.5);
+    int taps = clamp(int(reach), 8, 32);
+    float jitter = Noise(center) - 0.5;
+    float total = 1.0 / own_rx;
+    vec3 sum = cx * total;
+    bool own = 0.5 * length(own_x) >= 1.0;
+    bool along_tile = 0.5 * length(vn) >= 0.5;
+    for(int i = 0; i < taps; i++) {
+      // from one end of the motion to the other, about X
+      float t = mix(-1.0, 1.0, (float(i) + 0.5 + jitter) / float(taps));
+      vec2 d = (own && ((i & 1) == 1 || !along_tile)) ? own_x : vn;
+      vec2 y = center + 0.5 * t * d;
+      ivec2 yi = ivec2(floor(y));
+      if(yi.x < 0 || yi.y < 0 || yi.x >= output_size.x ||
+         yi.y >= output_size.y) {
+        continue;
+      }
+      ivec2 traced_y = Traced(y);
+      vec4 vy = imageLoad(velocity, traced_y);
+      // of one body: their own motions; else their bodies'
+      bool same = vy.w == vx.w;
+      float ry = max(0.5 * length(same ? vy.xy
+                                       : imageLoad(outline, traced_y).xy),
+                     0.5);
+      float rx = same ? own_rx : whole_rx;
+      float distance_xy = length(y - center);
+      float a = InFront(vy.z, zx) * Cone(distance_xy, ry) +
+                InFront(zx, vy.z) * Cone(distance_xy, rx) +
+                2.0 * Cylinder(distance_xy, ry) * Cylinder(distance_xy, rx);
+      sum += a * Light(yi);
+      total += a;
+    }
+    color = sum / total;
+  }
+
+  if(u.control.z > 0) {
+    vec4 sum = u.control.y == 0 ? vec4(0.0) : imageLoad(accumulation, pixel);
+    sum += vec4(color, 1.0);
+    imageStore(accumulation, pixel, sum);
+    color = sum.rgb / sum.w;
+  }
+  imageStore(out_color, pixel,
+             vec4(pow(ToneMap(color, 0.0, u.tone.x), vec3(1.0 / 2.2)), 1.0));
+}

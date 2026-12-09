@@ -62,6 +62,23 @@ public:
     follow_ = motion;
   }
 
+  /*! \brief the camera's position and its target in the coordinates of the
+   * turntable, before the motion of set_follow */
+  ksl_vec3f_t get_turntable_position() const {
+    return TurntablePosition();
+  }
+  const ksl_vec3f_t& get_turntable_target() const {
+    return target_;
+  }
+
+  /*! \brief carry the turntable so that the camera is at eye, looking at
+   * look_at, level (its right horizontal): the camera of a drone, which
+   * flies where the turntable would have it (Viewport::FollowMode::kDrone).
+   * The turntable's own target, distance and direction are kept, so that
+   * orbiting, panning and zooming still set where the camera is asked to
+   * be. */
+  void set_follow_looking(const ksl_vec3f_t& eye, const ksl_vec3f_t& look_at);
+
   /*! \brief the frame on the ground under a body: at its x and y, at the
    * height ground_z, and turned by its heading, with no pitch or roll. A
    * camera that follows this frame sees the body bounce and tilt. */
@@ -70,6 +87,10 @@ public:
   /*! \brief stop following, leaving the camera where it is and looking the
    * same way. A turntable has no roll, so the view levels out. */
   void ClearFollow();
+
+  /*! \brief put the camera at eye, looking at target, both in the
+   * coordinates of the turntable; the distance is held within its limits */
+  void set_turntable(const ksl_vec3f_t& eye, const ksl_vec3f_t& target);
 
   /*! \brief look at the target from azimuth and elevation, in radians */
   void set_direction(float azimuth, float elevation);
@@ -94,6 +115,14 @@ public:
    * so the whole box is in view */
   void Frame(const ksl_vec3f_t& box_min, const ksl_vec3f_t& box_max);
 
+  /*! \brief the sphere of all that is drawn, the ground and the land about
+   * the model too: the far plane reaches past it from wherever the camera
+   * is */
+  void set_scene_sphere(const ksl_vec3f_t& center, float radius) {
+    scene_center_ = center;
+    scene_radius_ = radius;
+  }
+
 private:
   /* the view direction and its axes, in the coordinates of the turntable */
   ksl_vec3f_t TurntableForward() const;
@@ -111,6 +140,9 @@ private:
   float distance_min_ = 1e-3f;
   float distance_max_ = 1e4f;
   float radius_ = 1.f; /*!< radius of the framed box, see Frame */
+  /*! see set_scene_sphere; a radius of 0: none */
+  ksl_vec3f_t scene_center_ = ksl_vec3f(0.f, 0.f, 0.f);
+  float scene_radius_ = 0.f;
 };
 
 /*! \brief a rigid transform as a 4 by 4 matrix, to combine with a

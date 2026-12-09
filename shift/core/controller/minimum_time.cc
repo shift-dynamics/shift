@@ -59,26 +59,40 @@ void shift::core::controller::MinimumTime::Step(int k, const double* x,
                                                 const double* u, double* next,
                                                 double* time,
                                                 double* c) const {
-  const double h = step;
-  double k1[kStates], k2[kStates], k3[kStates], k4[kStates], y[kStates];
-  double g1, g2, g3, g4, tau, unused;
-  Rates(2 * k, x, u, k1, &g1, &tau);
-  for(int i = 0; i < kStates; ++i) {
-    y[i] = x[i] + 0.5 * h * k1[i];
+  /* substeps Runge-Kutta steps, the road's samples at their halves */
+  const int m = std::max(substeps, 1);
+  const double h = step / m;
+  double k1[kStates], k2[kStates], k3[kStates], k4[kStates], y[kStates],
+    z[kStates];
+  double g1 = 0.0, tau = 0.0;
+  *time = 0.0;
+  std::copy_n(x, kStates, z);
+  for(int j = 0; j < m; ++j) {
+    const int sample = 2 * (k * m + j);
+    double first, g2, g3, g4, torque;
+    Rates(sample, z, u, k1, &first, &torque);
+    if(j == 0) {
+      g1 = first;
+      tau = torque;
+    }
+    for(int i = 0; i < kStates; ++i) {
+      y[i] = z[i] + 0.5 * h * k1[i];
+    }
+    Rates(sample + 1, y, u, k2, &g2, &torque);
+    for(int i = 0; i < kStates; ++i) {
+      y[i] = z[i] + 0.5 * h * k2[i];
+    }
+    Rates(sample + 1, y, u, k3, &g3, &torque);
+    for(int i = 0; i < kStates; ++i) {
+      y[i] = z[i] + h * k3[i];
+    }
+    Rates(sample + 2, y, u, k4, &g4, &torque);
+    for(int i = 0; i < kStates; ++i) {
+      z[i] += h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+    }
+    *time += h / 6.0 * (first + 2.0 * g2 + 2.0 * g3 + g4);
   }
-  Rates(2 * k + 1, y, u, k2, &g2, &unused);
-  for(int i = 0; i < kStates; ++i) {
-    y[i] = x[i] + 0.5 * h * k2[i];
-  }
-  Rates(2 * k + 1, y, u, k3, &g3, &unused);
-  for(int i = 0; i < kStates; ++i) {
-    y[i] = x[i] + h * k3[i];
-  }
-  Rates(2 * k + 2, y, u, k4, &g4, &unused);
-  for(int i = 0; i < kStates; ++i) {
-    next[i] = x[i] + h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
-  }
-  *time = h / 6.0 * (g1 + 2.0 * g2 + 2.0 * g3 + g4);
+  std::copy_n(z, kStates, next);
   if(c == nullptr) {
     return;
   }
@@ -149,16 +163,33 @@ void shift::core::controller::MinimumTime::Guess() {
   for(int k = 0; k < n_; ++k) {
     const double station = start + k * step;
     const double ahead = curvature ? curvature(station + 3.0) : 0.0;
-    const double steer =
-      std::clamp(std::atan(car.wheelbase * ahead) - 0.1 * x[3] - 1.0 * x[4],
-                 -steering_limit, steering_limit);
     const double v = std::max(std::hypot(x[0], x[1]), min_speed);
+    /* the yaw rate's error from the road's damped, as a driver does: on
+    stiff tires the car spins without it */
+    const double steer = std::clamp(
+      std::atan(car.wheelbase * ahead) - 0.1 * x[3] - 1.0 * x[4] -
+        car.wheelbase * (x[2] - v * ahead) / v,
+      -steering_limit, steering_limit);
     double* u = &inputs_[k * kInputs];
     const double most = steering_rate / v;
     u[0] = std::clamp((steer - x[5]) / 1.0, -most, most);
-    const double target =
+    double target =
       guess_speed ? guess_speed(station) : std::max(start_speed, min_speed);
-    u[1] = (target / radius - x[6]) / 2.0;
+    /* within 0.6 g of cornering on the road ahead, to which the car slows
+    at 0.3 g */
+    for(double d = 0.0; d <= 40.0; d += 2.0) {
+      const double kappa = curvature ? std::fabs(curvature(station + d)) : 0.0;
+      const double corner = std::sqrt(0.6 * car.gravity / std::max(kappa, 1e-6));
+      target = std::min(target,
+                        std::sqrt(corner * corner + 0.6 * car.gravity * d));
+    }
+    target = std::max(target, min_speed);
+    /* the wheels within a few percent of slip of the car, which the tires
+    take without the car spinning */
+    const double wheels =
+      std::clamp(target, x[0] - std::max(0.08 * x[0], 1.0),
+                 x[0] + std::max(0.08 * x[0], 1.0));
+    u[1] = (wheels / radius - x[6]) / 2.0;
     Step(k, x, u, x + kStates, &step_times_[k], &constraints_[k * kConstraints]);
     x += kStates;
   }
@@ -525,15 +556,17 @@ void shift::core::controller::MinimumTime::Prepare() {
   n_ = std::max(static_cast<int>(std::lround((end - start) / step)), 1);
   /* the samples of the curvature and of the torque's limit, for the
   parallel steps */
-  curvatures_.assign(2 * n_ + 1, 0.0);
-  slopes_.assign(3 * (2 * n_ + 1), 0.0);
-  for(int i = 0; i <= 2 * n_; ++i) {
-    curvatures_[i] = curvature ? curvature(start + 0.5 * step * i) : 0.0;
+  const int m = std::max(substeps, 1);
+  const double half = 0.5 * step / m;
+  curvatures_.assign(2 * m * n_ + 1, 0.0);
+  slopes_.assign(3 * (2 * m * n_ + 1), 0.0);
+  for(int i = 0; i <= 2 * m * n_; ++i) {
+    curvatures_[i] = curvature ? curvature(start + half * i) : 0.0;
     double* g = &slopes_[3 * i];
     g[0] = g[1] = 0.0;
     g[2] = car.gravity;
     if(slope) {
-      slope(start + 0.5 * step * i, g);
+      slope(start + half * i, g);
     }
   }
   limits_.clear();
@@ -593,7 +626,8 @@ void shift::core::controller::MinimumTime::Finish() {
     }
     double dx[kStates], dt;
     const double zero[kInputs] = {0.0, 0.0};
-    Rates(2 * k, &states_[k * kStates], zero, dx, &dt, &torques_[k]);
+    Rates(2 * k * std::max(substeps, 1), &states_[k * kStates], zero, dx,
+          &dt, &torques_[k]);
   }
 }
 

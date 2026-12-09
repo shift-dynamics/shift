@@ -35,7 +35,8 @@ They are the length of the arrows of the coordinate frames, the
 thickness and color of the lines of the joint axes, the tolerance of the
 meshes' levels of detail, the resolution of the ray traced view, whether it
 is upscaled with NVIDIA DLSS and in which mode, the tone curve and the
-exposure, how deformable terrain and SPH soil are drawn, and the quantity,
+exposure, the motion blur and the shutter angle, how deformable terrain and
+SPH soil are drawn, and the quantity,
 color map and range of the stress drawn on flexible bodies, and how flexible
 bodies are drawn. They are read from and written to a JSON file,
 ~/.shift/settings.json (get_default_path), whose keys are grouped as the
@@ -58,6 +59,10 @@ public:
   /*! \brief the pixels the error of a level of detail may span
    * (SceneMeshLod::kPixelError) */
   static constexpr double kDefaultLodTolerance = 8.0;
+  /*! \brief of images and videos: a quarter of the viewer's tolerance, and
+   * the scenery drawn three times as far as in the viewer */
+  static constexpr double kDefaultExportLodTolerance = 2.0;
+  static constexpr double kDefaultExportDrawDistanceScale = 3.0;
   /*! \brief the share of the window's width and height that the ray tracer
    * renders in the viewer: all of it */
   static constexpr double kDefaultRenderScale = 1.0;
@@ -112,6 +117,15 @@ public:
   }
   void set_dlss_quality(Dlss::Quality quality) {
     dlss_quality_ = quality;
+  }
+  /*! \brief whether DLSS Ray Reconstruction denoises the ray traced view
+   * in place of the viewer's own denoiser, where it is available and DLSS
+   * is on, "ray_reconstruction" in the file (default false) */
+  bool is_ray_reconstruction_enabled() const {
+    return ray_reconstruction_enabled_;
+  }
+  void set_ray_reconstruction_enabled(bool enabled) {
+    ray_reconstruction_enabled_ = enabled;
   }
 
   /*! \brief the color map of the stress drawn on flexible bodies (a key of
@@ -183,6 +197,23 @@ public:
     lod_tolerance_ = pixels;
   }
 
+  /*! \brief the level of detail tolerance (pixels) and the factor of the
+   * draw distance of scenery of images and videos (Viewport::
+   * set_export_quality); "export_lod_tolerance" and
+   * "export_draw_distance_scale" in the file */
+  double get_export_lod_tolerance() const {
+    return export_lod_tolerance_;
+  }
+  void set_export_lod_tolerance(double pixels) {
+    export_lod_tolerance_ = pixels;
+  }
+  double get_export_draw_distance_scale() const {
+    return export_draw_distance_scale_;
+  }
+  void set_export_draw_distance_scale(double scale) {
+    export_draw_distance_scale_ = scale;
+  }
+
   /*! \brief the share (kMinimumRenderScale to 1) of the window's width and
    * height that the ray tracer renders in the viewer, scaled up to it;
    * images and videos are rendered at their full size. "render_scale" in
@@ -192,6 +223,16 @@ public:
   }
   void set_render_scale(double scale) {
     render_scale_ = scale;
+  }
+  /*! \brief the share (kMinimumRenderScale to 1) of the window's width and
+   * height that the ray traced view is output at in the viewer, before it
+   * is scaled up to the window: DLSS's modes and the render scale are
+   * shares of that output. "output_scale" in the file (default 1) */
+  double get_output_scale() const {
+    return output_scale_;
+  }
+  void set_output_scale(double scale) {
+    output_scale_ = scale;
   }
 
   /*! \brief the tone curve: ACES filmic if true, else Reinhard (the
@@ -208,6 +249,23 @@ public:
   }
   void set_exposure(double stops) {
     exposure_ = stops;
+  }
+  /*! \brief the motion blur of the ray traced view (Viewport::MotionBlur:
+   * 0 off, the default, 1 fast, 2 shutter); "motion_blur" in the file,
+   * "off", "fast" or "shutter" */
+  int get_motion_blur() const {
+    return motion_blur_;
+  }
+  void set_motion_blur(int blur) {
+    motion_blur_ = blur;
+  }
+  /*! \brief the shutter angle of the motion blur, degrees (default 180);
+   * "shutter_angle" in the file */
+  double get_shutter_angle() const {
+    return shutter_angle_;
+  }
+  void set_shutter_angle(double degrees) {
+    shutter_angle_ = degrees;
   }
   /*! \brief whether deformable terrain is drawn by a smooth surface through
    * its nodes (default true); "smooth_terrain" in the file */
@@ -277,10 +335,15 @@ private:
   bool flex_stresses_ = false;
   bool tone_aces_ = false;
   double exposure_ = 0.0;
+  int motion_blur_ = 0;
+  double shutter_angle_ = 180.0;
   bool smooth_terrain_ = true;
   bool soil_surface_ = true;
   double lod_tolerance_ = kDefaultLodTolerance;
+  double export_lod_tolerance_ = kDefaultExportLodTolerance;
+  double export_draw_distance_scale_ = kDefaultExportDrawDistanceScale;
   double render_scale_ = kDefaultRenderScale;
+  double output_scale_ = 1.0;
   QColor joint_color_ = get_default_joint_color();
   double joint_thickness_ = kDefaultJointThickness;
   std::string stress_color_map_ = DefaultColorMap();
@@ -293,6 +356,7 @@ private:
   double stress_maximum_ = 250e6;
   bool dlss_enabled_ = true;
   Dlss::Quality dlss_quality_ = Dlss::Quality::kQuality;
+  bool ray_reconstruction_enabled_ = false;
   Json::Value json_ = Json::Value(Json::objectValue); /*!< the file as read */
 };
 

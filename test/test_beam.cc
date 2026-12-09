@@ -14,8 +14,6 @@ tip load */
 #include "shift/core/exception.h"
 #include "shift/core/force_module/beam.h"
 
-using shift::core::force_module::Beam;
-
 /* a tip body on a joint at the end of a beam of length 1 along the fixed x
 axis; frame "root" at the fixed origin is end A */
 static void LoadBeam(shift::core::Context& context, const std::string& name,
@@ -64,9 +62,9 @@ static void LoadBeam(shift::core::Context& context, const std::string& name,
   }
 }
 
-static Beam* FindBeam(shift::core::Context& context) {
+static shift::core::force_module::Beam* FindBeam(shift::core::Context& context) {
   for(auto module : context.get_active_force_modules()) {
-    if(auto beam = dynamic_cast<Beam*>(module)) {
+    if(auto beam = dynamic_cast<shift::core::force_module::Beam*>(module)) {
       return beam;
     }
   }
@@ -92,7 +90,7 @@ static std::vector<double> TipForce(const std::string& name,
                                     const std::string& axis, double q) {
   shift::core::Context context;
   LoadBeam(context, name, TipJoint(type, axis), kSteelTube);
-  Beam* beam = FindBeam(context);
+  shift::core::force_module::Beam* beam = FindBeam(context);
   EXPECT_NE(beam, nullptr);
   context.get_q()[0] = q;
   context.get_dq()[0] = 0.0;
@@ -108,7 +106,7 @@ TEST(Beam, SectionOfARectangle) {
   shift::core::Context context;
   LoadBeam(context, "beam_section", TipJoint("prismatic", "[1, 0, 0]"),
            kSteelTube);
-  Beam* beam = FindBeam(context);
+  shift::core::force_module::Beam* beam = FindBeam(context);
   ASSERT_NE(beam, nullptr);
   EXPECT_NEAR(beam->get_length(), 1.0, 1e-12);
   EXPECT_NEAR(beam->get_area(), 8e-4, 1e-15);
@@ -168,7 +166,7 @@ TEST(Beam, CantileverSettlesUnderATipLoad) {
            "[[0, -1, 0], [1, 0, 0], [0, 0, 1]]", "[0, 1, 0]",
            R"({"type": "ode113", "time_span": 10.0, "time_step": 0.1,
                "relative_error": 1e-8, "absolute_error": 1e-10})");
-  Beam* beam = FindBeam(context);
+  shift::core::force_module::Beam* beam = FindBeam(context);
   ASSERT_NE(beam, nullptr);
   context.Simulate();
   /* the coordinates are in the rest axes, the tip's (the fixed axes): the

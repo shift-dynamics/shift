@@ -1,0 +1,106 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// The inputs of DLSS Ray Reconstruction (dlss.h) at the render size, in
+// place of the denoiser (svgf_*.comp) and of the anti-aliasing
+// (svgf_taa.comp):
+// - this frame's ray traced radiance, not denoised: the illumination
+//   remodulated by the albedo, plus the direct light, as svgf_composite.comp
+//   adds them, scaled by the exposure so that the radiance shown as a mid
+//   gray is about the same at any exposure (Ray Reconstruction takes no
+//   exposure; rr_tonemap.comp applies the tone curve to its output)
+// - the depth and motion of the primary hit, as for Super Resolution
+//   (dlss_motion.glsl)
+// - the normal of the primary hit with its linear roughness in w (the
+//   roughness mode "packed")
+// The albedo guides are raytrace.comp's own outputs.
+
+struct Instance { // keep in sync with raytrace.comp
+  mat4 body_to_world;
+  mat4 world_to_body;
+  vec4 box_min;
+  vec4 box_max;
+  vec4 albedo;
+  vec4 material;
+  ivec4 offsets;
+  mat4 previous_body_to_world;
+  vec4 optical; // unused here, but part of the stride of the array
+  vec4 variation; // the same
+  ivec4 surface_layers;
+  vec4 surface[2];
+  ivec4 lods;         // x = the levels in lod_roots, yzw = the mesh's own
+                      // texture layers (as offsets), which they take
+  ivec4 lod_roots;    // root nodes of the mesh and of its simplified levels
+                      // of detail, finest first, for shadow and bounce rays
+  vec4 lod_errors;    // how far each level strays from the mesh (m, world)
+  vec4 flex;          // as in raytrace.comp
+  vec4 sphere;        // as in raytrace.comp
+  vec4 reach;
+  ivec4 camera;
+  ivec4 owner;
+};
+
+layout(std140, binding = 0) uniform Denoise { // keep in sync with svgf_*.comp
+  mat4 previous_view_projection;
+  vec4 params;   // x = pixel spread angle, y = maximum history length,
+                 // z = history valid, w = a-trous step
+  vec4 blend;    // x = progressive frames, y, z = blend start, end,
+                 // w = maximum history length of the unmoved
+  ivec4 control; // x = instance count
+  mat4 view_projection; // current frame
+  vec4 upscale;  // xy = the primary rays' jitter (ray traced pixels),
+                 // zw = ray traced size / output size (1 = not scaled)
+  vec4 tone;     // x = exposure (stops), y = curve, see tonemap.glsl
+} u;
+
+layout(std430, binding = 1) readonly buffer Instances {
+  Instance instances[];
+};
+
+layout(rgba32f, binding = 2) uniform readonly image2D position;
+layout(rgba16f, binding = 3) uniform readonly image2D illumination;
+layout(rgba16f, binding = 4) uniform readonly image2D albedo;
+layout(rgba16f, binding = 5) uniform readonly image2D direct_light;
+layout(rgba16f, binding = 6) uniform readonly image2D normal;
+// the motion of the hit's point of its body since the previous frame, body
+// coordinates (raytrace.comp)
+layout(rgba16f, binding = 7) uniform readonly image2D body_motion;
+// the specular albedo guide, w the roughness (raytrace.comp)
+layout(rgba16f, binding = 8) uniform readonly image2D specular_guide;
+layout(rgba16f, binding = 9) uniform writeonly image2D out_color;
+layout(rgba16f, binding = 10) uniform writeonly image2D out_motion;
+layout(r32f, binding = 11) uniform writeonly image2D out_depth;
+layout(rgba16f, binding = 12) uniform writeonly image2D out_normals;
+
+#include "dlss_motion.glsl"
+
+void main() {
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 size = imageSize(out_color);
+  if(pixel.x >= size.x || pixel.y >= size.y) {
+    return;
+  }
+
+  vec4 g = imageLoad(position, pixel);
+  bool sky = int(round(g.w)) == -1;
+  vec3 radiance = imageLoad(illumination, pixel).rgb; // the sky's radiance
+  if(!sky) {
+    radiance = radiance * imageLoad(albedo, pixel).rgb +
+               imageLoad(direct_light, pixel).rgb;
+  }
+  // finite in half floats
+  radiance = min(max(radiance, vec3(0.0)) * exp2(u.tone.x), vec3(60000.0));
+  imageStore(out_color, pixel, vec4(radiance, 1.0));
+
+  vec2 motion;
+  float depth;
+  PrimaryMotionDepth(g, imageLoad(body_motion, pixel).xyz, size, motion,
+                     depth);
+  imageStore(out_motion, pixel, vec4(motion, 0.0, 0.0));
+  imageStore(out_depth, pixel, vec4(depth));
+
+  vec3 n = sky ? vec3(0.0) : imageLoad(normal, pixel).xyz;
+  imageStore(out_normals, pixel,
+             vec4(n, sky ? 0.0 : imageLoad(specular_guide, pixel).w));
+}

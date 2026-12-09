@@ -16,6 +16,7 @@
 #include "shift/core/joint/base.h"
 #include "shift/core/light/base.h"
 #include "shift/core/logger/base.h"
+#include "shift/core/overlay/base.h"
 #include "shift/core/sensor/base.h"
 #include "shift/core/solver/base.h"
 #include "shift/core/terrain/base.h"

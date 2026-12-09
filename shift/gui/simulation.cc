@@ -1,4 +1,5 @@
 #include "shift/gui/simulation.h"
+#include "shift/gui/terrain_tree.h"
 
 #include "shift/core/body/flex.h"
 
@@ -12,11 +13,13 @@
 #include "shift/core/log.h"
 #include "shift/core/light/ies.h"
 #include "shift/core/light/spot.h"
+#include "shift/core/overlay/readout.h"
 #include "shift/core/log.h"
 #include "shift/core/environment/surface_material.h"
 #include "shift/core/terrain/basic.h"
 #include "shift/core/terrain/scm.h"
 #include "shift/core/terrain/sph.h"
+#include "shift/core/terrain/tiff.h"
 
 #include "ksl/matrix.h"
 #include "ksl/quaternion.h"
@@ -29,6 +32,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -38,6 +42,8 @@
 #include <sstream>
 #include <map>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <set>
 #include <thread>
 
@@ -319,6 +325,9 @@ MakeSceneMesh(const shift::gui::MeshData& data,
     mesh.albedo = ksl_vec3f(material.Kd[0], material.Kd[1], material.Kd[2]);
     mesh.opacity = std::clamp(material.opacity, 0.f, 1.f);
     mesh.alpha_cutoff = material.alpha_cutoff;
+    mesh.retroreflective = material.retroreflective;
+    mesh.emissive = ksl_vec3f(material.emissive[0], material.emissive[1],
+                              material.emissive[2]);
     // use the metallic-roughness value if given, otherwise map the
     // Blinn-Phong exponent to an approximately equivalent GGX roughness
     const float roughness = material.roughness >= 0.f
@@ -465,11 +474,358 @@ the soil models see it, with a ring of the undisturbed surface one spacing
 beyond the grid, where its surface returns to the undisturbed one; its
 control points start on the undisturbed surface (Simulation::ScmView) and
 its mesh stays there */
+/* the most samples of the aerial images of a scene's material maps: beyond
+it, the finest levels of an image are left out */
+static constexpr long kMaximumImageSamples = 1L << 26;
+
+/* the levels of the aerial image over a material map (core::terrain::
+MapImage), read into map.image: of each, the box of its blocks with samples;
+a warning, and none, if the file cannot be read or is not an 8 bit image of
+3 or 4 channels */
+/* the heights of the image of map (MapImage height_filename), over the
+boxes of its levels; none if the file is not of 8 bit samples, or of fewer
+levels */
+static void LoadMapImageHeights(const shift::core::terrain::MapImage& image,
+                                const std::string& owner,
+                                shift::gui::SceneMaterialMap& map) {
+  shift::core::terrain::TiffReader reader;
+  std::string error;
+  if(!reader.Open(image.get_height_path(), error)) {
+    qWarning("Terrain %s: material_map: image: heights: %s", owner.c_str(),
+             error.c_str());
+    return;
+  }
+  const bool sae = image.is_sae();
+  size_t l = 0;
+  do {
+    if(reader.get_bits() != 8 || reader.is_float() ||
+       reader.get_channels() != 1) {
+      qWarning("Terrain %s: material_map: image: heights: level %d is not "
+               "an 8 bit single channel image; the heights are left out",
+               owner.c_str(), int(l));
+      break;
+    }
+    auto& level = map.image[l];
+    if(level.pixels.empty()) {
+      continue;
+    }
+    level.heights.assign(level.pixels.size(), 0);
+    bool any = false;
+    const bool read = reader.ForEachPixelBlock(
+      [&](long column, long row, long w, long h,
+          const std::vector<double>& samples) {
+        for(long y = 0; y < h; y++) {
+          for(long x = 0; x < w; x++) {
+            const long i = (sae ? column + x : row + y) - level.i0;
+            const long j = (sae ? row + y : column + x) - level.j0;
+            const double v = samples[size_t(y) * size_t(w) + size_t(x)];
+            if(i < 0 || j < 0 || i >= level.width || j >= level.height ||
+               !(v > 0.0)) {
+              continue;
+            }
+            level.heights[size_t(j) * size_t(level.width) + size_t(i)] =
+              uint8_t(std::min(v, 255.0));
+            any = true;
+          }
+        }
+      },
+      error);
+    if(!read || !any) {
+      level.heights.clear();
+    }
+    if(!read) {
+      qWarning("Terrain %s: material_map: image: heights: level %d: %s",
+               owner.c_str(), int(l), error.c_str());
+      break;
+    }
+  } while(++l < map.image.size() && reader.NextReducedImage(error));
+  map.image_height_scale = float(image.get_height_scale());
+}
+
+/* the lane markings of the roads of a material map: the middle of each road
+as straight pieces within kRoadTolerance of its spline, and a grid of
+squares kRoadCell a side listing the pieces within reach of each (the half
+width of their road, the offset and base of its berms, and a margin) */
+static void LoadRoads(const shift::core::terrain::MaterialMap& map,
+                      shift::gui::SceneMaterialMap& m) {
+  // the polyline along which the core places the markers
+  constexpr double kRoadTolerance =
+    shift::core::terrain::Road::kPolylineTolerance;
+  constexpr double kRoadLongest = shift::core::terrain::Road::kPolylineLongest;
+  constexpr float kRoadCell = 8.f;         // m, the side of a square
+  // m beyond the half width: the asphalt of the map, which the viewer hides
+  // beyond the road, blends out a sample and its blend width past it
+  constexpr float kRoadMargin = 1.5f;
+  float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+  for(const shift::core::terrain::Road* road : map.get_roads()) {
+    shift::gui::SceneMaterialMap::Road r;
+    r.half_width = float(0.5 * road->get_width());
+    // no double line: a line of no width, which covers nothing
+    r.center_width =
+      road->get_center_line()
+        ? float(shift::core::terrain::Road::kCenterLineWidth)
+        : 0.f;
+    r.center_line = float(0.5 * shift::core::terrain::Road::kCenterLineGap +
+                          0.5 * shift::core::terrain::Road::kCenterLineWidth);
+    r.edge_width = float(shift::core::terrain::Road::kEdgeLineWidth);
+    r.edge_line = float(0.5 * road->get_width() - shift::core::terrain::Road::kEdgeLineInset -
+                        0.5 * shift::core::terrain::Road::kEdgeLineWidth);
+    r.center_color = ToVec3f(road->get_center_color());
+    r.edge_color = ToVec3f(road->get_edge_color());
+    r.marker_spacing = float(road->get_marker_spacing());
+    r.marker_offset = float(road->get_marker_offset());
+    r.marker_stagger = float(road->get_marker_stagger());
+    r.marker_length = float(road->get_marker_length());
+    r.marker_width = float(road->get_marker_width());
+    r.marker_color = ToVec3f(road->get_marker_color());
+    r.marker_height = float(road->get_marker_height());
+    r.marker_dome = road->get_marker_dome() ? 1.f : 0.f;
+    if(road->get_recess_depth() > 0.0) {
+      r.recess_depth = float(road->get_recess_depth());
+      r.recess_length = float(road->get_recess_length());
+      r.recess_flat = float(road->get_recess_flat());
+      r.recess_width = float(road->get_recess_width());
+    }
+    if(road->has_berms()) {
+      r.berm_height = float(road->get_berm_height());
+      r.berm_crest = float(road->get_berm_crest());
+      r.berm_top = float(road->get_berm_top());
+      r.berm_base = float(road->get_berm_base());
+      r.berm_offset = float(road->get_berm_offset());
+      std::vector<std::pair<float, float>> right, left;
+      const std::vector<double>& berms = road->get_berms();
+      for(size_t k = 0; k + 2 < berms.size(); k += 3) {
+        (berms[k] > 0.0 ? right : left)
+          .push_back({float(berms[k + 1]), float(berms[k + 2])});
+      }
+      for(auto* side : {&right, &left}) {
+        std::sort(side->begin(), side->end());
+        auto& out = side == &right ? r.berm_right : r.berm_left;
+        for(const auto& b : *side) {
+          out.push_back(b.first);
+          out.push_back(b.second);
+        }
+      }
+    }
+    /* the reach of the road's pieces: its asphalt, and its berms' backs */
+    const float road_reach =
+      r.half_width + r.berm_offset + r.berm_base + kRoadMargin;
+    const int index = int(m.roads.size());
+    const std::vector<double> line =
+      road->Polyline(kRoadTolerance, kRoadLongest);
+    /* the asphalt: the material under the middle of the most pieces */
+    std::vector<int> found(map.get_materials().size(), 0);
+    double station = 0.0;
+    for(size_t k = 0; k + 3 < line.size(); k += 2) {
+      const int material =
+        map.MaterialIndex(0.5 * (line[k] + line[k + 2]),
+                          0.5 * (line[k + 1] + line[k + 3]));
+      if(material >= 0) {
+        found[size_t(material)]++;
+      }
+      for(int c = 0; c < 4; c++) {
+        m.road_pieces.push_back(float(line[k + size_t(c)]));
+      }
+      m.road_piece_road.push_back(index);
+      m.road_piece_station.push_back(float(station));
+      station += std::hypot(line[k + 2] - line[k], line[k + 3] - line[k + 1]);
+      for(int c = 0; c < 2; c++) {
+        const float reach = road_reach;
+        lo[c] = std::min(lo[c], float(std::min(line[k + size_t(c)],
+                                                line[k + 2 + size_t(c)])) -
+                                  reach);
+        hi[c] = std::max(hi[c], float(std::max(line[k + size_t(c)],
+                                                line[k + 2 + size_t(c)])) +
+                                  reach);
+      }
+    }
+    const auto most = std::max_element(found.begin(), found.end());
+    if(most != found.end() && *most > 0) {
+      r.material = int(most - found.begin());
+    }
+    m.roads.push_back(r);
+  }
+  const size_t pieces = m.road_piece_road.size();
+  if(pieces == 0) {
+    return;
+  }
+  m.road_cell = kRoadCell;
+  m.road_origin[0] = lo[0];
+  m.road_origin[1] = lo[1];
+  m.road_cells_x = std::max(int(std::ceil((hi[0] - lo[0]) / kRoadCell)), 1);
+  m.road_cells_y = std::max(int(std::ceil((hi[1] - lo[1]) / kRoadCell)), 1);
+  const size_t cells = size_t(m.road_cells_x) * size_t(m.road_cells_y);
+  /* the squares of each piece's box widened by the reach, counted, then
+  listed */
+  auto squares = [&](size_t k, int& i0, int& j0, int& i1, int& j1) {
+    const float* p = &m.road_pieces[4 * k];
+    const auto& road = m.roads[size_t(m.road_piece_road[k])];
+    const float reach =
+      road.half_width + road.berm_offset + road.berm_base + kRoadMargin;
+    auto cell = [&](float v, int c, int count) {
+      return std::clamp(int(std::floor((v - m.road_origin[c]) / kRoadCell)),
+                        0, count - 1);
+    };
+    i0 = cell(std::min(p[0], p[2]) - reach, 0, m.road_cells_x);
+    i1 = cell(std::max(p[0], p[2]) + reach, 0, m.road_cells_x);
+    j0 = cell(std::min(p[1], p[3]) - reach, 1, m.road_cells_y);
+    j1 = cell(std::max(p[1], p[3]) + reach, 1, m.road_cells_y);
+  };
+  m.road_cell_start.assign(cells + 1, 0);
+  for(size_t k = 0; k < pieces; k++) {
+    int i0, j0, i1, j1;
+    squares(k, i0, j0, i1, j1);
+    for(int j = j0; j <= j1; j++) {
+      for(int i = i0; i <= i1; i++) {
+        m.road_cell_start[size_t(j) * size_t(m.road_cells_x) + size_t(i) +
+                          1]++;
+      }
+    }
+  }
+  for(size_t c = 0; c < cells; c++) {
+    m.road_cell_start[c + 1] += m.road_cell_start[c];
+  }
+  m.road_cell_pieces.assign(size_t(m.road_cell_start[cells]), 0);
+  std::vector<int32_t> fill(m.road_cell_start.begin(),
+                            m.road_cell_start.end() - 1);
+  for(size_t k = 0; k < pieces; k++) {
+    int i0, j0, i1, j1;
+    squares(k, i0, j0, i1, j1);
+    for(int j = j0; j <= j1; j++) {
+      for(int i = i0; i <= i1; i++) {
+        const size_t c = size_t(j) * size_t(m.road_cells_x) + size_t(i);
+        m.road_cell_pieces[size_t(fill[c]++)] = int32_t(k);
+      }
+    }
+  }
+}
+
+static void LoadMapImage(const shift::core::terrain::MapImage& image,
+                         const std::string& owner,
+                         shift::gui::SceneMaterialMap& map) {
+  map.image.clear();
+  map.image_x_scale = float(image.get_x_scale());
+  map.image_y_scale = float(image.get_y_scale());
+  shift::core::terrain::TiffReader reader;
+  std::string error;
+  if(!reader.Open(image.get_path(), error)) {
+    qWarning("Terrain %s: material_map: image: %s", owner.c_str(),
+             error.c_str());
+    return;
+  }
+  const bool sae = image.is_sae();
+  long total = 0;
+  do {
+    const int channels = reader.get_channels();
+    if(reader.get_bits() != 8 || reader.is_float() || channels < 3) {
+      qWarning("Terrain %s: material_map: image: level %d is not an 8 bit "
+               "RGB or RGBA image; the image is left out",
+               owner.c_str(), int(map.image.size()));
+      map.image.clear();
+      return;
+    }
+    /* the blocks, at their samples of the terrain frame */
+    struct Block {
+      long i, j, w, h;
+      std::vector<uint32_t> pixels;
+    };
+    std::vector<Block> blocks;
+    long i0 = LONG_MAX, j0 = LONG_MAX, i1 = -1, j1 = -1;
+    const bool read = reader.ForEachPixelBlock(
+      [&](long column, long row, long w, long h,
+          const std::vector<double>& samples) {
+        Block b;
+        b.i = sae ? column : row;
+        b.j = sae ? row : column;
+        b.w = sae ? w : h;
+        b.h = sae ? h : w;
+        b.pixels.assign(size_t(w) * size_t(h), 0);
+        bool any = false;
+        for(long y = 0; y < h; y++) {
+          for(long x = 0; x < w; x++) {
+            const double* p =
+              &samples[(size_t(y) * size_t(w) + size_t(x)) * size_t(channels)];
+            uint32_t word = 0;
+            bool missing = false;
+            for(int c = 0; c < 4; c++) {
+              const double v = c < 3 || channels > 3 ? p[c] : 255.0;
+              missing = missing || std::isnan(v);
+              word |= uint32_t(std::clamp(v, 0.0, 255.0)) << (8 * c);
+            }
+            if(missing || word == 0) {
+              continue; // none: transparent black, as GDAL fills tiles
+            }
+            const long bx = sae ? x : y, by = sae ? y : x;
+            b.pixels[size_t(by) * size_t(b.w) + size_t(bx)] = word;
+            any = true;
+          }
+        }
+        if(any) {
+          i0 = std::min(i0, b.i);
+          j0 = std::min(j0, b.j);
+          i1 = std::max(i1, b.i + b.w);
+          j1 = std::max(j1, b.j + b.h);
+          blocks.push_back(std::move(b));
+        }
+      },
+      error);
+    if(!read) {
+      qWarning("Terrain %s: material_map: image: level %d: %s",
+               owner.c_str(), int(map.image.size()), error.c_str());
+      map.image.clear();
+      return;
+    }
+    shift::gui::SceneMaterialMap::ImageLevel level;
+    if(!blocks.empty()) {
+      level.i0 = int(i0);
+      level.j0 = int(j0);
+      level.width = int(i1 - i0);
+      level.height = int(j1 - j0);
+      level.pixels.assign(size_t(level.width) * size_t(level.height), 0);
+      for(const Block& b : blocks) {
+        for(long y = 0; y < b.h; y++) {
+          std::copy_n(&b.pixels[size_t(y) * size_t(b.w)], b.w,
+                      &level.pixels[size_t(b.j - j0 + y) *
+                                      size_t(level.width) +
+                                    size_t(b.i - i0)]);
+        }
+      }
+    }
+    total += long(level.pixels.size());
+    map.image.push_back(std::move(level));
+  } while(reader.NextReducedImage(error));
+  if(!error.empty()) {
+    qWarning("Terrain %s: material_map: image: %s", owner.c_str(),
+             error.c_str());
+  }
+  /* within the budget: the finest levels left out */
+  for(size_t l = 0; l + 1 < map.image.size() && total > kMaximumImageSamples;
+      l++) {
+    if(!map.image[l].pixels.empty()) {
+      qWarning("Terrain %s: material_map: image: level %d left out, of more "
+               "samples than the viewer holds",
+               owner.c_str(), int(l));
+    }
+    total -= long(map.image[l].pixels.size());
+    map.image[l] = shift::gui::SceneMaterialMap::ImageLevel();
+  }
+  while(!map.image.empty() && map.image.back().pixels.empty()) {
+    map.image.pop_back();
+  }
+  if(image.has_heights() && !map.image.empty()) {
+    LoadMapImageHeights(image, owner, map);
+  }
+}
+
 static int AddTerrain(const shift::core::terrain::Basic& terrain,
                       shift::gui::TextureLoader& textures,
                       shift::gui::Scene& scene) {
   constexpr int kMaximumMeshSamples = 513; // per side
   constexpr int kMinimumMeshSamples = 257; // per side
+  /* a terrain of more control points a side, or with some missing, is
+  drawn from its tiles */
+  constexpr int kMaximumDenseSamples = 4096;
+  constexpr long kMaximumSparseMeshVertices = 1L << 22;
   const auto* scm = dynamic_cast<const shift::core::terrain::Scm*>(&terrain);
   double x_extent = terrain.get_x_extent();
   double y_extent = terrain.get_y_extent();
@@ -497,13 +853,57 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
     t.bicubic = false;
     t.deformable = true;
   } else {
+    const auto& points = terrain.get_control_points();
     t.width = static_cast<int>(terrain.get_x_samples());
     t.height = static_cast<int>(terrain.get_y_samples());
-    t.z.assign(terrain.get_control_points().begin(),
-               terrain.get_control_points().end());
     t.x_scale = float(terrain.get_x_scale());
     t.y_scale = float(terrain.get_y_scale());
     t.bicubic = terrain.is_bicubic();
+    auto as_float = [](double z) {
+      return std::isnan(z) ? shift::gui::SceneTerrain::kMissingZ : float(z);
+    };
+    if(terrain.get_level_count() == 1 && points.IsComplete() &&
+       t.width <= kMaximumDenseSamples && t.height <= kMaximumDenseSamples) {
+      /* every control point, in one texture */
+      t.z.resize(size_t(t.width) * size_t(t.height));
+      for(long j = 0; j < t.height; j++) {
+        for(long i = 0; i < t.width; i++) {
+          t.z[size_t(j) * size_t(t.width) + size_t(i)] =
+            as_float(points.At(i, j));
+        }
+      }
+    } else {
+      /* the tiles with control points, of each level */
+      t.tile_size = int(shift::core::terrain::TileGrid<double>::kSize);
+      int32_t count = 0;
+      for(int l = 0; l < terrain.get_level_count(); l++) {
+        const auto& grid = terrain.get_level(l);
+        shift::gui::SceneTerrain::Level level;
+        level.width = int(grid.get_nx());
+        level.height = int(grid.get_ny());
+        level.tiles_x = int(grid.get_tiles_x());
+        level.tiles_y = int(grid.get_tiles_y());
+        level.table = int(t.tile_table.size());
+        t.tile_table.resize(t.tile_table.size() + size_t(level.tiles_x) *
+                                                    size_t(level.tiles_y),
+                            -1);
+        for(long ty = 0; ty < grid.get_tiles_y(); ty++) {
+          for(long tx = 0; tx < grid.get_tiles_x(); tx++) {
+            const std::vector<double>& tile = grid.Tile(tx, ty);
+            if(tile.empty()) {
+              continue;
+            }
+            t.tile_table[size_t(level.table) +
+                         size_t(ty) * size_t(level.tiles_x) + size_t(tx)] =
+              count++;
+            for(double z : tile) {
+              t.z.push_back(as_float(z));
+            }
+          }
+        }
+        t.levels.push_back(level);
+      }
+    }
   }
   if(!(x_extent > 0.0) || !(y_extent > 0.0)) {
     return -1;
@@ -570,7 +970,33 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
       m.x_scale = float(map->get_x_scale());
       m.y_scale = float(map->get_y_scale());
       m.blend_width = float(map->get_blend_width());
-      m.indices = map->get_indices();
+      const auto& indices = map->get_indices();
+      if(indices.IsComplete() && m.width <= kMaximumDenseSamples &&
+         m.height <= kMaximumDenseSamples) {
+        m.indices.resize(size_t(m.width) * size_t(m.height));
+        for(long j = 0; j < m.height; j++) {
+          for(long i = 0; i < m.width; i++) {
+            m.indices[size_t(j) * size_t(m.width) + size_t(i)] =
+              indices.At(i, j);
+          }
+        }
+      } else {
+        m.tile_size = int(indices.kSize);
+        m.tile_table.assign(
+          size_t(indices.get_tiles_x()) * size_t(indices.get_tiles_y()), -1);
+        int32_t count = 0;
+        for(long ty = 0; ty < indices.get_tiles_y(); ty++) {
+          for(long tx = 0; tx < indices.get_tiles_x(); tx++) {
+            const std::vector<uint8_t>& tile = indices.Tile(tx, ty);
+            if(tile.empty()) {
+              continue;
+            }
+            m.tile_table[size_t(ty) * size_t(indices.get_tiles_x()) +
+                         size_t(tx)] = count++;
+            m.indices.insert(m.indices.end(), tile.begin(), tile.end());
+          }
+        }
+      }
       for(const auto* material : map->get_materials()) {
         shift::gui::SceneGroundMaterial g;
         g.base_color_layer = textures.Load(material->get_texture_path());
@@ -586,6 +1012,10 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
         g.label = material->get_label();
         m.materials.push_back(g);
       }
+      if(map->get_image().is_given()) {
+        LoadMapImage(map->get_image(), terrain.get_name(), m);
+      }
+      LoadRoads(*map, m);
       mesh.material_map = int(scene.material_maps.size());
       scene.material_maps.push_back(std::move(m));
     }
@@ -626,32 +1056,27 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
     mesh_y = s * (t.height - 1) + 1;
   }
   EmptyBox(mesh.bounds_min, mesh.bounds_max);
-  for(int j = 0; j < mesh_y; j++) {
-    const double y = y_extent * j / (mesh_y - 1);
-    for(int i = 0; i < mesh_x; i++) {
-      const double x = x_extent * i / (mesh_x - 1);
-      double z_x, z_y;
-      const double z = terrain.LocalZ(x0 + x, y0 + y, z_x, z_y);
-      /* outward, up: (z_x, z_y, -1) normalized */
-      const double length = std::sqrt(z_x * z_x + z_y * z_y + 1.0);
-      const ksl_vec3f_t n = ksl_vec3f(
-        float(z_x / length), float(z_y / length), float(-1.0 / length));
-      const ksl_vec3f_t local = ksl_vec3f(float(x), float(y), float(z));
-      ksl_vec3f_t world, normal;
-      ksl_product_dvf(&pose, &local, &world);
-      ksl_product_drvf(&pose.R, &n, &normal);
-      shift::gui::Vertex v;
-      for(int a = 0; a < 3; a++) {
-        v.position[a] = world.at[a];
-        v.normal[a] = normal.at[a];
-        mesh.bounds_min.at[a] = std::min(mesh.bounds_min.at[a], world.at[a]);
-        mesh.bounds_max.at[a] = std::max(mesh.bounds_max.at[a], world.at[a]);
-      }
-      v.uv[0] = float(x0 + x);
-      v.uv[1] = float(y0 + y);
-      mesh.vertices.push_back(v);
+  /* a vertex of the mesh at x, y of the terrain frame (from x0, y0) */
+  auto vertex = [&](double x, double y) {
+    double z_x, z_y;
+    const double z = terrain.LocalZ(x0 + x, y0 + y, z_x, z_y);
+    /* outward, up: (z_x, z_y, -1) normalized */
+    const double length = std::sqrt(z_x * z_x + z_y * z_y + 1.0);
+    const ksl_vec3f_t n = ksl_vec3f(float(z_x / length), float(z_y / length),
+                                    float(-1.0 / length));
+    const ksl_vec3f_t local = ksl_vec3f(float(x), float(y), float(z));
+    ksl_vec3f_t world, normal;
+    ksl_product_dvf(&pose, &local, &world);
+    ksl_product_drvf(&pose.R, &n, &normal);
+    shift::gui::Vertex v;
+    for(int a = 0; a < 3; a++) {
+      v.position[a] = world.at[a];
+      v.normal[a] = normal.at[a];
     }
-  }
+    v.uv[0] = float(x0 + x);
+    v.uv[1] = float(y0 + y);
+    return v;
+  };
   /* without the triangles inside a hole (the raster shader drops the
   pixels of the rest inside it) */
   auto in_hole = [&mesh](const shift::gui::Vertex& v) {
@@ -663,6 +1088,266 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
     }
     return false;
   };
+  if(t.tile_size > 0) {
+    /* a sparse terrain: its tree's nodes (TerrainTree), each a grid of
+    kQuads squares a side: all as fine as a quarter of the budget of
+    kMaximumSparseMeshVertices allows, then those whose surface strays
+    furthest from the mesh divided further, down to squares of a cell of
+    the finest level in them, with the least tolerance the budget allows (a
+    road cut into a slope, a few cells wide, would otherwise be lost
+    between squares of several cells); beside a larger node the vertices
+    between those it shares lie on its edge, so that they meet */
+    constexpr int kQuads = 16;
+    constexpr long kNodeVertices = long(kQuads + 1) * (kQuads + 1);
+    shift::gui::TerrainTree tree;
+    tree.Build(t);
+    std::vector<shift::gui::TerrainTree::Leaf> leaves;
+    /* nodes with squares 2^extra / 4 cells of their finest level a side */
+    auto divide = [&](int extra) {
+      tree.Leaves(
+        2,
+        [extra](int m, long, long, const shift::gui::TerrainTree::Node& node) {
+          return m > node.finest + 2 + extra;
+        },
+        leaves);
+    };
+    int extra = 10;
+    while(extra > 0) {
+      divide(extra - 1);
+      if(long(leaves.size()) * kNodeVertices >
+         kMaximumSparseMeshVertices / 4) {
+        break;
+      }
+      extra--;
+    }
+    const double x_end = x_extent, y_end = y_extent;
+    /* the greatest distance (along z) of the surface from the mesh of node
+    (m, a, b): at the middles of the sides and diagonals of its squares,
+    memoized; beyond the roads a node is divided where it exceeds the
+    tolerance times the spacing of the finest level in it over that of the
+    finest level of all, so that the coarse levels far from the detail are
+    not */
+    std::unordered_map<uint64_t, float> errors;
+    auto error = [&](int m, long a, long b) {
+      const uint64_t key =
+        (uint64_t(m) << 58) | (uint64_t(a) << 29) | uint64_t(b);
+      const auto found = errors.find(key);
+      if(found != errors.end()) {
+        return found->second;
+      }
+      constexpr int kHalves = 2 * kQuads + 1;
+      const double cells = std::ldexp(1.0, m);
+      double z[kHalves][kHalves];
+      for(int j = 0; j < kHalves; j++) {
+        for(int i = 0; i < kHalves; i++) {
+          const double x = std::min(terrain.get_x_scale() *
+                                      (double(a) + 0.5 * i / kQuads) * cells,
+                                    x_end);
+          const double y = std::min(terrain.get_y_scale() *
+                                      (double(b) + 0.5 * j / kQuads) * cells,
+                                    y_end);
+          double z_x, z_y;
+          z[j][i] = terrain.LocalZ(x0 + x, y0 + y, z_x, z_y);
+        }
+      }
+      double worst = 0.0;
+      auto off = [&worst](double v, double p, double q) {
+        const double e = std::fabs(v - 0.5 * (p + q));
+        if(std::isfinite(e)) {
+          worst = std::max(worst, e);
+        }
+      };
+      for(int j = 0; j + 2 < kHalves; j += 2) {
+        for(int i = 0; i + 2 < kHalves; i += 2) {
+          off(z[j][i + 1], z[j][i], z[j][i + 2]);         // along x
+          off(z[j + 1][i], z[j][i], z[j + 2][i]);         // along y
+          off(z[j + 1][i + 1], z[j][i], z[j + 2][i + 2]); // the diagonal
+        }
+      }
+      errors.emplace(key, float(worst));
+      return float(worst);
+    };
+    /* the nodes of squares of two cells of the finest level (m = 5) about
+    the roads of the terrain's material map, within their half width and
+    kRoadReach, and every node holding one: these are divided down to
+    squares of two cells of the finest level in them, as near the smooth
+    surface of a road as the budget allows */
+    constexpr double kRoadReach = 2.0; // m beyond a road's edge
+    constexpr int kRoadNode = 5;
+    std::unordered_set<uint64_t> on_road;
+    auto node_key = [](int m, long a, long b) {
+      return (uint64_t(m) << 58) | (uint64_t(a) << 29) | uint64_t(b);
+    };
+    if(const auto* map = terrain.get_material_map()) {
+      const double node_x = terrain.get_x_scale() * (1 << kRoadNode);
+      const double node_y = terrain.get_y_scale() * (1 << kRoadNode);
+      for(const shift::core::terrain::Road* road : map->get_roads()) {
+        const double reach = 0.5 * road->get_width() + kRoadReach;
+        const std::vector<double> line = road->Polyline(0.05, 1.0);
+        for(size_t k = 0; k + 1 < line.size(); k += 2) {
+          const long a0 = long(std::floor((line[k] - x0 - reach) / node_x));
+          const long a1 = long(std::floor((line[k] - x0 + reach) / node_x));
+          const long b0 =
+            long(std::floor((line[k + 1] - y0 - reach) / node_y));
+          const long b1 =
+            long(std::floor((line[k + 1] - y0 + reach) / node_y));
+          for(long b = std::max(b0, 0L); b <= b1; b++) {
+            for(long a = std::max(a0, 0L); a <= a1; a++) {
+              for(int m = kRoadNode; m < 31; m++) {
+                const int up = m - kRoadNode;
+                if(!on_road.insert(node_key(m, a >> up, b >> up)).second) {
+                  break; // and so its parents
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    auto refine = [&](double tolerance) {
+      tree.Leaves(2,
+                  [&](int m, long a, long b,
+                      const shift::gui::TerrainTree::Node& node) {
+                    if(m > node.finest + 2 + extra) {
+                      return true;
+                    }
+                    if(m <= node.finest + 4) {
+                      return false;
+                    }
+                    return (m > node.finest + 5 &&
+                            on_road.count(node_key(m, a, b)) > 0) ||
+                           error(m, a, b) >
+                             std::ldexp(tolerance, node.finest);
+                  },
+                  leaves);
+    };
+    double tolerance = 1e30;
+    for(double t : {2.0, 1.0, 0.5, 0.25, 0.12, 0.06, 0.03, 0.015}) {
+      refine(t);
+      if(long(leaves.size()) * kNodeVertices > kMaximumSparseMeshVertices) {
+        break;
+      }
+      tolerance = t;
+    }
+    refine(tolerance);
+    SHIFT_INFO("terrain mesh for ray tracing: " +
+               std::to_string(long(leaves.size()) * kNodeVertices) +
+               " vertices, within " +
+               (tolerance < 1e29 ? std::to_string(tolerance) + " m"
+                                 : std::string("no tolerance")) +
+               " of the surface where finer squares fit");
+    for(const shift::gui::TerrainTree::Leaf& leaf : leaves) {
+      const double cells = std::ldexp(1.0, leaf.m);
+      const double i0 = double(leaf.a) * cells, j0 = double(leaf.b) * cells;
+      const uint32_t first = uint32_t(mesh.vertices.size());
+      std::vector<bool> valid;
+      std::vector<double> xs(kQuads + 1), ys(kQuads + 1);
+      for(int k = 0; k <= kQuads; k++) {
+        xs[size_t(k)] = std::min(
+          terrain.get_x_scale() * (i0 + cells * k / kQuads), x_end);
+        ys[size_t(k)] = std::min(
+          terrain.get_y_scale() * (j0 + cells * k / kQuads), y_end);
+      }
+      for(int b = 0; b <= kQuads; b++) {
+        for(int a = 0; a <= kQuads; a++) {
+          shift::gui::Vertex v = vertex(xs[size_t(a)], ys[size_t(b)]);
+          valid.push_back(std::isfinite(v.position[0]) &&
+                          std::isfinite(v.position[1]) &&
+                          std::isfinite(v.position[2]));
+          mesh.vertices.push_back(v);
+        }
+      }
+      const uint32_t n = uint32_t(kQuads + 1);
+      /* beside a larger node, between its vertices: on its edge */
+      auto at = [&](int a, int b) -> shift::gui::Vertex& {
+        return mesh.vertices[first + uint32_t(b) * n + uint32_t(a)];
+      };
+      for(int side = 0; side < 4; side++) {
+        if(!(leaf.larger & (1 << side))) {
+          continue;
+        }
+        for(int k = 1; k < kQuads; k += 2) {
+          const int a0 = side == 0 ? 0 : side == 2 ? kQuads : k - 1;
+          const int b0 = side == 1 ? 0 : side == 3 ? kQuads : k - 1;
+          const int da = side == 1 || side == 3 ? 1 : 0;
+          const int db = 1 - da;
+          const shift::gui::Vertex p = at(a0, b0);
+          const shift::gui::Vertex q = at(a0 + 2 * da, b0 + 2 * db);
+          shift::gui::Vertex& v = at(a0 + da, b0 + db);
+          if(!valid[size_t(b0) * n + size_t(a0)] ||
+             !valid[size_t(b0 + 2 * db) * n + size_t(a0 + 2 * da)]) {
+            continue;
+          }
+          for(int c = 0; c < 3; c++) {
+            v.position[c] = 0.5f * (p.position[c] + q.position[c]);
+          }
+        }
+      }
+      for(int b = 0; b <= kQuads; b++) {
+        for(int a = 0; a <= kQuads; a++) {
+          const size_t k = size_t(b) * n + size_t(a);
+          shift::gui::Vertex& v = mesh.vertices[first + uint32_t(k)];
+          if(valid[k]) {
+            for(int c = 0; c < 3; c++) {
+              mesh.bounds_min.at[c] =
+                std::min(mesh.bounds_min.at[c], v.position[c]);
+              mesh.bounds_max.at[c] =
+                std::max(mesh.bounds_max.at[c], v.position[c]);
+            }
+          } else {
+            for(int c = 0; c < 3; c++) {
+              v.position[c] = 0.f; // unused: no triangle has it
+              v.normal[c] = c == 2 ? -1.f : 0.f;
+            }
+          }
+        }
+      }
+      for(uint32_t b = 0; b < uint32_t(kQuads); b++) {
+        if(ys[b] >= ys[b + 1]) {
+          continue; // beyond the extent
+        }
+        for(uint32_t a = 0; a < uint32_t(kQuads); a++) {
+          if(xs[a] >= xs[a + 1]) {
+            continue;
+          }
+          const uint32_t k = b * n + a;
+          if(!(valid[k] && valid[k + 1] && valid[k + n] &&
+               valid[k + n + 1])) {
+            continue;
+          }
+          const uint32_t p = first + k, q = p + 1, r = p + n, e = r + 1;
+          const auto& v = mesh.vertices;
+          if(!(in_hole(v[p]) && in_hole(v[q]) && in_hole(v[e]))) {
+            mesh.indices.insert(mesh.indices.end(), {p, q, e});
+          }
+          if(!(in_hole(v[p]) && in_hole(v[e]) && in_hole(v[r]))) {
+            mesh.indices.insert(mesh.indices.end(), {p, e, r});
+          }
+        }
+      }
+    }
+    if(mesh.indices.empty()) {
+      return -1;
+    }
+    t.mesh_index = static_cast<int>(scene.meshes.size());
+    mesh.terrain = static_cast<int>(scene.terrains.size());
+    scene.meshes.push_back(std::move(mesh));
+    scene.instances.push_back({t.mesh_index, 0});
+    scene.terrains.push_back(std::move(t));
+    return static_cast<int>(scene.terrains.size()) - 1;
+  }
+  for(int j = 0; j < mesh_y; j++) {
+    const double y = y_extent * j / (mesh_y - 1);
+    for(int i = 0; i < mesh_x; i++) {
+      const double x = x_extent * i / (mesh_x - 1);
+      const shift::gui::Vertex v = vertex(x, y);
+      for(int a = 0; a < 3; a++) {
+        mesh.bounds_min.at[a] = std::min(mesh.bounds_min.at[a], v.position[a]);
+        mesh.bounds_max.at[a] = std::max(mesh.bounds_max.at[a], v.position[a]);
+      }
+      mesh.vertices.push_back(v);
+    }
+  }
   const uint32_t nx = uint32_t(mesh_x);
   for(uint32_t j = 0; j + 1 < uint32_t(mesh_y); j++) {
     for(uint32_t i = 0; i + 1 < nx; i++) {
@@ -806,8 +1491,6 @@ static void AddLight(const shift::core::light::Base& light,
                      const std::vector<shift::core::body::Base*>& bodies,
                      shift::gui::Scene& scene,
                      std::vector<const shift::core::light::Base*>& sources) {
-  using shift::gui::Scene;
-  using shift::gui::SceneLight;
   if(!light.get_frame()) {
     return; // Connect warned
   }
@@ -816,16 +1499,16 @@ static void AddLight(const shift::core::light::Base& light,
   if(body == bodies.end()) {
     return;
   }
-  SceneLight l;
+  shift::gui::SceneLight l;
   const std::string& type = light.get_type();
   if(type == "point") {
-    l.type = SceneLight::kPoint;
+    l.type = shift::gui::SceneLight::kPoint;
   } else if(type == "spot") {
-    l.type = SceneLight::kSpot;
+    l.type = shift::gui::SceneLight::kSpot;
   } else if(type == "directional") {
-    l.type = SceneLight::kDirectional;
+    l.type = shift::gui::SceneLight::kDirectional;
   } else if(type == "ies") {
-    l.type = SceneLight::kIes;
+    l.type = shift::gui::SceneLight::kIes;
   } else {
     return;
   }
@@ -845,13 +1528,13 @@ static void AddLight(const shift::core::light::Base& light,
     l.inner_cone_angle = float(spot->get_inner_cone_angle());
   }
   if(auto ies = dynamic_cast<const shift::core::light::IES*>(&light)) {
-    std::vector<float> profile(size_t(Scene::kIesVertical) *
-                               Scene::kIesHorizontal);
-    for(int h = 0; h < Scene::kIesHorizontal; h++) {
-      const double horizontal = 2.0 * M_PI * h / (Scene::kIesHorizontal - 1);
-      for(int v = 0; v < Scene::kIesVertical; v++) {
-        const double vertical = M_PI * v / (Scene::kIesVertical - 1);
-        profile[size_t(h) * Scene::kIesVertical + v] =
+    std::vector<float> profile(size_t(shift::gui::Scene::kIesVertical) *
+                               shift::gui::Scene::kIesHorizontal);
+    for(int h = 0; h < shift::gui::Scene::kIesHorizontal; h++) {
+      const double horizontal = 2.0 * M_PI * h / (shift::gui::Scene::kIesHorizontal - 1);
+      for(int v = 0; v < shift::gui::Scene::kIesVertical; v++) {
+        const double vertical = M_PI * v / (shift::gui::Scene::kIesVertical - 1);
+        profile[size_t(h) * shift::gui::Scene::kIesVertical + v] =
           float(ies->Distribution(vertical, horizontal));
       }
     }
@@ -881,7 +1564,11 @@ void shift::gui::Simulation::Unload() {
   context_.reset();
   bodies_.clear();
   light_sources_.clear();
-  scene_ = Scene();
+  readouts_.clear();
+  readout_first_.clear();
+  overlay_value_count_ = 0;
+  shown_overlay_.clear();
+  scene_ = shift::gui::Scene();
   mesh_bvhs_.clear();
   ClearResults();
 }
@@ -911,12 +1598,15 @@ void shift::gui::Simulation::Reload(const Json::Value& model) {
   if(model_path_.empty()) {
     throw shift::core::Exception("no model has been loaded");
   }
-  // a copy: LoadModel sets it
+  // copies: LoadModel sets them
   const std::string path = model_path_;
+  // where the parts of the model that come from included files come from
+  const shift::core::parameter::Origins origins =
+    context_ ? context_->get_origins() : shift::core::parameter::Origins();
   Unload();
   // a log's files stay where they were taken out to
   try {
-    LoadModel(path, file_map_, &model);
+    LoadModel(path, file_map_, &model, &origins);
   } catch(...) {
     Unload();
     throw;
@@ -925,16 +1615,16 @@ void shift::gui::Simulation::Reload(const Json::Value& model) {
 
 void shift::gui::Simulation::LoadModel(
   const std::string& path, std::map<std::string, std::string> file_map,
-  const Json::Value* model) {
+  const Json::Value* model, const shift::core::parameter::Origins* origins) {
   model_path_ = path;
   file_map_ = file_map;
   auto context = std::make_unique<shift::core::Context>();
   context->set_file_map(std::move(file_map));
   context->set_load_observer(load_observer_);
   if(model) {
-    context->LoadJSON(*model, path);
+    context->LoadJSON(*model, path, origins);
   } else {
-    context->LoadJSON(path);
+    context->LoadJSON(path, origins);
   }
   context->set_load_observer(nullptr);
   context_ = std::move(context);
@@ -1193,6 +1883,7 @@ void shift::gui::Simulation::LoadModel(
     AddLight(*light, bodies_, scene_, light_sources_);
   }
   scene_.environment = MakeEnvironment(context_->get_environment());
+  AddReadouts();
   /* the meshes that glow with the lights */
   for(size_t k = 0; k < light_sources_.size(); k++) {
     for(const auto& name : light_sources_[k]->get_glow()) {
@@ -1242,7 +1933,10 @@ void shift::gui::Simulation::LoadModel(
   StoreInitialState();
   playback_dhva_ = context_->get_dhva();
   interpolated_.assign(state_size_, 0.0);
+  other_dhva_ = context_->get_dhva();
+  other_state_.assign(state_size_, 0.0);
 
+  sound_tracks_.Reset(context_.get());
   context_->set_state_observer(
     [this](const double time, const std::vector<double>& y) {
       Observe(time, y);
@@ -1302,6 +1996,7 @@ void shift::gui::Simulation::Work() {
 void shift::gui::Simulation::Observe(double time,
                                      const std::vector<double>& y) {
   // runs on the worker thread from Context::WriteStates at each output step
+  sound_tracks_.Append(time);
   bool knot = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1339,6 +2034,12 @@ void shift::gui::Simulation::Observe(double time,
     // the lights as the controllers set them for this state
     for(const auto* light : light_sources_) {
       light_values_.push_back(float(light->get_intensity()));
+    }
+    // the sources of the readouts
+    for(const auto* readout : readouts_) {
+      for(const auto& source : readout->get_sources()) {
+        overlay_values_.push_back(source.time ? time : *source.value);
+      }
     }
   }
   // the particles, at the knot point just recorded (or the last one)
@@ -1402,10 +2103,12 @@ void shift::gui::Simulation::Reset() {
 }
 
 void shift::gui::Simulation::ClearResults() {
+  sound_tracks_.Clear();
   std::lock_guard<std::mutex> lock(mutex_);
   times_.clear();
   states_.clear();
   light_values_.clear();
+  overlay_values_.clear();
   deltas_.clear();
   knot_deltas_.clear();
   grains_.clear();
@@ -1516,6 +2219,7 @@ void shift::gui::Simulation::ShowTime(double t) {
         shown_lights_[k] = a + float(p) * (b - a);
       }
     }
+    ShowOverlay(t);
     // the particles: those of the knot at or before t
     ShowParticles(long(p >= 1.0 ? i1 : i0));
     // the states the peak of the stress drawn is of: those up to t
@@ -1550,9 +2254,137 @@ void shift::gui::Simulation::ShowTime(double t) {
   ShowElastic(interpolated_.data());
 }
 
+bool shift::gui::Simulation::BodyPosesAt(double t,
+                                         std::vector<ksl_SE3f_t>& bodies,
+                                         double& time) {
+  if(!context_) {
+    return false;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(times_.empty() || other_state_.size() != state_size_) {
+      return false;
+    }
+    // as ShowTime
+    t = std::clamp(t, times_.front(), times_.back());
+    const size_t i1 = std::min<size_t>(
+      std::lower_bound(times_.begin(), times_.end(), t) - times_.begin(),
+      times_.size() - 1);
+    const size_t i0 = i1 > 0 ? i1 - 1 : 0;
+    const double span = times_[i1] - times_[i0];
+    const double p = span > 0.0 ? (t - times_[i0]) / span : 1.0;
+    const double* y0 = states_.data() + i0 * state_size_;
+    const double* y1 = states_.data() + i1 * state_size_;
+    for(size_t i = 0; i < state_size_; i++) {
+      other_state_[i] = y0[i] + p * (y1[i] - y0[i]);
+    }
+  }
+  time = t;
+  context_->UpdateD(other_dhva_, other_state_.data());
+  context_->UpdateFreeDV(other_dhva_, other_state_.data() +
+                                        context_->get_free_state_offset());
+  bodies.resize(bodies_.size());
+  for(size_t i = 0; i < bodies_.size(); i++) {
+    if(bodies_[i] == context_->get_fixed_body()) {
+      ksl_SE3f_setIdentity(&bodies[i]);
+    } else {
+      bodies[i] = ToPose(context_->get_body_origin_pose(bodies_[i], other_dhva_));
+    }
+  }
+  return true;
+}
+
+static shift::gui::OverlayText
+ToOverlayText(const shift::core::overlay::Readout::Text& text) {
+  shift::gui::OverlayText overlay;
+  overlay.label = text.label;
+  overlay.number = text.number;
+  overlay.units = text.units;
+  return overlay;
+}
+
+/* the readout as the viewport draws it */
+static shift::gui::SceneReadout
+ToSceneReadout(const shift::core::overlay::Readout& readout) {
+  shift::gui::SceneReadout scene;
+  for(int k = 0; k < 2; k++) {
+    scene.position[k] = float(readout.get_position()[k]);
+  }
+  const std::string& anchor = readout.get_anchor();
+  scene.anchor[0] = anchor.find("left") != std::string::npos    ? -1
+                    : anchor.find("right") != std::string::npos ? 1
+                                                                : 0;
+  scene.anchor[1] = anchor.find("top") != std::string::npos      ? -1
+                    : anchor.find("bottom") != std::string::npos ? 1
+                                                                 : 0;
+  scene.size = float(readout.get_size());
+  scene.units_size = float(readout.get_units_size());
+  scene.label_size = float(readout.get_label_size());
+  scene.font = readout.get_font();
+  scene.weight = readout.get_weight() == "regular" ? 400
+                 : readout.get_weight() == "bold"  ? 700
+                                                   : 600;
+  for(int k = 0; k < 4; k++) {
+    scene.color[k] = float(readout.get_color()[k]);
+    scene.label_color[k] = float(readout.get_label_color()[k]);
+    scene.background[k] = float(readout.get_background()[k]);
+    scene.shadow[k] = float(readout.get_shadow()[k]);
+  }
+  return scene;
+}
+
+void shift::gui::Simulation::AddReadouts() {
+  for(const auto& element : context_->get_overlay()) {
+    const auto* readout =
+      dynamic_cast<const shift::core::overlay::Readout*>(element.get());
+    if(!readout || readout->get_sources().empty()) {
+      continue;
+    }
+    readouts_.push_back(readout);
+    readout_first_.push_back(overlay_value_count_);
+    overlay_value_count_ += readout->get_sources().size();
+    scene_.readouts.push_back(ToSceneReadout(*readout));
+  }
+  shown_overlay_.assign(readouts_.size(), shift::gui::OverlayText());
+}
+
+void shift::gui::Simulation::ShowOverlay(double t) {
+  const size_t n = overlay_value_count_;
+  if(readouts_.empty() || times_.empty() ||
+     overlay_values_.size() < times_.size() * n) {
+    return;
+  }
+  for(size_t r = 0; r < readouts_.size(); r++) {
+    const shift::core::overlay::Readout& readout = *readouts_[r];
+    /* the knot points about the time of the value shown */
+    const double s =
+      std::clamp(readout.SampleTime(t), times_.front(), times_.back());
+    const size_t i1 = std::min<size_t>(
+      std::lower_bound(times_.begin(), times_.end(), s) - times_.begin(),
+      times_.size() - 1);
+    const size_t i0 = i1 > 0 ? i1 - 1 : 0;
+    const double span = times_[i1] - times_[i0];
+    const double p = span > 0.0 ? (s - times_[i0]) / span : 1.0;
+    const size_t k = readout_first_[r];
+    const double a = overlay_values_[i0 * n + k];
+    const double b = overlay_values_[i1 * n + k];
+    const double value = readout.holds() ? (p >= 1.0 ? b : a)
+                                         : a + p * (b - a);
+    shown_overlay_[r] = ToOverlayText(readout.Format(value));
+  }
+}
+
 void shift::gui::Simulation::ShowContextState() {
   for(size_t k = 0; k < light_sources_.size(); k++) {
     shown_lights_[k] = float(light_sources_[k]->get_intensity());
+  }
+  /* the readouts of the outputs as the context last computed them */
+  double time = 0.0, delta_t = 0.0;
+  context_->get_current_time(time, delta_t);
+  for(size_t r = 0; r < readouts_.size(); r++) {
+    const auto& source = readouts_[r]->get_sources().front();
+    shown_overlay_[r] =
+      ToOverlayText(readouts_[r]->Format(source.time ? time : *source.value));
   }
   context_->ComputeMobility();
   UpdatePoses(context_->get_dhva());
@@ -1578,6 +2410,7 @@ void shift::gui::Simulation::UpdatePoses(
   const shift::core::topology::DHVA& dhva) {
   poses_.time = shown_time_;
   poses_.lights = shown_lights_;
+  poses_.overlay = shown_overlay_;
   // the grains' poses after the bodies' stay as they are
   poses_.bodies.resize(bodies_.size() + size_t(scene_.grain_count));
   for(size_t i = 0; i < bodies_.size(); i++) {
@@ -2579,7 +3412,19 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       Json::StreamWriterBuilder builder;
       out << Json::writeString(builder, model);
     }
-    LoadModel(model_file.string(), std::move(file_map));
+    /* where the parts of the model that came from included files came
+    from, by the paths they had */
+    shift::core::parameter::Origins origins;
+    if(json_dataset.attrExists("origins")) {
+      Json::Value value;
+      Json::CharReaderBuilder builder;
+      std::string errors;
+      std::istringstream in(ReadStringAttribute(json_dataset, "origins"));
+      if(Json::parseFromStream(builder, in, &value, &errors)) {
+        origins = shift::core::parameter::Origins::FromJson(value);
+      }
+    }
+    LoadModel(model_file.string(), std::move(file_map), nullptr, &origins);
 
     /* the rows: q, dq and the states of free bodies */
     ReportLoad("Reading the results");
@@ -2662,6 +3507,44 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       if(!t.indices.empty()) {
         indices.read(t.indices.data(), H5::PredType::NATIVE_INT32);
         levels.read(t.levels.data(), H5::PredType::NATIVE_FLOAT);
+      }
+    }
+
+    /* the outputs of the readouts' sources, each a dataset
+    /<kind>/<component>/<output> of a row each; empty for the time, NaN
+    (an em dash) for one the log did not record */
+    std::vector<std::vector<double>> overlay_columns;
+    for(const auto* readout : readouts_) {
+      for(const auto& source : readout->get_sources()) {
+        overlay_columns.emplace_back();
+        if(source.time) {
+          continue;
+        }
+        std::vector<double>& column = overlay_columns.back();
+        const std::string path = source.LogPath();
+        bool found = false;
+        try {
+          found = file.nameExists("/" + source.kind) &&
+                  file.nameExists("/" + source.kind + "/" + source.component) &&
+                  file.nameExists(path);
+        } catch(const H5::Exception&) {
+          found = false;
+        }
+        if(found) {
+          H5::DataSet dataset = file.openDataSet(path);
+          column.resize(Rows(dataset));
+          if(!column.empty()) {
+            dataset.read(column.data(), H5::PredType::NATIVE_DOUBLE);
+          }
+        }
+        if(column.size() < rows) {
+          if(!found) {
+            qWarning("Overlay '%s': the log has no %s; the readout shows a "
+                     "dash",
+                     readout->get_name().c_str(), path.c_str());
+          }
+          column.resize(rows, std::nan(""));
+        }
       }
     }
 
@@ -2768,6 +3651,11 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       // a log holds no lights: they stay as the model starts them
       for(size_t k = 0; k < light_sources_.size(); k++) {
         light_values_.push_back(scene_.lights[k].intensity);
+      }
+      // the outputs of the readouts, as the log recorded them
+      for(size_t k = 0; k < overlay_value_count_; k++) {
+        overlay_values_.push_back(
+          overlay_columns[k].empty() ? times[r] : overlay_columns[k][r]);
       }
       for(size_t v = 0; v < scm_views_.size(); v++) {
         ScmView& view = scm_views_[v];

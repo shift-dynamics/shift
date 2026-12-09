@@ -10,6 +10,8 @@
 #include "shift/core/force_module/tire/base.h"
 #include "shift/core/force_module/gear_mesh.h"
 #include "shift/core/force_module/journal_bearing.h"
+#include "shift/core/force_module/aerodynamic_downforce.h"
+#include "shift/core/force_module/aerodynamic_drag.h"
 #include "shift/core/force_module/applied_load.h"
 #include "shift/core/force_module/joint_force.h"
 #include "shift/core/force_module/lead_screw.h"
@@ -65,6 +67,12 @@ bool shift::core::force_module::Modules::is_initialized() {
   }
   if(!shift::core::force_module::JointFriction::is_registered() ||
      !shift::core::force_module::JointMap::is_registered()) {
+    return false;
+  }
+  if(!shift::core::force_module::AerodynamicDrag::is_registered()) {
+    return false;
+  }
+  if(!shift::core::force_module::AerodynamicDownforce::is_registered()) {
     return false;
   }
   if(!shift::core::force_module::AppliedLoad::is_registered()) {
