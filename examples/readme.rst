@@ -20,7 +20,6 @@ Mechanisms and robots
 * `Slider crank with a flexible connecting rod <flex>`_
 * `Bricard's mechanism <bricard>`_
 * `Klann linkage and walker <klann_linkage>`_
-* `Strandbeest <strandbeest>`_
 * `Sarrus linkage <sarrus>`_
 * `Bicycle caliper brake <brake>`_
 * `Screw and gear joints <joints>`_
@@ -55,9 +54,12 @@ in the `vehicles <https://github.com/shift-dynamics/vehicles>`_ repository,
 and the environments (a sand beach, a forest rally stage, a proving ground
 and others, with the trees, shrubs, grass and rocks strewn over them) in
 `environments <https://github.com/shift-dynamics/environments>`_.
-`shift-pkg <https://github.com/shift-dynamics/shift-pkg>`_ holds the scenes
-that combine them, such as the Strandbeest on the beach and the Polo R WRC
-on the forest stage.
+Larger mechanisms, the Strandbeest and a ratchet with STEP parts, are in
+`mechanisms <https://github.com/shift-dynamics/mechanisms>`_.
+`demo <https://github.com/shift-dynamics/demo>`_ holds the scenes that
+combine them, such as the Strandbeest on the beach, the Polo R WRC on the
+forest stage and on Glendora Mountain Road, and the Raptor up Lion's Back
+at Moab.
 
 Building models
 ---------------

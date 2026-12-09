@@ -12,10 +12,10 @@ load stopped by its observer */
 #include "shift/config.h"
 #include "shift/core/context.h"
 
-/* the Strandbeest of the examples on their rally stage, with a scenery of
-its links strewn about it: geometry, collision geometry, terrain and scenery
+/* the Klann walker of the examples on their rally stage, with a scenery of
+its legs strewn about it: geometry, collision geometry, terrain and scenery
 to load. Written to the test's directory, it includes the examples by their
-absolute paths. */
+absolute paths; the walker's lights, named as the stage's, are renamed. */
 static std::string Model() {
   const std::string path = testing::TempDir() + "/load_progress_test.json";
   const std::string examples = SHIFT_EXAMPLES_DIR;
@@ -27,11 +27,18 @@ static std::string Model() {
   "scenery": [{"name": "links", "terrain": "rally_stage", "density": 0.01,
     "spacing": 2.0, "scale": [0.8, 1.2], "seed": 1,
     "geometry": [{"type": "mesh", "filename": [")"
-       << examples << R"(/strandbeest/strandbeest_k.obj", ")" << examples
-       << R"(/strandbeest/strandbeest_k.mtl"]}]}],
+       << examples << R"(/klann_linkage/leg.obj", ")" << examples
+       << R"(/klann_linkage/leg.mtl"]}]}],
   "assemblies": [{"name": "scene", "include": [")"
-       << examples << R"(/environments/rally_stage/rally_stage.json", ")"
-       << examples << R"(/strandbeest/strandbeest.json"]}]})";
+       << examples << R"(/environments/rally_stage/rally_stage.json",
+    {"file": ")"
+       << examples << R"(/klann_linkage/klann_walker.json",
+    "override": {"frames": [{"name": "walker_light_1"},
+                            {"name": "walker_light_2"}],
+      "lights": [{"name": "walker_light_1",
+                  "parent": ["fixed", "walker_light_1"]},
+                 {"name": "walker_light_2",
+                  "parent": ["fixed", "walker_light_2"]}]}}]}]})";
   return path;
 }
 

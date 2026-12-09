@@ -464,7 +464,7 @@ to the transmission. Its other outputs, ``target_speed``, ``vehicle_speed``,
 distance of the frame to the right of the path), are for the loggers.
 
 The forest scene of
-`shift-pkg <https://github.com/shift-dynamics/shift-pkg>`__
+`demo <https://github.com/shift-dynamics/demo>`__
 (``scenes/forest/polo_r_wrc_forest.json``) drives the Polo R WRC along
 the middle of a gravel road through a forest; the steering map turns the
 angle into the rack's travel, 0.135 m per radian of the front wheels, a
