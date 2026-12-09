@@ -325,6 +325,20 @@ TEST(Tangents, HydraulicCylinders) {
   CheckTangents("excavator/excavator.json", 0.2, 1e-3, true);
 }
 
+/* a powertrain alone, without a vehicle: the engine through a torque
+converter with a lockup clutch, a three speed transmission and a transfer
+case to two axles with differentials (a limited slip one at the rear),
+driving four flywheels. Its forces depend on the speeds and its states, not
+on the positions, so only the damping is checked: while the converter
+multiplies the torque (0.5 s), with the front axle engaged and the lockup
+clutch applied (2.5 s), and in third gear (6.5 s) */
+TEST(Tangents, Powertrain) {
+  for(const double time_span : {0.5, 2.5, 6.5}) {
+    SCOPED_TRACE(time_span);
+    CheckTangents("force_modules/powertrain.json", time_span, 1e-3, true);
+  }
+}
+
 /* two bodies on float joints, moving, joined by spring-dampers with every
 feature in action: a line with a preload and hysteresis, a stop in tension
 past its gap, a line that crushes in compression and a torsion spring about
