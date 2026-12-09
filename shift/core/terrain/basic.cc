@@ -94,8 +94,8 @@ void shift::core::terrain::Basic::DeclareParameters() {
                    "\"filename\", \"x_scale\", \"y_scale\", "
                    "\"blend_width\" and \"materials\", each the name of a "
                    "surface material with the \"value\" of the samples that "
-                   "select it (see terrain::MaterialMap); in place of a "
-                   "soil_map; optional",
+                   "select it, and an aerial \"image\" (see "
+                   "terrain::MaterialMap); in place of a soil_map; optional",
                    false);
 }
 
@@ -134,7 +134,7 @@ void shift::core::terrain::Basic::Load() {
   /* a region: the terrain that holds it, loaded first; its surface and
   soils are the region's, which an Scm caches as it loads */
   parent_basic_ = dynamic_cast<const Basic*>(get_parent_terrain());
-  points_.Clear();
+  levels_.assign(1, TileGrid<double>());
   nx_ = ny_ = 0;
   if(filename_.empty()) {
     if(requires_elevation_map() && !parent_basic_) {
@@ -150,37 +150,60 @@ void shift::core::terrain::Basic::Load() {
     }
     /* integer samples normalized to 0..1, then to z (down) on the x, y
     grid of the terrain frame; only the tiles with samples are stored */
-    const double range =
-      reader.is_float() ? 1.0 : std::ldexp(1.0, reader.get_bits()) - 1.0;
-    nx_ = sae ? reader.get_width() : reader.get_height();
-    ny_ = sae ? reader.get_height() : reader.get_width();
-    points_.Reset(nx_, ny_);
-    const bool read = reader.ForEachBlock(
-      [&](long column0, long row0, long width, long height,
-          const std::vector<double>& samples) {
-        for(long r = 0; r < height; r++) {
-          for(long c = 0; c < width; c++) {
-            const double sample = samples[size_t(r) * size_t(width) + c];
-            if(std::isnan(sample)) {
-              continue; // missing
+    auto read_level = [&](TileGrid<double>& grid) {
+      const double range =
+        reader.is_float() ? 1.0 : std::ldexp(1.0, reader.get_bits()) - 1.0;
+      grid.Reset(sae ? reader.get_width() : reader.get_height(),
+                 sae ? reader.get_height() : reader.get_width());
+      const bool read = reader.ForEachBlock(
+        [&](long column0, long row0, long width, long height,
+            const std::vector<double>& samples) {
+          for(long r = 0; r < height; r++) {
+            for(long c = 0; c < width; c++) {
+              const double sample = samples[size_t(r) * size_t(width) + c];
+              if(std::isnan(sample)) {
+                continue; // missing
+              }
+              const double value = z_scale_ * sample / range;
+              const long row = row0 + r, column = column0 + c;
+              const long i = sae ? column : row; // along x
+              const long j = sae ? row : column; // along y
+              grid.Set(i, j, sae ? value : -value);
             }
-            const double value = z_scale_ * sample / range;
-            const long row = row0 + r, column = column0 + c;
-            const long i = sae ? column : row; // along x
-            const long j = sae ? row : column; // along y
-            points_.Set(i, j, sae ? value : -value);
           }
-        }
-      },
-      error);
-    if(!read) {
-      throw shift::core::Exception(prefix + path + ": " + error);
-    }
-    if(points_.StoredTiles() == 0) {
+        },
+        error);
+      if(!read) {
+        throw shift::core::Exception(prefix + path + ": " + error);
+      }
+    };
+    read_level(levels_[0]);
+    nx_ = levels_[0].get_nx();
+    ny_ = levels_[0].get_ny();
+    if(levels_[0].StoredTiles() == 0) {
       throw shift::core::Exception(prefix + path + " has no samples");
     }
+    /* the coarser levels: the reduced resolution images that follow */
+    while(reader.NextReducedImage(error)) {
+      levels_.emplace_back();
+      read_level(levels_.back());
+    }
+    if(!error.empty()) {
+      throw shift::core::Exception(prefix + path + ": level " +
+                                   std::to_string(levels_.size()) + ": " +
+                                   error);
+    }
+    /* empty coarsest levels add nothing */
+    while(levels_.size() > 1 && levels_.back().StoredTiles() == 0) {
+      levels_.pop_back();
+    }
     if(bicubic_) {
-      SolveControlPoints();
+      for(TileGrid<double>& level : levels_) {
+        SolveControlPoints(level);
+      }
+    }
+    for(int l = int(levels_.size()) - 2; l >= 0; l--) {
+      FillFromCoarser(l);
     }
   }
   /* the soils: the terrain's own first, then those of the map; a region's are
@@ -224,6 +247,23 @@ void shift::core::terrain::Basic::Load() {
     material_map_.Load(FindFile(material_map_.get_filename()), sae,
                        context_->get_surface_materials(), base_soil_,
                        requires_bekker(), "Terrain " + get_name(), soils_);
+    const MapImage& image = material_map_.get_image();
+    if(image.is_given()) {
+      if(!(image.get_x_scale() > 0.0) || !(image.get_y_scale() > 0.0)) {
+        throw shift::core::Exception(prefix + "material_map: image: x_scale "
+                                              "and y_scale must be positive");
+      }
+      material_map_.set_image_path(FindFile(image.get_filename()), sae);
+      if(image.has_heights()) {
+        if(!(image.get_height_scale() > 0.0)) {
+          throw shift::core::Exception(prefix + "material_map: image: "
+                                                "height_scale must be "
+                                                "positive");
+        }
+        material_map_.set_image_height_path(
+          FindFile(image.get_height_filename()));
+      }
+    }
   }
   if(soil_map_.is_given() && !parent_basic_) {
     soil_map_.Load(FindFile(soil_map_.get_filename()), sae, base_soil_,
@@ -310,11 +350,50 @@ const ksl_SE3_t& shift::core::terrain::Basic::get_pose() const {
 }
 
 double shift::core::terrain::Basic::get_x_extent() const {
-  return (nx_ - 1) * x_scale_;
+  double extent = 0.0;
+  for(size_t l = 0; l < levels_.size() && nx_ > 0; l++) {
+    extent = std::max(extent, double(levels_[l].get_nx() - 1) *
+                                std::ldexp(x_scale_, int(l)));
+  }
+  return extent;
 }
 
 double shift::core::terrain::Basic::get_y_extent() const {
-  return (ny_ - 1) * y_scale_;
+  double extent = 0.0;
+  for(size_t l = 0; l < levels_.size() && nx_ > 0; l++) {
+    extent = std::max(extent, double(levels_[l].get_ny() - 1) *
+                                std::ldexp(y_scale_, int(l)));
+  }
+  return extent;
+}
+
+void shift::core::terrain::Basic::GetSampleBounds(double& x0, double& y0,
+                                                  double& x1,
+                                                  double& y1) const {
+  x0 = y0 = x1 = y1 = 0.0;
+  if(nx_ == 0) {
+    return;
+  }
+  const TileGrid<double>& grid = levels_[0];
+  long tx0 = grid.get_tiles_x(), ty0 = grid.get_tiles_y(), tx1 = -1, ty1 = -1;
+  for(long ty = 0; ty < grid.get_tiles_y(); ty++) {
+    for(long tx = 0; tx < grid.get_tiles_x(); tx++) {
+      if(!grid.Tile(tx, ty).empty()) {
+        tx0 = std::min(tx0, tx);
+        ty0 = std::min(ty0, ty);
+        tx1 = std::max(tx1, tx);
+        ty1 = std::max(ty1, ty);
+      }
+    }
+  }
+  if(tx1 < 0) {
+    return;
+  }
+  const long size = TileGrid<double>::kSize;
+  x0 = double(tx0 * size) * x_scale_;
+  y0 = double(ty0 * size) * y_scale_;
+  x1 = double(std::min((tx1 + 1) * size, nx_) - 1) * x_scale_;
+  y1 = double(std::min((ty1 + 1) * size, ny_) - 1) * y_scale_;
 }
 
 /*!
@@ -331,7 +410,8 @@ diagonally dominant, solved by the Thomas algorithm along each row and then
 along each column, since the surface is a tensor product. Samples on a plane
 give control points on the same plane, so a plane is reproduced exactly.
 */
-void shift::core::terrain::Basic::SolveControlPoints() {
+void shift::core::terrain::Basic::SolveControlPoints(TileGrid<double>& grid) {
+  const long nx = grid.get_nx(), ny = grid.get_ny();
   /* c holds the samples of a run, and is solved for its control points */
   std::vector<double> c, upper, right;
   auto solve = [&]() {
@@ -381,28 +461,28 @@ void shift::core::terrain::Basic::SolveControlPoints() {
       }
     }
   };
-  auto ref = [this](long i, long j) -> double& {
-    return points_.Tile(i >> TileGrid<double>::kBits,
-                        j >> TileGrid<double>::kBits)
+  auto ref = [&grid](long i, long j) -> double& {
+    return grid.Tile(i >> TileGrid<double>::kBits,
+                     j >> TileGrid<double>::kBits)
       [size_t(((j & TileGrid<double>::kMask) << TileGrid<double>::kBits) |
               (i & TileGrid<double>::kMask))];
   };
-  for(long j = 0; j < ny_; j++) {
+  for(long j = 0; j < ny; j++) {
     lines(
-      nx_,
+      nx,
       [&](long i) {
-        return !points_.Tile(i >> TileGrid<double>::kBits,
-                             j >> TileGrid<double>::kBits)
+        return !grid.Tile(i >> TileGrid<double>::kBits,
+                          j >> TileGrid<double>::kBits)
                   .empty();
       },
       [&](long i) -> double& { return ref(i, j); });
   }
-  for(long i = 0; i < nx_; i++) {
+  for(long i = 0; i < nx; i++) {
     lines(
-      ny_,
+      ny,
       [&](long j) {
-        return !points_.Tile(i >> TileGrid<double>::kBits,
-                             j >> TileGrid<double>::kBits)
+        return !grid.Tile(i >> TileGrid<double>::kBits,
+                          j >> TileGrid<double>::kBits)
                   .empty();
       },
       [&](long j) -> double& { return ref(i, j); });
@@ -416,11 +496,12 @@ from the two at the edge, which is held further out, so that beyond the map the
 surface continues along its slope at the edge for about a cell and then levels
 off.
 */
-double shift::core::terrain::Basic::ControlZ(long i, long j) const {
-  const TileGrid<double>& c = points_;
+double shift::core::terrain::Basic::ControlZ(int l, long i, long j) const {
+  const TileGrid<double>& c = levels_[size_t(l)];
+  const long nx = c.get_nx(), ny = c.get_ny();
   if(!bicubic_) {
-    i = std::clamp(i, 0L, nx_ - 1);
-    j = std::clamp(j, 0L, ny_ - 1);
+    i = std::clamp(i, 0L, nx - 1);
+    j = std::clamp(j, 0L, ny - 1);
     return c.At(i, j);
   }
   /* the indices and weights of the control points of the map that give
@@ -444,8 +525,8 @@ double shift::core::terrain::Basic::ControlZ(long i, long j) const {
   };
   long ii[2], jj[2];
   double wi[2], wj[2];
-  along(i, nx_, ii, wi);
-  along(j, ny_, jj, wj);
+  along(i, nx, ii, wi);
+  along(j, ny, jj, wj);
   double z = 0.0;
   for(int b = 0; b < 2; b++) {
     for(int a = 0; a < 2; a++) {
@@ -457,26 +538,170 @@ double shift::core::terrain::Basic::ControlZ(long i, long j) const {
   return z;
 }
 
-double shift::core::terrain::Basic::LocalZ(double x, double y, double& z_x,
-                                           double& z_y) const {
-  if(nx_ == 0) {
-    if(parent_basic_) {
-      return parent_basic_->LocalZ(x, y, z_x, z_y);
+/*!
+Control point k of the finer level is at control point k / 2 of the coarser,
+or where that has none, of the subdivided points of the next coarser still.
+The uniform cubic B-spline over control points c[a] at spacing h is the one
+over c'[k] at spacing h / 2 with c'[2a] = (c[a - 1] + 6 c[a] + c[a + 1]) / 8
+and c'[2a + 1] = (c[a] + c[a + 1]) / 2, along each axis of the tensor
+product; the bilinear surface over samples c[a] is that over c'[2a] = c[a]
+and c'[2a + 1] = (c[a] + c[a + 1]) / 2.
+*/
+double shift::core::terrain::Basic::Subdivided(int l, long i, long j) const {
+  /* the control points of level l + 1 along an axis and their weights */
+  auto taps = [this](long k, long index[3], double weight[3]) {
+    const long a = k >> 1; // floor, k >= 0
+    if((k & 1) == 0 && bicubic_) {
+      index[0] = a - 1;
+      index[1] = a;
+      index[2] = a + 1;
+      weight[0] = 0.125;
+      weight[1] = 0.75;
+      weight[2] = 0.125;
+      return 3;
     }
-    z_x = z_y = 0.0;
-    return 0.0;
+    if((k & 1) == 0) {
+      index[0] = a;
+      weight[0] = 1.0;
+      return 1;
+    }
+    index[0] = a;
+    index[1] = a + 1;
+    weight[0] = weight[1] = 0.5;
+    return 2;
+  };
+  long ii[3], jj[3];
+  double wi[3], wj[3];
+  const int ni = taps(i, ii, wi), nj = taps(j, jj, wj);
+  double z = 0.0;
+  for(int b = 0; b < nj; b++) {
+    for(int a = 0; a < ni; a++) {
+      /* of level l + 1, or where it has none (a level left empty there)
+      subdivided from the next */
+      double c = ControlZ(l + 1, ii[a], jj[b]);
+      if(std::isnan(c) && l + 2 < int(levels_.size())) {
+        c = Subdivided(l + 1, ii[a], jj[b]);
+      }
+      if(std::isnan(c)) {
+        return NAN;
+      }
+      z += wi[a] * wj[b] * c;
+    }
   }
-  const double u = x / x_scale_;
-  const double v = y / y_scale_;
+  return z;
+}
+
+void shift::core::terrain::Basic::FillFromCoarser(int l) {
+  TileGrid<double>& grid = levels_[size_t(l)];
+  const long nx = grid.get_nx(), ny = grid.get_ny();
+  const long reach = bicubic_ ? 3 : 1;
+  const long size = TileGrid<double>::kSize;
+  /* the control points missing within reach of one there is, about each
+  tile stored: found first, then filled, so that those filled do not reach
+  further */
+  std::vector<std::pair<long, long>> missing;
+  std::vector<uint8_t> have, near;
+  for(long ty = 0; ty < grid.get_tiles_y(); ty++) {
+    for(long tx = 0; tx < grid.get_tiles_x(); tx++) {
+      if(grid.Tile(tx, ty).empty()) {
+        continue;
+      }
+      /* the window of the tile and reach about it, and of reach more,
+      whose control points there are */
+      const long i0 = tx * size - reach, j0 = ty * size - reach;
+      const long w = size + 2 * reach;
+      const long outer = w + 2 * reach;
+      have.assign(size_t(outer * outer), 0);
+      for(long b = 0; b < outer; b++) {
+        const long j = j0 - reach + b;
+        for(long a = 0; a < outer; a++) {
+          const long i = i0 - reach + a;
+          if(i >= 0 && j >= 0 && i < nx && j < ny && grid.Has(i, j)) {
+            have[size_t(b * outer + a)] = 1;
+          }
+        }
+      }
+      /* within reach of one, along rows and then columns */
+      std::vector<uint8_t> rows(size_t(outer * w), 0);
+      for(long b = 0; b < outer; b++) {
+        for(long a = 0; a < w; a++) {
+          uint8_t any = 0;
+          for(long d = 0; d <= 2 * reach && !any; d++) {
+            any = have[size_t(b * outer + a + d)];
+          }
+          rows[size_t(b * w + a)] = any;
+        }
+      }
+      near.assign(size_t(w * w), 0);
+      for(long b = 0; b < w; b++) {
+        for(long a = 0; a < w; a++) {
+          uint8_t any = 0;
+          for(long d = 0; d <= 2 * reach && !any; d++) {
+            any = rows[size_t((b + d) * w + a)];
+          }
+          near[size_t(b * w + a)] = any;
+        }
+      }
+      for(long b = 0; b < w; b++) {
+        const long j = j0 + b;
+        for(long a = 0; a < w; a++) {
+          const long i = i0 + a;
+          if(near[size_t(b * w + a)] && i >= 0 && j >= 0 && i < nx &&
+             j < ny && !have[size_t((b + reach) * outer + a + reach)]) {
+            missing.emplace_back(i, j);
+          }
+        }
+      }
+    }
+  }
+  for(const auto& [i, j] : missing) {
+    if(grid.Has(i, j)) {
+      continue; // found from two tiles
+    }
+    const double z = Subdivided(l, i, j);
+    if(!std::isnan(z)) {
+      grid.Set(i, j, z);
+    }
+  }
+}
+
+double shift::core::terrain::Basic::LevelZ(int l, double x, double y,
+                                           double& z_x, double& z_y) const {
+  const TileGrid<double>& grid = levels_[size_t(l)];
+  const double sx = std::ldexp(x_scale_, l), sy = std::ldexp(y_scale_, l);
+  const double u = x / sx;
+  const double v = y / sy;
+  if(l + 1 < int(levels_.size()) &&
+     !(u >= 0.0 && v >= 0.0 && u <= double(grid.get_nx() - 1) &&
+       v <= double(grid.get_ny() - 1))) {
+    return NAN; // beyond its image: a coarser level's
+  }
   const long i = static_cast<long>(std::floor(u));
   const long j = static_cast<long>(std::floor(v));
-  const double s = u - i;
-  const double t = v - j;
+  double z = CellZ(l, i, j, u - i, v - j, z_x, z_y);
+  /* on the side of a cell that lacks control points: the end of the cell
+  before it, the same where both have them */
+  if(std::isnan(z) && u == double(i)) {
+    z = CellZ(l, i - 1, j, 1.0, v - j, z_x, z_y);
+  }
+  if(std::isnan(z) && v == double(j)) {
+    z = CellZ(l, i, j - 1, u - i, 1.0, z_x, z_y);
+    if(std::isnan(z) && u == double(i)) {
+      z = CellZ(l, i - 1, j - 1, 1.0, 1.0, z_x, z_y);
+    }
+  }
+  return z;
+}
+
+double shift::core::terrain::Basic::CellZ(int l, long i, long j, double s,
+                                          double t, double& z_x,
+                                          double& z_y) const {
+  const double sx = std::ldexp(x_scale_, l), sy = std::ldexp(y_scale_, l);
   if(!bicubic_) {
-    const double z00 = ControlZ(i, j), z10 = ControlZ(i + 1, j);
-    const double z01 = ControlZ(i, j + 1), z11 = ControlZ(i + 1, j + 1);
-    z_x = ((z10 - z00) * (1.0 - t) + (z11 - z01) * t) / x_scale_;
-    z_y = ((z01 - z00) * (1.0 - s) + (z11 - z10) * s) / y_scale_;
+    const double z00 = ControlZ(l, i, j), z10 = ControlZ(l, i + 1, j);
+    const double z01 = ControlZ(l, i, j + 1), z11 = ControlZ(l, i + 1, j + 1);
+    z_x = ((z10 - z00) * (1.0 - t) + (z11 - z01) * t) / sx;
+    z_y = ((z01 - z00) * (1.0 - s) + (z11 - z10) * s) / sy;
     return (z00 * (1.0 - s) + z10 * s) * (1.0 - t) +
            (z01 * (1.0 - s) + z11 * s) * t;
   }
@@ -500,14 +725,31 @@ double shift::core::terrain::Basic::LocalZ(double x, double y, double& z_x,
   z_x = z_y = 0.0;
   for(int b = 0; b < 4; b++) {
     for(int a = 0; a < 4; a++) {
-      const double c = ControlZ(i - 1 + a, j - 1 + b);
+      const double c = ControlZ(l, i - 1 + a, j - 1 + b);
       z += bs[a] * bt[b] * c;
       z_x += dbs[a] * bt[b] * c;
       z_y += bs[a] * dbt[b] * c;
     }
   }
-  z_x /= x_scale_;
-  z_y /= y_scale_;
+  z_x /= sx;
+  z_y /= sy;
+  return z;
+}
+
+double shift::core::terrain::Basic::LocalZ(double x, double y, double& z_x,
+                                           double& z_y) const {
+  if(nx_ == 0) {
+    if(parent_basic_) {
+      return parent_basic_->LocalZ(x, y, z_x, z_y);
+    }
+    z_x = z_y = 0.0;
+    return 0.0;
+  }
+  /* the finest level with the control points about x, y */
+  double z = NAN;
+  for(int l = 0; l < int(levels_.size()) && std::isnan(z); l++) {
+    z = LevelZ(l, x, y, z_x, z_y);
+  }
   return z;
 }
 
@@ -540,10 +782,22 @@ bool shift::core::terrain::Basic::QuerySurface(const ksl_vec3_t& point,
   }
   const ksl_SE3_t& d = get_pose();
   double z_x, z_y;
-  const double z =
+  const double z_map =
     deformed ? SurfaceZ(x, y, z_x, z_y) : LocalZ(x, y, z_x, z_y);
-  if(std::isnan(z)) {
+  if(std::isnan(z_map)) {
     return false; // missing from the map
+  }
+  /* the pavement markers of the roads on it and their recesses, and their
+  berms, up (-z) */
+  double z = z_map;
+  if(const MaterialMap* map = get_material_map(); map && map->has_markers()) {
+    double h_x, h_y;
+    const double h = map->MarkerHeight(x, y, h_x, h_y);
+    if(h != 0.0) {
+      z -= h;
+      z_x -= h_x;
+      z_y -= h_y;
+    }
   }
   /* the solid is at z > z(x, y) (z down); into it, (-z_x, -z_y, 1) */
   const double length = std::sqrt(z_x * z_x + z_y * z_y + 1.0);

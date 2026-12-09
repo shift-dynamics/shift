@@ -59,6 +59,25 @@ missing samples, where the runs along x and along y end differently: there
 it passes close to the samples, not through them. A plane is reproduced
 exactly everywhere.
 
+The map may also hold the land about it at coarser spacings, as the reduced
+resolution images of the file that follow the first (the overviews GDAL
+writes after an image): image l of them, from 1, is level l of the map,
+its samples 2^l samples of the first apart, sample (i, j) of it at sample
+(2^l i, 2^l j) of the first, so that the first sample of every level is at
+the origin. Each level may be sparse, and each is solved for its own control
+points. Then, about the control points of each level, those that it leaves
+out within 3 of them (1 for the bilinear surface) are those of the next
+coarser level's surface, its control points subdivided (Lane and Riesenfeld,
+IEEE TPAMI 2(1), 1980), which give the same surface at the finer spacing.
+The surface at a point is that of the finest level that has the control
+points about it, within that level's image (the coarsest level continues
+beyond its image as above): where it changes from one level to the next it
+is that of both, so the surface is continuous, and C2 for the bicubic
+surface, over all the levels, and holds the fine samples of a road and the
+coarse ones of the hills about it in one map. Near the end of a level's
+samples, within 2 samples, its surface turns to the coarser one, and passes
+close to its samples, not through them.
+
 texture_variation (optional) breaks up the repetition of the texture: the
 viewer shifts the tiles by random amounts in patches a few tiles across,
 blending between them, and varies the brightness over tens of meters.
@@ -148,6 +167,11 @@ public:
     return nx_ > 0;
   }
 
+  /*! \brief the rectangle x0, y0, x1, y1 of the terrain frame over the
+   * tiles of the finest level of the map that hold samples, clipped to its
+   * extent (the whole map if it is not sparse); 0 for each without a map */
+  void GetSampleBounds(double& x0, double& y0, double& x1, double& y1) const;
+
   /*! \brief z of the elevation map (terrain frame, z down) at x, y of the
    * terrain frame, and its slopes dz/dx and dz/dy; without a map, that of
    * the terrain that holds this region, or 0 */
@@ -155,17 +179,28 @@ public:
 
   /*! @name The elevation map, e.g. for drawing */
   /*! @{ */
-  /*! \brief extent of the map in the terrain frame: x and y of the last
-   * control point (the first is at the origin) */
+  /*! \brief extent of the map in the terrain frame, of all its levels: x
+   * and y of the last control point (the first is at the origin) */
   double get_x_extent() const;
   double get_y_extent() const;
   /*! \brief the control points of the surface as z (down) of the terrain
    * frame, get_x_samples() along x by get_y_samples() along y, NaN where
    * the map has no sample: the B-spline control points that interpolate the
    * samples for the bicubic surface, the samples themselves for the
-   * bilinear */
+   * bilinear; those of the finest level, get_level(0) */
   const TileGrid<double>& get_control_points() const {
-    return points_;
+    return levels_[0];
+  }
+  /*! \brief the levels of the map, 1 for a map of one spacing, 0 without
+   * one */
+  int get_level_count() const {
+    return nx_ > 0 ? int(levels_.size()) : 0;
+  }
+  /*! \brief the control points of level l, 2^l times the spacing of the
+   * first (get_x_scale) apart, as get_control_points, with those of the
+   * coarser level about its own (see the class) */
+  const TileGrid<double>& get_level(int l) const {
+    return levels_[size_t(l)];
   }
   /*! \brief spacing of the control points along x and y (m) */
   double get_x_scale() const {
@@ -249,13 +284,27 @@ protected:
 
 private:
   /*! \brief solve for the control points of the B-spline that interpolates
-   * the samples */
-  void SolveControlPoints();
-  /*! \brief control point (i, j) along the x and y axes of the terrain
-   * frame as z (down), NaN if missing: beyond the map, the sample of its
-   * edge for the bilinear surface, and for the bicubic the control point
-   * extrapolated linearly by one more along each axis */
-  double ControlZ(long i, long j) const;
+   * the samples of grid */
+  static void SolveControlPoints(TileGrid<double>& grid);
+  /*! \brief give level l the control points of level l + 1 within reach
+   * of its own that it leaves out, subdivided (see the class) */
+  void FillFromCoarser(int l);
+  /*! \brief control point (i, j) of level l along the x and y axes of the
+   * terrain frame as z (down), NaN if missing: beyond the map, the sample
+   * of its edge for the bilinear surface, and for the bicubic the control
+   * point extrapolated linearly by one more along each axis */
+  double ControlZ(int l, long i, long j) const;
+  /*! \brief the control point (i, j) of level l made from those of level
+   * l + 1, or where it has none from those of the coarser levels, NaN if
+   * one of them is missing */
+  double Subdivided(int l, long i, long j) const;
+  /*! \brief LocalZ on level l alone; NaN where it lacks a control point
+   * about x, y, or x, y is beyond its image and it is not the coarsest */
+  double LevelZ(int l, double x, double y, double& z_x, double& z_y) const;
+  /*! \brief the surface of level l over cell (i, j) at s, t in it (0 to 1
+   * along x and y), as LocalZ; NaN if it lacks a control point */
+  double CellZ(int l, long i, long j, double s, double t, double& z_x,
+               double& z_y) const;
 
   std::string texture_filename_;
   double x_scale_ = 1.0;
@@ -270,8 +319,9 @@ private:
   std::string coordinate_type_ = "sae";
   std::string interpolation_type_ = "bicubic";
 
-  /* the control points (get_control_points), nx along x by ny along y */
-  TileGrid<double> points_;
+  /* the control points of each level (get_level), the first nx along x by
+  ny along y */
+  std::vector<TileGrid<double>> levels_ = std::vector<TileGrid<double>>(1);
   long nx_ = 0;
   long ny_ = 0;
   bool bicubic_ = true;

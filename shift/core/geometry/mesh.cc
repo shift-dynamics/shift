@@ -21,6 +21,11 @@
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 
+#include <json/json.h>
+
+#include <fstream>
+#include <map>
+
 bool shift::core::geometry::Mesh::registered_ =
   shift::core::Factory<shift::core::geometry::Base>::get()->RegisterModule(
     "mesh", shift::core::geometry::Mesh::Create);
@@ -178,6 +183,46 @@ private:
   mutable Assimp::DefaultIOSystem files_;
 };
 
+/* the "retroreflective" of the extras of each named material of the glTF
+file (.gltf, or the JSON chunk of a .glb), which assimp does not import:
+the share of the light on a surface of it that its retroreflective
+sheeting returns toward where the light came from */
+static std::map<std::string, float>
+GltfRetroreflective(const std::string& path) {
+  std::map<std::string, float> found;
+  std::ifstream in(path, std::ios::binary);
+  if(!in) {
+    return found;
+  }
+  std::string text((std::istreambuf_iterator<char>(in)),
+                   std::istreambuf_iterator<char>());
+  if(text.size() >= 20 && text.compare(0, 4, "glTF") == 0) {
+    /* a .glb: the header, then the JSON chunk, its length first */
+    uint32_t length = 0;
+    for(int k = 0; k < 4; k++) {
+      length |= uint32_t(uint8_t(text[size_t(12 + k)])) << (8 * k);
+    }
+    if(20 + size_t(length) > text.size()) {
+      return found;
+    }
+    text = text.substr(20, length);
+  }
+  Json::Value root;
+  Json::CharReaderBuilder builder;
+  std::string errors;
+  std::istringstream stream(text);
+  if(!Json::parseFromStream(builder, stream, &root, &errors)) {
+    return found;
+  }
+  for(const Json::Value& material : root["materials"]) {
+    const Json::Value& share = material["extras"]["retroreflective"];
+    if(material["name"].isString() && share.isNumeric()) {
+      found[material["name"].asString()] = share.asFloat();
+    }
+  }
+  return found;
+}
+
 void shift::core::geometry::Mesh::Import(const std::string& file,
                                          MeshAsset& asset) const {
   const std::string extension = shift::core::utility::GetFileExtension(file);
@@ -299,6 +344,8 @@ void shift::core::geometry::Mesh::Import(const std::string& file,
     asset.mesh_data.push_back(mesh_data);
   }
 
+  std::map<std::string, float> retroreflective;
+  bool retroreflective_read = false;
   for(size_t i = 0; i < scene->mNumMaterials; i++) {
     aiMaterial* mtl = scene->mMaterials[i];
 
@@ -501,6 +548,33 @@ void shift::core::geometry::Mesh::Import(const std::string& file,
       float cutoff = 0.5f;
       aiGetMaterialFloat(mtl, AI_MATKEY_GLTF_ALPHACUTOFF, &cutoff);
       material_data.alpha_cutoff = std::clamp(cutoff, 1e-3f, 1.f);
+    }
+    // the light a glTF material gives off of itself: emissiveFactor times
+    // KHR_materials_emissive_strength
+    aiColor4D own_light;
+    if(gltf && aiGetMaterialColor(mtl, AI_MATKEY_COLOR_EMISSIVE,
+                                  &own_light) == AI_SUCCESS) {
+      float strength = 1.f;
+      aiGetMaterialFloat(mtl, AI_MATKEY_EMISSIVE_INTENSITY, &strength);
+      const float color[3] = {own_light.r, own_light.g, own_light.b};
+      for(int k = 0; k < 3; k++) {
+        material_data.emissive[k] =
+          std::max(color[k], 0.f) * std::max(strength, 0.f);
+      }
+    }
+    // retroreflective sheeting (signs, markers), from the glTF's extras
+    if(gltf) {
+      if(!retroreflective_read) {
+        retroreflective = GltfRetroreflective(file);
+        retroreflective_read = true;
+      }
+      aiString name;
+      if(aiGetMaterialString(mtl, AI_MATKEY_NAME, &name) == AI_SUCCESS) {
+        const auto share = retroreflective.find(name.C_Str());
+        if(share != retroreflective.end()) {
+          material_data.retroreflective = std::clamp(share->second, 0.f, 1.f);
+        }
+      }
     }
     material_data.triplanar = texture_mapping_ == "triplanar";
     material_data.texture_scale = static_cast<float>(texture_scale_);

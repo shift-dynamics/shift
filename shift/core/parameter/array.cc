@@ -53,6 +53,7 @@ template class shift::core::parameter::Array<
   shift::core::environment::SurfaceMaterial>;
 template class shift::core::parameter::Array<
   shift::core::terrain::MappedMaterial>;
+template class shift::core::parameter::Array<shift::core::terrain::Road>;
 template class shift::core::parameter::Array<
   shift::core::terrain::MappedSoil>;
 template class shift::core::parameter::Array<

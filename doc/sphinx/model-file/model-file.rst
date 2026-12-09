@@ -557,7 +557,33 @@ directory of the model file.
 .. shift-parameters:: shift/core/geometry/base.cc
 
 ``"type": "mesh"``: a mesh file (OBJ with its MTL, glTF, ... anything
-assimp reads).
+assimp reads). A material of a glTF file may be retroreflective, as the
+sheeting of road signs and markers is: its ``extras`` give
+``retroreflective``, the share (0 to 1) of the light falling on the surface
+that is returned toward the light, in the color of the surface. The viewer
+and the ray tracer draw it as the road's pavement markers are drawn
+(see the roads of a terrain, below).
+
+.. code-block:: javascript
+
+   "materials": [
+     {"name": "postmile", "extras": {"retroreflective": 0.05},
+      "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}]
+
+A material of a glTF file may also give off its own light, as the lit
+lenses of a traffic signal do: its ``emissiveFactor`` (linear RGB), scaled
+by the ``emissiveStrength`` of the ``KHR_materials_emissive_strength``
+extension when it is given, is added to the light the surface reflects, in
+the viewer and in the ray tracer. The surface glows; it does not light
+the surfaces about it.
+
+.. code-block:: javascript
+
+   "materials": [
+     {"name": "lens_green_on", "emissiveFactor": [0.02, 0.8, 0.35],
+      "extensions": {"KHR_materials_emissive_strength":
+                       {"emissiveStrength": 1.0}},
+      "pbrMetallicRoughness": {"baseColorFactor": [0.02, 0.8, 0.35, 1]}}]
 
 .. shift-parameters:: shift/core/geometry/mesh.cc
 
@@ -625,6 +651,25 @@ image as
 
    gdal_translate -co TILED=YES -co SPARSE_OK=TRUE -co COMPRESS=DEFLATE \
      -co PREDICTOR=3 -a_nodata nan road_dense.tif road.tif
+
+An elevation map may hold coarser levels of samples, so that a road
+surveyed at 0.5 m lies in mountains of 30 m samples within one surface. The
+reduced resolution images of the TIFF, as GDAL writes the overviews of an
+image, are its levels: level :math:`l`, the :math:`l`-th of them, has its
+samples :math:`2^l` ``x_scale`` by :math:`2^l` ``y_scale`` apart, and its
+sample :math:`(i, j)` lies where sample :math:`(2^l i, 2^l j)` of the first
+image does. A level may be empty, or leave out tiles as the first image may.
+Each place takes its surface from the finest level that has the samples
+around it. Where a finer level ends, the control points it lacks within the
+reach of its own are those of the coarser surface, subdivided to its
+spacing, so that the surfaces of the two meet without a step or a kink
+(the bicubic surface keeps its curvature across the edge). The levels need
+not agree where they overlap: a map blends each level into the coarser one
+over a band at its edge, else the surface changes there over a few samples
+of the finer level. Tires, the soil models and the viewer see the same
+surface. GDAL writes the levels from a VRT of the finest level that lists
+the coarser ones as the ``<Overview>`` of its band, with
+``-co COPY_SRC_OVERVIEWS=YES``.
 
 A texture tiled over a large terrain repeats, and the eye picks out the
 pattern. With ``texture_variation`` the viewer shifts the tiles by random
@@ -841,10 +886,159 @@ loading.
 .. shift-parameters:: shift/core/terrain/material_map.cc
    :function: MaterialMap::DeclareParameters
 
+A material map's ``image`` is an aerial image of the land, which the viewer
+and the ray tracer draw over the materials; the physics does not read it.
+It is an 8 bit RGB or RGBA TIFF of sRGB colors, laid out as the material
+map, with levels as an elevation map has: its reduced resolution images,
+level :math:`l` spaced :math:`2^l` ``x_scale`` by :math:`2^l` ``y_scale``.
+Its alpha is the share of the image over the materials, 0 for the materials
+alone and 255 for the image alone, so that the materials of a surveyed
+corridor fade into the image of the land around it. Where a level has no
+samples (beyond it, its tiles left out, or samples of transparent black, 0
+in every channel) the next coarser level shows, and where none has, the
+materials alone. Farther off, the viewer reads the level whose samples are
+about the size of a pixel, and blends the two nearest.
+
+The image's ``height_filename`` gives what it shows depth: an 8 bit, single
+channel TIFF of the height above the ground of what stands up in it (trees,
+hedges, walls), in units of ``height_scale`` (m), laid out as the image and
+with its levels. The viewer and the ray tracer follow the line of sight
+from where it meets the terrain back toward the eye, up to 40 m along the
+ground, find where it first passes below those heights, and draw the image
+and its slope there. What stands up then rises in front of what lies behind
+it and moves against it as the camera moves. The heights change neither the
+outline of the terrain against the sky, nor its shadows, nor the physics.
+
+.. code-block:: javascript
+
+   "material_map": {"filename": "road_materials.tiff",
+                    "x_scale": 0.5, "y_scale": 0.5, "materials": [...],
+                    "image": {"filename": "road_image.tiff",
+                              "x_scale": 2.0, "y_scale": 2.0,
+                              "height_filename": "road_heights.tiff",
+                              "height_scale": 0.2}}
+
+.. shift-parameters:: shift/core/terrain/material_map.cc
+   :function: MapImage::DeclareParameters
+
 Each material of ``materials``:
 
 .. shift-parameters:: shift/core/terrain/material_map.cc
    :function: MappedMaterial::DeclareParameters
+
+The ``roads`` of a material map are paved roads whose lane markings the
+viewer and the ray tracer paint on the terrain; the physics does not read
+them. Each gives only the middle of the road, as control points ``points``
+(:math:`x`, :math:`y` of the terrain frame), its ``width`` from edge to
+edge, and the linear RGB colors of its lines. The middle is the centripetal
+Catmull-Rom spline through the control points: the curve passes through
+each point, and at the ends it leaves along the line to the next point. A
+double solid line runs along the middle, two lines 0.10 m wide with a gap of
+0.10 m between them, of ``center_color`` (left out where ``center_line``
+is false, as on the streets of a town), and a solid line 0.12 m wide runs
+0.15 m inside each edge, of ``edge_color``. The road's asphalt, the
+material of the map found most under its middle, is laid along the road: its
+texture is read at the distance along the road and across it, so that it
+turns with the road, and it ends about the road's width at an irregular,
+worn edge, out to 0.5 m beyond the width and in to 0.3 m inside it. Beyond
+that edge the viewer draws the map's other materials in its place, while the
+physics keeps the map as it is.
+
+Where ``marker_spacing`` is given (m), pavement markers are placed along
+the road, the first half a spacing along and one every spacing after, of
+``marker_color`` (yellow, [0.75, 0.5, 0.04]). With ``marker_shape``
+``"block"`` (the default) they are retroreflective markers, each a block
+``marker_length`` along the road (0.10 m if not given), ``marker_width``
+across it (0.10 m) and ``marker_height`` high (0.018 m), whose faces return
+the light of the sun and of the model's lights toward where it came from:
+lit by headlamps, they glow for the driver behind them, unless something
+between them and the lamp blocks its light (the ray tracer finds all that
+blocks it; the other view, only a crest of the terrain). With
+``"dome"`` they are non-reflective ceramic domes (Botts' dots, Caltrans
+Types A and AY), ``marker_length`` across and ``marker_height`` high, of
+height :math:`h = h_0 (1 - s^2)^{3/2}` at the share :math:`s` of the
+radius out from the middle. The yellow domes of a centre line in pairs
+every 3 ft, as on the streets of a town:
+
+.. code-block:: json
+
+   "marker_spacing": 0.9144, "marker_shape": "dome", "marker_offset": 0.065,
+   "marker_length": 0.102, "marker_height": 0.018
+
+With ``marker_offset`` 0 (the default) each marker sits on the middle of the
+road. With ``marker_offset`` more than 0 they come in pairs, one on each
+side of the double line at that distance from the middle: the right one at
+the station and the left one ``marker_stagger`` further along (0 m). With
+``recess_depth`` more than 0, each marker sits in a recess ground into the
+pavement, so that snowplow blades pass over it, as in Caltrans Standard Plan
+A20D (Type 2 recess). The recess is ``recess_width`` wide (0.146 m) and
+``recess_length`` long (1.524 m). Its floor lies ``recess_depth`` below the
+surface over ``recess_flat`` (0.305 m) about the marker, and from there the
+floor rises to the surface at each end; the top of the marker lies
+``recess_depth`` − ``marker_height`` below the surface. For the
+recessed yellow markers beside a double line of Caltrans Standard Plan
+A20A, Detail 22, with the stagger seen on Glendora Mountain Road:
+
+.. code-block:: json
+
+   "marker_spacing": 7.3152, "marker_offset": 0.30, "marker_stagger": 0.55,
+   "marker_length": 0.057, "marker_width": 0.119, "marker_height": 0.0103,
+   "recess_length": 1.524, "recess_flat": 0.305, "recess_width": 0.146,
+   "recess_depth": 0.0127
+
+Unlike the lines, the markers and their recesses are part of the surface:
+the terrain adds them where tires and contact points query it, so that a
+wheel running over one feels it. The sides of a marker rise over 0.02 m,
+the walls of a recess over 0.01 m, and its ends as smooth steps over the
+length between its floor and its ends.
+
+Asphalt berms (dikes) can run along the edges, to keep water off the slope
+below the road. ``berms`` lists their stretches as triples, side, start and
+end: side 1 on the right of the middle and −1 on the left, start and end
+the distance along the road from its first point (m). Stretches on the same
+side may not overlap. Each berm has the section of a hot mix asphalt dike of
+Caltrans Standard Plan A87B, its toe ``berm_offset`` beyond the edge of the
+road (0 m). The section rises from the toe to ``berm_height`` (0.1524 m) at
+``berm_crest`` (0.508 m), stays level for ``berm_top`` (0 m), and falls
+back to the ground at ``berm_base`` (0.6604 m) from the toe. Its corners are
+rounded over 0.0254 m either side, about the 1 in. radius of the standard
+plan, and its ends rise over 1.5 m. The defaults are those of Type D, the
+mountable dike 6 in. high; for Type E, 4 in. high:
+
+.. code-block:: json
+
+   "berms": [1, 120.0, 180.0, -1, 300.0, 342.5],
+   "berm_height": 0.1016, "berm_crest": 0.3048, "berm_base": 0.4064
+
+Like the markers, berms are part of the surface that tires and contact
+points query. The viewer lays the road's asphalt over them and shades them
+with the slopes of their section.
+
+Thin, jagged cracks sealed with tar run
+across the asphalt every 8 m or so, some all the way across and some from one
+edge part of the way, with branches splitting off at a slant, and a sealed
+seam wanders along the middle in places. Each line is filtered over the
+pixel's extent across it, so that the lines stay sharp when seen from low
+over the road.
+
+The viewer divides the spline into straight pieces within 2 mm of it and
+lists those near each square of an 8 m grid. For each point of the ground it
+shades, the graphics processor finds the distance from the nearest piece and
+paints the lines at their distances from the middle, as wide as they cover of
+the pixel. The lines are therefore drawn from the curve itself, sharp at any
+distance of the camera, rather than from samples of a map.
+
+.. code-block:: javascript
+
+   "material_map": {"filename": "road_materials.tiff",
+                    "x_scale": 0.5, "y_scale": 0.5, "materials": [...],
+                    "roads": [{"points": [0.0, 0.0, 20.0, 1.5, 40.0, 6.0],
+                               "width": 6.8,
+                               "center_color": [0.76, 0.43, 0.024],
+                               "edge_color": [0.8, 0.8, 0.76]}]}
+
+.. shift-parameters:: shift/core/terrain/road.cc
+   :function: Road::DeclareParameters
 
 Scenery
 *******
@@ -864,10 +1058,13 @@ of a slope, upright (``tilt`` 0, trees) or on the slope (``tilt`` 1, grass
 and stones). The same ``seed`` gives the same items every time.
 
 The scenery is drawn and seen by cameras, by the viewer and the ray tracer;
-it does not collide. A mesh is loaded once for all its items. The viewer's
-rasterizer leaves out the items beyond ``draw_distance`` from the camera,
-such as grass that would cover too few pixels to matter; the ray tracer
-draws them all. Meshes of foliage are cut out by the alpha of their textures
+it does not collide. A mesh is loaded once for all its items. The viewer
+leaves out the items beyond ``draw_distance`` from the camera, such as grass
+that would cover too few pixels to matter, in the rasterized and the ray
+traced view alike. Images and videos draw the scenery farther, three times
+``draw_distance`` by default (*Settings > Rendering > Export draw distance*,
+or ``--draw-distance-scale``), so that items appear where they cover fewer
+pixels. Meshes of foliage are cut out by the alpha of their textures
 (glTF's ``"alphaMode": "MASK"``).
 
 .. code-block:: javascript

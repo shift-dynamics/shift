@@ -48,6 +48,15 @@ public:
   bool Open(const std::string& path, std::string& error);
 
   /*!
+  @brief move to the next reduced resolution image of the file (as GDAL
+  writes the overviews of an image, after it), skipping masks; its samples
+  are then read with ForEachBlock
+  @return false at the end of the file, with error empty, or with error set
+  if the next such image cannot be read or is not an image of TiffImage
+  */
+  bool NextReducedImage(std::string& error);
+
+  /*!
   @brief call block(column, row, width, height, samples) for each block of
   the image with samples, in the order of the file: the samples of the
   block's width by height samples from column, row, row major, NaN where
@@ -58,6 +67,20 @@ public:
     const std::function<void(long, long, long, long,
                              const std::vector<double>&)>& block,
     std::string& error);
+  /*!
+  @brief as ForEachBlock, the samples of every channel: get_channels() of
+  each pixel one after the other, pixel by pixel. The channels of the image
+  must be stored together (PLANARCONFIG_CONTIG), else it returns false with
+  error set.
+  */
+  bool ForEachPixelBlock(
+    const std::function<void(long, long, long, long,
+                             const std::vector<double>&)>& block,
+    std::string& error);
+  /*! \brief the channels (samples per pixel) */
+  int get_channels() const {
+    return channels_;
+  }
 
   long get_width() const {
     return width_;
@@ -77,6 +100,13 @@ public:
   }
 
 private:
+  /*! \brief read the fields of the current image of the file */
+  bool ReadImage(std::string& error);
+  /*! \brief ForEachBlock, of the first channel or of all */
+  bool Blocks(const std::function<void(long, long, long, long,
+                                       const std::vector<double>&)>& block,
+              bool all, std::string& error);
+
   void* tiff_ = nullptr; //!< TIFF*
   long width_ = 0;
   long height_ = 0;
@@ -84,6 +114,7 @@ private:
   bool is_signed_ = false;
   int bits_ = 0;
   int stride_ = 1; //!< samples per pixel in a block
+  int channels_ = 1;
   bool tiled_ = false;
   bool has_nodata_ = false;
   double nodata_ = 0.0;

@@ -20,6 +20,32 @@ void shift::core::terrain::MappedMaterial::DeclareParameters() {
                    true);
 }
 
+void shift::core::terrain::MapImage::DeclareParameters() {
+  DeclareParameter("filename", &filename_,
+                   "8 bit RGB or RGBA TIFF of the land, its reduced "
+                   "resolution images its coarser levels: a file next to the "
+                   "model or in an include directory",
+                   true);
+  DeclareParameter("x_scale", &x_scale_,
+                   "spacing of the samples of its first image along x (m), "
+                   "defaults to 1 m",
+                   false);
+  DeclareParameter("y_scale", &y_scale_,
+                   "spacing of the samples of its first image along y (m), "
+                   "defaults to 1 m",
+                   false);
+  DeclareParameter("height_filename", &height_filename_,
+                   "8 bit single channel TIFF of the height of what the image "
+                   "shows above the ground, laid out as the image and with its "
+                   "levels, which the viewer draws in depth: a file next to "
+                   "the model or in an include directory; optional",
+                   false);
+  DeclareParameter("height_scale", &height_scale_,
+                   "the height (m) of a unit of height_filename, defaults to "
+                   "0.1 m",
+                   false);
+}
+
 void shift::core::terrain::MaterialMap::DeclareParameters() {
   DeclareParameter("filename", &filename_,
                    "single channel 8 or 16 bit integer TIFF whose samples "
@@ -40,6 +66,20 @@ void shift::core::terrain::MaterialMap::DeclareParameters() {
                    "the surface material of each value of the map, as "
                    "{\"value\": 1, \"material\": \"wet_sand\"}",
                    true);
+  DeclareParameter("image", &image_,
+                   "an aerial image the viewer draws over the materials, its "
+                   "alpha the image's share: \"filename\", \"x_scale\", "
+                   "\"y_scale\", and optionally \"height_filename\" and "
+                   "\"height_scale\" (see terrain::MapImage); optional",
+                   false);
+  DeclareParameter("roads", &roads_,
+                   "roads whose lane markings the viewer paints on the "
+                   "terrain, each {\"points\": [x0, y0, x1, y1, ...], "
+                   "\"width\": 6.8, \"center_color\": [r, g, b], "
+                   "\"edge_color\": [r, g, b], \"center_line\": true, "
+                   "\"marker_spacing\": 7.3, ...} (see terrain::Road); "
+                   "optional",
+                   false);
 }
 
 void shift::core::terrain::MaterialMap::Load(
@@ -61,6 +101,15 @@ void shift::core::terrain::MaterialMap::Load(
     throw shift::core::Exception(prefix + path + ": the map must be 8 or 16 "
                                  "bit integer samples, each a material's "
                                  "value");
+  }
+  road_list_.clear();
+  has_markers_ = false;
+  for(auto& road : roads_.get_data()) {
+    road->Validate(owner);
+    road->PlaceMarkers();
+    has_markers_ =
+      has_markers_ || road->get_marker_count() > 0 || road->has_berms();
+    road_list_.push_back(road.get());
   }
   /* the materials by value, each once in used_ with its soil */
   used_.clear();
@@ -158,4 +207,20 @@ int shift::core::terrain::MaterialMap::MaterialIndex(double x,
 int shift::core::terrain::MaterialMap::SoilIndex(double x, double y) const {
   const int material = MaterialIndex(x, y);
   return material < 0 ? -1 : soil_[material];
+}
+
+double shift::core::terrain::MaterialMap::MarkerHeight(double x, double y,
+                                                       double& h_x,
+                                                       double& h_y) const {
+  h_x = h_y = 0.0;
+  if(!has_markers_) {
+    return 0.0;
+  }
+  for(const Road* road : road_list_) {
+    const double h = road->MarkerHeight(x, y, h_x, h_y);
+    if(h != 0.0) {
+      return h;
+    }
+  }
+  return 0.0;
 }

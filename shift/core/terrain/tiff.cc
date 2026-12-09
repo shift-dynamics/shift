@@ -98,6 +98,39 @@ bool shift::core::terrain::TiffReader::Open(const std::string& path,
     error = "could not read the TIFF image";
     return false;
   }
+  tiff_ = tiff;
+  if(!ReadImage(error)) {
+    TIFFClose(tiff);
+    tiff_ = nullptr;
+    return false;
+  }
+  return true;
+}
+
+bool shift::core::terrain::TiffReader::NextReducedImage(std::string& error) {
+  error.clear();
+  TIFF* tiff = static_cast<TIFF*>(tiff_);
+  if(!tiff) {
+    error = "no TIFF image open";
+    return false;
+  }
+  while(!TIFFLastDirectory(tiff)) {
+    if(!TIFFReadDirectory(tiff)) {
+      error = "could not read image " + std::to_string(TIFFCurrentDirectory(tiff) + 1);
+      return false;
+    }
+    uint32_t type = 0;
+    TIFFGetFieldDefaulted(tiff, TIFFTAG_SUBFILETYPE, &type);
+    if((type & FILETYPE_MASK) || !(type & FILETYPE_REDUCEDIMAGE)) {
+      continue; // a mask, or another image of its own
+    }
+    return ReadImage(error);
+  }
+  return false;
+}
+
+bool shift::core::terrain::TiffReader::ReadImage(std::string& error) {
+  TIFF* tiff = static_cast<TIFF*>(tiff_);
   uint32_t w = 0, h = 0;
   uint16_t bits = 0, channels = 1, format = SAMPLEFORMAT_UINT, planar = 1;
   TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &w);
@@ -113,15 +146,14 @@ bool shift::core::terrain::TiffReader::Open(const std::string& path,
      (!is_float_ && bits != 8 && bits != 16 && bits != 32)) {
     error = "the image must be a TIFF of at least 2 x 2 8, 16 or 32 bit "
             "integer or 16, 32 or 64 bit float samples";
-    TIFFClose(tiff);
     return false;
   }
-  tiff_ = tiff;
   width_ = w;
   height_ = h;
   bits_ = bits;
   /* the first channel of each pixel */
   stride_ = planar == PLANARCONFIG_CONTIG ? channels : 1;
+  channels_ = channels;
   tiled_ = TIFFIsTiled(tiff);
   /* GDAL's no data value, as text */
   has_nodata_ = false;
@@ -167,26 +199,49 @@ bool shift::core::terrain::TiffReader::ForEachBlock(
   const std::function<void(long, long, long, long,
                            const std::vector<double>&)>& block,
   std::string& error) {
+  return Blocks(block, false, error);
+}
+
+bool shift::core::terrain::TiffReader::ForEachPixelBlock(
+  const std::function<void(long, long, long, long,
+                           const std::vector<double>&)>& block,
+  std::string& error) {
+  if(channels_ > 1 && stride_ != channels_) {
+    error = "the channels of the image are not stored together";
+    return false;
+  }
+  return Blocks(block, true, error);
+}
+
+bool shift::core::terrain::TiffReader::Blocks(
+  const std::function<void(long, long, long, long,
+                           const std::vector<double>&)>& block,
+  bool all, std::string& error) {
   TIFF* tiff = static_cast<TIFF*>(tiff_);
   if(!tiff) {
     error = "no TIFF image open";
     return false;
   }
-  const size_t pixel_bytes = size_t(stride_) * size_t(bits_ / 8);
+  const size_t sample_bytes = size_t(bits_ / 8);
+  const size_t pixel_bytes = size_t(stride_) * sample_bytes;
+  const size_t channels = all ? size_t(stride_) : 1;
   std::vector<double> samples;
   /* the samples of a block of w by h from buffer, rows pitch pixels apart */
   auto convert = [&](const std::vector<uint8_t>& buffer, long w, long h,
                      long pitch) {
-    samples.resize(size_t(w) * size_t(h));
+    samples.resize(size_t(w) * size_t(h) * channels);
     for(long y = 0; y < h; y++) {
       for(long x = 0; x < w; x++) {
         const uint8_t* p =
           buffer.data() + (size_t(y) * size_t(pitch) + size_t(x)) * pixel_bytes;
-        double value = SampleValue(p, bits_, is_float_, is_signed_);
-        if(has_nodata_ && value == nodata_) {
-          value = NAN;
+        for(size_t c = 0; c < channels; c++) {
+          double value =
+            SampleValue(p + c * sample_bytes, bits_, is_float_, is_signed_);
+          if(has_nodata_ && value == nodata_) {
+            value = NAN;
+          }
+          samples[(size_t(y) * size_t(w) + size_t(x)) * channels + c] = value;
         }
-        samples[size_t(y) * size_t(w) + size_t(x)] = value;
       }
     }
   };
