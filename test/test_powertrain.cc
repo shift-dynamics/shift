@@ -351,7 +351,11 @@ TEST(Powertrain, AShiftChangesTheRatioOfTheDrive) {
   v.drag_l = v.drag_r = 40.0;
   Load(context, v);
   std::vector<double> state;
-  double early_ratio = 0.0, early_engine = 0.0;
+  double early_ratio = 0.0, early_engine = 0.0, early_gear = 0.0;
+  /* the gear engaged just after the shift was asked for: still the first,
+  whose clutch takes the time of the shift to release */
+  double late_gear = 0.0;
+  bool late = false;
   context.set_state_observer([&](double t, const std::vector<double>& y) {
     state = y;
     if(t < 2.99 && t > 2.9) {
@@ -360,6 +364,13 @@ TEST(Powertrain, AShiftChangesTheRatioOfTheDrive) {
       early_ratio = Output(drive, "engine_speed") /
                     WheelSpeed(context, y, "wheel_l");
       early_engine = Output(drive, "engine_speed");
+      early_gear = Output(drive, "gear");
+    }
+    if(t > 3.0 && t < 3.02 && !late) {
+      shift::core::force_module::Powertrain* drive = Find(context);
+      drive->UpdateOutputs(t, y.data());
+      late_gear = Output(drive, "gear");
+      late = true;
     }
   });
   context.Simulate();
@@ -370,8 +381,81 @@ TEST(Powertrain, AShiftChangesTheRatioOfTheDrive) {
   const double w = WheelSpeed(context, state, "wheel_l");
   EXPECT_NEAR(Output(drive, "engine_speed") / w, 4.0, 0.02 * 4.0);
   EXPECT_NEAR(Output(drive, "gear_ratio"), 1.0, 1e-3);
+  EXPECT_EQ(early_gear, 1.0);
+  ASSERT_TRUE(late);
+  EXPECT_EQ(late_gear, 1.0);
+  EXPECT_EQ(Output(drive, "gear"), 2.0);
   EXPECT_NEAR(Output(drive, "engine_torque") * 4.0, 40.0 * 2.0 * w,
               0.03 * 40.0 * 2.0 * w);
+}
+
+/* a dog box: the shift at 1 s passes through neutral, with the ignition cut
+on the way up and the throttle blipped on the way down */
+static void DogShift(double from, double to, double throttle, double* least_ignition,
+                     double* most_fuel, bool* neutral, double* final_gear,
+                     double* cut_time) {
+  shift::core::Context context;
+  Vehicle v;
+  v.engine = std::string(kEngine);
+  v.engine.replace(v.engine.find("\"idle_speed\""), 0,
+                   R"("throttle": )" + std::to_string(throttle) + ", ");
+  v.transmission =
+    R"("ratios": [2.0, 1.0], "gear": )" + std::to_string(from) +
+    R"(, "gearbox": "dog", "clutch_capacity": 1500, "slip_speed": 1.0,
+       "input_inertia": 0.2, "output_inertia": 0.2)";
+  v.controllers = R"({"type": "schedule", "name": "shift",
+    "interpolation": "step", "points": [0, )" + std::to_string(from) +
+                  ", 1, " + std::to_string(to) + R"(],
+    "targets": ["force_modules/drive/transmission/gear"]})";
+  v.speed_l = v.speed_r = 20.0;
+  v.time_span = 1.3;
+  Load(context, v);
+  *least_ignition = 1.0;
+  *most_fuel = 0.0;
+  *neutral = false;
+  std::vector<double> state;
+  context.set_state_observer([&](double t, const std::vector<double>& y) {
+    state = y;
+    if(t > 1.0) {
+      shift::core::force_module::Powertrain* drive = Find(context);
+      drive->UpdateOutputs(t, y.data());
+      *least_ignition = std::min(*least_ignition, Output(drive, "ignition"));
+      *most_fuel = std::max(*most_fuel, Output(drive, "fuel"));
+      *neutral = *neutral || Output(drive, "gear") == 0.0;
+    }
+  });
+  context.Simulate();
+  shift::core::force_module::Powertrain* drive = Find(context);
+  drive->UpdateOutputs(0.0, state.data());
+  *final_gear = Output(drive, "gear");
+  *cut_time = Output(drive, "ignition_cut_time");
+  /* the shift is done well before the end: firing again */
+  EXPECT_NEAR(Output(drive, "ignition"), 1.0, 1e-9);
+}
+
+TEST(PowertrainDogBox, AShiftUpPassesNeutralWithTheIgnitionCut) {
+  double ignition, fuel, gear;
+  bool neutral;
+  double cut;
+  DogShift(1.0, 2.0, 1.0, &ignition, &fuel, &neutral, &gear, &cut);
+  EXPECT_TRUE(neutral);
+  /* the cut lasts the release, the gap and most of the engagement */
+  EXPECT_GT(cut, 0.02);
+  EXPECT_LT(cut, 0.1);
+  EXPECT_LT(ignition, 0.05);
+  EXPECT_EQ(gear, 2.0);
+}
+
+TEST(PowertrainDogBox, AShiftDownBlipsTheThrottle) {
+  double ignition, fuel, gear;
+  bool neutral;
+  double cut;
+  DogShift(2.0, 1.0, 0.0, &ignition, &fuel, &neutral, &gear, &cut);
+  EXPECT_TRUE(neutral);
+  EXPECT_EQ(cut, 0.0);
+  EXPECT_NEAR(ignition, 1.0, 1e-9);
+  EXPECT_GT(fuel, 0.2);
+  EXPECT_EQ(gear, 1.0);
 }
 
 TEST(Powertrain, TheDifferentialsDivideTheTorqueOfTheCarrier) {

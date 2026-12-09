@@ -91,6 +91,109 @@ void shift::core::controller::RallyDriver::DeclareRallyParameters() {
                    "slide_angle, less in proportion below it; bends of half "
                    "of it or more are slid; defaults to 0.025",
                    false);
+  DeclareParameter("grip_sideslip_limit", &grip_sideslip_limit_,
+                   "on grip, with the regulator, the sideslip (rad) past "
+                   "which the throttle is cut, to none at twice it, and the "
+                   "brake let off: the rear held as a driver lifts out of "
+                   "power oversteer; 0 for none, the default",
+                   false);
+  DeclareParameter("grip_handbrake_curvature", &grip_handbrake_curvature_,
+                   "on grip, with the regulator, the curvature of the path "
+                   "(1/m) from which the handbrake is pulled, as in a "
+                   "hairpin, while the front is asked for more than its "
+                   "friction: the rear let go so that the car turns; 0 for "
+                   "none, the default",
+                   false);
+  DeclareParameter("grip_traction_ellipse", &grip_traction_ellipse_,
+                   "on grip, with the regulator, the drive torque's share of "
+                   "the traction held within this many times "
+                   "sqrt(1 - u^2), u the larger share of its friction that "
+                   "an axle's lateral force takes: the front's from its "
+                   "force of the yaw rate's target, the rear's from the "
+                   "sideslip at the rear axle; 0 for none, the default",
+                   false);
+  DeclareParameter("coast_to_bend", &coast_to_bend_,
+                   "on grip, with the regulator and brake_torque, braking "
+                   "for a bend: no throttle below the falling profile when "
+                   "the profile falls below the car's speed within "
+                   "kCoastTime, so that the car coasts instead of flicking "
+                   "from the brakes to the throttle and back; defaults to "
+                   "false",
+                   false);
+  DeclareParameter("longitudinal_gains", &longitudinal_gains_,
+                   "on grip, with the regulator and brake_torque, the "
+                   "pedals from one acceleration asked for: the profile's "
+                   "own at the goal point, plus these gains on the speed's "
+                   "error [proportional (1/s), integral (1/s^2), the "
+                   "integral's bound (m/s^2)], its torque at the wheels by "
+                   "the drive above zero and the brakes below; defaults to "
+                   "[0, 0, 0], the pedals of brake_gain and throttle_gain",
+                   false)
+    .set_row_dim(3);
+  DeclareParameter("longitudinal_jerk", &longitudinal_jerk_,
+                   "with longitudinal_gains, the greatest rate of change of "
+                   "the acceleration asked for (m/s^3); defaults to 0, none",
+                   false);
+  DeclareParameter("drive_ceiling_share", &drive_ceiling_share_,
+                   "with longitudinal_gains and a powertrain, the most "
+                   "acceleration asked for, as a share of the car's at full "
+                   "throttle in any gear, in place of the speed profile's "
+                   "acceleration; the drive's limits still apply; defaults "
+                   "to 0, the profile's",
+                   false);
+  DeclareParameter("traction_ellipse_steady", &traction_ellipse_steady_,
+                   "with longitudinal_gains and grip_traction_ellipse, the "
+                   "front tires' share of their friction in the traction "
+                   "ellipse from the lateral force of the yaw rate asked for "
+                   "alone, without the correction of the yaw rate's error; "
+                   "defaults to false, with it",
+                   false);
+  DeclareParameter("coast_time", &coast_time_,
+                   "with longitudinal_gains, the time of travel ahead (s) "
+                   "within which a fall of the profile below the car's "
+                   "speed holds the acceleration asked for at no more than "
+                   "zero, so that the car coasts through a short rise of the "
+                   "profile between bends; defaults to 0, none",
+                   false);
+  DeclareParameter("balance_torque", &balance_torque_,
+                   "with longitudinal_gains, the drive torque kept in a "
+                   "bend as a share of the traction, times the bend's share "
+                   "of the friction, the brakes taking the rest: the "
+                   "throttle and the brake together, as a driver's left "
+                   "foot braking; defaults to 0, none",
+                   false);
+  DeclareParameter("limit_time", &limit_time_,
+                   "with longitudinal_gains, the time constants (s) of the "
+                   "lag through which the limits of the drive (the traction "
+                   "ellipse, the sideslip and the spin) scale it [as a "
+                   "limit tightens, as it lets go]; defaults to [0, 0], "
+                   "none",
+                   false)
+    .set_row_dim(2);
+  DeclareParameter("powertrain_acceleration", &powertrain_acceleration_,
+                   "the speed profile's acceleration this share of the "
+                   "full-throttle torque at the wheels, in the best gear, "
+                   "over the mass and the tire's radius, within "
+                   "acceleration; defaults to 0, acceleration alone",
+                   false);
+  DeclareParameter("mode_blend_time", &mode_blend_time_,
+                   "time constant (s) of a first-order lag of the throttle "
+                   "and the brake through three of it after the driver "
+                   "changes from one mode to another (on grip, braking for "
+                   "a bend, holding an exit slide, sliding), so that the "
+                   "pedals do not jump; defaults to 0, none",
+                   false)
+    .set_runtime();
+  DeclareParameter("brake_rate", &brake_rate_,
+                   "greatest rate of the brake pedal (1/s); defaults to 0, "
+                   "none",
+                   false)
+    .set_runtime();
+  DeclareParameter("slide_table_curvature", &slide_table_curvature_,
+                   "curvature of the path (1/m) of the tightest slide of the "
+                   "table of steady slides; 0 for the default, four times "
+                   "slide_curvature and at least 0.1",
+                   false);
   DeclareParameter("slide_speed", &slide_speed_,
                    "speed (m/s) below which the car is steered as by the "
                    "driver controller; defaults to 8",
@@ -156,6 +259,20 @@ void shift::core::controller::RallyDriver::DeclareRallyParameters() {
                    "with a powertrain, the share more torque at the wheels "
                    "at full throttle that the next gear up or down must "
                    "have than the held one to be chosen; defaults to 0.2",
+                   false)
+    .set_runtime();
+  DeclareParameter("upshift_hysteresis", &upshift_hysteresis_,
+                   "with a powertrain, gear_hysteresis for the next gear up "
+                   "alone, so that the engine is shifted up near the speed "
+                   "where the next gear has as much power and down with "
+                   "gear_hysteresis' margin; below 0 for gear_hysteresis, "
+                   "the default",
+                   false)
+    .set_runtime();
+  DeclareParameter("upshift_braking_hold", &upshift_braking_hold_,
+                   "with a powertrain, no shift up while the target speed "
+                   "is below the car's: the gear held into the braking, as "
+                   "a driver holds it at the limiter; defaults to false",
                    false)
     .set_runtime();
   DeclareParameter("shift_interval", &shift_interval_,
@@ -298,6 +415,11 @@ void shift::core::controller::RallyDriver::DeclareRallyParameters() {
   DeclareParameter("minimum_time_step", &minimum_time_step_,
                    "between the stations of the run of least time (m); "
                    "defaults to 0.5",
+                   false);
+  DeclareParameter("minimum_time_substeps", &minimum_time_substeps_,
+                   "the Runge-Kutta steps of each step between the stations "
+                   "of the run of least time: more where stiff tires answer "
+                   "faster than a step takes at low speed; defaults to 1",
                    false);
   DeclareParameter("minimum_time_half_width", &minimum_time_half_width_,
                    "half the width of the road (m) that the car's outline "
@@ -469,6 +591,7 @@ void shift::core::controller::RallyDriver::Connect() {
      !(steering_lag_ >= 0.0) || !(throttle_lag_ >= 0.0) ||
      !(brake_torque_ >= 0.0) || !(traction_spin_ >= 0.0) ||
      !(minimum_time_end_ >= 0.0) || !(minimum_time_step_ > 0.0) ||
+     minimum_time_substeps_ < 1 ||
      !(minimum_time_half_width_ > 0.0) || minimum_time_outline_.size() != 3 ||
      !(minimum_time_steering_rate_ > 0.0) ||
      !(minimum_time_start_speed_ > 0.0) || minimum_time_iterations_ < 1 ||
@@ -477,6 +600,16 @@ void shift::core::controller::RallyDriver::Connect() {
                          minimum_time_track_scales_.end()) > 0.0) ||
      !(minimum_time_wheel_gain_ >= 0.0) ||
      !(slide_entry_rate_ >= 0.0) || !(slide_exit_margin_ >= 0.0) || !(grip_sideslip_gain_ >= 0.0) ||
+     !(grip_traction_ellipse_ >= 0.0) ||
+     !(grip_handbrake_curvature_ >= 0.0) ||
+     !(mode_blend_time_ >= 0.0) || !(brake_rate_ >= 0.0) ||
+     longitudinal_gains_.size() != 3 ||
+     !(*std::min_element(longitudinal_gains_.begin(),
+                         longitudinal_gains_.end()) >= 0.0) ||
+     !(longitudinal_jerk_ >= 0.0) || !(balance_torque_ >= 0.0) ||
+     !(coast_time_ >= 0.0) || !(drive_ceiling_share_ >= 0.0) ||
+     limit_time_.size() != 2 || !(limit_time_[0] >= 0.0) ||
+     !(limit_time_[1] >= 0.0) || !(powertrain_acceleration_ >= 0.0) ||
      (slide_entry_rate_ > 0.0 && !slide_fastest_) ||
      (slide_speed_table_ && !slide_fastest_) ||
      !(slide_speed_share_ > 0.0) || !(slide_speed_share_ <= 1.0) ||
@@ -567,6 +700,11 @@ void shift::core::controller::RallyDriver::Connect() {
   held_gear_ = 0.0;
   last_shift_ = -INFINITY;
   pull_until_ = next_pull_ = -INFINITY;
+  control_mode_ = last_mode_ = kGripMode;
+  blend_until_ = -INFINITY;
+  speed_integral_ = acceleration_asked_ = 0.0;
+  drive_share_ = brake_share_ = 1.0;
+  torque_limited_ = false;
 }
 
 shift::core::controller::SlideEquilibrium
@@ -656,6 +794,7 @@ void shift::core::controller::RallyDriver::PlanMinimumTime() {
   plan.start = station_;
   plan.end = minimum_time_end_ > 0.0 ? minimum_time_end_ : get_length();
   plan.step = minimum_time_step_;
+  plan.substeps = minimum_time_substeps_;
   plan.start_speed = minimum_time_start_speed_;
   plan.start_lateral = lateral_error_;
   plan.max_iterations = minimum_time_iterations_;
@@ -886,7 +1025,9 @@ void shift::core::controller::RallyDriver::BuildTable() {
   least to a radius of 10 m */
   const int n = 36;
   const double lowest = 0.5 * slide_curvature_;
-  const double highest = std::max(4.0 * slide_curvature_, 0.1);
+  const double highest = slide_table_curvature_ > 0.0
+                           ? std::max(slide_table_curvature_, lowest)
+                           : std::max(4.0 * slide_curvature_, 0.1);
   /* a slide within the steering's travel, its front tires with
   front_force_margin of their friction in hand to hold it */
   const double steering_limit = max_steering_angle_ * steering_gain_;
@@ -1217,11 +1358,16 @@ int shift::core::controller::RallyDriver::SlideGear(double wheel_speed) const {
   int gear = held;
   double most = powertrain_->FullWheelTorque(w, held);
   for(int g : {held - 1, held + 1}) {
-    if(g < 1 || g > n) {
+    if(g < 1 || g > n ||
+       (g > held && upshift_braking_hold_ &&
+        target_speed_ < measured_speed_)) {
       continue;
     }
     const double reserve = powertrain_->FullWheelTorque(w, g);
-    if(reserve > (1.0 + gear_hysteresis_) * std::max(most, 0.0) &&
+    const double hysteresis = g > held && upshift_hysteresis_ >= 0.0
+                                ? upshift_hysteresis_
+                                : gear_hysteresis_;
+    if(reserve > (1.0 + hysteresis) * std::max(most, 0.0) &&
        powertrain_->OverallRatio(g) * w <
          0.97 * powertrain_->get_high_idle_speed()) {
       most = reserve;
@@ -1263,7 +1409,8 @@ void shift::core::controller::RallyDriver::UpdateOutputs(double t,
   /* the terrain loads after the controllers connect: at the first outputs,
   a tire with no soil of its own that now finds the terrain's under the
   start takes it, and the slides and the speed profile are made again */
-  if(!started_ && !tire_.is_soft() && StartSoil()) {
+  if(!started_ && ((!tire_.is_soft() && StartSoil()) ||
+                    (powertrain_acceleration_ > 0.0 && powertrain_))) {
     Connect();
   }
   /* the throttle's integral over the last output step, from slide_throttle
@@ -1280,6 +1427,7 @@ void shift::core::controller::RallyDriver::UpdateOutputs(double t,
   started_ = true;
   time_ = t;
   const double last_steering = steering_, last_throttle = throttle_;
+  const double last_brake = brake_;
   last_steering_ = steering_;
   output_step_ = dt;
   rate_limited_ = !first;
@@ -1311,7 +1459,22 @@ void shift::core::controller::RallyDriver::UpdateOutputs(double t,
       throttle_ = last_throttle + (1.0 - std::exp(-dt / throttle_lag_)) *
                                     (throttle_ - last_throttle);
     }
+    /* after a change of mode, the pedals through the lag of
+    mode_blend_time, so that neither jumps from one mode's to the other's */
+    if(control_mode_ != last_mode_) {
+      blend_until_ = t + 3.0 * mode_blend_time_;
+    }
+    if(mode_blend_time_ > 0.0 && t < blend_until_) {
+      const double share = 1.0 - std::exp(-dt / mode_blend_time_);
+      throttle_ = last_throttle + share * (throttle_ - last_throttle);
+      brake_ = last_brake + share * (brake_ - last_brake);
+    }
+    if(brake_rate_ > 0.0) {
+      brake_ = std::clamp(brake_, last_brake - brake_rate_ * dt,
+                          last_brake + brake_rate_ * dt);
+    }
   }
+  last_mode_ = control_mode_;
   /* the gearbox is sequential: a gear up or down from the held one, at
   most once in shift_interval */
   const int held = static_cast<int>(std::lround(held_gear_));
@@ -1329,6 +1492,28 @@ void shift::core::controller::RallyDriver::UpdateOutputs(double t,
 
 void shift::core::controller::RallyDriver::Service(const double*, double*) {
   /* the outputs are held from one output to the next */
+}
+
+double shift::core::controller::RallyDriver::ProfileAcceleration(
+  double speed) const {
+  const double most = shift::core::controller::Driver::ProfileAcceleration(
+    speed);
+  if(!(powertrain_acceleration_ > 0.0) || !powertrain_) {
+    return most;
+  }
+  return std::min(most, powertrain_acceleration_ * FullAcceleration(speed));
+}
+
+double shift::core::controller::RallyDriver::FullAcceleration(
+  double speed) const {
+  /* the most torque at the wheels at full throttle in any gear */
+  const double radius = tire_.unloaded_radius;
+  const double w = std::max(speed, 0.0) / radius;
+  double best = 0.0;
+  for(int gear = 1; gear <= powertrain_->get_forward_gears(); ++gear) {
+    best = std::max(best, powertrain_->FullWheelTorque(w, gear));
+  }
+  return best / (mass_ * radius);
 }
 
 double shift::core::controller::RallyDriver::FrontFriction() const {
@@ -1358,6 +1543,141 @@ double shift::core::controller::RallyDriver::FrontSlipAngle(double f) const {
   return f < 0.0 ? -alpha : alpha;
 }
 
+void shift::core::controller::RallyDriver::DriveTorque(double vx,
+                                                       double curvature,
+                                                       double wanted_force) {
+  /* on grip, with longitudinal_gains: one acceleration asked for, the
+  profile's own along it at the goal point and the speed's error by
+  longitudinal_gains, through the jerk of longitudinal_jerk; its torque at
+  the wheels taken by the drive above zero and by the brakes below, the
+  drive kept at balance_torque of the traction in a bend with the brakes
+  taking the rest, so that the pedals pass through zero together and may
+  both be pressed; the limits on the drive scale it, through the lag of
+  limit_time, never cutting it at once */
+  control_mode_ = kTorqueMode;
+  braking_ = false;
+  const double radius = tire_.unloaded_radius;
+  const double dt = output_step_;
+  const double lookahead =
+    lookahead_distance_ + lookahead_time_ * std::max(vx, 0.0);
+  constexpr double kAlong = 2.0;
+  const double ahead = ProfileSpeed(station_ + lookahead + kAlong);
+  const double rate =
+    0.5 * (ahead + target_speed_) * (ahead - target_speed_) / kAlong;
+  const double error = target_speed_ - vx;
+  /* the integral, held while a limit holds the drive back */
+  if(!torque_limited_ && dt > 0.0) {
+    speed_integral_ =
+      std::clamp(speed_integral_ + longitudinal_gains_[1] * error * dt,
+                 -longitudinal_gains_[2], longitudinal_gains_[2]);
+  }
+  /* within what the car can give: the profile's acceleration at full
+  throttle and the brakes' at full pedal, so that the jerk's limit starts
+  from an acceleration the car has */
+  const double radius_mass = mass_ * radius;
+  const double wanted = rate + longitudinal_gains_[0] * error + speed_integral_;
+  /* no more than holding the speed where the profile falls below the car's
+  speed, by more than kBrakingBand, within coast_time: a short rise of the
+  profile between bends, which the brakes would follow at once */
+  /* with drive_ceiling_share, that share of the car's acceleration at full
+  throttle, in place of the profile's own */
+  double most = drive_ceiling_share_ > 0.0
+                  ? drive_ceiling_share_ * FullAcceleration(vx)
+                  : ProfileAcceleration(vx);
+  if(coast_time_ > 0.0) {
+    const double reach = std::max(vx, 1.0) * coast_time_;
+    for(double d = kAlong; d <= reach; d += kAlong) {
+      if(ProfileSpeed(station_ + lookahead + d) < vx - kBrakingBand) {
+        most = std::min(most, 0.0);
+        break;
+      }
+    }
+  }
+  double acceleration =
+    std::clamp(wanted, -brake_torque_ / radius_mass,
+               std::max(most, -brake_torque_ / radius_mass));
+  const bool bounded = acceleration != wanted;
+  if(longitudinal_jerk_ > 0.0 && rate_limited_ && dt > 0.0) {
+    acceleration =
+      std::clamp(acceleration, acceleration_asked_ - longitudinal_jerk_ * dt,
+                 acceleration_asked_ + longitudinal_jerk_ * dt);
+  }
+  acceleration_asked_ = acceleration;
+  const double net = radius_mass * acceleration;
+  /* the drive at least balance_torque of the traction, in proportion to
+  the bend's share of the friction, the brakes taking what it gives past
+  the net torque */
+  const double traction =
+    tire_.friction_coefficient * mass_ * kGravity * radius;
+  const double lateral =
+    std::min(vx * vx * std::fabs(curvature) /
+               (tire_.friction_coefficient * kGravity),
+             1.0);
+  double drive = std::max(net, balance_torque_ * traction * lateral);
+  double braking = drive - net;
+  /* the limits on the drive, each a share of it from 0 to 1: the traction
+  ellipse's, the sideslip's past grip_sideslip_limit, and the spin's past
+  traction_spin */
+  double share = 1.0, brake_share = 1.0;
+  if(grip_traction_ellipse_ > 0.0 && drive > 0.0) {
+    const double u_front =
+      std::min(std::fabs(wanted_force) / FrontFriction(), 1.0);
+    const double rear_limit = 0.5 * tire_.friction_coefficient * mass_ *
+                              kGravity * (wheelbase_ - center_of_mass_) /
+                              wheelbase_;
+    const bool loose = tire_.is_loose(tire_.is_soft());
+    const double u_rear = std::min(
+      tire_.LateralForce(sideslip_, rear_limit, loose) / rear_limit, 1.0);
+    const double u = std::max(u_front, u_rear);
+    const double cap =
+      grip_traction_ellipse_ * std::sqrt(std::max(1.0 - u * u, 0.0));
+    share = std::min(share, cap * traction / drive);
+  }
+  if(grip_sideslip_limit_ > 0.0) {
+    const double past = std::fabs(sideslip_) / grip_sideslip_limit_ - 1.0;
+    if(past > 0.0) {
+      share *= std::max(1.0 - past, 0.0);
+      brake_share = std::max(1.0 - past, 0.0);
+    }
+  }
+  const double w = 1.05 * vx / radius;
+  const int gear = SlideGear(w);
+  gear_ = gear;
+  const int held = static_cast<int>(std::lround(held_gear_));
+  const double ratio = powertrain_->OverallRatio(held);
+  if(traction_spin_ > 0.0 && ratio > 0.0 && held == gear) {
+    const double spin = powertrain_->get_engine_speed() * radius /
+                          (ratio * std::max(vx, 2.0)) -
+                        1.0;
+    share *= std::max(
+      1.0 - spin_throttle_gain_ * std::max(spin - traction_spin_, 0.0), 0.0);
+  }
+  /* each share to its limit through the lag of limit_time's first, as
+  it falls, or its second, as it rises */
+  auto follow = [&](double* lagged, double limit) {
+    const double tau = limit < *lagged ? limit_time_[0] : limit_time_[1];
+    *lagged = tau > 0.0 && rate_limited_ && dt > 0.0
+                ? *lagged + (1.0 - std::exp(-dt / tau)) * (limit - *lagged)
+                : limit;
+  };
+  follow(&drive_share_, share);
+  follow(&brake_share_, brake_share);
+  drive *= drive_share_;
+  braking *= brake_share_;
+  throttle_ = drive > 0.0
+                ? std::min(powertrain_->SteadyThrottle(w, gear, drive), 1.0)
+                : 0.0;
+  brake_ = std::clamp(braking / brake_torque_, 0.0, 1.0);
+  if(handbrake_ > 0.0) {
+    throttle_ = brake_ = 0.0;
+  }
+  /* the integral held from the next evaluation while the acceleration
+  asked for is past the car's, a limit holds the drive back or a pedal is
+  at its stop */
+  torque_limited_ = bounded || drive_share_ < 1.0 - 1e-6 ||
+                    throttle_ >= 1.0 || brake_ >= 1.0;
+}
+
 void shift::core::controller::RallyDriver::DriveMotion(
   const ksl_SE3_t& pose, const ksl_vec3_t& velocity, double yaw_rate) {
   /* the driver controller's outputs: the station, the lateral error, the
@@ -1370,6 +1690,7 @@ void shift::core::controller::RallyDriver::DriveMotion(
   yaw_rate_ = yaw_rate;
   wants_pull_ = false;
   in_slide_ = false;
+  control_mode_ = kGripMode;
   handbrake_ = time_ < pull_until_ ? handbrake_pull_ : 0.0;
   if(handbrake_ > 0.0) {
     throttle_ = 0.0;
@@ -1496,16 +1817,98 @@ void shift::core::controller::RallyDriver::DriveMotion(
     const double b = center_of_mass_;
     const double rear_force = mass_ * v * yaw_rate_target_ * a / wheelbase_;
     const double limit = 0.98 * FrontFriction();
-    const double front_force = std::clamp(
+    const double wanted_force =
       (b * rear_force -
        yaw_inertia_ * yaw_rate_gain_ * (yaw_rate - yaw_rate_target_)) /
-        a,
-      -limit, limit);
+      a;
+    const double front_force = std::clamp(wanted_force, -limit, limit);
+    if(regulator_ && grip_handbrake_curvature_ > 0.0 && level &&
+       std::fabs(curvature) >= grip_handbrake_curvature_ &&
+       std::fabs(wanted_force) > limit) {
+      wants_pull_ = true;
+    }
     steering_ = (std::atan2(vy + wheelbase_ * yaw_rate, vx) +
                  FrontSlipAngle(front_force)) /
                 steering_gain_;
     steering_ =
       std::clamp(steering_, -max_steering_angle_, max_steering_angle_);
+    if(regulator_ && powertrain_ && brake_torque_ > 0.0 &&
+       target_speed_ > 0.0 && longitudinal_gains_[0] > 0.0) {
+      /* with traction_ellipse_steady, the front's share of the traction
+      ellipse from the force of the yaw rate asked for alone, without the
+      correction of the yaw rate's error, which asks the front for more than
+      it has while the car turns in */
+      DriveTorque(vx, curvature,
+                  traction_ellipse_steady_ ? b * rear_force / a
+                                           : wanted_force);
+      return;
+    }
+    if(regulator_ && powertrain_ && brake_torque_ > 0.0 &&
+       target_speed_ > 0.0) {
+      /* braking for a bend, where the profile's speed falls ahead: no
+      throttle for short rises of the profile between bends, the brakes
+      giving the profile's deceleration (below) */
+      const double lookahead =
+        lookahead_distance_ + lookahead_time_ * std::max(vx, 0.0);
+      constexpr double kAlong = 2.0;
+      const double ahead = ProfileSpeed(station_ + lookahead + kAlong);
+      const double rate =
+        0.5 * (ahead + target_speed_) * (ahead - target_speed_) / kAlong;
+      const double error = target_speed_ - vx;
+      /* a fall of the profile below the car's speed, by more than
+      kBrakingBand, within kCoastTime: the brakes would follow any throttle
+      at once, so the car coasts to the bend instead */
+      bool coast = false;
+      const double reach = std::max(vx, 1.0) * kCoastTime;
+      for(double d = kAlong; d <= reach; d += kAlong) {
+        if(ProfileSpeed(station_ + lookahead + d) < vx - kBrakingBand) {
+          coast = true;
+          break;
+        }
+      }
+      if(rate < -kBrakingRate) {
+        if(!braking_) {
+          on_throttle_ = false;
+        }
+        braking_ = true;
+      } else if(rate > 0.0) {
+        braking_ = false;
+      }
+      if(braking_) {
+        control_mode_ = kBrakingMode;
+      }
+      if(braking_) {
+        /* the brakes give the profile's deceleration, less or more by the
+        speed's error; the pedal asked for is braking above zero and the
+        throttle below, from one pedal to the other only past a band of
+        brake_gain kBrakingBand about zero, so that the pedals do not flick
+        between the two as the error crosses zero */
+        const double feedforward = mass_ * std::max(-rate, 0.0) *
+                                   tire_.unloaded_radius / brake_torque_;
+        const double pedal = feedforward - brake_gain_ * error;
+        const double band = brake_gain_ * kBrakingBand;
+        if(on_throttle_ ? pedal > band : pedal < -band) {
+          on_throttle_ = !on_throttle_;
+        }
+        if(on_throttle_) {
+          /* below the falling profile: the throttle back to it, unless the
+          profile falls below the car's speed soon after */
+          brake_ = 0.0;
+          throttle_ = coast && coast_to_bend_ ? 0.0
+                            : std::clamp(-pedal / brake_gain_ * throttle_gain_ -
+                                           throttle_gain_ * kBrakingBand,
+                                         0.0, 1.0);
+        } else {
+          throttle_ = 0.0;
+          brake_ = std::clamp(pedal, 0.0, 1.0);
+        }
+      } else if(coast) {
+        /* no throttle for a short rise of the profile between bends */
+        throttle_ = 0.0;
+      }
+    } else {
+      braking_ = false;
+    }
     if(regulator_ && powertrain_) {
       /* the throttle of the profile as a share of the drive torque the
       tires can take, in the gear that needs least throttle for it, as in a
@@ -1533,11 +1936,46 @@ void shift::core::controller::RallyDriver::DriveMotion(
           throttle_ - spin_throttle_gain_ * std::max(spin - traction_spin_, 0.0),
           0.0);
       }
+      if(grip_traction_ellipse_ > 0.0) {
+        /* each axle's lateral share of its friction: the front's of the
+        force it is asked for, the rear's of its slip angle, the sideslip
+        at the rear axle */
+        const double u_front =
+          std::min(std::fabs(wanted_force) / FrontFriction(), 1.0);
+        const double rear_limit = 0.5 * tire_.friction_coefficient * mass_ *
+                                  kGravity * (wheelbase_ - center_of_mass_) /
+                                  wheelbase_;
+        const bool loose = tire_.is_loose(tire_.is_soft());
+        const double u_rear =
+          std::min(tire_.LateralForce(sideslip_, rear_limit, loose) /
+                     rear_limit,
+                   1.0);
+        const double u = std::max(u_front, u_rear);
+        const double cap =
+          grip_traction_ellipse_ * std::sqrt(std::max(1.0 - u * u, 0.0));
+        if(torque > cap * traction) {
+          throttle_ = cap > 0.0 ? std::min(powertrain_->SteadyThrottle(
+                                             w, gear, cap * traction),
+                                           throttle_)
+                                : 0.0;
+        }
+      }
+      if(handbrake_ > 0.0) {
+        throttle_ = brake_ = 0.0;
+      }
+      if(grip_sideslip_limit_ > 0.0) {
+        const double past = std::fabs(sideslip_) / grip_sideslip_limit_ - 1.0;
+        if(past > 0.0) {
+          throttle_ *= std::max(1.0 - past, 0.0);
+          brake_ *= std::max(1.0 - past, 0.0);
+        }
+      }
     }
     return;
   }
 
   in_slide_ = true;
+  control_mode_ = kSlideMode;
   if(regulator_) {
     /* in a slide, by the regulator: the error of the motion from the steady
     slide's, in a right bend's terms, the yaw rate's target turning the

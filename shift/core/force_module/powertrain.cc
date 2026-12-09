@@ -119,8 +119,32 @@ void shift::core::force_module::PowertrainTransmission::DeclareParameters() {
                    "time over which a gear's clutch applies or releases; "
                    "optional, default 0.3",
                    false);
+  DeclareParameter("gearbox", &gearbox,
+                   "power_shift (a clutch for each gear, the default) or "
+                   "dog: a sequential dog box, with a neutral gap, an "
+                   "ignition cut up and a throttle blip down",
+                   false);
+  DeclareParameter("release_time", &release_time,
+                   "dog box: time over which a gear's dogs come out (s); "
+                   "optional, default 0.015",
+                   false);
+  DeclareParameter("engage_time", &engage_time,
+                   "dog box: time over which the next gear's dogs go in, "
+                   "after the gap (s); optional, default 0.03",
+                   false);
+  DeclareParameter("ignition_cut", &ignition_cut,
+                   "dog box: cut the ignition during a shift up (a flat "
+                   "shift); optional, default true",
+                   false);
+  DeclareParameter("blip_throttle", &blip_throttle,
+                   "dog box: the throttle blipped during a shift down to "
+                   "bring the engine to the new gear's speed, 0 for none; "
+                   "optional, default 0.6",
+                   false);
   DeclareParameter("clutch_capacity", &clutch_capacity,
-                   "torque capacity of the clutch of a gear, N m", true);
+                   "torque capacity of the clutch of a gear (of its dogs "
+                   "for a dog box), N m",
+                   true);
   DeclareParameter("slip_speed", &slip_speed,
                    "slip speed that smooths the clutch friction (rad/s); "
                    "optional, default 0.5",
@@ -485,6 +509,17 @@ void shift::core::force_module::Powertrain::Load() {
                "slip_speed and inertias, and a shift_time and spin_loss not "
                "negative");
   }
+  if(t.gearbox != "power_shift" && t.gearbox != "dog") {
+    throw shift::core::Exception(prefix + "transmission gearbox must be "
+                                          "power_shift or dog");
+  }
+  if(t.gearbox == "dog" &&
+     (!(t.release_time > 0.0) || !(t.engage_time > 0.0) ||
+      !(t.blip_throttle >= 0.0) || t.blip_throttle > 1.0)) {
+    throw shift::core::Exception(
+      prefix + "dog box: release_time and engage_time positive, and "
+               "blip_throttle from 0 to 1");
+  }
   for(double r : t.ratios) {
     if(!(r > 0.0)) {
       throw shift::core::Exception(prefix + "forward ratios must be positive");
@@ -553,6 +588,9 @@ void shift::core::force_module::Powertrain::Load() {
 
   auto& h = hydraulics_;
   const bool has_hydraulics = h.supply_pressure != 0.0;
+  if(has_hydraulics && t.gearbox == "dog") {
+    throw shift::core::Exception(prefix + "a dog box has no clutch_hydraulics");
+  }
   if(has_hydraulics) {
     if(h.drain_orifice_area < 0.0) {
       h.drain_orifice_area = h.orifice_area;
@@ -665,6 +703,8 @@ void shift::core::force_module::Powertrain::Load() {
     hydraulic_state_ = next;
     next += gear_count_;
   }
+  cut_state_ =
+    t.gearbox == "dog" && t.ignition_cut ? next++ : kNone;
   extra_states_ = next - first_extra;
 
   /* the states: the speeds of the engine, of the transmission's input and of
@@ -724,7 +764,7 @@ double shift::core::force_module::Powertrain::ClutchPressure(double v) const {
 }
 
 double shift::core::force_module::Powertrain::EngineTorque(
-  double speed, double throttle, double* fuel) const {
+  double speed, double throttle, double* fuel, double ignition) const {
   const auto& e = engine_;
   const double governor = e.governor_gain * (e.idle_speed - speed);
   double f = std::min(std::max(std::max(throttle, governor), 0.0), 1.0);
@@ -735,7 +775,10 @@ double shift::core::force_module::Powertrain::EngineTorque(
   }
   const double motoring =
     friction_table_.empty() ? 0.0 : friction_table_.Evaluate(speed);
-  return f * torque_table_.Evaluate(speed) + (1.0 - f) * motoring;
+  /* the fuel fired: with the ignition cut, what is injected does not burn
+  in the cylinders */
+  const double fired = f * std::min(std::max(ignition, 0.0), 1.0);
+  return fired * torque_table_.Evaluate(speed) + (1.0 - fired) * motoring;
 }
 
 double shift::core::force_module::Powertrain::OverallRatio(int gear) const {
@@ -898,10 +941,51 @@ void shift::core::force_module::Powertrain::Compute(const double* y,
     return stiffness * z + damping * rate;
   };
 
+  /* a dog box's shift: the gear selected, the one being left (the most
+  engaged of the others), and how far the shift is from done, for the
+  ignition cut of a shift up and the throttle blip of a shift down */
+  const bool dog = t.gearbox == "dog";
+  const double target_gear = std::round(t.gear);
+  auto gear_index = [&](double gear) -> size_t {
+    if(gear >= 1.0 && gear <= static_cast<double>(t.ratios.size())) {
+      return static_cast<size_t>(gear) - 1;
+    }
+    if(gear == -1.0 && gear_count_ > t.ratios.size()) {
+      return t.ratios.size();
+    }
+    return kNone;
+  };
+  auto gear_ratio = [&](size_t i) {
+    return i >= t.ratios.size() ? t.reverse_ratio : t.ratios[i];
+  };
+  const size_t selected = gear_index(target_gear);
+  double ignition = 1.0, throttle = engine_.throttle, other_engaged = 0.0;
+  size_t leaving = kNone;
+  for(size_t i = 0; i < gear_count_; i++) {
+    const double valve = y[s + 3 + axles + i];
+    if(i != selected && valve > other_engaged) {
+      other_engaged = valve;
+      leaving = i;
+    }
+  }
+  if(dog && selected != kNone && leaving != kNone) {
+    const double engaged = y[s + 3 + axles + selected];
+    const double shifting = 1.0 - SmoothStep((engaged - 0.8) / 0.15);
+    const double from = gear_ratio(leaving), to = gear_ratio(selected);
+    if(std::fabs(to) < std::fabs(from)) {
+      if(t.ignition_cut) {
+        ignition = 1.0 - shifting;
+      }
+    } else if(t.blip_throttle > 0.0) {
+      const double matched = std::fabs(to * w_o);
+      throttle = std::max(throttle, t.blip_throttle * shifting *
+                                      SmoothStep((matched - w_e) / 50.0));
+    }
+  }
+
   /* the engine and its coupling to the transmission's input */
   double fuel;
-  const double engine_torque =
-    EngineTorque(w_e, engine_.throttle, &fuel);
+  const double engine_torque = EngineTorque(w_e, throttle, &fuel, ignition);
   double on_pump, on_turbine, torque_ratio;
   const auto& coupling = coupling_;
   CouplingTorques(
@@ -915,11 +999,15 @@ void shift::core::force_module::Powertrain::Compute(const double* y,
   /* the clutches of the gears */
   double clutch_sum = 0.0, output_sum = 0.0, gear_loss = 0.0;
   double ratio_sum = 0.0, engaged_sum = 0.0;
+  /* the gear engaged: the one whose clutch is engaged most, if half */
+  double engaged_gear = 0.0, most_engaged = 0.5;
   std::vector<double> pressures;
   const auto& h = hydraulics_;
   const double output_direction = std::tanh(w_o / t.slip_speed);
-  const double target_gear = std::round(t.gear);
   const double tau = std::max(t.shift_time / 3.0, 1e-4);
+  /* a dog box: the gate that holds the next gear's dogs out until the
+  others are out */
+  const double gate = 1.0 - SmoothStep((other_engaged - 0.02) / 0.06);
   for(size_t i = 0; i < gear_count_; i++) {
     const bool reverse = i >= t.ratios.size();
     const double ratio = reverse ? t.reverse_ratio : t.ratios[i];
@@ -957,10 +1045,20 @@ void shift::core::force_module::Powertrain::Compute(const double* y,
     }
     ratio_sum += ratio * e;
     engaged_sum += e;
+    if(e >= most_engaged) {
+      most_engaged = e;
+      engaged_gear = reverse ? -1.0 : static_cast<double>(i + 1);
+    }
     const double target =
       reverse ? (target_gear == -1.0 ? 1.0 : 0.0)
               : (target_gear == static_cast<double>(i + 1) ? 1.0 : 0.0);
-    dy[s + 3 + axles + i] = (target - valve) / tau;
+    if(!dog) {
+      dy[s + 3 + axles + i] = (target - valve) / tau;
+    } else if(target > 0.0) {
+      dy[s + 3 + axles + i] = (gate - valve) / (t.engage_time / 3.0);
+    } else {
+      dy[s + 3 + axles + i] = -valve / (t.release_time / 3.0);
+    }
   }
   gear_loss += t.drag_torque * output_direction;
 
@@ -1038,6 +1136,9 @@ void shift::core::force_module::Powertrain::Compute(const double* y,
     }
   }
 
+  if(cut_state_ != kNone) {
+    dy[s + cut_state_] = 1.0 - ignition;
+  }
   dy[s] = (engine_torque - on_pump) / engine_.inertia;
   dy[s + 1] = (on_turbine - clutch_sum) / t.input_inertia;
   dy[s + 2] = (output_sum - propshaft_load - t.spin_loss * w_o - gear_loss) /
@@ -1062,7 +1163,9 @@ void shift::core::force_module::Powertrain::Compute(const double* y,
   /* in place: the outputs point into outputs_ */
   std::vector<double> values = {
     w_e, engine_torque, fuel, w_t, w_o, torque_ratio,
-    engaged_sum > 1e-9 ? ratio_sum / engaged_sum : 0.0, gear_loss};
+    engaged_sum > 1e-9 ? ratio_sum / engaged_sum : 0.0, gear_loss,
+    engaged_gear, ignition,
+    cut_state_ == kNone ? 0.0 : y[s + cut_state_]};
   values.insert(values.end(), axle_outputs.begin(), axle_outputs.end());
   if(center_state_ != kNone) {
     values.push_back(w_d);
@@ -1076,7 +1179,8 @@ std::vector<std::string>
 shift::core::force_module::Powertrain::OutputNames() const {
   std::vector<std::string> names = {
     "engine_speed", "engine_torque", "fuel",       "turbine_speed",
-    "output_speed", "converter_torque_ratio", "gear_ratio", "gear_loss"};
+    "output_speed", "converter_torque_ratio", "gear_ratio", "gear_loss",
+    "gear",         "ignition",   "ignition_cut_time"};
   /* get_data is not const; reading the names does not change the array */
   for(const auto& axle :
       const_cast<parameter::Array<PowertrainAxle>&>(axles_).get_data()) {

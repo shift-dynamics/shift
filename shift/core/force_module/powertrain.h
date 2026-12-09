@@ -77,6 +77,12 @@ public:
   double reverse_ratio = 0.0;
   double gear = 0.0;
   double shift_time = 0.3;
+  /* a sequential dog box (gearbox "dog") instead of a power shift */
+  std::string gearbox = "power_shift";
+  double release_time = 0.015;
+  double engage_time = 0.03;
+  bool ignition_cut = true;
+  double blip_throttle = 0.6;
   double clutch_capacity = 0.0;
   double slip_speed = 0.5;
   double input_inertia = 0.5;
@@ -286,6 +292,34 @@ carries torque \f$\tau\f$ only with a small slip,
 \f$\omega_s \, \mathrm{atanh}(\tau / c_\mathrm{max})\f$, so with a
 generous capacity the gear ratio is kept closely.
 
+*A dog box.* With gearbox "dog" the transmission is a sequential gearbox whose
+gears are engaged by dogs, as in a rally car, and nothing carries the torque
+between the release of one gear and the engagement of the next: the
+engagement \f$e_i\f$ is that of the gear's dogs (their capacity
+clutch_capacity, their slip smoothed by slip_speed), shift_time is not used,
+and a shift is
+
+- the release of the old gear, \f$e\f$ falling as a first order lag of
+  release_time, the dogs coming out as the ignition cut unloads them;
+- the neutral gap: the new gear's dogs start to engage only once every other
+  gear's engagement is under about 0.02, the gate
+  \f$g = 1 - \mathrm{smoothstep}\left((e_\mathrm{other} - 0.02) / 0.06\right)\f$;
+- the engagement of the new gear, \f$\dot e = (g - e) / (t_e / 3)\f$ over
+  engage_time; the speed of the input is brought to the new gear's by the
+  dogs, a jolt, as in the real gearbox.
+
+While a shift up is under way (the new gear less than 0.95 engaged), the
+ignition is cut, with ignition_cut, as the flat shift of a rally car: the
+fuel's share \f$f\f$ of the engine's torque fired is multiplied by the
+ignition \f$s = 1 - \mathrm{smoothstep}\left((e_\mathrm{new} - 0.8) / 0.15\right)\f$
+of its rise, so that the engine gives only its friction torque, and the fuel
+still injected burns in the exhaust (the output ignition, for the engine's
+sound). While a shift down is under way the engine control blips the
+throttle, to at least blip_throttle times the shift's progress, as the
+engine is below the speed of the new gear, \f$r_\mathrm{new} \omega_o\f$, by
+the smoothstep of its shortfall over 50 rad/s, so that the dogs meet at
+nearly the same speed.
+
 *The losses.* spin_loss is a viscous loss on the output shaft and drag_torque a
 constant one (the churning of the oil and the drag of seals and open clutches),
 both independent of the load. The teeth lose a fraction of the power they carry,
@@ -451,7 +485,15 @@ Outputs: engine_speed, engine_torque, fuel, turbine_speed, output_speed,
 converter_torque_ratio, gear_ratio (the ratio of the engaged gears, weighted by
 their engagement), and for each axle <axle>_shaft_torque, <axle>_left_torque and
 <axle>_right_torque (the torques on the wheels); gear_loss, the torque that the
-teeth and drag take from the output shaft; center_speed with a center differential; and
+teeth and drag take from the output shaft; gear, the gear engaged: the one
+whose clutch is engaged most, if it is engaged at least half (1 to the number
+of ratios, -1 for the reverse ratio), 0 if none is (in neutral, or between two
+gears of a shift whose clutches are both less than half engaged), which lags
+the gear selected (transmission.gear) by the time the shift takes; ignition,
+the share of the fuel fired in the cylinders (1 but during the ignition cut of
+a dog box's shift up); ignition_cut_time, the time the ignition has been cut
+since the start, \f$\int (1 - s) \, dt\f$, which tells how long the cuts
+between two outputs were, however short (for the engine's sound); center_speed with a center differential; and
 clutch_<i>_pressure for each gear (the reverse last) with clutch hydraulics.
 
 Not in the module: the hydraulics of the lockup clutch and the brakes, whose
@@ -485,7 +527,8 @@ public:
 
   /*! \brief the torque of the engine at the speed \f$\omega\f$ and throttle, and the
    * fuel fraction after the governor and the fuel cut */
-  double EngineTorque(double speed, double throttle, double* fuel = nullptr) const;
+  double EngineTorque(double speed, double throttle, double* fuel = nullptr,
+                      double ignition = 1.0) const;
 
   /*! \brief the throttle, 0 to 1, at which the engine drives the wheels,
    * all turning at the speed \f$\omega_w\f$ (rad/s), with the total torque
@@ -594,6 +637,7 @@ private:
   size_t gear_state_ = kNone; //!< the first of the gears' (one for each)
   size_t center_state_ = kNone;    //!< the speed of the center differential
   size_t hydraulic_state_ = kNone; //!< the first oil fill (one for each gear)
+  size_t cut_state_ = kNone; //!< a dog box's time of the ignition cut
   double kiss_pressure_ = 0.0, oil_compliance_ = 0.0;
   std::vector<size_t> axle_state_, brake_state_;
   std::vector<Axle> wheel_;

@@ -120,6 +120,51 @@ friction of the clutch carries a torque :math:`\tau` with a slip of
 :math:`\omega_s\,\mathrm{atanh}(\tau/c_\mathrm{max})`, which is small when the capacity :math:`c_\mathrm{max}` is
 generous.
 
+A dog box
+~~~~~~~~~
+
+With ``"gearbox": "dog"`` the transmission is a sequential gearbox whose gears are
+engaged by dogs, as in a rally car, shifted flat. Nothing carries the torque between
+the release of one gear and the engagement of the next: :math:`e_i` is the
+engagement of the gear's dogs (their capacity ``clutch_capacity``, their slip
+smoothed by ``slip_speed``), ``shift_time`` is not used, and a shift has three parts:
+
+* the old gear's dogs come out, :math:`e` falling as a first order lag over
+  ``release_time`` (default 0.015 s), unloaded by the ignition cut;
+* the neutral gap: the new gear's dogs wait until every other gear's engagement
+  :math:`e_\mathrm{other}` is under about 0.02, through the gate
+
+  .. math::
+
+     g = 1 - \mathrm{smoothstep}\left(\frac{e_\mathrm{other} - 0.02}{0.06}\right);
+
+* the new gear's dogs go in, :math:`\dot e = (g - e)/(t_e/3)` over ``engage_time``
+  (default 0.03 s). The dogs bring the input shaft to the new gear's speed, with a
+  jolt, as in the real gearbox.
+
+During a shift up, until the new gear is 0.95 engaged, the ignition is cut
+(``ignition_cut``, default true): the fuel fraction :math:`f` that fires is multiplied
+by the *ignition*
+
+.. math::
+
+   s = 1 - \mathrm{smoothstep}\left(\frac{e_\mathrm{new} - 0.8}{0.15}\right),
+
+so the engine gives only its friction torque while its fuel, still injected, burns in
+the exhaust. During a shift down the throttle is blipped to at least
+``blip_throttle`` (default 0.6) times the shift's progress, by the smoothstep of the
+engine's shortfall below the new gear's speed :math:`r_\mathrm{new}\,\omega_o` over
+50 rad/s, so the dogs meet at nearly the same speed. The outputs ``ignition``
+(:math:`s`) and ``ignition_cut_time`` (:math:`\int (1 - s)\,dt`, the time the
+ignition has been cut since the start) let an ``engine_sound`` sensor hear each cut,
+even one shorter than the interval between outputs (see :ref:`sensors`).
+
+.. code:: javascript
+
+   "transmission": {"ratios": [3.60, 2.96, 2.43, 2.00, 1.65, 1.35], "gear": 1,
+                    "gearbox": "dog", "clutch_capacity": 1500, "slip_speed": 50,
+                    "input_inertia": 0.3, "output_inertia": 1.5}
+
 The losses
 ~~~~~~~~~~
 
@@ -386,7 +431,8 @@ the path to it, such as ``"force_modules/drive/transmission/gear"`` or
 
 Outputs, logged as ``<assembly>__<name>__<output>``: ``engine_speed``, ``engine_torque``, ``fuel``,
 ``turbine_speed``, ``output_speed``, ``converter_torque_ratio``, ``gear_ratio`` (the
-ratios of the gears weighted by their engagement), ``gear_loss``, for each axle
+ratios of the gears weighted by their engagement), ``gear_loss``, ``gear`` (the gear
+engaged, 0 between two), ``ignition`` and ``ignition_cut_time`` (see A dog box), for each axle
 ``<axle>_shaft_torque``, ``<axle>_left_torque`` and ``<axle>_right_torque``, and
 ``center_speed`` and ``clutch_<i>_pressure`` where those parts are given.
 

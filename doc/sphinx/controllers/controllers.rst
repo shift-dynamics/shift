@@ -401,7 +401,34 @@ point from the one before at no more than ``acceleration`` :math:`a`, and
 slows to the next at no more than ``deceleration`` :math:`d`:
 :math:`v_k \le \sqrt{v_{k-1}^2 + 2 a \Delta s}` and
 :math:`v_k \le \sqrt{v_{k+1}^2 + 2 d \Delta s}` for points :math:`\Delta s`
-apart. An open path starts and ends at rest. From the error of the speed,
+apart. An open path starts and ends at rest.
+
+Three optional keys shape the profile further. ``speed_scale``, pairs of
+station and factor, multiplies the speed of each bend by a factor along the
+path, linear between its stations: a factor learned run after run lets bends
+with room to spare be taken faster and slows those where the vehicle ran
+wide. With ``lateral_acceleration_aero`` :math:`c_y`, downforce raises the
+grip with the square of the speed, :math:`a_y + c_y v^2`, so that
+
+.. math::
+
+   v = \sqrt{\frac{a_y}{\kappa - c_y}}, \qquad \kappa > c_y,
+
+unbounded otherwise; ``deceleration_aero`` :math:`c_d` likewise raises the
+deceleration to :math:`d + c_d v^2`, of the drag and the downforce. With
+``friction_ellipse``, the tires share their friction between the bend and
+the braking or the acceleration: at the speed :math:`v` of a point whose
+bend allows :math:`v_b`, the profile brakes and accelerates at the share
+
+.. math::
+
+   \sqrt{1 - (v / v_b)^4}
+
+of :math:`d` and :math:`a`, at least ``friction_ellipse_floor``, so that
+the vehicle brakes in a straight line before a bend and eases off the brake
+as it turns in (trail braking).
+
+From the error of the speed,
 :math:`e = v_t - v`, the throttle is :math:`k_t e` and the brake
 :math:`-k_b e`, each from 0 to 1, with :math:`k_t` ``throttle_gain`` and
 :math:`k_b` ``brake_gain``; once the goal point is past the end of an open
