@@ -35,12 +35,52 @@ void shift::core::parameter::List::RemoveParameter(std::string key) {
   parameters_.erase(key);
 }
 
+thread_local std::vector<
+  std::shared_ptr<const shift::core::parameter::List::Source>>
+  shift::core::parameter::List::reading_;
+
+thread_local const shift::core::parameter::List::Sources*
+  shift::core::parameter::List::reading_sources_ = nullptr;
+
 void shift::core::parameter::List::ReadJSON(Json::Value& json_value) {
+  /* an object from an included model file finds its files from that file,
+  as does everything read beneath it */
+  bool pushed = false;
+  if(reading_sources_) {
+    const auto source = reading_sources_->find(&json_value);
+    if(source != reading_sources_->end()) {
+      reading_.push_back(source->second);
+      pushed = true;
+    }
+  }
+  source_ = reading_.empty() ? nullptr : reading_.back();
+  try {
+    ReadParameters(json_value);
+  } catch(...) {
+    if(pushed) {
+      reading_.pop_back();
+    }
+    throw;
+  }
+  if(pushed) {
+    reading_.pop_back();
+  }
+}
+
+void shift::core::parameter::List::ReadParameters(Json::Value& json_value) {
   for(auto& parameter : parameters_) {
     if(!json_value.isMember(parameter.first) &&
        parameter.second.is_required()) {
-      std::cout << "  error: " << parameter.first << std::endl;
-      throw "JSON parsing error, required key not found";
+      /* named as the JSON names it: its own name may not be read yet */
+      std::string what = NameForMessages();
+      if(json_value["name"].isString()) {
+        what = "'" + json_value["name"].asString() + "'";
+      }
+      if(json_value["type"].isString()) {
+        what += " (type '" + json_value["type"].asString() + "')";
+      }
+      throw shift::core::Exception(what + ": the required key '" +
+                                   parameter.first + "' is missing");
     }
     if(json_value.isMember(parameter.first)) {
       if(parameter.second.is_output()) {
@@ -133,13 +173,20 @@ bool shift::core::parameter::List::has_output(const std::string& key) const {
 }
 
 void shift::core::parameter::List::ConnectInput(const std::string& key,
-                                                const std::string& driver) {
+                                                const std::string& driver,
+                                                const List* writer) {
   FindRole(key, Value::INPUT);
   try {
-    parameters_[key].ConnectDriver(driver);
+    parameters_[key].ConnectDriver(driver, writer);
   } catch(const shift::core::Exception& e) {
     throw shift::core::Exception(NameForMessages() + ": " + e.what());
   }
+}
+
+void shift::core::parameter::List::ConnectOutput(const std::string& key,
+                                                 const List* reader) {
+  FindRole(key, Value::OUTPUT);
+  parameters_[key].ConnectReader(reader);
 }
 
 void shift::core::parameter::List::SetInput(const std::string& key,

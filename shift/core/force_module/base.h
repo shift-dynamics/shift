@@ -112,6 +112,14 @@ public:
     (void)y;
   }
 
+  /*! \brief compute the outputs that depend only on the state y (those
+   * marked Value::set_feedthrough(false), a pressure integrated as a state,
+   * say); Context calls it before servicing any component that reads them.
+   * None by default. */
+  virtual void UpdateStateOutputs(const double* y) {
+    (void)y;
+  }
+
   /*! \brief add the module's forces to the context and set the time
    * derivatives of its internal states
    * \param y [in] state vector [q, dq, auxiliary states]

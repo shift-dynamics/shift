@@ -17,6 +17,7 @@
 #include "shift/core/collision_geometry/plane.h"
 #include "shift/core/collision_geometry/sphere.h"
 #include "shift/core/context.h"
+#include "test/options.h"
 
 /* a surface in the frame of its geometry */
 struct RecordedMesh {
@@ -47,8 +48,7 @@ struct RecordedTest {
 };
 
 static std::string RecordDirectory() {
-  const char* directory = std::getenv("SHIFT_CONTACT_RECORD");
-  return directory ? directory : "";
+  return shift::test::Options::get_contact_record();
 }
 
 static bool Recording() {

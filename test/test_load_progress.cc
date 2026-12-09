@@ -4,6 +4,7 @@ load stopped by its observer */
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -11,8 +12,30 @@ load stopped by its observer */
 #include "shift/config.h"
 #include "shift/core/context.h"
 
-static const std::string kModel =
-  std::string(SHIFT_EXAMPLES_DIR) + "/beach/strandbeest_beach.json";
+/* the Strandbeest of the examples on their rally stage, with a scenery of
+its links strewn about it: geometry, collision geometry, terrain and scenery
+to load. Written to the test's directory, it includes the examples by their
+absolute paths. */
+static std::string Model() {
+  const std::string path = testing::TempDir() + "/load_progress_test.json";
+  const std::string examples = SHIFT_EXAMPLES_DIR;
+  std::ofstream file(path);
+  file << R"({
+  "model_parameters": {"version": "0.2", "gravity": [0.0, 0.0, 9.81],
+    "solvers": [{"type": "rnca"}],
+    "integrators": [{"type": "ode113", "time_span": 0.1, "time_step": 0.02}]},
+  "scenery": [{"name": "links", "terrain": "rally_stage", "density": 0.01,
+    "spacing": 2.0, "scale": [0.8, 1.2], "seed": 1,
+    "geometry": [{"type": "mesh", "filename": [")"
+       << examples << R"(/strandbeest/strandbeest_k.obj", ")" << examples
+       << R"(/strandbeest/strandbeest_k.mtl"]}]}],
+  "assemblies": [{"name": "scene", "include": [")"
+       << examples << R"(/environments/rally_stage/rally_stage.json", ")"
+       << examples << R"(/strandbeest/strandbeest.json"]}]})";
+  return path;
+}
+
+static const std::string kModel = Model();
 
 /* the stages in order, the items of a counted stage from the first to the
 last */

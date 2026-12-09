@@ -43,7 +43,7 @@ none beyond the distance its scenery is drawn to, so that nothing of the
 instances passes through the CPU from frame to frame. Its instance masks: 1
 for camera rays, 2 for bounce rays, 4 for shadow rays.
 
-Without the extensions, or with SHIFT_NO_HARDWARE_RAY_TRACING=1, Create
+Without the extensions, or with set_enabled(false), Create
 gives nothing and the viewport keeps QRhi's device and the compute shader's
 BVH traversal.
 */
@@ -56,6 +56,18 @@ public:
   static std::unique_ptr<HardwareRayTracing>
   Create(QVulkanInstance* instance, QWindow* window,
          const QByteArrayList& extra_extensions = {});
+
+  /*! \brief whether Create makes a device at all; false falls back to the
+   * compute ray tracer (the viewer's --no-hardware-ray-tracing) */
+  static void set_enabled(bool enabled) {
+    enabled_ = enabled;
+  }
+
+  /*! \brief whether Create enables opacity micromaps where the device has
+   * them (the viewer's --no-opacity-micromaps) */
+  static void set_opacity_micromaps(bool opacity_micromaps) {
+    opacity_micromaps_ = opacity_micromaps;
+  }
   /*! destroys the acceleration structures and the device; QRhi must be
       destroyed first */
   ~HardwareRayTracing();
@@ -76,7 +88,7 @@ public:
   triangles of the leaves under it in nodes; waits for the device. A root
   without triangles gets none. Where coverages (by roots' index) names the
   alpha texture the root's triangles are cut out of, and the device has
-  opacity micromaps (VK_EXT_opacity_micromap; SHIFT_NO_OPACITY_MICROMAPS=1
+  opacity micromaps (VK_EXT_opacity_micromap; set_opacity_micromaps(false)
   leaves them out), the structure gets one (OpacityMicromap), which camera
   and bounce rays see. Returns false (and keeps none) if the device ran out
   of memory or the triangles are too many to be named by a shader binding
@@ -149,6 +161,9 @@ public:
   struct MeshStructure;
 
 private:
+  static bool enabled_;
+  static bool opacity_micromaps_;
+
   HardwareRayTracing();
 
   void DestroyTopLevels();

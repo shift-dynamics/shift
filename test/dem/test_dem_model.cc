@@ -26,6 +26,7 @@ mesh, splits a bed; and, as benchmarks (DemSpeed), a rock thrown into
 #include "shift/core/exception.h"
 #include "shift/core/force_module/dem.h"
 #include "shift/core/gpu/device.h"
+#include "test/options.h"
 
 static const char* kLattice =
   R"([{"grain": "bead", "min": [-0.022, -0.022, -0.022],
@@ -279,7 +280,7 @@ TEST(DemModel, GpuMatchesCpu) {
     shift::core::Context context;
     context.GetGpuDevice();
   } catch(const shift::core::Exception& e) {
-    if(std::getenv("SHIFT_GPU_REQUIRED")) {
+    if(shift::test::Options::is_gpu_required()) {
       FAIL() << e.what();
     }
     GTEST_SKIP() << "no GPU device: " << e.what();
@@ -655,7 +656,7 @@ static bool HasGpu(std::string& why) {
   {                                                                           \
     std::string why;                                                          \
     if(!HasGpu(why)) {                                                        \
-      if(std::getenv("SHIFT_GPU_REQUIRED")) {                                 \
+      if(shift::test::Options::is_gpu_required()) {                                 \
         FAIL() << why;                                                        \
       }                                                                       \
       GTEST_SKIP() << why;                                                    \

@@ -104,13 +104,13 @@ shift::core::controller::Schedule::Resolve(const std::string& path) const {
                "component computes values from it, or has not declared that "
                "it reads it at every step)");
   }
-  /* an input is set by one component at most: this schedule, from now on */
-  if(value->is_input()) {
-    try {
-      value->ConnectDriver(FullyQualifiedName(get_name()));
-    } catch(const shift::core::Exception& e) {
-      throw shift::core::Exception(prefix + e.what());
-    }
+  /* an input, or a parameter changeable at run time, is set by one
+  component at most: this schedule, from now on, which the signal graph
+  services before the component that holds it */
+  try {
+    value->ConnectDriver(FullyQualifiedName(get_name()), this);
+  } catch(const shift::core::Exception& e) {
+    throw shift::core::Exception(prefix + e.what());
   }
 
   /* what is left of the path is the index of an entry */

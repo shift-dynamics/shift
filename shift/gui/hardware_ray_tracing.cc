@@ -220,6 +220,9 @@ static void QueryFeatures(QVulkanFunctions* f, VkPhysicalDevice physical,
   f->vkGetPhysicalDeviceFeatures2(physical, &chain.features);
 }
 
+bool shift::gui::HardwareRayTracing::enabled_ = true;
+bool shift::gui::HardwareRayTracing::opacity_micromaps_ = true;
+
 std::unique_ptr<shift::gui::HardwareRayTracing>
 shift::gui::HardwareRayTracing::Create(QVulkanInstance* instance,
                                        QWindow* window,
@@ -230,7 +233,7 @@ shift::gui::HardwareRayTracing::Create(QVulkanInstance* instance,
   (void)extra_extensions;
   return nullptr;
 #else
-  if(qEnvironmentVariableIntValue("SHIFT_NO_HARDWARE_RAY_TRACING") ||
+  if(!enabled_ ||
      !instance || !instance->isValid() ||
      instance->apiVersion() < QVersionNumber(1, 2)) {
     return nullptr;
@@ -301,12 +304,12 @@ shift::gui::HardwareRayTracing::Create(QVulkanInstance* instance,
   }
 
   // opacity micromaps, which also need synchronization2 for their
-  // barriers; SHIFT_NO_OPACITY_MICROMAPS=1 leaves them out
+  // barriers; --no-opacity-micromaps leaves them out
   const std::vector<QByteArray> available = DeviceExtensions(f, chosen);
   bool micromaps =
     Contains(available, VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME) &&
     chosen_properties.apiVersion >= VK_API_VERSION_1_3 &&
-    !qEnvironmentVariableIntValue("SHIFT_NO_OPACITY_MICROMAPS");
+    opacity_micromaps_;
   FeatureChain chain;
   QueryFeatures(f, chosen, chosen_properties.apiVersion, micromaps, chain);
   micromaps = micromaps && chain.micromap.micromap && chain.v13.synchronization2;

@@ -1,6 +1,7 @@
 #include "shift/gui/viewport.h"
 #include "shift/gui/overlay_layer.h"
 
+#include "shift/core/gpu/device.h"
 #include "shift/core/log.h"
 #include "shift/gui/opacity_micromap.h"
 
@@ -780,9 +781,9 @@ static QVulkanInstance* GetVulkanInstance() {
     created->setApiVersion(created->supportedApiVersion());
     created->setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions() +
                            shift::gui::Dlss::InstanceExtensions(*created));
-    // SHIFT_VULKAN_VALIDATION=1 enables the Khronos validation layer; its
-    // messages are logged as warnings
-    if(qEnvironmentVariableIntValue("SHIFT_VULKAN_VALIDATION")) {
+    // the Khronos validation layer (--vulkan-validation); its messages are
+    // logged as warnings
+    if(shift::core::gpu::Device::get_validation()) {
       created->setLayers({"VK_LAYER_KHRONOS_validation"});
     }
     if(!created->create()) {

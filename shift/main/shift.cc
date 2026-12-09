@@ -1,3 +1,6 @@
+#include "shift/core/gpu/device.h"
+#include "shift/gui/dlss.h"
+#include "shift/gui/hardware_ray_tracing.h"
 #include "shift/gui/workspace.h"
 
 #include <QApplication>
@@ -303,8 +306,30 @@ int main(int argc, char* argv[]) {
      "from the start's view and keeps that place from the body, behind it "
      "measured from the direction it moves in, flying over the ground and "
      "around the trees"},
+    {"no-hardware-ray-tracing",
+     "ray trace with compute shaders, not the GPU's ray tracing hardware"},
+    {"no-opacity-micromaps",
+     "with hardware ray tracing: test alpha-cut-out leaves in a shader, "
+     "without opacity micromaps"},
+    {"dlss-log", "log the NVIDIA NGX (DLSS) runtime verbosely"},
+    {"vulkan-validation",
+     "enable the Khronos Vulkan validation layer; its messages are logged "
+     "as warnings"},
+    {"gpu-device",
+     "the Vulkan device for GPU computation (SPH soil, DEM particles): the "
+     "first whose name contains this, e.g. llvmpipe (default: a discrete "
+     "GPU, else an integrated one, else any)",
+     "name"},
   });
   parser.process(app);
+  shift::gui::HardwareRayTracing::set_enabled(
+    !parser.isSet("no-hardware-ray-tracing"));
+  shift::gui::HardwareRayTracing::set_opacity_micromaps(
+    !parser.isSet("no-opacity-micromaps"));
+  shift::gui::Dlss::set_logging(parser.isSet("dlss-log"));
+  shift::core::gpu::Device::set_validation(parser.isSet("vulkan-validation"));
+  shift::core::gpu::Device::set_default_name(
+    parser.value("gpu-device").toStdString());
 
   shift::gui::Workspace::ImageRequest request;
   const bool image = parser.isSet("image") || parser.isSet("video");

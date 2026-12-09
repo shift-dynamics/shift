@@ -13,7 +13,8 @@ slides behave as the physics has them */
 
 #include "shift/core/controller/slide_equilibrium.h"
 
-/* the Polo R WRC of examples/polo_r_wrc on gravel, with combined slip */
+/* the Polo R WRC of the vehicles repository (offroad/polo_r_wrc) on gravel,
+with combined slip */
 static shift::core::controller::SlideEquilibrium Polo() {
   shift::core::controller::SlideEquilibrium car;
   car.mass = 1413.0;
@@ -55,7 +56,7 @@ TEST(SlideEquilibrium, TheEquationsHoldAtTheSolution) {
 }
 
 TEST(SlideEquilibrium, DISABLED_Compare) {
-  // the steady states of the full model (examples/polo_r_wrc, combined
+  // the steady states of the full model (the vehicles repository, combined
   // slip) held by 0.1 rad of steering and the throttle 0.5, 0.7, 0.9
   const auto car = Polo();
   const double states[4][3] = {{12.74, -4.4, 12.74 / 31.2},

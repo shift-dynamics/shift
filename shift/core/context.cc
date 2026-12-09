@@ -62,6 +62,8 @@
 #include "shift/core/solver/base.h"
 #include "shift/core/gpu/device.h"
 #include "shift/core/terrain/base.h"
+#include "shift/core/parameter/include.h"
+#include "shift/core/parameter/array_base.h"
 
 #include "shift/core/log.h"
 
@@ -150,10 +152,12 @@ shift::core::Context::FindActiveComponent(const std::string& kind,
                                "force_modules, sensors or controllers");
 }
 
-void shift::core::Context::LoadJSON(const std::string filename) {
+void shift::core::Context::LoadJSON(
+  const std::string filename, const shift::core::parameter::Origins* origins) {
   filename_ = filename;
   files_read_.clear();
   file_names_.clear();
+  files_found_.clear();
   std::error_code error;
   if(!std::filesystem::exists(filename, error)) {
     throw shift::core::Exception("The file '" + filename +
@@ -162,47 +166,103 @@ void shift::core::Context::LoadJSON(const std::string filename) {
   if(!std::filesystem::is_regular_file(filename, error)) {
     throw shift::core::Exception("'" + filename + "' is not a file");
   }
-  std::ifstream file(filename);
-  if(!file) {
+  /* JSON or YAML, by its extension, with the files it includes */
+  std::vector<std::string> included;
+  origins_ = shift::core::parameter::Origins();
+  root_ = shift::core::parameter::Include::ReadFile(filename, &included,
+                                                    &origins_);
+  if(!root_.isObject()) {
     throw shift::core::Exception("The file '" + filename +
-                                 "' could not be opened: " +
-                                 std::strerror(errno));
+                                 "' must hold an object at its top level");
   }
-  std::string extension = std::filesystem::path(filename).extension().string();
-  for(char& c : extension) {
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  }
-  if(extension == ".yaml" || extension == ".yml") {
-    /* the same structure as JSON, in YAML */
-    std::stringstream text;
-    text << file.rdbuf();
-    root_ = shift::core::parameter::YamlToJson(text.str());
-    if(!root_.isObject()) {
-      throw shift::core::Exception("The file '" + filename +
-                                   "' must hold a mapping at its top level");
-    }
-  } else {
-    file >> root_;
-  }
+  AddOrigins(origins, included);
   ReadModel(filename);
 }
 
-void shift::core::Context::LoadJSON(const Json::Value& model,
-                                    const std::string& filename) {
+void shift::core::Context::LoadJSON(
+  const Json::Value& model, const std::string& filename,
+  const shift::core::parameter::Origins* origins) {
   filename_ = filename;
   files_read_.clear();
   file_names_.clear();
+  files_found_.clear();
   if(!model.isObject()) {
     throw shift::core::Exception("The model of '" + filename +
                                  "' must be an object at its top level");
   }
-  root_ = model;
+  /* its includes taken from the directory of filename */
+  std::vector<std::string> included;
+  origins_ = shift::core::parameter::Origins();
+  root_ = shift::core::parameter::Include::Expand(model, filename, &included,
+                                                  &origins_);
+  AddOrigins(origins, included);
   ReadModel(filename);
+}
+
+void shift::core::Context::AddOrigins(
+  const shift::core::parameter::Origins* origins,
+  const std::vector<std::string>& included) {
+  /* a model expanded before has no includes left: its origins are given */
+  if(origins) {
+    for(const auto& [pointer, origin] : origins->get_entries()) {
+      origins_.Set(pointer, origin);
+    }
+  }
+  for(const std::string& path : included) {
+    RecordFile(path);
+  }
+  for(const std::string& path : origins_.Files()) {
+    RecordFile(path);
+  }
+}
+
+void shift::core::Context::BindSources(
+  Json::Value& value, const std::string& pointer,
+  std::shared_ptr<const shift::core::parameter::List::Source> inherited,
+  shift::core::parameter::List::Sources& sources) {
+  const shift::core::parameter::Origin* origin = origins_.At(pointer);
+  /* an override's values are found as those of the file they patch */
+  if(origin && !origin->patch) {
+    /* the model file itself: found as the model's files are */
+    const std::string model =
+      std::filesystem::absolute(filename_).lexically_normal().string();
+    if(origin->file == model) {
+      inherited = nullptr;
+    } else {
+      auto source = std::make_shared<shift::core::parameter::List::Source>();
+      source->file = origin->file;
+      source->include_directories = origin->include_directories;
+      inherited = std::move(source);
+    }
+  }
+  if(value.isObject()) {
+    sources[&value] = inherited;
+    for(const std::string& key : value.getMemberNames()) {
+      BindSources(value[key],
+                  shift::core::parameter::Origins::Append(pointer, key),
+                  inherited, sources);
+    }
+  } else if(value.isArray()) {
+    for(Json::ArrayIndex i = 0; i < value.size(); i++) {
+      BindSources(value[i], shift::core::parameter::Origins::Append(pointer, i),
+                  inherited, sources);
+    }
+  }
 }
 
 void shift::core::Context::ReadModel(const std::string& filename) {
   ReportLoad("Reading the model");
-  ReadJSON(root_);
+  /* each object read finds its files from the file it comes from */
+  shift::core::parameter::List::Sources sources;
+  BindSources(root_, "", nullptr, sources);
+  shift::core::parameter::List::set_reading_sources(&sources);
+  try {
+    ReadJSON(root_);
+  } catch(...) {
+    shift::core::parameter::List::set_reading_sources(nullptr);
+    throw;
+  }
+  shift::core::parameter::List::set_reading_sources(nullptr);
   AddDefaultFloor();
   set_parent(this);
   /* collision geometry given at the top level belongs to the fixed body */
@@ -616,17 +676,9 @@ void shift::core::Context::AppendActiveObject(
         return;
       }
     }
-    /* controllers that run first, in the order they come, go before the
-    others, which keep theirs */
-    if(controller->runs_first()) {
-      auto position = active_controllers_.begin();
-      while(position != active_controllers_.end() && (*position)->runs_first()) {
-        ++position;
-      }
-      active_controllers_.insert(position, controller);
-    } else {
-      active_controllers_.push_back(controller);
-    }
+    /* in the order of the model file; SortSignalChain orders them by their
+    connections */
+    active_controllers_.push_back(controller);
   }
 }
 
@@ -1080,6 +1132,8 @@ void shift::core::Context::Connect() {
   for(auto& logger : active_loggers_) {
     logger->Connect();
   }
+  /* every connection between the components is known now */
+  SortSignalChain();
   if(active_integrators_.size() == 0) {
     throw shift::core::Exception(
       "No integrators were specified in the model input file");
@@ -1099,6 +1153,212 @@ void shift::core::Context::Connect() {
 /* with CAD geometry in the model, the exact shapes of the other geometry, once
 it is all loaded, so that contact threads only read them. Geometry fitted to the
 same mesh shares its hull, and so its shape */
+std::string shift::core::Context::SignalNode::get_name() const {
+  const shift::core::parameter::List* list =
+    sensor ? static_cast<const shift::core::parameter::List*>(sensor)
+    : controller ? static_cast<const shift::core::parameter::List*>(controller)
+                 : force_module;
+  const std::string name = sensor       ? sensor->get_name()
+                           : controller ? controller->get_name()
+                                        : force_module->get_name();
+  return list->FullyQualifiedName(name);
+}
+
+/* the values of list and of the lists and arrays in it, to the bottom */
+static void CollectValues(shift::core::parameter::List& list,
+                          std::set<const shift::core::parameter::List*>& seen,
+                          std::vector<shift::core::parameter::Value*>& values) {
+  if(!seen.insert(&list).second) {
+    return;
+  }
+  for(auto& entry : list.get_parameters()) {
+    auto& value = const_cast<shift::core::parameter::Value&>(entry.second);
+    if(!value.has_data()) {
+      continue;
+    }
+    if(value.is_list()) {
+      CollectValues(*value.get_data<shift::core::parameter::List>(), seen,
+                    values);
+    } else if(value.is_array()) {
+      auto* array = value.get_data<shift::core::parameter::ArrayBase>();
+      for(unsigned int k = 0; k < array->get_size(); k++) {
+        shift::core::parameter::Value& element = (*array)[k];
+        if(element.has_data() && element.is_list()) {
+          CollectValues(*element.get_data<shift::core::parameter::List>(),
+                        seen, values);
+        }
+      }
+    } else {
+      values.push_back(&value);
+    }
+  }
+}
+
+void shift::core::Context::SortSignalChain() {
+  using shift::core::parameter::List;
+  using shift::core::parameter::Value;
+  /* the nodes, in the order of the model file */
+  std::vector<SignalNode> nodes;
+  std::vector<List*> lists;
+  for(auto sensor : active_sensors_) {
+    nodes.push_back({sensor, nullptr, nullptr});
+    lists.push_back(sensor);
+  }
+  for(auto controller : active_controllers_) {
+    nodes.push_back({nullptr, controller, nullptr});
+    lists.push_back(controller);
+  }
+  for(auto force_module : active_force_modules_) {
+    nodes.push_back({nullptr, nullptr, force_module});
+    lists.push_back(force_module);
+  }
+  const size_t n = nodes.size();
+  std::unordered_map<const List*, size_t> index;
+  for(size_t i = 0; i < n; i++) {
+    index[lists[i]] = i;
+  }
+  /* the edges: from the component that sets a value of another, and from a
+  component to those that read an output of it that depends on its inputs */
+  std::vector<std::set<size_t>> children(n), parents(n);
+  std::vector<bool> state_outputs(n, false);
+  auto connect = [&](size_t from, size_t to) {
+    if(from != to) {
+      children[from].insert(to);
+      parents[to].insert(from);
+    }
+  };
+  for(size_t j = 0; j < n; j++) {
+    std::set<const List*> seen;
+    std::vector<Value*> values;
+    CollectValues(*lists[j], seen, values);
+    for(Value* value : values) {
+      if(value->get_driver_list() != nullptr) {
+        auto writer = index.find(value->get_driver_list());
+        if(writer != index.end()) {
+          connect(writer->second, j);
+        }
+      }
+      if(value->is_output()) {
+        for(const List* reader : value->get_readers()) {
+          auto found = index.find(reader);
+          if(found == index.end() || found->second == j) {
+            continue;
+          }
+          if(value->is_feedthrough()) {
+            connect(j, found->second);
+          } else {
+            state_outputs[j] = true;
+          }
+        }
+      }
+    }
+  }
+  /* the order: the first node, in the order of the model file, whose
+  parents are all serviced, so that the file's order holds wherever the
+  connections allow */
+  std::vector<size_t> waiting(n);
+  std::priority_queue<size_t, std::vector<size_t>, std::greater<size_t>> ready;
+  for(size_t i = 0; i < n; i++) {
+    waiting[i] = parents[i].size();
+    if(waiting[i] == 0) {
+      ready.push(i);
+    }
+  }
+  std::vector<size_t> order;
+  std::vector<int> level(n, 0);
+  while(!ready.empty()) {
+    const size_t i = ready.top();
+    ready.pop();
+    order.push_back(i);
+    for(size_t child : children[i]) {
+      level[child] = std::max(level[child], level[i] + 1);
+      if(--waiting[child] == 0) {
+        ready.push(child);
+      }
+    }
+  }
+  if(order.size() < n) {
+    /* a loop among the nodes left: follow parents that are left, from one
+    of them, until a node comes again */
+    size_t at = 0;
+    while(waiting[at] == 0) {
+      at++;
+    }
+    std::vector<size_t> path;
+    std::vector<int> position(n, -1);
+    while(position[at] < 0) {
+      position[at] = static_cast<int>(path.size());
+      path.push_back(at);
+      for(size_t parent : parents[at]) {
+        if(waiting[parent] > 0) {
+          at = parent;
+          break;
+        }
+      }
+    }
+    /* the loop, from the parent to the child */
+    std::vector<size_t> loop(path.begin() + position[at], path.end());
+    std::reverse(loop.begin(), loop.end());
+    std::string names;
+    for(size_t i : loop) {
+      names += nodes[i].get_name() + " -> ";
+    }
+    names += nodes[loop.front()].get_name();
+    throw shift::core::Exception(
+      "The connections of these components form a loop: " + names +
+      ". Each sets an input of the next, or the next reads an output of it "
+      "that depends on its inputs, so each would need the other's result of "
+      "the same evaluation. Remove one of the connections, or read an "
+      "output that depends only on the state (a sensor's signal, or an "
+      "output its component marks so)");
+  }
+  signal_chain_.clear();
+  /* the outputs that depend only on the state first, so that any component
+  may read them */
+  for(size_t i = 0; i < n; i++) {
+    if(state_outputs[i] && !nodes[i].sensor) {
+      SignalNode node = nodes[i];
+      node.state_outputs = true;
+      signal_chain_.push_back(node);
+    }
+  }
+  std::string described;
+  for(size_t i : order) {
+    nodes[i].level = level[i];
+    signal_chain_.push_back(nodes[i]);
+    described += "\n  " + std::to_string(level[i]) + "  " + nodes[i].get_name();
+  }
+  SHIFT_DEBUG("Signal chain (level, component):" + described);
+  signal_chain_sources_.clear();
+  for(List* list : lists) {
+    signal_chain_sources_.push_back(list);
+  }
+}
+
+void shift::core::Context::EnsureSignalChain() {
+  size_t k = 0;
+  bool same = signal_chain_sources_.size() == active_sensors_.size() +
+                                                active_controllers_.size() +
+                                                active_force_modules_.size();
+  auto check = [&](const shift::core::parameter::List* list) {
+    same = same && signal_chain_sources_[k++] == list;
+  };
+  if(same) {
+    for(auto sensor : active_sensors_) {
+      check(sensor);
+    }
+    for(auto controller : active_controllers_) {
+      check(controller);
+    }
+    for(auto force_module : active_force_modules_) {
+      check(force_module);
+    }
+  }
+  if(!same) {
+    SortSignalChain();
+  }
+}
+
 void shift::core::Context::LoadExactShapes() {
   bool cad = false;
   for(auto geometry : active_collision_geometry_) {
@@ -1133,7 +1393,7 @@ void shift::core::Context::LoadEnvironment() {
     if(shift::core::utility::IsResourcePath(sky.get_filename())) {
       sky.set_path(sky.get_filename());
     } else {
-      sky.set_path(FindFile(sky.get_filename()));
+      sky.set_path(FindFile(sky.get_filename(), sky.get_source()));
       if(sky.get_path().empty()) {
         SHIFT_WARNING("environment: sky: file " + sky.get_filename() +
                       " not found; drawn as a gradient sky");
@@ -1196,7 +1456,7 @@ void shift::core::Context::LoadSurfaceMaterials() {
       if(shift::core::utility::IsResourcePath(name)) {
         return name;
       }
-      const std::string path = FindFile(name);
+      const std::string path = FindFile(name, material->get_source());
       if(path.empty()) {
         SHIFT_WARNING("surface material " + material->get_name() + ": " +
                       what + " " + name + " not found; drawn without it");
@@ -2670,7 +2930,8 @@ static void FreeCoordinates(const ksl_SE3_t& d, const ksl_screw_t& v,
 
 void shift::core::Context::SetToInitialConditions() {
   // std::cout << "setting initial conditions:" << std::endl;
-  assert(dq_);
+  /* none for a model without bodies, such as an environment on its own */
+  assert(dq_ || get_state_count() == 0);
   unsigned int q_offset = 0;
   unsigned int dq_offset = 0;
   for(unsigned int i = 0; i < active_joints_.size(); i++) {
@@ -3957,6 +4218,51 @@ std::string shift::core::Context::FindFile(const std::string& name) {
     const auto absolute = std::filesystem::absolute(file, error);
     if(!error && !shift::core::utility::IsResourcePath(file)) {
       file_names_[name] = absolute.lexically_normal().string();
+      files_found_[{std::string(), name}] = file_names_[name];
+    }
+  }
+  return file;
+}
+
+std::string shift::core::Context::FindFile(
+  const std::string& name,
+  const shift::core::parameter::List::Source* source) {
+  if(!source || name.empty() || std::filesystem::path(name).is_absolute() ||
+     shift::core::utility::IsResourcePath(name)) {
+    return FindFile(name);
+  }
+  std::vector<std::filesystem::path> candidates{
+    std::filesystem::path(source->file).parent_path() / name};
+  for(const std::string& directory : source->include_directories) {
+    candidates.push_back(std::filesystem::path(directory) / name);
+  }
+  std::string file;
+  for(const auto& candidate : candidates) {
+    const std::string path = candidate.lexically_normal().string();
+    /* a log's files are mapped by the paths they were found at */
+    const auto mapped = file_map_.find(path);
+    if(mapped != file_map_.end()) {
+      file = mapped->second;
+      break;
+    }
+    if(shift::core::utility::FileExists(path)) {
+      file = path;
+      break;
+    }
+  }
+  if(file.empty()) {
+    const auto mapped = file_map_.find(name);
+    if(mapped != file_map_.end()) {
+      file = mapped->second;
+    }
+  }
+  if(!file.empty()) {
+    RecordFile(file);
+    std::error_code error;
+    const auto absolute = std::filesystem::absolute(file, error);
+    if(!error) {
+      file_names_[name] = absolute.lexically_normal().string();
+      files_found_[{source->file, name}] = file_names_[name];
     }
   }
   return file;
@@ -4001,15 +4307,20 @@ void shift::core::Context::SetForces(const double t,
     joint->Service(y);
   }
   /* signal chain: sensors measure the state, controllers read the sensors
-  and drive joints, force modules (e.g. tires) apply forces */
-  for(auto& sensor : active_sensors_) {
-    sensor->Update(y.data());
-  }
-  for(auto& controller : active_controllers_) {
-    controller->Service(y.data(), dy.data());
-  }
-  for(auto& force_module : active_force_modules_) {
-    force_module->Service(y.data(), dy.data());
+  and drive joints, force modules (e.g. tires) apply forces, each after the
+  components it reads from or is set by (SortSignalChain) */
+  EnsureSignalChain();
+  for(const auto& node : signal_chain_) {
+    if(node.state_outputs) {
+      node.controller ? node.controller->UpdateStateOutputs(y.data())
+                      : node.force_module->UpdateStateOutputs(y.data());
+    } else if(node.sensor) {
+      node.sensor->Update(y.data());
+    } else if(node.controller) {
+      node.controller->Service(y.data(), dy.data());
+    } else {
+      node.force_module->Service(y.data(), dy.data());
+    }
   }
   /* the free bodies move under the loads applied above */
   EvaluateFreeBodies(y.data(), dy.data());
@@ -4118,6 +4429,10 @@ void shift::core::Context::Simulate() {
   if(active_integrators_.size() == 0 || active_solvers_.size() == 0) {
     throw shift::core::Exception(
       "Error: no active integrators or solvers have been created");
+  }
+  /* such as an environment on its own: nothing moves */
+  if(get_state_count() == 0) {
+    throw shift::core::Exception("The model has no bodies to simulate");
   }
   assert(active_integrators_.size());
   assert(active_solvers_.size());
@@ -4306,18 +4621,22 @@ void shift::core::Context::get_current_time(double& time, double& delta_time) {
 
 void shift::core::Context::WriteStates(const double time,
                                        const std::vector<double>& y) {
-  /* the outputs of this state: the sensors' signals, then the controllers',
-  which read them and set the inputs they drive, then the force modules'
-  (pressures, forces), then the sensors' other outputs, which may report the
-  forces */
-  for(auto& sensor : active_sensors_) {
-    sensor->Update(y.data());
-  }
-  for(auto& controller : active_controllers_) {
-    controller->UpdateOutputs(time, y.data());
-  }
-  for(auto& force_module : active_force_modules_) {
-    force_module->UpdateOutputs(time, y.data());
+  /* the outputs of this state, in the order of the signal chain: the
+  sensors' signals, the controllers', which read them and set the inputs
+  they drive, and the force modules' (pressures, forces); then the sensors'
+  other outputs, which may report the forces */
+  EnsureSignalChain();
+  for(const auto& node : signal_chain_) {
+    if(node.state_outputs) {
+      node.controller ? node.controller->UpdateStateOutputs(y.data())
+                      : node.force_module->UpdateStateOutputs(y.data());
+    } else if(node.sensor) {
+      node.sensor->Update(y.data());
+    } else if(node.controller) {
+      node.controller->UpdateOutputs(time, y.data());
+    } else {
+      node.force_module->UpdateOutputs(time, y.data());
+    }
   }
   for(auto& sensor : active_sensors_) {
     sensor->UpdateOutputs(time, y.data());

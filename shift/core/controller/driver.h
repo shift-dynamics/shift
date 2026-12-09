@@ -62,8 +62,8 @@ throttle is \f$k_t e\f$ and the brake \f$-k_b e\f$, each from 0 to 1, with
 the end of an open path, the brake is full. The gear is 1 plus the number of
 shift_speeds below the speed.
 
-The driver sets nothing itself: its outputs are read by map controllers
-after it in the model file, which set the inputs of the vehicle through a
+The driver sets nothing itself: its outputs are read by map controllers,
+which are evaluated after it (Context::SortSignalChain) and set the inputs of the vehicle through a
 curve: the steering angle to the target of the steering rack's controller,
 by the steering ratio; the throttle to the engine; the brake to the
 pressures of the brakes; the gear to the transmission.

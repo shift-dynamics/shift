@@ -20,6 +20,7 @@ SHIFT_GPU_REQUIRED is set. */
 #include "shift/core/sph/cpu_solver.h"
 #include "shift/core/sph/gpu_solver.h"
 #include "shift/core/sph/sph.h"
+#include "test/options.h"
 
 static const float kPi = 3.14159265f;
 
@@ -107,7 +108,7 @@ static std::unique_ptr<shift::core::gpu::Device> TestDevice() {
   try {
     return std::make_unique<shift::core::gpu::Device>();
   } catch(const shift::core::Exception& e) {
-    if(std::getenv("SHIFT_GPU_REQUIRED")) {
+    if(shift::test::Options::is_gpu_required()) {
       ADD_FAILURE() << e.what();
     }
     return nullptr;
