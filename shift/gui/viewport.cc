@@ -1852,7 +1852,6 @@ void shift::gui::Viewport::CreateDeviceResources() {
     axes_mesh_uploaded_ = false;
   }
 
-  using Tables = EnvironmentTables;
   auto make_table = [&](int width, int height) {
     std::unique_ptr<QRhiTexture> texture(
       rhi_->newTexture(QRhiTexture::RGBA16F, QSize(width, height)));
@@ -1860,13 +1859,13 @@ void shift::gui::Viewport::CreateDeviceResources() {
     return texture;
   };
   environment_radiance_ =
-    make_table(Tables::kRadianceWidth, Tables::kRadianceHeight);
+    make_table(EnvironmentTables::kRadianceWidth, EnvironmentTables::kRadianceHeight);
   environment_specular_ =
-    make_table(Tables::kSpecularWidth,
-               Tables::kSpecularHeight * Tables::kRoughnessCount);
+    make_table(EnvironmentTables::kSpecularWidth,
+               EnvironmentTables::kSpecularHeight * EnvironmentTables::kRoughnessCount);
   environment_irradiance_ =
-    make_table(Tables::kIrradianceWidth, Tables::kIrradianceHeight);
-  environment_brdf_ = make_table(Tables::kBrdfCount, Tables::kBrdfCount);
+    make_table(EnvironmentTables::kIrradianceWidth, EnvironmentTables::kIrradianceHeight);
+  environment_brdf_ = make_table(EnvironmentTables::kBrdfCount, EnvironmentTables::kBrdfCount);
   linear_sampler_.reset(rhi_->newSampler(
     QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
     QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
@@ -2079,36 +2078,35 @@ void shift::gui::Viewport::CreatePipelines() {
       creating = false;
     }
   } done{creating_pipelines_};
-  using Binding = QRhiShaderResourceBinding;
-  const auto vertex_fragment = Binding::VertexStage | Binding::FragmentStage;
+  const auto vertex_fragment = QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage;
 
   raster_bindings_->setBindings(
-    {Binding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
-     Binding::uniformBufferWithDynamicOffset(
+    {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
+     QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
        1, vertex_fragment, material_ubo_.get(), sizeof(MaterialUniforms)),
-     Binding::sampledTexture(2, Binding::FragmentStage,
+     QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
                              environment_specular_.get(),
                              environment_sampler_.get()),
-     Binding::sampledTexture(3, Binding::FragmentStage,
+     QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
                              environment_irradiance_.get(),
                              environment_sampler_.get()),
-     Binding::sampledTexture(4, Binding::FragmentStage,
+     QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
                              environment_brdf_.get(), linear_sampler_.get()),
-     Binding::sampledTexture(5, Binding::FragmentStage, texture_array_.get(),
+     QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage, texture_array_.get(),
                              texture_sampler_.get()),
-     Binding::uniformBuffer(8, Binding::FragmentStage, lights_ubo_.get()),
-     Binding::sampledTexture(9, Binding::FragmentStage, ies_texture_.get(),
+     QRhiShaderResourceBinding::uniformBuffer(8, QRhiShaderResourceBinding::FragmentStage, lights_ubo_.get()),
+     QRhiShaderResourceBinding::sampledTexture(9, QRhiShaderResourceBinding::FragmentStage, ies_texture_.get(),
                              linear_sampler_.get()),
-     Binding::sampledTexture(10, Binding::FragmentStage,
+     QRhiShaderResourceBinding::sampledTexture(10, QRhiShaderResourceBinding::FragmentStage,
                              environment_radiance_.get(),
                              environment_sampler_.get()),
-     Binding::bufferLoad(17, Binding::FragmentStage, ground_buffer_.get()),
-     Binding::sampledTexture(18, Binding::FragmentStage,
+     QRhiShaderResourceBinding::bufferLoad(17, QRhiShaderResourceBinding::FragmentStage, ground_buffer_.get()),
+     QRhiShaderResourceBinding::sampledTexture(18, QRhiShaderResourceBinding::FragmentStage,
                              environment_radiance_.get(),
                              environment_sampler_.get()),
-     Binding::sampledTexture(20, Binding::FragmentStage, waves_texture_.get(),
+     QRhiShaderResourceBinding::sampledTexture(20, QRhiShaderResourceBinding::FragmentStage, waves_texture_.get(),
                              waves_sampler_.get()),
-     Binding::sampledTexture(21, Binding::FragmentStage,
+     QRhiShaderResourceBinding::sampledTexture(21, QRhiShaderResourceBinding::FragmentStage,
                              large_texture_array_.get(),
                              texture_sampler_.get())});
   raster_bindings_->create();
@@ -2240,7 +2238,7 @@ void shift::gui::Viewport::CreatePipelines() {
   // back), and the shading of the surface in the target
   fluid_sphere_bindings_.reset(rhi_->newShaderResourceBindings());
   fluid_sphere_bindings_->setBindings(
-    {Binding::uniformBuffer(0, vertex_fragment, fluid_ubo_.get())});
+    {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment, fluid_ubo_.get())});
   fluid_sphere_bindings_->create();
   fluid_sphere_pipeline_.reset(rhi_->newGraphicsPipeline());
   fluid_sphere_pipeline_->setShaderStages(
@@ -2265,11 +2263,11 @@ void shift::gui::Viewport::CreatePipelines() {
   for(int k = 0; k < 2; k++) {
     fluid_blur_bindings_[k].reset(rhi_->newShaderResourceBindings());
     fluid_blur_bindings_[k]->setBindings(
-      {Binding::sampledTexture(0, Binding::FragmentStage,
+      {QRhiShaderResourceBinding::sampledTexture(0, QRhiShaderResourceBinding::FragmentStage,
                                fluid_depth_[k].get(), sampler_.get()),
-       Binding::uniformBuffer(1, Binding::FragmentStage, fluid_ubo_.get()),
-       Binding::uniformBufferWithDynamicOffset(
-         2, Binding::FragmentStage, fluid_level_ubo_.get(),
+       QRhiShaderResourceBinding::uniformBuffer(1, QRhiShaderResourceBinding::FragmentStage, fluid_ubo_.get()),
+       QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+         2, QRhiShaderResourceBinding::FragmentStage, fluid_level_ubo_.get(),
          4 * sizeof(float))});
     fluid_blur_bindings_[k]->create();
     fluid_blur_pipeline_[k].reset(rhi_->newGraphicsPipeline());
@@ -2286,25 +2284,25 @@ void shift::gui::Viewport::CreatePipelines() {
 
   fluid_bindings_.reset(rhi_->newShaderResourceBindings());
   fluid_bindings_->setBindings(
-    {Binding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
-     Binding::uniformBufferWithDynamicOffset(
+    {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
+     QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
        1, vertex_fragment, material_ubo_.get(), sizeof(MaterialUniforms)),
-     Binding::sampledTexture(2, Binding::FragmentStage,
+     QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
                              environment_specular_.get(),
                              linear_sampler_.get()),
-     Binding::sampledTexture(3, Binding::FragmentStage,
+     QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
                              environment_irradiance_.get(),
                              linear_sampler_.get()),
-     Binding::sampledTexture(4, Binding::FragmentStage,
+     QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
                              environment_brdf_.get(), linear_sampler_.get()),
-     Binding::sampledTexture(5, Binding::FragmentStage, texture_array_.get(),
+     QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage, texture_array_.get(),
                              texture_sampler_.get()),
-     Binding::uniformBuffer(8, Binding::FragmentStage, lights_ubo_.get()),
-     Binding::sampledTexture(9, Binding::FragmentStage, ies_texture_.get(),
+     QRhiShaderResourceBinding::uniformBuffer(8, QRhiShaderResourceBinding::FragmentStage, lights_ubo_.get()),
+     QRhiShaderResourceBinding::sampledTexture(9, QRhiShaderResourceBinding::FragmentStage, ies_texture_.get(),
                              linear_sampler_.get()),
-     Binding::sampledTexture(10, Binding::FragmentStage,
+     QRhiShaderResourceBinding::sampledTexture(10, QRhiShaderResourceBinding::FragmentStage,
                              fluid_depth_[0].get(), sampler_.get()),
-     Binding::uniformBuffer(11, Binding::FragmentStage, fluid_ubo_.get())});
+     QRhiShaderResourceBinding::uniformBuffer(11, QRhiShaderResourceBinding::FragmentStage, fluid_ubo_.get())});
   fluid_bindings_->create();
   fluid_pipeline_.reset(make_pipeline("fullscreen.vert.qsb", "fluid.frag.qsb",
                                       fluid_bindings_.get(), true));
@@ -2348,42 +2346,42 @@ void shift::gui::Viewport::CreatePipelines() {
   terrain_pipeline_.reset();
   if(tessellation_supported_ && !gpu_terrains_.empty()) {
     const auto tessellation =
-      Binding::TessellationControlStage | Binding::TessellationEvaluationStage;
+      QRhiShaderResourceBinding::TessellationControlStage | QRhiShaderResourceBinding::TessellationEvaluationStage;
     for(auto& gpu : gpu_terrains_) {
       gpu.bindings.reset(rhi_->newShaderResourceBindings());
       gpu.bindings->setBindings(
-        {Binding::uniformBuffer(0, vertex_fragment | tessellation,
+        {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment | tessellation,
                                 frame_ubo_.get()),
-         Binding::uniformBufferWithDynamicOffset(
+         QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
            1, vertex_fragment, material_ubo_.get(), sizeof(MaterialUniforms)),
-         Binding::sampledTexture(2, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
                                  environment_specular_.get(),
                                  environment_sampler_.get()),
-         Binding::sampledTexture(3, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
                                  environment_irradiance_.get(),
                                  environment_sampler_.get()),
-         Binding::sampledTexture(4, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
                                  environment_brdf_.get(),
                                  linear_sampler_.get()),
-         Binding::sampledTexture(5, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage,
                                  texture_array_.get(), texture_sampler_.get()),
-         Binding::uniformBuffer(6, Binding::VertexStage | tessellation,
+         QRhiShaderResourceBinding::uniformBuffer(6, QRhiShaderResourceBinding::VertexStage | tessellation,
                                 gpu.uniforms.get()),
-         Binding::sampledTexture(7, tessellation, gpu.control_points.get(),
+         QRhiShaderResourceBinding::sampledTexture(7, tessellation, gpu.control_points.get(),
                                  sampler_.get()),
-         Binding::bufferLoad(10, Binding::VertexStage | tessellation,
+         QRhiShaderResourceBinding::bufferLoad(10, QRhiShaderResourceBinding::VertexStage | tessellation,
                              gpu.tiles.get()),
-         Binding::uniformBuffer(8, Binding::FragmentStage, lights_ubo_.get()),
-         Binding::sampledTexture(9, Binding::FragmentStage,
+         QRhiShaderResourceBinding::uniformBuffer(8, QRhiShaderResourceBinding::FragmentStage, lights_ubo_.get()),
+         QRhiShaderResourceBinding::sampledTexture(9, QRhiShaderResourceBinding::FragmentStage,
                                  ies_texture_.get(), linear_sampler_.get()),
-         Binding::bufferLoad(17, Binding::FragmentStage,
+         QRhiShaderResourceBinding::bufferLoad(17, QRhiShaderResourceBinding::FragmentStage,
                              ground_buffer_.get()),
-         Binding::sampledTexture(18, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(18, QRhiShaderResourceBinding::FragmentStage,
                                  environment_radiance_.get(),
                                  environment_sampler_.get()),
-         Binding::sampledTexture(20, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(20, QRhiShaderResourceBinding::FragmentStage,
                                  waves_texture_.get(), waves_sampler_.get()),
-         Binding::sampledTexture(21, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(21, QRhiShaderResourceBinding::FragmentStage,
                                  large_texture_array_.get(),
                                  texture_sampler_.get())});
       gpu.bindings->create();
@@ -2417,53 +2415,53 @@ void shift::gui::Viewport::CreatePipelines() {
   cad_pipeline_.reset();
   if(tessellation_supported_ && !gpu_cads_.empty()) {
     const auto tessellation =
-      Binding::TessellationControlStage | Binding::TessellationEvaluationStage;
+      QRhiShaderResourceBinding::TessellationControlStage | QRhiShaderResourceBinding::TessellationEvaluationStage;
     const auto all = vertex_fragment | tessellation;
     for(auto& gpu : gpu_cads_) {
       gpu.bindings.reset(rhi_->newShaderResourceBindings());
       gpu.bindings->setBindings(
-        {Binding::uniformBuffer(0, all, frame_ubo_.get()),
-         Binding::uniformBufferWithDynamicOffset(
+        {QRhiShaderResourceBinding::uniformBuffer(0, all, frame_ubo_.get()),
+         QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
            1, vertex_fragment, material_ubo_.get(), sizeof(MaterialUniforms)),
-         Binding::sampledTexture(2, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
                                  environment_specular_.get(),
                                  environment_sampler_.get()),
-         Binding::sampledTexture(3, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
                                  environment_irradiance_.get(),
                                  environment_sampler_.get()),
-         Binding::sampledTexture(4, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
                                  environment_brdf_.get(),
                                  linear_sampler_.get()),
-         Binding::sampledTexture(5, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage,
                                  texture_array_.get(), texture_sampler_.get()),
-         Binding::uniformBuffer(6, Binding::FragmentStage | tessellation,
+         QRhiShaderResourceBinding::uniformBuffer(6, QRhiShaderResourceBinding::FragmentStage | tessellation,
                                 cad_ubo_.get()),
-         Binding::uniformBuffer(8, Binding::FragmentStage, lights_ubo_.get()),
-         Binding::sampledTexture(9, Binding::FragmentStage,
+         QRhiShaderResourceBinding::uniformBuffer(8, QRhiShaderResourceBinding::FragmentStage, lights_ubo_.get()),
+         QRhiShaderResourceBinding::sampledTexture(9, QRhiShaderResourceBinding::FragmentStage,
                                  ies_texture_.get(), linear_sampler_.get()),
-         Binding::bufferLoad(10, all, gpu.faces.get()),
-         Binding::bufferLoad(11, all, gpu.curves.get()),
-         Binding::bufferLoad(12, all, gpu.patches.get()),
-         Binding::bufferLoad(13, all, gpu.points.get()),
-         Binding::bufferLoad(14, all, gpu.knots.get()),
-         Binding::bufferLoad(15, Binding::FragmentStage, gpu.segments.get()),
-         Binding::bufferLoad(16, Binding::FragmentStage,
+         QRhiShaderResourceBinding::bufferLoad(10, all, gpu.faces.get()),
+         QRhiShaderResourceBinding::bufferLoad(11, all, gpu.curves.get()),
+         QRhiShaderResourceBinding::bufferLoad(12, all, gpu.patches.get()),
+         QRhiShaderResourceBinding::bufferLoad(13, all, gpu.points.get()),
+         QRhiShaderResourceBinding::bufferLoad(14, all, gpu.knots.get()),
+         QRhiShaderResourceBinding::bufferLoad(15, QRhiShaderResourceBinding::FragmentStage, gpu.segments.get()),
+         QRhiShaderResourceBinding::bufferLoad(16, QRhiShaderResourceBinding::FragmentStage,
                              gpu.trim_index.get()),
-         Binding::bufferLoad(17, Binding::FragmentStage,
+         QRhiShaderResourceBinding::bufferLoad(17, QRhiShaderResourceBinding::FragmentStage,
                              ground_buffer_.get()),
-         Binding::sampledTexture(18, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(18, QRhiShaderResourceBinding::FragmentStage,
                                  environment_radiance_.get(),
                                  environment_sampler_.get()),
-         Binding::sampledTexture(20, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(20, QRhiShaderResourceBinding::FragmentStage,
                                  waves_texture_.get(), waves_sampler_.get()),
-         Binding::sampledTexture(21, Binding::FragmentStage,
+         QRhiShaderResourceBinding::sampledTexture(21, QRhiShaderResourceBinding::FragmentStage,
                                  large_texture_array_.get(),
                                  texture_sampler_.get()),
          // the deformation of a flexible body's (flex_field.glsl)
-         Binding::bufferLoad(22, tessellation,
+         QRhiShaderResourceBinding::bufferLoad(22, tessellation,
                              gpu.flex >= 0 ? flex_gpu_->get_cad_grids(gpu.flex)
                                            : cad_rigid_grids_.get()),
-         Binding::bufferLoad(23, tessellation,
+         QRhiShaderResourceBinding::bufferLoad(23, tessellation,
                              gpu.flex >= 0 ? flex_gpu_->get_cad_field(gpu.flex)
                                            : cad_rigid_grids_.get())});
       gpu.bindings->create();
@@ -2503,8 +2501,8 @@ void shift::gui::Viewport::CreatePipelines() {
     return;
   }
 
-  const auto compute = Binding::ComputeStage;
-  auto make_bindings = [&](std::initializer_list<Binding> bindings) {
+  const auto compute = QRhiShaderResourceBinding::ComputeStage;
+  auto make_bindings = [&](std::initializer_list<QRhiShaderResourceBinding> bindings) {
     std::unique_ptr<QRhiShaderResourceBindings> srb(
       rhi_->newShaderResourceBindings());
     srb->setBindings(bindings);
@@ -2512,54 +2510,54 @@ void shift::gui::Viewport::CreatePipelines() {
     return srb;
   };
   auto load = [&](int binding, const std::unique_ptr<QRhiTexture>& texture) {
-    return Binding::imageLoad(binding, compute, texture.get(), 0);
+    return QRhiShaderResourceBinding::imageLoad(binding, compute, texture.get(), 0);
   };
   auto store = [&](int binding, const std::unique_ptr<QRhiTexture>& texture) {
-    return Binding::imageStore(binding, compute, texture.get(), 0);
+    return QRhiShaderResourceBinding::imageStore(binding, compute, texture.get(), 0);
   };
   // slot 0 of the denoiser uniforms
-  const Binding denoise_uniforms = Binding::uniformBuffer(
+  const QRhiShaderResourceBinding denoise_uniforms = QRhiShaderResourceBinding::uniformBuffer(
     0, compute, svgf_ubo_.get(), 0, sizeof(DenoiseUniforms));
-  const Binding instances =
-    Binding::bufferLoad(1, compute, rt_instance_buffer_.get());
+  const QRhiShaderResourceBinding instances =
+    QRhiShaderResourceBinding::bufferLoad(1, compute, rt_instance_buffer_.get());
 
   // parity p writes set p of the G-buffer and the history, reading set q
   for(int p = 0; p < 2; p++) {
     const int q = 1 - p;
     rt_bindings_[p] = make_bindings(
       {store(0, rt_illumination_),
-       Binding::uniformBuffer(1, compute, rt_ubo_.get()),
-       Binding::bufferLoad(2, compute, rt_triangle_buffer_.get()),
-       Binding::bufferLoad(3, compute, rt_node_buffer_.get()),
-       Binding::bufferLoad(4, compute, rt_instance_buffer_.get()),
-       Binding::imageLoadStore(5, compute, rt_accumulation_.get(), 0),
-       Binding::sampledTexture(6, compute, texture_array_.get(),
+       QRhiShaderResourceBinding::uniformBuffer(1, compute, rt_ubo_.get()),
+       QRhiShaderResourceBinding::bufferLoad(2, compute, rt_triangle_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoad(3, compute, rt_node_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoad(4, compute, rt_instance_buffer_.get()),
+       QRhiShaderResourceBinding::imageLoadStore(5, compute, rt_accumulation_.get(), 0),
+       QRhiShaderResourceBinding::sampledTexture(6, compute, texture_array_.get(),
                                texture_sampler_.get()),
        store(7, rt_position_[p]), store(8, rt_normal_[p]),
        store(9, rt_albedo_), store(10, rt_direct_),
-       Binding::bufferLoad(11, compute, rt_instance_node_buffer_.get()),
-       Binding::uniformBuffer(12, compute, lights_ubo_.get()),
-       Binding::sampledTexture(13, compute, ies_texture_.get(),
+       QRhiShaderResourceBinding::bufferLoad(11, compute, rt_instance_node_buffer_.get()),
+       QRhiShaderResourceBinding::uniformBuffer(12, compute, lights_ubo_.get()),
+       QRhiShaderResourceBinding::sampledTexture(13, compute, ies_texture_.get(),
                                linear_sampler_.get()),
-       Binding::bufferLoad(14, compute, rt_triangle_face_buffer_.get()),
-       Binding::bufferLoad(15, compute, rt_cad_face_buffer_.get()),
-       Binding::bufferLoad(16, compute, rt_cad_segment_buffer_.get()),
-       Binding::bufferLoad(17, compute, rt_cad_trim_index_buffer_.get()),
-       Binding::sampledTexture(18, compute, environment_radiance_.get(),
+       QRhiShaderResourceBinding::bufferLoad(14, compute, rt_triangle_face_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoad(15, compute, rt_cad_face_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoad(16, compute, rt_cad_segment_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoad(17, compute, rt_cad_trim_index_buffer_.get()),
+       QRhiShaderResourceBinding::sampledTexture(18, compute, environment_radiance_.get(),
                                environment_sampler_.get()),
-       Binding::bufferLoad(19, compute, ground_buffer_.get()),
-       Binding::sampledTexture(20, compute, waves_texture_.get(),
+       QRhiShaderResourceBinding::bufferLoad(19, compute, ground_buffer_.get()),
+       QRhiShaderResourceBinding::sampledTexture(20, compute, waves_texture_.get(),
                                waves_sampler_.get()),
-       Binding::sampledTexture(21, compute, large_texture_array_.get(),
+       QRhiShaderResourceBinding::sampledTexture(21, compute, large_texture_array_.get(),
                                texture_sampler_.get()),
        store(22, rt_sun_),
-       Binding::bufferLoad(23, compute, rt_triangle_motion_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoad(23, compute, rt_triangle_motion_buffer_.get()),
        store(24, rt_motion_)});
     sun_shadow_bindings_[p] = make_bindings(
       {denoise_uniforms, load(1, rt_position_[p]), load(2, rt_normal_[p]),
        load(3, rt_sun_),
-       Binding::imageLoadStore(4, compute, rt_direct_.get(), 0),
-       Binding::imageLoadStore(5, compute, rt_accumulation_.get(), 0),
+       QRhiShaderResourceBinding::imageLoadStore(4, compute, rt_direct_.get(), 0),
+       QRhiShaderResourceBinding::imageLoadStore(5, compute, rt_accumulation_.get(), 0),
        store(6, rt_sun_passed_[p])});
     svgf_temporal_bindings_[p] = make_bindings(
       {denoise_uniforms, instances, load(2, rt_illumination_),
@@ -2575,12 +2573,12 @@ void shift::gui::Viewport::CreatePipelines() {
        store(5, rt_filter_[0])});
     for(int d = 0; d < 2; d++) {
       svgf_atrous_bindings_[p][d] = make_bindings(
-        {Binding::uniformBufferWithDynamicOffset(0, compute, svgf_ubo_.get(),
+        {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(0, compute, svgf_ubo_.get(),
                                                  sizeof(DenoiseUniforms)),
          load(1, rt_position_[p]), load(2, rt_normal_[p]),
          load(3, rt_filter_[d]), store(4, rt_filter_[1 - d]),
          // the first iteration's output becomes the history illumination
-         Binding::imageLoadStore(5, compute,
+         QRhiShaderResourceBinding::imageLoadStore(5, compute,
                                  rt_history_illumination_[p].get(), 0)});
     }
     // an odd number of iterations ends in rt_filter_[1]
@@ -2596,7 +2594,7 @@ void shift::gui::Viewport::CreatePipelines() {
        load(8, rt_position_[q]), load(9, rt_normal_[p]),
        load(10, rt_normal_[q]), load(11, rt_illumination_),
        load(12, rt_albedo_), load(13, rt_direct_),
-       Binding::imageLoadStore(14, compute, rt_upscaled_mean_.get(), 0),
+       QRhiShaderResourceBinding::imageLoadStore(14, compute, rt_upscaled_mean_.get(), 0),
        load(15, rt_sun_passed_[p]), load(16, rt_sun_passed_[q]),
        load(17, rt_motion_)});
     if(dlss_active_) {
@@ -2637,8 +2635,8 @@ void shift::gui::Viewport::CreatePipelines() {
   }
 
   // DLSS's output is at the target's size, as rt_output_ is
-  blit_bindings_->setBindings({Binding::sampledTexture(
-    0, Binding::FragmentStage,
+  blit_bindings_->setBindings({QRhiShaderResourceBinding::sampledTexture(
+    0, QRhiShaderResourceBinding::FragmentStage,
     dlss_active_ ? dlss_output_.get() : rt_output_.get(), sampler_.get())});
   blit_bindings_->create();
   blit_pipeline_.reset(make_pipeline("fullscreen.vert.qsb", "blit.frag.qsb",
@@ -5338,8 +5336,7 @@ void shift::gui::Viewport::TriangulateCad() {
     float scale[4];
     int32_t control[4];
   };
-  using Binding = QRhiShaderResourceBinding;
-  const auto compute = Binding::ComputeStage;
+  const auto compute = QRhiShaderResourceBinding::ComputeStage;
   // the pipeline, made once (on a worker thread, CreatePipeline: the CADs
   // are triangulated in the frame after it is made); laid out with
   // placeholder buffers, as the bindings of each CAD are
@@ -5356,18 +5353,18 @@ void shift::gui::Viewport::TriangulateCad() {
     };
     cad_triangulate_layout_.reset(rhi_->newShaderResourceBindings());
     cad_triangulate_layout_->setBindings(
-      {Binding::uniformBuffer(0, compute,
+      {QRhiShaderResourceBinding::uniformBuffer(0, compute,
                               dummy(QRhiBuffer::Dynamic,
                                     QRhiBuffer::UniformBuffer,
                                     sizeof(Params))),
-       Binding::bufferLoad(1, compute, storage()),
-       Binding::bufferStore(2, compute, storage()),
-       Binding::bufferStore(3, compute, storage()),
-       Binding::bufferLoad(10, compute, storage()),
-       Binding::bufferLoad(11, compute, storage()),
-       Binding::bufferLoad(12, compute, storage()),
-       Binding::bufferLoad(13, compute, storage()),
-       Binding::bufferLoad(14, compute, storage())});
+       QRhiShaderResourceBinding::bufferLoad(1, compute, storage()),
+       QRhiShaderResourceBinding::bufferStore(2, compute, storage()),
+       QRhiShaderResourceBinding::bufferStore(3, compute, storage()),
+       QRhiShaderResourceBinding::bufferLoad(10, compute, storage()),
+       QRhiShaderResourceBinding::bufferLoad(11, compute, storage()),
+       QRhiShaderResourceBinding::bufferLoad(12, compute, storage()),
+       QRhiShaderResourceBinding::bufferLoad(13, compute, storage()),
+       QRhiShaderResourceBinding::bufferLoad(14, compute, storage())});
     cad_triangulate_layout_->create();
     cad_triangulate_pipeline_.reset(rhi_->newComputePipeline());
     cad_triangulate_pipeline_->setShaderStage(
@@ -5455,15 +5452,15 @@ void shift::gui::Viewport::TriangulateCad() {
     std::unique_ptr<QRhiShaderResourceBindings> bindings(
       rhi_->newShaderResourceBindings());
     bindings->setBindings(
-      {Binding::uniformBuffer(0, compute, params_buffer.get()),
-       Binding::bufferLoad(1, compute, job_buffer),
-       Binding::bufferStore(2, compute, triangles.get()),
-       Binding::bufferStore(3, compute, triangle_faces.get()),
-       Binding::bufferLoad(10, compute, faces),
-       Binding::bufferLoad(11, compute, curves),
-       Binding::bufferLoad(12, compute, patches),
-       Binding::bufferLoad(13, compute, points),
-       Binding::bufferLoad(14, compute, knots)});
+      {QRhiShaderResourceBinding::uniformBuffer(0, compute, params_buffer.get()),
+       QRhiShaderResourceBinding::bufferLoad(1, compute, job_buffer),
+       QRhiShaderResourceBinding::bufferStore(2, compute, triangles.get()),
+       QRhiShaderResourceBinding::bufferStore(3, compute, triangle_faces.get()),
+       QRhiShaderResourceBinding::bufferLoad(10, compute, faces),
+       QRhiShaderResourceBinding::bufferLoad(11, compute, curves),
+       QRhiShaderResourceBinding::bufferLoad(12, compute, patches),
+       QRhiShaderResourceBinding::bufferLoad(13, compute, points),
+       QRhiShaderResourceBinding::bufferLoad(14, compute, knots)});
     bindings->create();
 
     QRhiCommandBuffer* cb = nullptr;

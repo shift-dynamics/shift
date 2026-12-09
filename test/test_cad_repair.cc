@@ -17,107 +17,87 @@ files of examples/cad */
 #include "shift/core/cad/repair.h"
 #include "shift/core/cad/step_reader.h"
 
-using shift::core::cad::Curve2;
-using shift::core::cad::Curve3;
-using shift::core::cad::CurvePoint;
-using shift::core::cad::Distance;
-using shift::core::cad::Face;
-using shift::core::cad::Model;
-using shift::core::cad::Pcurve;
-using shift::core::cad::ProjectToCurve;
-using shift::core::cad::ProjectToSurface;
-using shift::core::cad::RepairReport;
-using shift::core::cad::SignedArea;
-using shift::core::cad::Surface;
-using shift::core::cad::SurfacePoint;
-using shift::core::cad::TrimCurve;
-using shift::core::cad::TrimLoop;
-using shift::core::cad::TrimPoint;
-using shift::core::cad::TrimPolygon;
-using shift::core::cad::Vec2;
-using shift::core::cad::Vec3;
-
 /* derivatives of a surface against central differences, and projection of
 its points back to their parameters */
-static void ExpectSurface(const Model& m, const Surface& s,
-                          const std::vector<Vec2>& params) {
+static void ExpectSurface(const shift::core::cad::Model& m, const shift::core::cad::Surface& s,
+                          const std::vector<shift::core::cad::Vec2>& params) {
   const double h = 1e-6;
-  for(const Vec2& uv : params) {
-    Vec3 du, dv;
-    Vec3 p = SurfacePoint(m, s, uv[0], uv[1], &du, &dv);
-    Vec3 pu0 = SurfacePoint(m, s, uv[0] - h, uv[1]);
-    Vec3 pu1 = SurfacePoint(m, s, uv[0] + h, uv[1]);
-    Vec3 pv0 = SurfacePoint(m, s, uv[0], uv[1] - h);
-    Vec3 pv1 = SurfacePoint(m, s, uv[0], uv[1] + h);
+  for(const shift::core::cad::Vec2& uv : params) {
+    shift::core::cad::Vec3 du, dv;
+    shift::core::cad::Vec3 p = shift::core::cad::SurfacePoint(m, s, uv[0], uv[1], &du, &dv);
+    shift::core::cad::Vec3 pu0 = shift::core::cad::SurfacePoint(m, s, uv[0] - h, uv[1]);
+    shift::core::cad::Vec3 pu1 = shift::core::cad::SurfacePoint(m, s, uv[0] + h, uv[1]);
+    shift::core::cad::Vec3 pv0 = shift::core::cad::SurfacePoint(m, s, uv[0], uv[1] - h);
+    shift::core::cad::Vec3 pv1 = shift::core::cad::SurfacePoint(m, s, uv[0], uv[1] + h);
     for(int k = 0; k < 3; ++k) {
       EXPECT_NEAR(du[k], (pu1[k] - pu0[k]) / (2 * h), 1e-6)
         << "type " << static_cast<int>(s.type) << " du " << k;
       EXPECT_NEAR(dv[k], (pv1[k] - pv0[k]) / (2 * h), 1e-6)
         << "type " << static_cast<int>(s.type) << " dv " << k;
     }
-    Vec2 guess{uv[0] + 0.01, uv[1] + 0.01};
-    Vec2 q;
-    ASSERT_TRUE(ProjectToSurface(m, s, p, q, &guess));
+    shift::core::cad::Vec2 guess{uv[0] + 0.01, uv[1] + 0.01};
+    shift::core::cad::Vec2 q;
+    ASSERT_TRUE(shift::core::cad::ProjectToSurface(m, s, p, q, &guess));
     EXPECT_NEAR(q[0], uv[0], 1e-8) << "type " << static_cast<int>(s.type);
     EXPECT_NEAR(q[1], uv[1], 1e-8) << "type " << static_cast<int>(s.type);
     // a point off the surface along its normal projects to the same place
-    Vec3 n{du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2],
+    shift::core::cad::Vec3 n{du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2],
            du[0] * dv[1] - du[1] * dv[0]};
     const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    Vec3 off{p[0] + 0.01 * n[0] / len, p[1] + 0.01 * n[1] / len,
+    shift::core::cad::Vec3 off{p[0] + 0.01 * n[0] / len, p[1] + 0.01 * n[1] / len,
              p[2] + 0.01 * n[2] / len};
-    ASSERT_TRUE(ProjectToSurface(m, s, off, q, &guess));
-    EXPECT_LT(Distance(SurfacePoint(m, s, q[0], q[1]), p), 1e-8)
+    ASSERT_TRUE(shift::core::cad::ProjectToSurface(m, s, off, q, &guess));
+    EXPECT_LT(shift::core::cad::Distance(shift::core::cad::SurfacePoint(m, s, q[0], q[1]), p), 1e-8)
       << "type " << static_cast<int>(s.type);
   }
 }
 
 TEST(CadEvaluate, SurfaceDerivativesAndProjection) {
-  Model m;
-  Surface s;
+  shift::core::cad::Model m;
+  shift::core::cad::Surface s;
   s.position.origin = {0.1, -0.2, 0.3};
   // a turned frame: x = (0, 1, 0), y = (0, 0, 1), z = (1, 0, 0)
   s.position.x = {0.0, 1.0, 0.0};
   s.position.y = {0.0, 0.0, 1.0};
   s.position.z = {1.0, 0.0, 0.0};
-  const std::vector<Vec2> angles{{0.3, 0.2}, {2.0, -0.4}, {4.5, 1.1}};
+  const std::vector<shift::core::cad::Vec2> angles{{0.3, 0.2}, {2.0, -0.4}, {4.5, 1.1}};
 
-  s.type = Surface::Type::kPlane;
+  s.type = shift::core::cad::Surface::Type::kPlane;
   ExpectSurface(m, s, {{0.3, -0.7}, {2.0, 1.5}});
-  s.type = Surface::Type::kCylinder;
+  s.type = shift::core::cad::Surface::Type::kCylinder;
   s.radius = 0.5;
   ExpectSurface(m, s, angles);
-  s.type = Surface::Type::kCone;
+  s.type = shift::core::cad::Surface::Type::kCone;
   s.semi_angle = 0.4;
   ExpectSurface(m, s, angles);
-  s.type = Surface::Type::kSphere;
+  s.type = shift::core::cad::Surface::Type::kSphere;
   ExpectSurface(m, s, angles);
-  s.type = Surface::Type::kTorus;
+  s.type = shift::core::cad::Surface::Type::kTorus;
   s.minor_radius = 0.2;
   ExpectSurface(m, s, angles);
 
   // a revolution of a quadratic B-spline profile, and an extrusion of it
-  Curve3 profile;
-  profile.type = Curve3::Type::kNurbs;
+  shift::core::cad::Curve3 profile;
+  profile.type = shift::core::cad::Curve3::Type::kNurbs;
   profile.nurbs.degree = 2;
   profile.nurbs.knots = {0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0};
   profile.nurbs.points = {{0.4, 0.3, 0.0}, {0.6, 0.0, 0.5},
                           {0.5, 0.0, 0.9}, {0.7, 0.1, 1.2}};
   profile.nurbs.weights = {1.0, 0.8, 1.2, 1.0};
   m.curves.push_back(profile);
-  Surface r;
-  r.type = Surface::Type::kRevolution;
+  shift::core::cad::Surface r;
+  r.type = shift::core::cad::Surface::Type::kRevolution;
   r.curve = 0;
   ExpectSurface(m, r, {{0.3, 0.2}, {2.0, 0.6}, {4.5, 0.8}});
-  Surface x;
-  x.type = Surface::Type::kExtrusion;
+  shift::core::cad::Surface x;
+  x.type = shift::core::cad::Surface::Type::kExtrusion;
   x.curve = 0;
   x.extrusion = {0.1, 0.9, 0.2};
   ExpectSurface(m, x, {{0.2, 0.3}, {0.6, -0.5}, {0.8, 1.0}});
 
   // a rational B-spline surface: a quarter cylinder
-  Surface n;
-  n.type = Surface::Type::kNurbs;
+  shift::core::cad::Surface n;
+  n.type = shift::core::cad::Surface::Type::kNurbs;
   auto& b = n.nurbs;
   b.u_degree = 2;
   b.v_degree = 1;
@@ -131,36 +111,36 @@ TEST(CadEvaluate, SurfaceDerivativesAndProjection) {
   ExpectSurface(m, n, {{0.2, 0.3}, {0.5, 0.5}, {0.9, 0.7}});
   // every point is 1 from the axis
   for(double u : {0.0, 0.25, 0.5, 0.75, 1.0}) {
-    Vec3 p = SurfacePoint(m, n, u, 0.5);
+    shift::core::cad::Vec3 p = shift::core::cad::SurfacePoint(m, n, u, 0.5);
     EXPECT_NEAR(std::hypot(p[0], p[1]), 1.0, 1e-14);
   }
 }
 
 TEST(CadEvaluate, CurveDerivativesAndProjection) {
-  Curve3 c;
-  c.type = Curve3::Type::kConic;
+  shift::core::cad::Curve3 c;
+  c.type = shift::core::cad::Curve3::Type::kConic;
   c.origin = {1.0, 2.0, 3.0};
   c.a = {0.0, 2.0, 0.0}; // an ellipse
   c.b = {0.0, 0.0, 1.0};
-  Curve3 n;
-  n.type = Curve3::Type::kNurbs;
+  shift::core::cad::Curve3 n;
+  n.type = shift::core::cad::Curve3::Type::kNurbs;
   n.nurbs.degree = 3;
   n.nurbs.knots = {0, 0, 0, 0, 0.3, 0.7, 1, 1, 1, 1};
   n.nurbs.points = {{0, 0, 0}, {1, 1, 0}, {2, -1, 1}, {3, 0, 0},
                     {4, 1, 2}, {5, 0, 0}};
   n.nurbs.weights = {1, 2, 0.5, 1, 1.5, 1};
   const double h = 1e-6;
-  for(const Curve3* curve : {&c, &n}) {
+  for(const shift::core::cad::Curve3* curve : {&c, &n}) {
     for(double t : {0.1, 0.35, 0.69, 0.95}) {
-      Vec3 d;
-      Vec3 p = CurvePoint<3>(*curve, t, &d);
-      Vec3 p0 = CurvePoint<3>(*curve, t - h);
-      Vec3 p1 = CurvePoint<3>(*curve, t + h);
+      shift::core::cad::Vec3 d;
+      shift::core::cad::Vec3 p = shift::core::cad::CurvePoint<3>(*curve, t, &d);
+      shift::core::cad::Vec3 p0 = shift::core::cad::CurvePoint<3>(*curve, t - h);
+      shift::core::cad::Vec3 p1 = shift::core::cad::CurvePoint<3>(*curve, t + h);
       for(int k = 0; k < 3; ++k) {
         EXPECT_NEAR(d[k], (p1[k] - p0[k]) / (2 * h), 1e-6);
       }
       double s = 0.0;
-      ASSERT_TRUE(ProjectToCurve(*curve, p, s));
+      ASSERT_TRUE(shift::core::cad::ProjectToCurve(*curve, p, s));
       EXPECT_NEAR(s, t, 1e-9);
     }
   }
@@ -174,12 +154,12 @@ protected:
     }
   }
 
-  static Model Read(const std::string& name) {
+  static shift::core::cad::Model Read(const std::string& name) {
     return shift::core::cad::ReadStep(std::string(SHIFT_EXAMPLES_DIR) +
                                       "/cad/" + name);
   }
 
-  static int FaceOf(const Model& m, int step_id) {
+  static int FaceOf(const shift::core::cad::Model& m, int step_id) {
     for(size_t i = 0; i < m.faces.size(); ++i) {
       if(m.faces[i].step_id == step_id) {
         return static_cast<int>(i);
@@ -191,47 +171,47 @@ protected:
   /* every trim loop of every face is a closed chain in (u, v), its edge
   pieces lie on their edges' curves, outer loops are counterclockwise and
   holes clockwise */
-  static void ExpectValidTrims(const Model& m) {
-    for(const Face& f : m.faces) {
+  static void ExpectValidTrims(const shift::core::cad::Model& m) {
+    for(const shift::core::cad::Face& f : m.faces) {
       ASSERT_FALSE(f.trims.empty()) << "face #" << f.step_id;
       EXPECT_TRUE(f.trims[0].outer) << "face #" << f.step_id;
-      const Surface& s = m.surfaces[f.surface];
-      for(const TrimLoop& loop : f.trims) {
+      const shift::core::cad::Surface& s = m.surfaces[f.surface];
+      for(const shift::core::cad::TrimLoop& loop : f.trims) {
         const size_t n = loop.curves.size();
         for(size_t i = 0; i < n; ++i) {
-          const TrimCurve& c = loop.curves[i];
-          Vec2 end = TrimPoint(m, c, 1.0);
-          Vec2 next = TrimPoint(m, loop.curves[(i + 1) % n], 0.0);
+          const shift::core::cad::TrimCurve& c = loop.curves[i];
+          shift::core::cad::Vec2 end = shift::core::cad::TrimPoint(m, c, 1.0);
+          shift::core::cad::Vec2 next = shift::core::cad::TrimPoint(m, loop.curves[(i + 1) % n], 0.0);
           EXPECT_LT(std::hypot(end[0] - next[0], end[1] - next[1]), 1e-9)
             << "face #" << f.step_id << " curve " << i;
-          EXPECT_NE(c.kind, TrimCurve::Kind::kGap) << "face #" << f.step_id;
-          if(c.kind != TrimCurve::Kind::kEdge) {
+          EXPECT_NE(c.kind, shift::core::cad::TrimCurve::Kind::kGap) << "face #" << f.step_id;
+          if(c.kind != shift::core::cad::TrimCurve::Kind::kEdge) {
             continue;
           }
           const auto& e = m.edges[c.edge];
-          const Pcurve& pc = e.pcurves[c.pcurve];
+          const shift::core::cad::Pcurve& pc = e.pcurves[c.pcurve];
           EXPECT_EQ(pc.surface, f.surface);
           for(double frac : {0.0, 0.3, 0.5, 0.8, 1.0}) {
             const double sp = c.s0 + frac * (c.s1 - c.s0);
             const double g = (sp - pc.range[0]) / (pc.range[1] - pc.range[0]);
             const double t = e.range[0] + g * (e.range[1] - e.range[0]);
-            Vec2 uv = TrimPoint(m, c, frac);
-            EXPECT_LT(Distance(SurfacePoint(m, s, uv[0], uv[1]),
-                               CurvePoint<3>(m.curves[e.curve], t)),
+            shift::core::cad::Vec2 uv = shift::core::cad::TrimPoint(m, c, frac);
+            EXPECT_LT(shift::core::cad::Distance(shift::core::cad::SurfacePoint(m, s, uv[0], uv[1]),
+                               shift::core::cad::CurvePoint<3>(m.curves[e.curve], t)),
                       1e-6)
               << "face #" << f.step_id << " edge #" << e.step_id;
           }
         }
-        const double area = SignedArea(TrimPolygon(m, loop, 256));
+        const double area = shift::core::cad::SignedArea(shift::core::cad::TrimPolygon(m, loop, 256));
         EXPECT_EQ(area > 0.0, loop.outer) << "face #" << f.step_id;
       }
     }
   }
 
-  static double Area(const Model& m, int face) {
+  static double Area(const shift::core::cad::Model& m, int face) {
     double a = 0.0;
-    for(const TrimLoop& loop : m.faces[face].trims) {
-      a += SignedArea(TrimPolygon(m, loop, 1024));
+    for(const shift::core::cad::TrimLoop& loop : m.faces[face].trims) {
+      a += shift::core::cad::SignedArea(shift::core::cad::TrimPolygon(m, loop, 1024));
     }
     return a;
   }
@@ -241,7 +221,7 @@ protected:
   subtracts its share instead of adding it. Over each face's trims in (u, v)
   by Green's theorem, the integral of F dv around the loops, F the integral
   of p . (dp/du x dp/dv) along u (Gauss-Legendre) */
-  static double Volume(const Model& m, int body) {
+  static double Volume(const shift::core::cad::Model& m, int body) {
     static const double x[5] = {-0.906179845938664, -0.538469310105683, 0.0,
                                 0.538469310105683, 0.906179845938664};
     static const double w[5] = {0.236926885056189, 0.478628670499366,
@@ -250,11 +230,11 @@ protected:
     double volume = 0.0;
     for(int shell : m.bodies[body].shells) {
       for(int fi : m.shells[shell].faces) {
-        const Face& f = m.faces[fi];
-        const Surface& s = m.surfaces[f.surface];
+        const shift::core::cad::Face& f = m.faces[fi];
+        const shift::core::cad::Surface& s = m.surfaces[f.surface];
         auto integrand = [&](double u, double v) {
-          Vec3 du, dv;
-          Vec3 p = SurfacePoint(m, s, u, v, &du, &dv);
+          shift::core::cad::Vec3 du, dv;
+          shift::core::cad::Vec3 p = shift::core::cad::SurfacePoint(m, s, u, v, &du, &dv);
           return p[0] * (du[1] * dv[2] - du[2] * dv[1]) +
                  p[1] * (du[2] * dv[0] - du[0] * dv[2]) +
                  p[2] * (du[0] * dv[1] - du[1] * dv[0]);
@@ -271,11 +251,11 @@ protected:
           return sum;
         };
         double sum = 0.0;
-        for(const TrimLoop& loop : f.trims) {
-          std::vector<Vec2> poly = TrimPolygon(m, loop, 1024);
+        for(const shift::core::cad::TrimLoop& loop : f.trims) {
+          std::vector<shift::core::cad::Vec2> poly = shift::core::cad::TrimPolygon(m, loop, 1024);
           for(size_t i = 0; i < poly.size(); ++i) {
-            const Vec2& a = poly[i];
-            const Vec2& b = poly[(i + 1) % poly.size()];
+            const shift::core::cad::Vec2& a = poly[i];
+            const shift::core::cad::Vec2& b = poly[(i + 1) % poly.size()];
             for(int k = 0; k < 5; ++k) {
               const double t = 0.5 + 0.5 * x[k];
               sum += 0.5 * w[k] * (b[1] - a[1]) *
@@ -290,10 +270,10 @@ protected:
     return volume;
   }
 
-  static int Count(const Face& f, TrimCurve::Kind kind) {
+  static int Count(const shift::core::cad::Face& f, shift::core::cad::TrimCurve::Kind kind) {
     int n = 0;
-    for(const TrimLoop& loop : f.trims) {
-      for(const TrimCurve& c : loop.curves) {
+    for(const shift::core::cad::TrimLoop& loop : f.trims) {
+      for(const shift::core::cad::TrimCurve& c : loop.curves) {
         n += c.kind == kind ? 1 : 0;
       }
     }
@@ -302,8 +282,8 @@ protected:
 };
 
 TEST_F(CadRepair, BoxPcurvesOnPlanes) {
-  Model m = Read("box_mm.step");
-  RepairReport r = shift::core::cad::Repair(m);
+  shift::core::cad::Model m = Read("box_mm.step");
+  shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
   EXPECT_EQ(r.edges_failed, 0);
   EXPECT_EQ(r.vertex_gaps, 0);
   EXPECT_EQ(r.pcurves_checked, 0);
@@ -330,8 +310,8 @@ TEST_F(CadRepair, BoxPcurvesOnPlanes) {
 }
 
 TEST_F(CadRepair, CylinderWithSeam) {
-  Model m = Read("cylinder_inch.step");
-  RepairReport r = shift::core::cad::Repair(m);
+  shift::core::cad::Model m = Read("cylinder_inch.step");
+  shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
   EXPECT_EQ(r.edges_failed, 0);
   EXPECT_EQ(r.pcurves_checked, 5);
   EXPECT_EQ(r.pcurves_replaced, 0);
@@ -352,11 +332,11 @@ TEST_F(CadRepair, CylinderWithSeam) {
     }
   }
   // the seam runs up at u = 2 pi (its first pcurve) and down at u = 0
-  const Face& side = m.faces[FaceOf(m, 50)];
+  const shift::core::cad::Face& side = m.faces[FaceOf(m, 50)];
   int seams = 0;
-  for(const TrimCurve& c : side.trims[0].curves) {
-    if(c.kind == TrimCurve::Kind::kEdge && m.edges[c.edge].step_id == 106) {
-      Vec2 a = TrimPoint(m, c, 0.0), b = TrimPoint(m, c, 1.0);
+  for(const shift::core::cad::TrimCurve& c : side.trims[0].curves) {
+    if(c.kind == shift::core::cad::TrimCurve::Kind::kEdge && m.edges[c.edge].step_id == 106) {
+      shift::core::cad::Vec2 a = shift::core::cad::TrimPoint(m, c, 0.0), b = shift::core::cad::TrimPoint(m, c, 1.0);
       EXPECT_NEAR(a[0], b[0], 1e-12);
       EXPECT_NEAR(a[0], b[1] > a[1] ? 2 * M_PI : 0.0, 1e-12);
       ++seams;
@@ -366,7 +346,7 @@ TEST_F(CadRepair, CylinderWithSeam) {
 }
 
 TEST_F(CadRepair, PcurveOffItsEdgeIsReplaced) {
-  Model m = Read("cylinder_inch.step");
+  shift::core::cad::Model m = Read("cylinder_inch.step");
   // move the bottom circle's pcurve on the cylinder 1 mm up
   for(auto& e : m.edges) {
     if(e.step_id == 100) {
@@ -374,7 +354,7 @@ TEST_F(CadRepair, PcurveOffItsEdgeIsReplaced) {
       e.pcurves[0].curve.origin[1] += 0.001;
     }
   }
-  RepairReport r = shift::core::cad::Repair(m);
+  shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
   EXPECT_EQ(r.pcurves_replaced, 1);
   EXPECT_EQ(r.pcurves_computed, 2);
   EXPECT_LT(r.max_pcurve_deviation, 1e-9);
@@ -383,8 +363,8 @@ TEST_F(CadRepair, PcurveOffItsEdgeIsReplaced) {
 }
 
 TEST_F(CadRepair, RationalPatchKeepsItsPcurves) {
-  Model m = Read("rational_patch.step");
-  RepairReport r = shift::core::cad::Repair(m);
+  shift::core::cad::Model m = Read("rational_patch.step");
+  shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
   EXPECT_EQ(r.pcurves_checked, 4);
   EXPECT_EQ(r.pcurves_replaced, 0);
   EXPECT_EQ(r.pcurves_not_same_parameter, 0);
@@ -395,7 +375,7 @@ TEST_F(CadRepair, RationalPatchKeepsItsPcurves) {
 }
 
 TEST_F(CadRepair, PcurveShortOfItsVertexIsReplaced) {
-  Model m = Read("rational_patch.step");
+  shift::core::cad::Model m = Read("rational_patch.step");
   // the pcurve of B-C, a straight B-spline from (1, 0) to (1, 1), made to
   // stop 1% short of C
   for(auto& e : m.edges) {
@@ -404,7 +384,7 @@ TEST_F(CadRepair, PcurveShortOfItsVertexIsReplaced) {
       e.pcurves[0].curve.nurbs.points[1][1] = 0.99;
     }
   }
-  RepairReport r = shift::core::cad::Repair(m);
+  shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
   EXPECT_EQ(r.pcurves_checked, 4);
   EXPECT_EQ(r.pcurves_replaced, 1);
   EXPECT_EQ(r.gap_segments, 0);
@@ -413,7 +393,7 @@ TEST_F(CadRepair, PcurveShortOfItsVertexIsReplaced) {
 }
 
 TEST_F(CadRepair, RationalPatchPcurvesComputed) {
-  Model m = Read("rational_patch.step");
+  shift::core::cad::Model m = Read("rational_patch.step");
   for(auto& e : m.edges) {
     e.pcurves.clear();
   }
@@ -424,7 +404,7 @@ TEST_F(CadRepair, RationalPatchPcurvesComputed) {
       }
     }
   }
-  RepairReport r = shift::core::cad::Repair(m);
+  shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
   EXPECT_EQ(r.pcurves_computed, 4);
   EXPECT_EQ(r.pcurves_failed, 0);
   EXPECT_LE(r.max_pcurve_deviation, 1e-6);
@@ -433,42 +413,42 @@ TEST_F(CadRepair, RationalPatchPcurvesComputed) {
 }
 
 TEST_F(CadRepair, ConeClosedAtItsApex) {
-  Model m = Read("cone_apex.step");
-  RepairReport r = shift::core::cad::Repair(m);
+  shift::core::cad::Model m = Read("cone_apex.step");
+  shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
   EXPECT_EQ(r.edges_failed, 0);
   EXPECT_EQ(r.pcurves_computed, 2);
   EXPECT_EQ(r.pcurves_exact, 2); // a line in (u, v) on the cone, a circle
   EXPECT_EQ(r.faces_trimmed, 2);
   ExpectValidTrims(m);
-  const Face& side = m.faces[FaceOf(m, 50)];
-  EXPECT_EQ(Count(side, TrimCurve::Kind::kSeam), 2);
-  EXPECT_EQ(Count(side, TrimCurve::Kind::kSingular), 1);
+  const shift::core::cad::Face& side = m.faces[FaceOf(m, 50)];
+  EXPECT_EQ(Count(side, shift::core::cad::TrimCurve::Kind::kSeam), 2);
+  EXPECT_EQ(Count(side, shift::core::cad::TrimCurve::Kind::kSingular), 1);
   // (u, v) of the side: a full turn by the 20 mm of the axis
   EXPECT_NEAR(Area(m, FaceOf(m, 50)), 2 * M_PI * 0.02, 1e-12);
   EXPECT_NEAR(Area(m, FaceOf(m, 51)), M_PI * 1e-4, 1e-8); // a 1024-gon
   // the singular segment is at the apex
-  const Surface& cone = m.surfaces[side.surface];
-  for(const TrimCurve& c : side.trims[0].curves) {
-    if(c.kind == TrimCurve::Kind::kSingular) {
-      Vec3 p = SurfacePoint(m, cone, c.a[0], c.a[1]);
-      EXPECT_LT(Distance(p, {0.0, 0.0, 0.02}), 1e-12);
+  const shift::core::cad::Surface& cone = m.surfaces[side.surface];
+  for(const shift::core::cad::TrimCurve& c : side.trims[0].curves) {
+    if(c.kind == shift::core::cad::TrimCurve::Kind::kSingular) {
+      shift::core::cad::Vec3 p = shift::core::cad::SurfacePoint(m, cone, c.a[0], c.a[1]);
+      EXPECT_LT(shift::core::cad::Distance(p, {0.0, 0.0, 0.02}), 1e-12);
     }
   }
 }
 
 TEST_F(CadRepair, TubeAndDomeWithoutSeams) {
-  Model m = Read("tube_dome.step");
-  RepairReport r = shift::core::cad::Repair(m);
+  shift::core::cad::Model m = Read("tube_dome.step");
+  shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
   EXPECT_EQ(r.pcurves_computed, 3);
   EXPECT_EQ(r.pcurves_exact, 3);
   EXPECT_EQ(r.faces_trimmed, 2);
   ExpectValidTrims(m);
-  const Face& tube = m.faces[FaceOf(m, 40)];
-  const Face& dome = m.faces[FaceOf(m, 41)];
+  const shift::core::cad::Face& tube = m.faces[FaceOf(m, 40)];
+  const shift::core::cad::Face& dome = m.faces[FaceOf(m, 41)];
   ASSERT_EQ(tube.trims.size(), 1u); // the two circles, joined by the cut
-  EXPECT_EQ(Count(tube, TrimCurve::Kind::kSeam), 2);
-  EXPECT_EQ(Count(dome, TrimCurve::Kind::kSeam), 2);
-  EXPECT_EQ(Count(dome, TrimCurve::Kind::kSingular), 1);
+  EXPECT_EQ(Count(tube, shift::core::cad::TrimCurve::Kind::kSeam), 2);
+  EXPECT_EQ(Count(dome, shift::core::cad::TrimCurve::Kind::kSeam), 2);
+  EXPECT_EQ(Count(dome, shift::core::cad::TrimCurve::Kind::kSingular), 1);
   EXPECT_NEAR(Area(m, FaceOf(m, 40)), 2 * M_PI * 0.02, 1e-12);
   EXPECT_NEAR(Area(m, FaceOf(m, 41)), M_PI * M_PI, 1e-12); // up to the pole
 }
@@ -491,9 +471,9 @@ TEST_F(CadRepair, TrackSprocketAndLink) {
          "track_link.step", 60,
          {1.77280e-4, 2.94870e-4, inner, inner, outer, outer, 2.664e-3}}}) {
     SCOPED_TRACE(name);
-    Model m = Read(name);
+    shift::core::cad::Model m = Read(name);
     ASSERT_EQ(m.bodies.size(), volumes.size());
-    RepairReport r = shift::core::cad::Repair(m);
+    shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
     EXPECT_EQ(r.faces, faces);
     EXPECT_EQ(r.faces_trimmed, faces);
     EXPECT_EQ(r.edges_failed, 0);
@@ -522,8 +502,8 @@ TEST_F(CadRepair, HardContactPartsTrimEveryFace) {
        "spline_hole", "shell", "bolt", "nut", "groove", "drum", "brake_shoe",
        "eggcrate_cover"}) {
     SCOPED_TRACE(name);
-    Model m = Read(name + ".step");
-    RepairReport r = shift::core::cad::Repair(m);
+    shift::core::cad::Model m = Read(name + ".step");
+    shift::core::cad::RepairReport r = shift::core::cad::Repair(m);
     EXPECT_EQ(r.faces_trimmed, r.faces);
     EXPECT_EQ(r.edges_failed, 0);
     EXPECT_EQ(r.pcurves_failed, 0);

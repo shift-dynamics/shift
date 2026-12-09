@@ -15,8 +15,6 @@ backlash, the handedness, and a screw that holds its load or is back driven */
 #include "shift/core/force_module/lead_screw.h"
 #include "shift/core/joint/base.h"
 
-using shift::core::force_module::LeadScrew;
-
 /* a screw on a revolute joint inside a carriage on a prismatic joint, both
 about the z axis (down), in a nut that is the fixed body; the load of the
 screw is its mass */
@@ -67,9 +65,9 @@ static void Load(shift::core::Context& context, const std::string& screw,
   }
 }
 
-static LeadScrew* Find(shift::core::Context& context) {
+static shift::core::force_module::LeadScrew* Find(shift::core::Context& context) {
   for(auto module : context.get_active_force_modules()) {
-    if(auto screw = dynamic_cast<LeadScrew*>(module)) {
+    if(auto screw = dynamic_cast<shift::core::force_module::LeadScrew*>(module)) {
       return screw;
     }
   }
@@ -79,7 +77,7 @@ static LeadScrew* Find(shift::core::Context& context) {
 /* put the screw in a state: the advance s along the axis and rotation
 theta of the module's state, at the rates ds and omega, and evaluate the
 forces */
-static void Evaluate(shift::core::Context& context, LeadScrew* screw,
+static void Evaluate(shift::core::Context& context, shift::core::force_module::LeadScrew* screw,
                      double s, double theta, double ds, double omega) {
   auto slide =
     context["assemblies"]["test"]["joints"]["slide"]
@@ -136,7 +134,7 @@ TEST(LeadScrew, SteadyMotionAgainstTheFormulasOfPowerScrews) {
            << R"(, "thread_angle": )" << alpha
            << R"(, "stiffness": 1e8, "slip_speed": 1e-3)";
     Load(context, thread.str(), 10.0, 0.01, 0.0);
-    LeadScrew* screw = Find(context);
+    shift::core::force_module::LeadScrew* screw = Find(context);
     ASSERT_NE(screw, nullptr);
     EXPECT_NEAR(screw->get_lead_angle(), lambda, 1e-15);
     // pushed back by the load: the deflection is behind the ideal advance
@@ -189,7 +187,7 @@ TEST(LeadScrew, TheDeflectionIsTheAdvanceBeyondTheIdealScrew) {
   Load(context, R"("lead": 0.005, "mean_radius": 0.012, "friction": 0.0,
                    "stiffness": 1e8)",
        10.0, 0.01, 0.0);
-  LeadScrew* screw = Find(context);
+  shift::core::force_module::LeadScrew* screw = Find(context);
   ASSERT_NE(screw, nullptr);
   const double p = 0.005 / (2.0 * M_PI);
   // on the ideal screw nothing acts, whatever the turns
@@ -217,7 +215,7 @@ TEST(LeadScrew, BacklashLeavesThePlayFree) {
   Load(context, R"("lead": 0.005, "mean_radius": 0.012, "friction": 0.0,
                    "stiffness": 1e8, "backlash": 2e-4)",
        10.0, 0.01, 0.0);
-  LeadScrew* screw = Find(context);
+  shift::core::force_module::LeadScrew* screw = Find(context);
   ASSERT_NE(screw, nullptr);
   // free for |delta| < b / 2 = 1e-4, loading beyond it (over a smooth start
   // of 0.1 b), a straight line past that: delta - b / 2 - 0.05 b
@@ -311,7 +309,7 @@ TEST(LeadScrew, ASelfLockingScrewHoldsItsLoadAndAFreeOneIsBackDriven) {
     Load(context, R"("lead": 0.1, "mean_radius": 0.02, "friction": 1.0,
                      "stiffness": 1e7, "damping": 2e3, "slip_speed": 1e-3)",
          mass, inertia, 0.3);
-    LeadScrew* screw = Find(context);
+    shift::core::force_module::LeadScrew* screw = Find(context);
     ASSERT_NE(screw, nullptr);
     ASSERT_TRUE(screw->is_self_locking());
     std::vector<double> y;
@@ -336,7 +334,7 @@ TEST(LeadScrew, ASelfLockingScrewHoldsItsLoadAndAFreeOneIsBackDriven) {
     Load(context, R"("lead": 0.1, "mean_radius": 0.02, "friction": 0.02,
                      "stiffness": 1e7, "damping": 2e3, "slip_speed": 1e-3)",
          mass, inertia, 0.5);
-    LeadScrew* screw = Find(context);
+    shift::core::force_module::LeadScrew* screw = Find(context);
     ASSERT_NE(screw, nullptr);
     ASSERT_FALSE(screw->is_self_locking());
     std::vector<double> y;
@@ -396,7 +394,7 @@ TEST(LeadScrewStick, TheDeflectionOfTheBristlesCarriesTheTorqueOfTheLoad) {
   Load(context, std::string(R"("lead": 0.1, "mean_radius": 0.02,
          "friction": 1.0, "stiffness": 1e7, "damping": 2e3, )") + kBristles,
        10.0, 0.05, 1.0);
-  LeadScrew* screw = Find(context);
+  shift::core::force_module::LeadScrew* screw = Find(context);
   std::vector<double> y;
   context.set_state_observer(
     [&y](double, const std::vector<double>& state) { y = state; });
@@ -446,7 +444,7 @@ TEST(LeadScrewStick, InSteadyMotionItIsTheFrictionOfThePowerScrew) {
                 "stiffness": 1e8, "bristle_stiffness": 1e5)";
   shift::core::Context context;
   Load(context, options.str(), 1.0, 1e-3, 0.1);
-  LeadScrew* screw = Find(context);
+  shift::core::force_module::LeadScrew* screw = Find(context);
   // the bristles saturated: z = mu / sigma_0, sliding forward
   const double p = lead / (2.0 * M_PI);
   const double delta = -load / 1e8 / std::pow(std::cos(lambda), 2.0);

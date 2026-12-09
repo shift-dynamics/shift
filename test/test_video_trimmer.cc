@@ -33,23 +33,21 @@ static void Drag(QWidget& widget, int from, int to) {
   Mouse(widget, QEvent::MouseButtonRelease, to);
 }
 
-using shift::gui::VideoTrimmer;
-
 TEST(VideoTrimmer, FramesOfARange) {
   // 2 s at 30 frames per second, with the frame at each end
-  EXPECT_EQ(VideoTrimmer::FrameCount(5.0, 7.0, 1.0, 30), 61);
-  EXPECT_DOUBLE_EQ(VideoTrimmer::FrameTime(0, 5.0, 7.0, 1.0, 30), 5.0);
-  EXPECT_DOUBLE_EQ(VideoTrimmer::FrameTime(60, 5.0, 7.0, 1.0, 30), 7.0);
+  EXPECT_EQ(shift::gui::VideoTrimmer::FrameCount(5.0, 7.0, 1.0, 30), 61);
+  EXPECT_DOUBLE_EQ(shift::gui::VideoTrimmer::FrameTime(0, 5.0, 7.0, 1.0, 30), 5.0);
+  EXPECT_DOUBLE_EQ(shift::gui::VideoTrimmer::FrameTime(60, 5.0, 7.0, 1.0, 30), 7.0);
   // slow motion: 0.1 s of simulation per second of video
-  EXPECT_EQ(VideoTrimmer::FrameCount(5.0, 7.0, 0.1, 30), 601);
+  EXPECT_EQ(shift::gui::VideoTrimmer::FrameCount(5.0, 7.0, 0.1, 30), 601);
   // a single instant is a single frame, and no frame passes the end
-  EXPECT_EQ(VideoTrimmer::FrameCount(3.0, 3.0, 1.0, 30), 1);
-  EXPECT_DOUBLE_EQ(VideoTrimmer::FrameTime(5, 1.0, 1.05, 1.0, 30), 1.05);
+  EXPECT_EQ(shift::gui::VideoTrimmer::FrameCount(3.0, 3.0, 1.0, 30), 1);
+  EXPECT_DOUBLE_EQ(shift::gui::VideoTrimmer::FrameTime(5, 1.0, 1.05, 1.0, 30), 1.05);
 }
 
 TEST(VideoTrimmer, RangeStaysInsideTheSpan) {
   EnsureApplication();
-  VideoTrimmer trimmer;
+  shift::gui::VideoTrimmer trimmer;
   trimmer.set_span(10.0);
   EXPECT_DOUBLE_EQ(trimmer.get_start(), 0.0);
   EXPECT_DOUBLE_EQ(trimmer.get_end(), 10.0);
@@ -63,7 +61,7 @@ TEST(VideoTrimmer, RangeStaysInsideTheSpan) {
 
 TEST(VideoTrimmer, EndFollowsTheSpanOnlyIfItReachesIt) {
   EnsureApplication();
-  VideoTrimmer trimmer;
+  shift::gui::VideoTrimmer trimmer;
   trimmer.set_span(10.0);
   trimmer.set_span(20.0);
   EXPECT_DOUBLE_EQ(trimmer.get_end(), 20.0);
@@ -77,11 +75,11 @@ TEST(VideoTrimmer, EndFollowsTheSpanOnlyIfItReachesIt) {
 
 TEST(VideoTrimmer, DraggingAHandleCropsAndScrubs) {
   EnsureApplication();
-  VideoTrimmer trimmer;
+  shift::gui::VideoTrimmer trimmer;
   trimmer.resize(216, 48); // a strip of 200 pixels, 8 to 208
   trimmer.set_span(20.0);
   std::vector<double> scrubbed;
-  QObject::connect(&trimmer, &VideoTrimmer::scrubbed,
+  QObject::connect(&trimmer, &shift::gui::VideoTrimmer::scrubbed,
                    [&](double t) { scrubbed.push_back(t); });
 
   Drag(trimmer, 4, 58); // the start handle to 50 of 200 pixels
@@ -97,7 +95,7 @@ TEST(VideoTrimmer, DraggingAHandleCropsAndScrubs) {
 
 TEST(VideoTrimmer, HandlesCannotCross) {
   EnsureApplication();
-  VideoTrimmer trimmer;
+  shift::gui::VideoTrimmer trimmer;
   trimmer.resize(216, 48);
   trimmer.set_span(20.0);
   trimmer.set_range(5.0, 15.0);
@@ -108,11 +106,11 @@ TEST(VideoTrimmer, HandlesCannotCross) {
 
 TEST(VideoTrimmer, DraggingOnTheStripScrubsWithoutCropping) {
   EnsureApplication();
-  VideoTrimmer trimmer;
+  shift::gui::VideoTrimmer trimmer;
   trimmer.resize(216, 48);
   trimmer.set_span(20.0);
   double scrubbed = -1.0;
-  QObject::connect(&trimmer, &VideoTrimmer::scrubbed,
+  QObject::connect(&trimmer, &shift::gui::VideoTrimmer::scrubbed,
                    [&](double t) { scrubbed = t; });
   Drag(trimmer, 108, 128);
   EXPECT_NEAR(scrubbed, 12.0, 1e-9);
@@ -122,7 +120,7 @@ TEST(VideoTrimmer, DraggingOnTheStripScrubsWithoutCropping) {
 
 TEST(VideoTrimmer, ClearEmptiesTheSpan) {
   EnsureApplication();
-  VideoTrimmer trimmer;
+  shift::gui::VideoTrimmer trimmer;
   trimmer.set_span(10.0);
   trimmer.set_range(2.0, 8.0);
   trimmer.Clear();

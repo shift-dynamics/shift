@@ -62,8 +62,6 @@ static std::vector<std::string> SplitPath(const std::string& path) {
 
 shift::core::controller::Schedule::Target
 shift::core::controller::Schedule::Resolve(const std::string& path) const {
-  using shift::core::parameter::List;
-  using shift::core::parameter::Value;
   const std::string prefix =
     label_ + " '" + get_name() + "': target '" + path + "': ";
   const std::vector<std::string> parts = SplitPath(path);
@@ -72,14 +70,14 @@ shift::core::controller::Schedule::Resolve(const std::string& path) const {
   }
   /* down the keys of the model file, into lists (objects) by key and into
   arrays (of named objects) by name, to the parameter */
-  Value* value = nullptr;
+  shift::core::parameter::Value* value = nullptr;
   size_t i = 0;
   for(; i < parts.size(); i++) {
     if(value == nullptr || value->is_list()) {
-      List* list = value == nullptr
-                     ? static_cast<List*>(parent_assembly_ptr_)
-                     : value->get_data<List>();
-      Value* next = list->Find(parts[i]);
+      shift::core::parameter::List* list = value == nullptr
+                     ? static_cast<shift::core::parameter::List*>(parent_assembly_ptr_)
+                     : value->get_data<shift::core::parameter::List>();
+      shift::core::parameter::Value* next = list->Find(parts[i]);
       if(next == nullptr) {
         throw shift::core::Exception(prefix + "there is no '" + parts[i] +
                                      "' to be found");
@@ -138,7 +136,7 @@ shift::core::controller::Schedule::Resolve(const std::string& path) const {
   Target target;
   target.path = path;
   switch(value->get_value_type()) {
-    case Value::DOUBLE: {
+    case shift::core::parameter::Value::DOUBLE: {
       if(indexed) {
         throw shift::core::Exception(prefix + "the parameter is a single "
                                      "number and has no entries");
@@ -146,7 +144,7 @@ shift::core::controller::Schedule::Resolve(const std::string& path) const {
       target.scalar = value->get_data<double>();
       break;
     }
-    case Value::DOUBLE_ARRAY: {
+    case shift::core::parameter::Value::DOUBLE_ARRAY: {
       auto* vector = value->get_data<std::vector<double>>();
       if(!indexed) {
         throw shift::core::Exception(prefix + "the parameter is a vector: add "
@@ -162,7 +160,7 @@ shift::core::controller::Schedule::Resolve(const std::string& path) const {
       target.index = index;
       break;
     }
-    case Value::KSL_VEC3: {
+    case shift::core::parameter::Value::KSL_VEC3: {
       if(!indexed) {
         throw shift::core::Exception(prefix + "the parameter is a vector: add "
                                      "the index of the entry");

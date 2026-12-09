@@ -15,8 +15,6 @@ stiffness alone */
 #include "shift/core/exception.h"
 #include "shift/core/force_module/rubber_mount.h"
 
-using shift::core::force_module::RubberMount;
-
 /* a body on a vertical slider below the fixed body, held by a mount */
 static void LoadMount(shift::core::Context& context, const std::string& name,
                       const std::string& mount, double time_span) {
@@ -56,9 +54,9 @@ static void LoadMount(shift::core::Context& context, const std::string& name,
   }
 }
 
-static RubberMount* FindMount(shift::core::Context& context) {
+static shift::core::force_module::RubberMount* FindMount(shift::core::Context& context) {
   for(auto module : context.get_active_force_modules()) {
-    if(auto mount = dynamic_cast<RubberMount*>(module)) {
+    if(auto mount = dynamic_cast<shift::core::force_module::RubberMount*>(module)) {
       return mount;
     }
   }

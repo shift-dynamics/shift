@@ -18,9 +18,6 @@ transmission error by the errors of the teeth */
 #include "shift/core/force_module/gear_mesh.h"
 #include "shift/core/joint/base.h"
 
-using shift::core::force_module::GearMesh;
-using shift::core::force_module::GearTeeth;
-
 static const double kR1 = 0.05, kR2 = 0.1;
 static const double kI1 = 0.01, kI2 = 0.08;
 static const double kPhi = 0.3490658503988659;
@@ -83,9 +80,9 @@ static void Load(shift::core::Context& context, const std::string& mesh,
   }
 }
 
-static GearMesh* Find(shift::core::Context& context) {
+static shift::core::force_module::GearMesh* Find(shift::core::Context& context) {
   for(auto module : context.get_active_force_modules()) {
-    if(auto mesh = dynamic_cast<GearMesh*>(module)) {
+    if(auto mesh = dynamic_cast<shift::core::force_module::GearMesh*>(module)) {
       return mesh;
     }
   }
@@ -95,7 +92,7 @@ static GearMesh* Find(shift::core::Context& context) {
 /* evaluate the forces with the module's states e_t (the tangential
 displacement of the pitch point) and turns of gear 1 as given, the gears at
 rest in their joints' zero positions */
-static void Evaluate(shift::core::Context& context, GearMesh* mesh, double e_t,
+static void Evaluate(shift::core::Context& context, shift::core::force_module::GearMesh* mesh, double e_t,
                      double theta) {
   context.UpdateDHVA();
   std::vector<double> y(
@@ -116,26 +113,26 @@ static double Joint(shift::core::Context& context, const char* name,
 TEST(GearMesh, PairsInContactThroughTheMesh) {
   // contact ratio 1.6: two pairs for 0.3 of the mesh either side of x = 0
   // (so for 0.6 of it), one for the rest, changing over a ramp of 0.1
-  EXPECT_EQ(GearMesh::PairsInContact(0.0, 1.6, 0.1), 2.0);
-  EXPECT_EQ(GearMesh::PairsInContact(0.2, 1.6, 0.1), 2.0);
-  EXPECT_EQ(GearMesh::PairsInContact(0.8, 1.6, 0.1), 2.0);
-  EXPECT_EQ(GearMesh::PairsInContact(0.5, 1.6, 0.1), 1.0);
-  EXPECT_EQ(GearMesh::PairsInContact(0.4, 1.6, 0.1), 1.0);
+  EXPECT_EQ(shift::core::force_module::GearMesh::PairsInContact(0.0, 1.6, 0.1), 2.0);
+  EXPECT_EQ(shift::core::force_module::GearMesh::PairsInContact(0.2, 1.6, 0.1), 2.0);
+  EXPECT_EQ(shift::core::force_module::GearMesh::PairsInContact(0.8, 1.6, 0.1), 2.0);
+  EXPECT_EQ(shift::core::force_module::GearMesh::PairsInContact(0.5, 1.6, 0.1), 1.0);
+  EXPECT_EQ(shift::core::force_module::GearMesh::PairsInContact(0.4, 1.6, 0.1), 1.0);
   // half way at the edge of the double contact, 0.3 from x = 0
-  EXPECT_NEAR(GearMesh::PairsInContact(0.3, 1.6, 0.1), 1.5, 1e-12);
-  EXPECT_NEAR(GearMesh::PairsInContact(0.7, 1.6, 0.1), 1.5, 1e-12);
+  EXPECT_NEAR(shift::core::force_module::GearMesh::PairsInContact(0.3, 1.6, 0.1), 1.5, 1e-12);
+  EXPECT_NEAR(shift::core::force_module::GearMesh::PairsInContact(0.7, 1.6, 0.1), 1.5, 1e-12);
   // periodic, and the mean is the contact ratio
-  EXPECT_NEAR(GearMesh::PairsInContact(2.2, 1.6, 0.1),
-              GearMesh::PairsInContact(0.2, 1.6, 0.1), 1e-12);
+  EXPECT_NEAR(shift::core::force_module::GearMesh::PairsInContact(2.2, 1.6, 0.1),
+              shift::core::force_module::GearMesh::PairsInContact(0.2, 1.6, 0.1), 1e-12);
   for(const auto& [epsilon, ramp] :
       {std::pair<double, double>{1.6, 0.1}, std::pair<double, double>{1.6, 0.0},
        std::pair<double, double>{1.2, 0.2}, std::pair<double, double>{1.9, 0.1}}) {
     SCOPED_TRACE(epsilon);
     const int n = 100000;
-    double sum = 0.0, last = GearMesh::PairsInContact(0.0, epsilon, ramp);
+    double sum = 0.0, last = shift::core::force_module::GearMesh::PairsInContact(0.0, epsilon, ramp);
     double biggest_step = 0.0;
     for(int i = 0; i < n; i++) {
-      const double value = GearMesh::PairsInContact((i + 0.5) / n, epsilon, ramp);
+      const double value = shift::core::force_module::GearMesh::PairsInContact((i + 0.5) / n, epsilon, ramp);
       sum += value / n;
       biggest_step = std::max(biggest_step, std::fabs(value - last));
       last = value;
@@ -146,8 +143,8 @@ TEST(GearMesh, PairsInContactThroughTheMesh) {
       EXPECT_LT(biggest_step, 1e-3);
     }
   }
-  EXPECT_EQ(GearMesh::PairsInContact(0.3, 1.0, 0.1), 1.0);
-  EXPECT_EQ(GearMesh::PairsInContact(0.3, 2.0, 0.1), 2.0);
+  EXPECT_EQ(shift::core::force_module::GearMesh::PairsInContact(0.3, 1.0, 0.1), 1.0);
+  EXPECT_EQ(shift::core::force_module::GearMesh::PairsInContact(0.3, 2.0, 0.1), 2.0);
 }
 
 TEST(GearMesh, TheForcesOnTheGearsAreAtThePitchPoint) {
@@ -155,7 +152,7 @@ TEST(GearMesh, TheForcesOnTheGearsAreAtThePitchPoint) {
   Load(context,
        R"("tooth_stiffness": 1e8, "contact_ratio": 1.0, "smoothing": 1e-9)",
        0.0);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   ASSERT_NE(mesh, nullptr);
   // gear 1 ahead of gear 2 by 20 um at the pitch circles: the plus flank is
   // compressed along its line of action by cos(phi) 20 um
@@ -202,7 +199,7 @@ TEST(GearMesh, BacklashLeavesTheTeethApartAndTheyNeverPull) {
        R"("tooth_stiffness": 1e8, "contact_ratio": 1.0, "backlash": 4e-5,
           "damping": 1e3, "smoothing": 1e-9)",
        0.0);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   ASSERT_NE(mesh, nullptr);
   for(double e_t : {0.0, 1e-5, -1.9e-5, 2e-5}) {
     Evaluate(context, mesh, e_t, 0.0);
@@ -229,7 +226,7 @@ TEST(GearMesh, TheStiffnessFollowsThePositionInTheMesh) {
        R"("tooth_stiffness": 1e8, "contact_ratio": 1.6, "ramp": 0.1,
           "smoothing": 1e-9)",
        0.0);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   ASSERT_NE(mesh, nullptr);
   // 20 teeth: a mesh is 1/20 of a turn of gear 1. At the start two pairs
   // share the load, half a mesh later one
@@ -266,7 +263,7 @@ TEST(GearMesh, TheTorsionalNaturalFrequencyOfThePair) {
   Load(context,
        R"("tooth_stiffness": 1e8, "contact_ratio": 1.0, "smoothing": 1e-9)",
        0.02, "", 0.0, 0.05, 0.0);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   ASSERT_NE(mesh, nullptr);
   std::vector<double> times, errors;
   context.set_state_observer(
@@ -306,7 +303,7 @@ TEST(GearMesh, ALoadedPairTurnsInTheRatioOfTheRadiiAndCarriesTheLoad) {
        R"("tooth_stiffness": 1e8, "contact_ratio": 1.6, "damping": 7e3,
           "smoothing": 1e-9)",
        0.4, kDrive, load);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   ASSERT_NE(mesh, nullptr);
   std::vector<double> state;
   // the force of the teeth ripples as the number of pairs changes: its mean
@@ -342,7 +339,7 @@ TEST(GearMesh, AnErrorOfTheTeethExcitesTheTransmissionError) {
   auto ripple = [&](const std::string& mesh) {
     shift::core::Context context;
     Load(context, mesh, 0.3, kDrive, 0.2);
-    GearMesh* module = Find(context);
+    shift::core::force_module::GearMesh* module = Find(context);
     std::vector<double> errors;
     context.set_state_observer([&](double t, const std::vector<double>& y) {
       if(t > 0.2) {
@@ -400,7 +397,7 @@ TEST(GearMeshInternal, ARingTurnsTheSameWayAndCarriesTheLoad) {
        R"("internal": true, "tooth_stiffness": 1e8, "contact_ratio": 1.6,
           "damping": 7e3, "smoothing": 1e-9)",
        0.4, kDrive, load, 0.0, 0.0, kR2 - kR1);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   ASSERT_NE(mesh, nullptr);
   std::vector<double> state;
   double sum = 0.0;
@@ -429,7 +426,7 @@ TEST(GearMeshInternal, APinionPushedTowardsThePitchPointCompressesTheTeeth) {
   Load(context, R"("internal": true, "tooth_stiffness": 1e8,
                    "contact_ratio": 1.0, "ramp": 0, "smoothing": 1e-13)",
        0.1, "", 0.0, 0.0, 0.0, kR2 - kR1);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   Evaluate(context, mesh, 1e-5, 0.0);
   const double cp = std::cos(20.0 * M_PI / 180.0);
   EXPECT_NEAR(mesh->get_force_plus(), 1e8 * cp * 1e-5, 1e-4);
@@ -445,7 +442,7 @@ TEST(GearMeshHelical, TheForcesAreThoseOfAHelicalGear) {
   Load(context, R"("helix_angle": 0.3, "tooth_stiffness": 1e8,
                    "contact_ratio": 1.0, "ramp": 0, "smoothing": 1e-13)",
        0.1);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   Evaluate(context, mesh, 1e-5, 0.0);
   const double tangent = mesh->get_mesh_force();
   EXPECT_NEAR(tangent, 1e8 * 1e-5 * std::pow(std::cos(phi) * std::cos(beta), 2.0),
@@ -476,7 +473,7 @@ TEST(GearMeshHelical, AWholeToothOfOverlapLeavesAConstantStiffness) {
           << pitch / std::tan(beta);
   shift::core::Context context;
   Load(context, options.str(), 0.1);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   for(double x = 0.0; x <= 1.0; x += 0.1) {
     EXPECT_NEAR(mesh->StiffnessAt(x), 1.6e8, 0.02 * 1.6e8);
   }
@@ -484,7 +481,7 @@ TEST(GearMeshHelical, AWholeToothOfOverlapLeavesAConstantStiffness) {
 
 TEST(GearTeeth, TheContactRatioIsThatOfTheInvolutes) {
   // module 2 mm, 25 and 50 teeth, 20 degrees
-  GearTeeth teeth;
+  shift::core::force_module::GearTeeth teeth;
   teeth.youngs_modulus = 2.06e11;
   const double phi = 20.0 * M_PI / 180.0, m = 0.002;
   const double r_1 = 0.025, r_2 = 0.05;
@@ -501,7 +498,7 @@ TEST(GearTeeth, TheContactRatioIsThatOfTheInvolutes) {
 TEST(GearTeeth, AgreesWithTheSingleStiffnessOfISO6336) {
   // ISO 6336-1 for solid steel gears without shift:
   // c' = 0.8 / (0.04723 + 0.15551 / z_1 + 0.25791 / z_2) N/(mm um)
-  GearTeeth teeth;
+  shift::core::force_module::GearTeeth teeth;
   teeth.youngs_modulus = 2.06e11;
   const double phi = 20.0 * M_PI / 180.0;
   for(int z_1 : {20, 25, 30}) {
@@ -515,7 +512,7 @@ TEST(GearTeeth, AgreesWithTheSingleStiffnessOfISO6336) {
 }
 
 TEST(GearTeeth, ThePairsShareTheMeshAndTheStiffnessScales) {
-  GearTeeth teeth;
+  shift::core::force_module::GearTeeth teeth;
   teeth.youngs_modulus = 2.06e11;
   teeth.Configure(0.025, 0.05, 25, 50, 20.0 * M_PI / 180.0, 0.002, false);
   const double epsilon = teeth.get_contact_ratio();
@@ -540,7 +537,7 @@ TEST(GearTeeth, AMeshTakesItsStiffnessFromTheTeeth) {
   Load(context, R"("face_width": 0.02,
                    "tooth_geometry": {"youngs_modulus": 2.06e11})",
        0.1);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   ASSERT_NE(mesh, nullptr);
   EXPECT_GT(mesh->get_contact_ratio(), 1.5);
   EXPECT_LT(mesh->get_contact_ratio(), 1.8);
@@ -550,7 +547,7 @@ TEST(GearTeeth, AMeshTakesItsStiffnessFromTheTeeth) {
 }
 
 TEST(GearTeeth, ARingMeshesAndWhatDoesNotMeshIsRefused) {
-  GearTeeth teeth;
+  shift::core::force_module::GearTeeth teeth;
   teeth.youngs_modulus = 2.06e11;
   const double phi = 20.0 * M_PI / 180.0;
   // 20 teeth in 60 would interfere with full depth teeth; 30 in 90 do not
@@ -578,7 +575,7 @@ TEST(GearMeshOil, TheSqueezeFilmIsThatOfTheReynoldsEquation) {
           << width << R"(, "oil_viscosity": )" << mu;
   shift::core::Context context;
   Load(context, options.str(), 0.1, "", 0.0, 0.0, 0.0);
-  GearMesh* mesh = Find(context);
+  shift::core::force_module::GearMesh* mesh = Find(context);
   auto joint = context["assemblies"]["test"]["joints"]["turn_1"]
                  .get_data<shift::core::joint::Base>();
   context.get_dq()[joint->get_dq_index()] = omega;

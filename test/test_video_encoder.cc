@@ -17,8 +17,6 @@ extern "C" {
 
 #include "shift/gui/video_encoder.h"
 
-using shift::gui::VideoEncoder;
-
 /* the frames of a video decoded to RGBA, top row first */
 static std::vector<std::vector<uint8_t>> DecodeVideo(const std::string& filename,
                                                      int& width, int& height) {
@@ -95,7 +93,7 @@ static void WriteAndCheck(const std::string& extension) {
     std::filesystem::temp_directory_path() /
     ("shift_test_video_" + std::to_string(::getpid()) + extension);
   const int width = 64, height = 48, count = 12;
-  VideoEncoder encoder;
+  shift::gui::VideoEncoder encoder;
   encoder.Open(path.string(), width, height, 24);
   std::vector<uint8_t> rgba;
   for(int i = 0; i < count; i++) {
@@ -129,7 +127,7 @@ TEST(VideoEncoder, Matroska) {
 }
 
 TEST(VideoEncoder, OddSizeThrows) {
-  VideoEncoder encoder;
+  shift::gui::VideoEncoder encoder;
   const std::filesystem::path path =
     std::filesystem::temp_directory_path() / "shift_test_video_odd.mp4";
   EXPECT_THROW(encoder.Open(path.string(), 63, 48, 30), std::runtime_error);

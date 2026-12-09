@@ -17,14 +17,10 @@ frame of tire::Contact (x heading, y right, z down) */
 
 #include "ksl/coscrew.h"
 
-using shift::core::force_module::tire::Contact;
-using shift::core::force_module::tire::Pac2002;
-using shift::core::force_module::tire::Pac2002Coefficients;
-
 class TirePac2002 : public testing::Test {
 protected:
   void SetUp() override {
-    coefficients_ = Pac2002Coefficients::Read(
+    coefficients_ = shift::core::force_module::tire::Pac2002Coefficients::Read(
       std::string(SHIFT_EXAMPLES_DIR) + "/vehicle/pac2002_235_60R15.tir");
   }
 
@@ -32,23 +28,23 @@ protected:
   w frame, spinning at the rolling rate times (1 + slip) */
   ksl_coscrew_t Evaluate(double vx, double vy, double slip = 0.0,
                          double camber = 0.0) {
-    Pac2002 model(coefficients_, 9.81);
+    shift::core::force_module::tire::Pac2002 model(coefficients_, 9.81);
     double states[2] = {0.0, 0.0};
     double rates[2];
     return Evaluate(model, MakeContact(vx, vy, slip, camber), states, rates);
   }
 
-  ksl_coscrew_t Evaluate(Pac2002& model, const Contact& contact,
+  ksl_coscrew_t Evaluate(shift::core::force_module::tire::Pac2002& model, const shift::core::force_module::tire::Contact& contact,
                          const double* states, double* rates) {
     ksl_coscrew_t force;
     model.Evaluate(contact, states, rates, &force);
     return force;
   }
 
-  Contact MakeContact(double vx, double vy, double slip = 0.0,
+  shift::core::force_module::tire::Contact MakeContact(double vx, double vy, double slip = 0.0,
                       double camber = 0.0) const {
     const double r0 = coefficients_.unloaded_radius;
-    Contact contact;
+    shift::core::force_module::tire::Contact contact;
     contact.in_contact = true;
     contact.depth = coefficients_.fnomin / coefficients_.vertical_stiffness;
     const double r_eff = (2.0 * r0 + (r0 - contact.depth)) / 3.0;
@@ -63,7 +59,7 @@ protected:
   /* the relaxed slips at which a transient model is in equilibrium: the
   steady state slips kappa = -Vsx / (|Vx| + e), tan(alpha) = Vsy / (|Vx| + e)
   in the ISO axes */
-  void SteadySlips(const Contact& contact, double* states) const {
+  void SteadySlips(const shift::core::force_module::tire::Contact& contact, double* states) const {
     const double r0 = coefficients_.unloaded_radius;
     const double r_eff = (2.0 * r0 + (r0 - contact.depth)) / 3.0;
     const double vx = contact.center_velocity_w.x;
@@ -73,7 +69,7 @@ protected:
     states[3] = -contact.center_velocity_w.y / vx_reg;
   }
 
-  Pac2002Coefficients coefficients_;
+  shift::core::force_module::tire::Pac2002Coefficients coefficients_;
 };
 
 TEST_F(TirePac2002, ReadsPropertyFile) {
@@ -186,7 +182,7 @@ TEST_F(TirePac2002, ConvertsUnitsToSI) {
     std::filesystem::path(SHIFT_BINARY_DIR) / "test" / "pac2002_mm_kn_ms.tir";
   std::filesystem::create_directories(file.parent_path());
   std::ofstream(file) << tir;
-  const Pac2002Coefficients p = Pac2002Coefficients::Read(file.string());
+  const shift::core::force_module::tire::Pac2002Coefficients p = shift::core::force_module::tire::Pac2002Coefficients::Read(file.string());
 
   const auto& si = coefficients_;
   EXPECT_NEAR(p.unloaded_radius, si.unloaded_radius, 1e-12);
@@ -209,16 +205,16 @@ TEST_F(TirePac2002, RejectsUnknownUnit) {
     std::filesystem::path(SHIFT_BINARY_DIR) / "test" / "pac2002_cubit.tir";
   std::filesystem::create_directories(file.parent_path());
   std::ofstream(file) << "[UNITS]\nLENGTH = 'cubit'\n";
-  EXPECT_THROW(Pac2002Coefficients::Read(file.string()), shift::core::Exception);
+  EXPECT_THROW(shift::core::force_module::tire::Pac2002Coefficients::Read(file.string()), shift::core::Exception);
 }
 
 TEST_F(TirePac2002, RelaxedSlipsInEquilibriumMatchSteadyState) {
   // at the steady state slips the transient model has no rates and the
   // forces of the steady state model
-  Pac2002 steady(coefficients_, 9.81);
-  Pac2002 transient(coefficients_, 9.81, true);
+  shift::core::force_module::tire::Pac2002 steady(coefficients_, 9.81);
+  shift::core::force_module::tire::Pac2002 transient(coefficients_, 9.81, true);
   ASSERT_EQ(transient.get_state_count(), 4u);
-  const Contact contact = MakeContact(20.0, 0.4, 0.03, 0.01);
+  const shift::core::force_module::tire::Contact contact = MakeContact(20.0, 0.4, 0.03, 0.01);
   double steady_states[2] = {0.0, 0.0}, steady_rates[2];
   const ksl_coscrew_t f =
     Evaluate(steady, contact, steady_states, steady_rates);
@@ -240,8 +236,8 @@ TEST_F(TirePac2002, RelaxedSlipsLagKinematicSlips) {
   // from zero relaxed slips a step in slip produces no slip force at first,
   // and the relaxed slips move toward the kinematic slips with the time
   // constant sigma / Vx
-  Pac2002 transient(coefficients_, 9.81, true);
-  const Contact contact = MakeContact(20.0, 0.4, 0.03);
+  shift::core::force_module::tire::Pac2002 transient(coefficients_, 9.81, true);
+  const shift::core::force_module::tire::Contact contact = MakeContact(20.0, 0.4, 0.03);
   double states[4] = {0.0, 0.0, 0.0, 0.0}, rates[4];
   const ksl_coscrew_t t = Evaluate(transient, contact, states, rates);
   EXPECT_LT(std::fabs(t.lin.y), 0.05 * coefficients_.fnomin);

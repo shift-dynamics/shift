@@ -15,8 +15,6 @@ stretches, the friction limit of slip, and a drive spinning up a pulley */
 #include "shift/core/force_module/belt.h"
 #include "shift/core/joint/base.h"
 
-using shift::core::force_module::Belt;
-
 static const double kR0 = 0.1, kR1 = 0.05, kD = 0.5, kEA = 1e5;
 
 /* pulleys p0 at the origin and p1 at [D, 0, 0] on revolute joints J0 and J1
@@ -86,9 +84,9 @@ static void LoadBelt(shift::core::Context& context, const std::string& name,
   }
 }
 
-static Belt* FindBelt(shift::core::Context& context) {
+static shift::core::force_module::Belt* FindBelt(shift::core::Context& context) {
   for(auto module : context.get_active_force_modules()) {
-    if(auto belt = dynamic_cast<Belt*>(module)) {
+    if(auto belt = dynamic_cast<shift::core::force_module::Belt*>(module)) {
       return belt;
     }
   }
@@ -136,7 +134,7 @@ carries the pretension, and the larger pulley has the larger wrap */
 TEST(Belt, SpansAreTheTangentsAndCarryThePretension) {
   shift::core::Context context;
   LoadBelt(context, "belt_geometry", kBelt);
-  Belt* belt = FindBelt(context);
+  shift::core::force_module::Belt* belt = FindBelt(context);
   ASSERT_NE(belt, nullptr);
   ASSERT_EQ(context.get_auxiliary_state_count(), 2u);
   Evaluate(context, InitialState(context));
@@ -157,7 +155,7 @@ span leaving it, which slackens, and takes as much from the other */
 TEST(Belt, TurningAPulleyMovesTensionBetweenTheSpans) {
   shift::core::Context context;
   LoadBelt(context, "belt_turn", kBelt);
-  Belt* belt = FindBelt(context);
+  shift::core::force_module::Belt* belt = FindBelt(context);
   ASSERT_NE(belt, nullptr);
   std::vector<double> y = InitialState(context);
   const double theta = 2e-3;
@@ -180,7 +178,7 @@ TEST(Belt, ASlackSpanCarriesNoForce) {
   shift::core::Context context;
   LoadBelt(context, "belt_slack", R"("frames": [["p0", "origin"],
     ["p1", "origin"]], "radii": [0.1, 0.05], "axial_stiffness": 1e5)");
-  Belt* belt = FindBelt(context);
+  shift::core::force_module::Belt* belt = FindBelt(context);
   ASSERT_NE(belt, nullptr);
   std::vector<double> y = InitialState(context);
   const double theta = 1e-3;
@@ -201,7 +199,7 @@ TEST(Belt, StretchRatesMatchTheMotion) {
     ["p2", "origin"], ["p1", "origin"]], "radii": [0.1, -0.03, 0.05],
     "axial_stiffness": 1e5, "pretension": 100)",
            true);
-  Belt* belt = FindBelt(context);
+  shift::core::force_module::Belt* belt = FindBelt(context);
   ASSERT_NE(belt, nullptr);
   std::vector<double> y = InitialState(context);
   const size_t q_count = context.get_q_count();
@@ -252,7 +250,7 @@ TEST(Belt, SlipStartsAtTheFrictionLimit) {
     ["p1", "origin"]], "radii": [0.1, 0.05], "axial_stiffness": 1e5,
     "pretension": 100, "friction_coefficient": [0.3, 0.3],
     "slip_damping": 100)");
-  Belt* belt = FindBelt(context);
+  shift::core::force_module::Belt* belt = FindBelt(context);
   ASSERT_NE(belt, nullptr);
   ASSERT_EQ(context.get_auxiliary_state_count(), 4u);
   const size_t states = context.get_state_count();

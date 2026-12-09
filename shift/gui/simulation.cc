@@ -957,8 +957,6 @@ static void AddLight(const shift::core::light::Base& light,
                      const std::vector<shift::core::body::Base*>& bodies,
                      shift::gui::Scene& scene,
                      std::vector<const shift::core::light::Base*>& sources) {
-  using shift::gui::Scene;
-  using shift::gui::SceneLight;
   if(!light.get_frame()) {
     return; // Connect warned
   }
@@ -967,16 +965,16 @@ static void AddLight(const shift::core::light::Base& light,
   if(body == bodies.end()) {
     return;
   }
-  SceneLight l;
+  shift::gui::SceneLight l;
   const std::string& type = light.get_type();
   if(type == "point") {
-    l.type = SceneLight::kPoint;
+    l.type = shift::gui::SceneLight::kPoint;
   } else if(type == "spot") {
-    l.type = SceneLight::kSpot;
+    l.type = shift::gui::SceneLight::kSpot;
   } else if(type == "directional") {
-    l.type = SceneLight::kDirectional;
+    l.type = shift::gui::SceneLight::kDirectional;
   } else if(type == "ies") {
-    l.type = SceneLight::kIes;
+    l.type = shift::gui::SceneLight::kIes;
   } else {
     return;
   }
@@ -996,13 +994,13 @@ static void AddLight(const shift::core::light::Base& light,
     l.inner_cone_angle = float(spot->get_inner_cone_angle());
   }
   if(auto ies = dynamic_cast<const shift::core::light::IES*>(&light)) {
-    std::vector<float> profile(size_t(Scene::kIesVertical) *
-                               Scene::kIesHorizontal);
-    for(int h = 0; h < Scene::kIesHorizontal; h++) {
-      const double horizontal = 2.0 * M_PI * h / (Scene::kIesHorizontal - 1);
-      for(int v = 0; v < Scene::kIesVertical; v++) {
-        const double vertical = M_PI * v / (Scene::kIesVertical - 1);
-        profile[size_t(h) * Scene::kIesVertical + v] =
+    std::vector<float> profile(size_t(shift::gui::Scene::kIesVertical) *
+                               shift::gui::Scene::kIesHorizontal);
+    for(int h = 0; h < shift::gui::Scene::kIesHorizontal; h++) {
+      const double horizontal = 2.0 * M_PI * h / (shift::gui::Scene::kIesHorizontal - 1);
+      for(int v = 0; v < shift::gui::Scene::kIesVertical; v++) {
+        const double vertical = M_PI * v / (shift::gui::Scene::kIesVertical - 1);
+        profile[size_t(h) * shift::gui::Scene::kIesVertical + v] =
           float(ies->Distribution(vertical, horizontal));
       }
     }
@@ -1032,7 +1030,7 @@ void shift::gui::Simulation::Unload() {
   context_.reset();
   bodies_.clear();
   light_sources_.clear();
-  scene_ = Scene();
+  scene_ = shift::gui::Scene();
   mesh_bvhs_.clear();
   ClearResults();
 }

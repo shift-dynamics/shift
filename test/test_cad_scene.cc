@@ -20,17 +20,6 @@ geometries merged for the ray tracer */
 #include "shift/core/cad/step_reader.h"
 #include "shift/gui/cad_scene.h"
 
-using shift::core::cad::Model;
-using shift::core::cad::PlacedBody;
-using shift::core::cad::Vec2;
-using shift::gui::CadGpuFace;
-using shift::gui::CadGpuPatch;
-using shift::gui::CadInside;
-using shift::gui::CadTrimTables;
-using shift::gui::MergeCadTrims;
-using shift::gui::MakeSceneCad;
-using shift::gui::SceneCad;
-
 class CadScene : public testing::Test {
 protected:
   void SetUp() override {
@@ -39,16 +28,16 @@ protected:
     }
   }
 
-  static Model Read(const std::string& name) {
-    Model m = shift::core::cad::ReadStep(std::string(SHIFT_EXAMPLES_DIR) +
+  static shift::core::cad::Model Read(const std::string& name) {
+    shift::core::cad::Model m = shift::core::cad::ReadStep(std::string(SHIFT_EXAMPLES_DIR) +
                                          "/cad/" + name);
     shift::core::cad::Repair(m);
     return m;
   }
 
   /* the model's faces in the order they are packed */
-  static std::vector<int> PackedFaces(const Model& m,
-                                      const std::vector<PlacedBody>& bodies) {
+  static std::vector<int> PackedFaces(const shift::core::cad::Model& m,
+                                      const std::vector<shift::core::cad::PlacedBody>& bodies) {
     std::vector<int> faces;
     for(const auto& placed : bodies) {
       for(int shell : m.bodies[placed.body].shells) {
@@ -62,14 +51,14 @@ protected:
 
   /* winding number of the trim loops of a face about (u, v), and the
    * distance of (u, v) from them */
-  static int Winding(const std::vector<std::vector<Vec2>>& loops, double u,
+  static int Winding(const std::vector<std::vector<shift::core::cad::Vec2>>& loops, double u,
                      double v, double& distance) {
     int winding = 0;
     distance = 1e300;
     for(const auto& loop : loops) {
       for(size_t i = 0; i < loop.size(); ++i) {
-        const Vec2& a = loop[i];
-        const Vec2& b = loop[(i + 1) % loop.size()];
+        const shift::core::cad::Vec2& a = loop[i];
+        const shift::core::cad::Vec2& b = loop[(i + 1) % loop.size()];
         if((a[1] <= v) != (b[1] <= v)) {
           const double x = a[0] + (v - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
           if(x > u) {
@@ -100,14 +89,14 @@ protected:
 TEST_F(CadScene, PacksEveryFace) {
   for(const std::string& file : Files()) {
     SCOPED_TRACE(file);
-    const Model m = Read(file);
-    const std::vector<PlacedBody> bodies = m.Flatten();
-    const SceneCad cad = MakeSceneCad(m, bodies, 1.0);
+    const shift::core::cad::Model m = Read(file);
+    const std::vector<shift::core::cad::PlacedBody> bodies = m.Flatten();
+    const shift::gui::SceneCad cad = shift::gui::MakeSceneCad(m, bodies, 1.0);
     EXPECT_EQ(cad.faces_skipped, 0);
     ASSERT_EQ(cad.faces.size(), PackedFaces(m, bodies).size());
     ASSERT_FALSE(cad.patches.empty());
     const int segments = static_cast<int>(cad.segments.size() / 4);
-    for(const CadGpuFace& f : cad.faces) {
+    for(const shift::gui::CadGpuFace& f : cad.faces) {
       ASSERT_GE(f.trim[1], 1);
       for(int band = 0; band < f.trim[1]; ++band) {
         const int first = cad.trim_index[f.trim[0] + 2 * band];
@@ -121,7 +110,7 @@ TEST_F(CadScene, PacksEveryFace) {
         }
       }
     }
-    for(const CadGpuPatch& p : cad.patches) {
+    for(const shift::gui::CadGpuPatch& p : cad.patches) {
       ASSERT_GE(p.info[0], 0);
       ASSERT_LT(p.info[0], static_cast<int>(cad.faces.size()));
       EXPECT_LT(p.uv[0], p.uv[2]);
@@ -132,9 +121,9 @@ TEST_F(CadScene, PacksEveryFace) {
 
 /* the bounds scale with the geometry's scale */
 TEST_F(CadScene, ScalesBounds) {
-  const Model m = Read("box_mm.step");
-  const SceneCad one = MakeSceneCad(m, m.Flatten(), 1.0);
-  const SceneCad two = MakeSceneCad(m, m.Flatten(), 2.0);
+  const shift::core::cad::Model m = Read("box_mm.step");
+  const shift::gui::SceneCad one = shift::gui::MakeSceneCad(m, m.Flatten(), 1.0);
+  const shift::gui::SceneCad two = shift::gui::MakeSceneCad(m, m.Flatten(), 2.0);
   EXPECT_FLOAT_EQ(two.scale, 2.f);
   for(int k = 0; k < 3; ++k) {
     EXPECT_NEAR(two.bounds_min.at[k], 2.f * one.bounds_min.at[k], 1e-6f);
@@ -152,17 +141,17 @@ within the sampling tolerance of them) */
 TEST_F(CadScene, InsideMatchesTrimLoops) {
   for(const std::string& file : Files()) {
     SCOPED_TRACE(file);
-    const Model m = Read(file);
-    const std::vector<PlacedBody> bodies = m.Flatten();
-    const SceneCad cad = MakeSceneCad(m, bodies, 1.0);
+    const shift::core::cad::Model m = Read(file);
+    const std::vector<shift::core::cad::PlacedBody> bodies = m.Flatten();
+    const shift::gui::SceneCad cad = shift::gui::MakeSceneCad(m, bodies, 1.0);
     const std::vector<int> faces = PackedFaces(m, bodies);
     for(size_t i = 0; i < faces.size(); ++i) {
       SCOPED_TRACE("face " + std::to_string(i));
-      std::vector<std::vector<Vec2>> loops;
+      std::vector<std::vector<shift::core::cad::Vec2>> loops;
       double lo[2] = {1e300, 1e300}, hi[2] = {-1e300, -1e300};
       for(const auto& loop : m.faces[faces[i]].trims) {
         loops.push_back(shift::core::cad::TrimPolygon(m, loop, 256));
-        for(const Vec2& p : loops.back()) {
+        for(const shift::core::cad::Vec2& p : loops.back()) {
           for(int k = 0; k < 2; ++k) {
             lo[k] = std::min(lo[k], p[k]);
             hi[k] = std::max(hi[k], p[k]);
@@ -172,7 +161,7 @@ TEST_F(CadScene, InsideMatchesTrimLoops) {
       // the loops in the face's box scaled to a unit square, where the
       // margin is measured
       for(auto& loop : loops) {
-        for(Vec2& p : loop) {
+        for(shift::core::cad::Vec2& p : loop) {
           for(int k = 0; k < 2; ++k) {
             p[k] = (p[k] - lo[k]) / (hi[k] - lo[k]);
           }
@@ -194,7 +183,7 @@ TEST_F(CadScene, InsideMatchesTrimLoops) {
           }
           ++tested;
           inside += expected;
-          EXPECT_EQ(CadInside(cad, static_cast<int>(i), float(u), float(v)),
+          EXPECT_EQ(shift::gui::CadInside(cad, static_cast<int>(i), float(u), float(v)),
                     expected)
             << "at (" << u << ", " << v << ")";
         }
@@ -208,9 +197,9 @@ TEST_F(CadScene, InsideMatchesTrimLoops) {
 /* seams of periodic surfaces are drawn without edge lines (~index in the
 band lists); the edges of a box all have them */
 TEST_F(CadScene, SeamsWithoutEdgeLines) {
-  auto without_lines = [](const SceneCad& cad) {
+  auto without_lines = [](const shift::gui::SceneCad& cad) {
     int count = 0;
-    for(const CadGpuFace& f : cad.faces) {
+    for(const shift::gui::CadGpuFace& f : cad.faces) {
       for(int band = 0; band < f.trim[1]; ++band) {
         const int first = cad.trim_index[f.trim[0] + 2 * band];
         const int n = cad.trim_index[f.trim[0] + 2 * band + 1];
@@ -221,12 +210,12 @@ TEST_F(CadScene, SeamsWithoutEdgeLines) {
     }
     return count;
   };
-  const Model box = Read("box_mm.step");
-  EXPECT_EQ(without_lines(MakeSceneCad(box, box.Flatten(), 1.0)), 0);
-  const Model tube = Read("tube_dome.step");
-  EXPECT_GT(without_lines(MakeSceneCad(tube, tube.Flatten(), 1.0)), 0);
-  const Model cylinder = Read("cylinder_inch.step");
-  EXPECT_GT(without_lines(MakeSceneCad(cylinder, cylinder.Flatten(), 1.0)),
+  const shift::core::cad::Model box = Read("box_mm.step");
+  EXPECT_EQ(without_lines(shift::gui::MakeSceneCad(box, box.Flatten(), 1.0)), 0);
+  const shift::core::cad::Model tube = Read("tube_dome.step");
+  EXPECT_GT(without_lines(shift::gui::MakeSceneCad(tube, tube.Flatten(), 1.0)), 0);
+  const shift::core::cad::Model cylinder = Read("cylinder_inch.step");
+  EXPECT_GT(without_lines(shift::gui::MakeSceneCad(cylinder, cylinder.Flatten(), 1.0)),
             0);
 }
 
@@ -236,19 +225,19 @@ corner in the middle of a neighbor's edge (a T-junction) leaves a crack */
 TEST_F(CadScene, PatchesWithoutTJunctions) {
   for(const std::string& file : Files()) {
     SCOPED_TRACE(file);
-    const Model m = Read(file);
-    const SceneCad cad = MakeSceneCad(m, m.Flatten(), 1.0);
-    std::vector<std::vector<const CadGpuPatch*>> by_face(cad.faces.size());
-    for(const CadGpuPatch& p : cad.patches) {
+    const shift::core::cad::Model m = Read(file);
+    const shift::gui::SceneCad cad = shift::gui::MakeSceneCad(m, m.Flatten(), 1.0);
+    std::vector<std::vector<const shift::gui::CadGpuPatch*>> by_face(cad.faces.size());
+    for(const shift::gui::CadGpuPatch& p : cad.patches) {
       by_face[p.info[0]].push_back(&p);
     }
     for(const auto& patches : by_face) {
-      for(const CadGpuPatch* p : patches) {
+      for(const shift::gui::CadGpuPatch* p : patches) {
         const float corners[4][2] = {{p->uv[0], p->uv[1]},
                                      {p->uv[2], p->uv[1]},
                                      {p->uv[0], p->uv[3]},
                                      {p->uv[2], p->uv[3]}};
-        for(const CadGpuPatch* q : patches) {
+        for(const shift::gui::CadGpuPatch* q : patches) {
           if(q == p) {
             continue;
           }
@@ -273,8 +262,8 @@ same count along it, so that their triangles share their edges' points */
 TEST_F(CadScene, RayTracingGrids) {
   for(const std::string& file : Files()) {
     SCOPED_TRACE(file);
-    const Model m = Read(file);
-    const SceneCad cad = MakeSceneCad(m, m.Flatten(), 1.0);
+    const shift::core::cad::Model m = Read(file);
+    const shift::gui::SceneCad cad = shift::gui::MakeSceneCad(m, m.Flatten(), 1.0);
     const size_t n = cad.patches.size();
     ASSERT_EQ(cad.grids.size(), 2 * n);
     ASSERT_EQ(cad.first_triangles.size(), n + 1);
@@ -288,8 +277,8 @@ TEST_F(CadScene, RayTracingGrids) {
       EXPECT_EQ(cad.first_triangles[i + 1] - cad.first_triangles[i],
                 2 * nu * nv);
       for(size_t j = 0; j < n; ++j) {
-        const CadGpuPatch& p = cad.patches[i];
-        const CadGpuPatch& q = cad.patches[j];
+        const shift::gui::CadGpuPatch& p = cad.patches[i];
+        const shift::gui::CadGpuPatch& q = cad.patches[j];
         if(p.info[0] != q.info[0]) {
           continue;
         }
@@ -303,8 +292,8 @@ TEST_F(CadScene, RayTracingGrids) {
     }
   }
   // the faces of a box are flat: one quad per patch
-  const Model box = Read("box_mm.step");
-  const SceneCad cad = MakeSceneCad(box, box.Flatten(), 1.0);
+  const shift::core::cad::Model box = Read("box_mm.step");
+  const shift::gui::SceneCad cad = shift::gui::MakeSceneCad(box, box.Flatten(), 1.0);
   for(int32_t g : cad.grids) {
     EXPECT_EQ(g, 1);
   }
@@ -317,9 +306,9 @@ middle of its corners */
 TEST_F(CadScene, RayTracingGridsFollowSurfaces) {
   for(const std::string& file : Files()) {
     SCOPED_TRACE(file);
-    const Model m = Read(file);
-    const std::vector<PlacedBody> bodies = m.Flatten();
-    const SceneCad cad = MakeSceneCad(m, bodies, 1.0);
+    const shift::core::cad::Model m = Read(file);
+    const std::vector<shift::core::cad::PlacedBody> bodies = m.Flatten();
+    const shift::gui::SceneCad cad = shift::gui::MakeSceneCad(m, bodies, 1.0);
     const std::vector<int> faces = PackedFaces(m, bodies);
     double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
     for(const auto& vertex : m.vertices) {
@@ -331,7 +320,7 @@ TEST_F(CadScene, RayTracingGridsFollowSurfaces) {
     const double size = std::hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
     double worst = 0.0;
     for(size_t i = 0; i < cad.patches.size(); ++i) {
-      const CadGpuPatch& p = cad.patches[i];
+      const shift::gui::CadGpuPatch& p = cad.patches[i];
       const auto& s = m.surfaces[m.faces[faces[p.info[0]]].surface];
       const int nu = cad.grids[2 * i], nv = cad.grids[2 * i + 1];
       for(int a = 0; a < nu; ++a) {
@@ -364,12 +353,12 @@ TEST_F(CadScene, RayTracingGridsFollowSurfaces) {
 /* the trims of several geometries merged for the ray tracer test as those
 of each geometry */
 TEST_F(CadScene, MergedTrims) {
-  std::vector<SceneCad> cads;
+  std::vector<shift::gui::SceneCad> cads;
   for(const std::string& file : Files()) {
-    const Model m = Read(file);
-    cads.push_back(MakeSceneCad(m, m.Flatten(), 1.0));
+    const shift::core::cad::Model m = Read(file);
+    cads.push_back(shift::gui::MakeSceneCad(m, m.Flatten(), 1.0));
   }
-  const CadTrimTables tables = MergeCadTrims(cads);
+  const shift::gui::CadTrimTables tables = shift::gui::MergeCadTrims(cads);
   ASSERT_EQ(tables.face_base.size(), cads.size());
   size_t faces = 0;
   for(size_t c = 0; c < cads.size(); ++c) {
@@ -381,7 +370,7 @@ TEST_F(CadScene, MergedTrims) {
     SCOPED_TRACE(Files()[c]);
     for(size_t f = 0; f < cads[c].faces.size(); ++f) {
       // over the face's patches, where the fragments are tested
-      for(const CadGpuPatch& p : cads[c].patches) {
+      for(const shift::gui::CadGpuPatch& p : cads[c].patches) {
         if(p.info[0] != static_cast<int>(f)) {
           continue;
         }
@@ -389,8 +378,8 @@ TEST_F(CadScene, MergedTrims) {
           for(int b = 0; b < 3; ++b) {
             const float u = p.uv[0] + (p.uv[2] - p.uv[0]) * (a + 0.3f) / 3.f;
             const float v = p.uv[1] + (p.uv[3] - p.uv[1]) * (b + 0.6f) / 3.f;
-            EXPECT_EQ(CadInside(tables, tables.face_base[c] + int(f), u, v),
-                      CadInside(cads[c], int(f), u, v));
+            EXPECT_EQ(shift::gui::CadInside(tables, tables.face_base[c] + int(f), u, v),
+                      shift::gui::CadInside(cads[c], int(f), u, v));
           }
         }
       }

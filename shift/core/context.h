@@ -103,6 +103,23 @@ public:
   body::Base* FindActiveBody(const std::string& name,
                              const Assembly* assembly = nullptr);
 
+  /*! \brief the active force module, sensor or controller of name, kind
+   * "force_modules", "sensors" or "controllers", as a logger finds the
+   * components whose outputs it records: the one of that fully qualified
+   * name (<assembly>__<name>), else the one of that name. Throws a
+   * shift::core::Exception, its message without the asker's prefix, if
+   * there is none or several have the name. qualified, if given, receives
+   * the fully qualified name of the one found. */
+  const shift::core::parameter::List*
+  FindActiveComponent(const std::string& kind, const std::string& name,
+                      std::string* qualified = nullptr) const;
+
+  /*! \brief the elements of the overlay ("overlay" at the root of the model
+   * file), connected to their sources once the model is loaded */
+  std::vector<std::unique_ptr<shift::core::overlay::Base>>& get_overlay() {
+    return overlay_.get_data();
+  }
+
   /*! \brief the active lights, connected to their frames */
   const std::vector<light::Base*>& get_active_lights() const {
     return active_lights_;
@@ -898,6 +915,9 @@ private:
 
   virtual void DeclareParameters() override;
   void ActivateLoggers();
+  /*! \brief check the elements of the overlay and connect them to their
+   * sources (overlay::Base::Connect), after the loggers */
+  void ConnectOverlay();
   void AppendActiveObject(controller::Base*);
   void AppendActiveObject(body::Base*);
   void AppendActiveObject(collision_geometry::Base*);
@@ -1046,6 +1066,8 @@ private:
   /*! \brief User defined terrain attached to fixed inertial reference frame
    */
   shift::core::parameter::Array<shift::core::Assembly> assemblies_;
+  /*! the elements of the overlay, see get_overlay */
+  shift::core::parameter::FactoryArray<shift::core::overlay::Base> overlay_;
 
   shift::core::topology::DHVA
     dhva_; /*!< displacements, influence coefficient matrices,

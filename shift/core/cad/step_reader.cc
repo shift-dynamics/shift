@@ -191,7 +191,6 @@ private:
   }
 };
 
-using Instance = SDAI_Application_instance;
 
 /*!
 @brief transforms the instances read by STEPcode into a Model; see ReadStep
@@ -233,78 +232,78 @@ private:
   std::unordered_set<std::string> warned_;
 
   /* access to instances and attributes */
-  Instance* Get(int id);
-  Instance* Get(const StepValue& v) {
+  SDAI_Application_instance* Get(int id);
+  SDAI_Application_instance* Get(const StepValue& v) {
     return v.kind == StepValue::Kind::kRef ? Get(v.ref) : nullptr;
   }
-  bool IsA(Instance* e, const char* entity);
-  static STEPattribute* FindAttribute(Instance* e, const char* name);
-  StepValue Attribute(Instance* e, const char* name);
-  Instance* Ref(Instance* e, const char* name) {
+  bool IsA(SDAI_Application_instance* e, const char* entity);
+  static STEPattribute* FindAttribute(SDAI_Application_instance* e, const char* name);
+  StepValue Attribute(SDAI_Application_instance* e, const char* name);
+  SDAI_Application_instance* Ref(SDAI_Application_instance* e, const char* name) {
     return Get(Attribute(e, name));
   }
-  double Real(Instance* e, const char* name) {
+  double Real(SDAI_Application_instance* e, const char* name) {
     return Attribute(e, name).Number();
   }
-  std::string String(Instance* e, const char* name) {
+  std::string String(SDAI_Application_instance* e, const char* name) {
     StepValue v = Attribute(e, name);
     return v.kind == StepValue::Kind::kString ? v.text : std::string();
   }
-  bool Bool(Instance* e, const char* name) {
+  bool Bool(SDAI_Application_instance* e, const char* name) {
     return Attribute(e, name).True();
   }
-  std::vector<Instance*> Refs(Instance* e, const char* name);
-  static std::string Label(Instance* e);
-  void Warn(Instance* e, const std::string& message);
+  std::vector<SDAI_Application_instance*> Refs(SDAI_Application_instance* e, const char* name);
+  static std::string Label(SDAI_Application_instance* e);
+  void Warn(SDAI_Application_instance* e, const std::string& message);
 
   /* units */
-  Units UnitsOf(Instance* representation);
-  double UnitFactor(Instance* unit, int depth = 0);
+  Units UnitsOf(SDAI_Application_instance* representation);
+  double UnitFactor(SDAI_Application_instance* unit, int depth = 0);
 
   /* geometry */
   template <int D>
-  bool Point(Instance* e, const std::array<double, D>& scale,
+  bool Point(SDAI_Application_instance* e, const std::array<double, D>& scale,
              std::array<double, D>& p);
   template <int D>
-  bool Direction(Instance* e, std::array<double, D>& d);
-  Frame Placement(Instance* e);
-  Frame Placement2(Instance* e, const Vec2& scale);
+  bool Direction(SDAI_Application_instance* e, std::array<double, D>& d);
+  Frame Placement(SDAI_Application_instance* e);
+  Frame Placement2(SDAI_Application_instance* e, const Vec2& scale);
   template <int D>
-  bool ConvertCurve(Instance* e, const std::array<double, D>& scale,
+  bool ConvertCurve(SDAI_Application_instance* e, const std::array<double, D>& scale,
                     Curve<D>& curve, double& parameter_scale);
   template <int D>
-  bool BSplineCurve(Instance* e, const std::array<double, D>& scale,
+  bool BSplineCurve(SDAI_Application_instance* e, const std::array<double, D>& scale,
                     NurbsCurve<D>& nurbs);
-  bool Knots(Instance* e, const char* multiplicities, const char* knots,
+  bool Knots(SDAI_Application_instance* e, const char* multiplicities, const char* knots,
              int degree, int count, std::vector<double>& out);
-  int Curve3d(Instance* e);
-  int SurfaceOf(Instance* e);
-  bool BSplineSurface(Instance* e, NurbsSurface& nurbs);
+  int Curve3d(SDAI_Application_instance* e);
+  int SurfaceOf(SDAI_Application_instance* e);
+  bool BSplineSurface(SDAI_Application_instance* e, NurbsSurface& nurbs);
 
   /* topology */
-  int VertexOf(Instance* e);
-  int EdgeOf(Instance* e);
-  void AddPcurve(Edge& edge, Instance* pcurve);
-  int FaceOf(Instance* e);
-  int ShellOf(Instance* e);
-  int BodyOf(Instance* e);
+  int VertexOf(SDAI_Application_instance* e);
+  int EdgeOf(SDAI_Application_instance* e);
+  void AddPcurve(Edge& edge, SDAI_Application_instance* pcurve);
+  int FaceOf(SDAI_Application_instance* e);
+  int ShellOf(SDAI_Application_instance* e);
+  int BodyOf(SDAI_Application_instance* e);
   void AssignPcurves();
 
   /* shapes */
-  int ShapeOf(Instance* representation);
+  int ShapeOf(SDAI_Application_instance* representation);
   void ReadShapes();
   void ReadNames();
   void ReadRelationships();
   void ReadColors();
-  bool FindColor(Instance* e, Color& color, int depth);
+  bool FindColor(SDAI_Application_instance* e, Color& color, int depth);
 };
 
-Instance* StepReader::Get(int id) {
+SDAI_Application_instance* StepReader::Get(int id) {
   MgrNode* node = instances_.FindFileId(id);
   return node ? node->GetApplication_instance() : nullptr;
 }
 
-bool StepReader::IsA(Instance* e, const char* entity) {
+bool StepReader::IsA(SDAI_Application_instance* e, const char* entity) {
   if(!e) {
     return false;
   }
@@ -324,9 +323,9 @@ static bool AttributeNameMatches(const char* attribute, const char* name) {
   return dot && !strcasecmp(dot + 1, name);
 }
 
-STEPattribute* StepReader::FindAttribute(Instance* e, const char* name) {
+STEPattribute* StepReader::FindAttribute(SDAI_Application_instance* e, const char* name) {
   STEPattribute* found = nullptr;
-  auto search = [&](Instance* part) {
+  auto search = [&](SDAI_Application_instance* part) {
     part->ResetAttributes();
     STEPattribute* a;
     while((a = part->NextAttribute())) {
@@ -355,7 +354,7 @@ STEPattribute* StepReader::FindAttribute(Instance* e, const char* name) {
   return found;
 }
 
-StepValue StepReader::Attribute(Instance* e, const char* name) {
+StepValue StepReader::Attribute(SDAI_Application_instance* e, const char* name) {
   if(!e) {
     return StepValue();
   }
@@ -366,18 +365,18 @@ StepValue StepReader::Attribute(Instance* e, const char* name) {
   return StepValue::Parse(a->asStr());
 }
 
-std::vector<Instance*> StepReader::Refs(Instance* e, const char* name) {
-  std::vector<Instance*> out;
+std::vector<SDAI_Application_instance*> StepReader::Refs(SDAI_Application_instance* e, const char* name) {
+  std::vector<SDAI_Application_instance*> out;
   StepValue v = Attribute(e, name);
   for(const auto& item : v.items) {
-    if(Instance* r = Get(item)) {
+    if(SDAI_Application_instance* r = Get(item)) {
       out.push_back(r);
     }
   }
   return out;
 }
 
-std::string StepReader::Label(Instance* e) {
+std::string StepReader::Label(SDAI_Application_instance* e) {
   if(!e) {
     return "(missing entity)";
   }
@@ -386,7 +385,7 @@ std::string StepReader::Label(Instance* e) {
   return "#" + std::to_string(e->StepFileId()) + " " + name;
 }
 
-void StepReader::Warn(Instance* e, const std::string& message) {
+void StepReader::Warn(SDAI_Application_instance* e, const std::string& message) {
   std::string w = Label(e) + ": " + message;
   if(warned_.insert(w).second) {
     model_.warnings.push_back(w);
@@ -395,7 +394,7 @@ void StepReader::Warn(Instance* e, const std::string& message) {
 
 /* units */
 
-double StepReader::UnitFactor(Instance* unit, int depth) {
+double StepReader::UnitFactor(SDAI_Application_instance* unit, int depth) {
   if(!unit || depth > 8) {
     return 1.0;
   }
@@ -418,7 +417,7 @@ double StepReader::UnitFactor(Instance* unit, int depth) {
     return f;
   }
   if(IsA(unit, "conversion_based_unit")) {
-    Instance* m = Ref(unit, "conversion_factor");
+    SDAI_Application_instance* m = Ref(unit, "conversion_factor");
     double value = Attribute(m, "value_component").Number();
     return value * UnitFactor(Ref(m, "unit_component"), depth + 1);
   }
@@ -426,11 +425,11 @@ double StepReader::UnitFactor(Instance* unit, int depth) {
   return 1.0;
 }
 
-StepReader::Units StepReader::UnitsOf(Instance* representation) {
+StepReader::Units StepReader::UnitsOf(SDAI_Application_instance* representation) {
   Units u;
-  Instance* context = Ref(representation, "context_of_items");
+  SDAI_Application_instance* context = Ref(representation, "context_of_items");
   bool length = false;
-  for(Instance* unit : Refs(context, "units")) {
+  for(SDAI_Application_instance* unit : Refs(context, "units")) {
     if(IsA(unit, "length_unit")) {
       u.length = UnitFactor(unit);
       length = true;
@@ -447,7 +446,7 @@ StepReader::Units StepReader::UnitsOf(Instance* representation) {
 /* geometry */
 
 template <int D>
-bool StepReader::Point(Instance* e, const std::array<double, D>& scale,
+bool StepReader::Point(SDAI_Application_instance* e, const std::array<double, D>& scale,
                        std::array<double, D>& p) {
   StepValue c = Attribute(e, "coordinates");
   if(c.items.size() < D) {
@@ -461,7 +460,7 @@ bool StepReader::Point(Instance* e, const std::array<double, D>& scale,
 }
 
 template <int D>
-bool StepReader::Direction(Instance* e, std::array<double, D>& d) {
+bool StepReader::Direction(SDAI_Application_instance* e, std::array<double, D>& d) {
   StepValue c = Attribute(e, "direction_ratios");
   if(c.items.size() < D) {
     return false;
@@ -501,7 +500,7 @@ static Vec3 Perpendicular(const Vec3& z) {
   return Normalized(Cross(Cross(z, t), z));
 }
 
-Frame StepReader::Placement(Instance* e) {
+Frame StepReader::Placement(SDAI_Application_instance* e) {
   Frame f;
   if(!e) {
     return f;
@@ -532,7 +531,7 @@ Frame StepReader::Placement(Instance* e) {
 }
 
 /* a 2D placement, as a frame in its xy plane */
-Frame StepReader::Placement2(Instance* e, const Vec2& scale) {
+Frame StepReader::Placement2(SDAI_Application_instance* e, const Vec2& scale) {
   Frame f;
   if(!e) {
     return f;
@@ -547,7 +546,7 @@ Frame StepReader::Placement2(Instance* e, const Vec2& scale) {
   return f;
 }
 
-bool StepReader::Knots(Instance* e, const char* multiplicities,
+bool StepReader::Knots(SDAI_Application_instance* e, const char* multiplicities,
                        const char* knots, int degree, int count,
                        std::vector<double>& out) {
   out.clear();
@@ -601,10 +600,10 @@ bool StepReader::Knots(Instance* e, const char* multiplicities,
 }
 
 template <int D>
-bool StepReader::BSplineCurve(Instance* e, const std::array<double, D>& scale,
+bool StepReader::BSplineCurve(SDAI_Application_instance* e, const std::array<double, D>& scale,
                               NurbsCurve<D>& nurbs) {
   nurbs.degree = static_cast<int>(Real(e, "degree"));
-  for(Instance* p : Refs(e, "control_points_list")) {
+  for(SDAI_Application_instance* p : Refs(e, "control_points_list")) {
     std::array<double, D> q{};
     if(!Point<D>(p, scale, q)) {
       return false;
@@ -633,7 +632,7 @@ bool StepReader::BSplineCurve(Instance* e, const std::array<double, D>& scale,
 }
 
 template <int D>
-bool StepReader::ConvertCurve(Instance* e, const std::array<double, D>& scale,
+bool StepReader::ConvertCurve(SDAI_Application_instance* e, const std::array<double, D>& scale,
                               Curve<D>& curve, double& parameter_scale) {
   curve.step_id = e->StepFileId();
   parameter_scale = 1.0;
@@ -642,7 +641,7 @@ bool StepReader::ConvertCurve(Instance* e, const std::array<double, D>& scale,
     if(!Point<D>(Ref(e, "pnt"), scale, curve.origin)) {
       return false;
     }
-    Instance* v = Ref(e, "dir");
+    SDAI_Application_instance* v = Ref(e, "dir");
     std::array<double, D> d{};
     if(!Direction<D>(Ref(v, "orientation"), d)) {
       Warn(e, "line without a direction");
@@ -663,7 +662,7 @@ bool StepReader::ConvertCurve(Instance* e, const std::array<double, D>& scale,
       r1 = Real(e, "semi_axis_1");
       r2 = Real(e, "semi_axis_2");
     }
-    Instance* position = Ref(e, "position");
+    SDAI_Application_instance* position = Ref(e, "position");
     Frame f;
     if constexpr(D == 2) {
       f = Placement2(position, {1.0, 1.0});
@@ -690,7 +689,7 @@ bool StepReader::ConvertCurve(Instance* e, const std::array<double, D>& scale,
     curve.type = Curve<D>::Type::kNurbs;
     auto& nurbs = curve.nurbs;
     nurbs.degree = 1;
-    for(Instance* p : Refs(e, "points")) {
+    for(SDAI_Application_instance* p : Refs(e, "points")) {
       std::array<double, D> q{};
       if(!Point<D>(p, scale, q)) {
         return false;
@@ -723,7 +722,7 @@ bool StepReader::ConvertCurve(Instance* e, const std::array<double, D>& scale,
   return false;
 }
 
-int StepReader::Curve3d(Instance* e) {
+int StepReader::Curve3d(SDAI_Application_instance* e) {
   if(!e) {
     return -1;
   }
@@ -744,7 +743,7 @@ int StepReader::Curve3d(Instance* e) {
   return index;
 }
 
-bool StepReader::BSplineSurface(Instance* e, NurbsSurface& nurbs) {
+bool StepReader::BSplineSurface(SDAI_Application_instance* e, NurbsSurface& nurbs) {
   nurbs.u_degree = static_cast<int>(Real(e, "u_degree"));
   nurbs.v_degree = static_cast<int>(Real(e, "v_degree"));
   StepValue rows = Attribute(e, "control_points_list");
@@ -795,7 +794,7 @@ bool StepReader::BSplineSurface(Instance* e, NurbsSurface& nurbs) {
   return true;
 }
 
-int StepReader::SurfaceOf(Instance* e) {
+int StepReader::SurfaceOf(SDAI_Application_instance* e) {
   if(!e) {
     return -1;
   }
@@ -849,7 +848,7 @@ int StepReader::SurfaceOf(Instance* e) {
   } else if(IsA(e, "surface_of_linear_extrusion")) {
     s.type = Surface::Type::kExtrusion;
     s.curve = Curve3d(Ref(e, "swept_curve"));
-    Instance* v = Ref(e, "extrusion_axis");
+    SDAI_Application_instance* v = Ref(e, "extrusion_axis");
     Vec3 d{0.0, 0.0, 1.0};
     ok = s.curve >= 0 && Direction<3>(Ref(v, "orientation"), d);
     double magnitude = Real(v, "magnitude") * L;
@@ -873,7 +872,7 @@ int StepReader::SurfaceOf(Instance* e) {
 
 /* topology */
 
-int StepReader::VertexOf(Instance* e) {
+int StepReader::VertexOf(SDAI_Application_instance* e) {
   if(!e) {
     return -1;
   }
@@ -896,14 +895,14 @@ int StepReader::VertexOf(Instance* e) {
   return index;
 }
 
-void StepReader::AddPcurve(Edge& edge, Instance* pcurve) {
+void StepReader::AddPcurve(Edge& edge, SDAI_Application_instance* pcurve) {
   Pcurve p;
   p.surface = SurfaceOf(Ref(pcurve, "basis_surface"));
   if(p.surface < 0) {
     return;
   }
-  Instance* definition = Ref(pcurve, "reference_to_curve");
-  std::vector<Instance*> items = Refs(definition, "items");
+  SDAI_Application_instance* definition = Ref(pcurve, "reference_to_curve");
+  std::vector<SDAI_Application_instance*> items = Refs(definition, "items");
   if(items.empty()) {
     Warn(pcurve, "pcurve without a curve");
     return;
@@ -934,7 +933,7 @@ void StepReader::AddPcurve(Edge& edge, Instance* pcurve) {
   edge.pcurves.push_back(p);
 }
 
-int StepReader::EdgeOf(Instance* e) {
+int StepReader::EdgeOf(SDAI_Application_instance* e) {
   if(!e) {
     return -1;
   }
@@ -949,10 +948,10 @@ int StepReader::EdgeOf(Instance* e) {
     edge.start = VertexOf(Ref(e, "edge_start"));
     edge.end = VertexOf(Ref(e, "edge_end"));
     edge.same_sense = Bool(e, "same_sense");
-    Instance* g = Ref(e, "edge_geometry");
+    SDAI_Application_instance* g = Ref(e, "edge_geometry");
     if(IsA(g, "surface_curve")) {
       edge.curve = Curve3d(Ref(g, "curve_3d"));
-      for(Instance* a : Refs(g, "associated_geometry")) {
+      for(SDAI_Application_instance* a : Refs(g, "associated_geometry")) {
         if(IsA(a, "pcurve")) {
           AddPcurve(edge, a);
         }
@@ -978,7 +977,7 @@ int StepReader::EdgeOf(Instance* e) {
   return index;
 }
 
-int StepReader::FaceOf(Instance* e) {
+int StepReader::FaceOf(SDAI_Application_instance* e) {
   if(!e) {
     return -1;
   }
@@ -992,16 +991,16 @@ int StepReader::FaceOf(Instance* e) {
     face.step_id = e->StepFileId();
     face.surface = SurfaceOf(Ref(e, "face_geometry"));
     face.same_sense = Bool(e, "same_sense");
-    for(Instance* bound : Refs(e, "bounds")) {
+    for(SDAI_Application_instance* bound : Refs(e, "bounds")) {
       Loop loop;
       loop.orientation = Bool(bound, "orientation");
       loop.outer = IsA(bound, "face_outer_bound");
-      Instance* l = Ref(bound, "bound");
+      SDAI_Application_instance* l = Ref(bound, "bound");
       if(IsA(l, "edge_loop")) {
-        for(Instance* oe : Refs(l, "edge_list")) {
+        for(SDAI_Application_instance* oe : Refs(l, "edge_list")) {
           Coedge c;
           c.orientation = Bool(oe, "orientation");
-          Instance* element = Ref(oe, "edge_element");
+          SDAI_Application_instance* element = Ref(oe, "edge_element");
           while(IsA(element, "oriented_edge")) {
             // an oriented edge of an oriented edge
             c.orientation = c.orientation == Bool(element, "orientation");
@@ -1035,7 +1034,7 @@ int StepReader::FaceOf(Instance* e) {
   return index;
 }
 
-int StepReader::ShellOf(Instance* e) {
+int StepReader::ShellOf(SDAI_Application_instance* e) {
   if(!e) {
     return -1;
   }
@@ -1050,7 +1049,7 @@ int StepReader::ShellOf(Instance* e) {
     Shell shell;
     shell.step_id = e->StepFileId();
     shell.closed = IsA(e, "closed_shell");
-    for(Instance* f : Refs(e, "cfs_faces")) {
+    for(SDAI_Application_instance* f : Refs(e, "cfs_faces")) {
       int face = FaceOf(f);
       if(face >= 0) {
         shell.faces.push_back(face);
@@ -1065,7 +1064,7 @@ int StepReader::ShellOf(Instance* e) {
   return index;
 }
 
-int StepReader::BodyOf(Instance* e) {
+int StepReader::BodyOf(SDAI_Application_instance* e) {
   auto it = bodies_.find(e->StepFileId());
   if(it != bodies_.end()) {
     return it->second;
@@ -1080,14 +1079,14 @@ int StepReader::BodyOf(Instance* e) {
     if(outer >= 0) {
       body.shells.push_back(outer);
     }
-    for(Instance* v : Refs(e, "voids")) {
+    for(SDAI_Application_instance* v : Refs(e, "voids")) {
       int shell = ShellOf(v);
       if(shell >= 0) {
         body.shells.push_back(shell);
       }
     }
   } else if(IsA(e, "shell_based_surface_model")) {
-    for(Instance* s : Refs(e, "sbsm_boundary")) {
+    for(SDAI_Application_instance* s : Refs(e, "sbsm_boundary")) {
       int shell = ShellOf(s);
       if(shell >= 0) {
         body.shells.push_back(shell);
@@ -1131,7 +1130,7 @@ void StepReader::AssignPcurves() {
 
 /* shapes */
 
-int StepReader::ShapeOf(Instance* representation) {
+int StepReader::ShapeOf(SDAI_Application_instance* representation) {
   if(!representation) {
     return -1;
   }
@@ -1142,9 +1141,9 @@ int StepReader::ShapeOf(Instance* representation) {
 void StepReader::ReadShapes() {
   const int n = instances_.InstanceCount();
   // shapes first, so that mapped items can refer to any of them
-  std::vector<Instance*> representations;
+  std::vector<SDAI_Application_instance*> representations;
   for(int i = 0; i < n; ++i) {
-    Instance* e = instances_.GetApplication_instance(i);
+    SDAI_Application_instance* e = instances_.GetApplication_instance(i);
     if(IsA(e, "shape_representation")) {
       Shape shape;
       shape.step_id = e->StepFileId();
@@ -1154,13 +1153,13 @@ void StepReader::ReadShapes() {
       representations.push_back(e);
     }
   }
-  for(Instance* r : representations) {
+  for(SDAI_Application_instance* r : representations) {
     units_ = UnitsOf(r);
     const int shape = ShapeOf(r);
-    for(Instance* item : Refs(r, "items")) {
+    for(SDAI_Application_instance* item : Refs(r, "items")) {
       if(IsA(item, "mapped_item")) {
-        Instance* map = Ref(item, "mapping_source");
-        Instance* child = Ref(map, "mapped_representation");
+        SDAI_Application_instance* map = Ref(item, "mapping_source");
+        SDAI_Application_instance* child = Ref(map, "mapped_representation");
         int c = ShapeOf(child);
         if(c < 0) {
           Warn(item, "mapped item of a representation that is not a shape");
@@ -1192,7 +1191,7 @@ product_definition_shape -> product_definition -> formation -> product */
 void StepReader::ReadNames() {
   const int n = instances_.InstanceCount();
   for(int i = 0; i < n; ++i) {
-    Instance* e = instances_.GetApplication_instance(i);
+    SDAI_Application_instance* e = instances_.GetApplication_instance(i);
     if(!IsA(e, "shape_definition_representation")) {
       continue;
     }
@@ -1200,10 +1199,10 @@ void StepReader::ReadNames() {
     if(shape < 0) {
       continue;
     }
-    Instance* pds = Ref(e, "definition");
-    Instance* pd = Ref(pds, "definition");
-    Instance* formation = Ref(pd, "formation");
-    Instance* product = Ref(formation, "of_product");
+    SDAI_Application_instance* pds = Ref(e, "definition");
+    SDAI_Application_instance* pd = Ref(pds, "definition");
+    SDAI_Application_instance* formation = Ref(pd, "formation");
+    SDAI_Application_instance* product = Ref(formation, "of_product");
     std::string name = String(product, "name");
     if(name.empty()) {
       name = String(product, "id");
@@ -1224,19 +1223,19 @@ child is the one that no product uses. */
 void StepReader::ReadRelationships() {
   const int n = instances_.InstanceCount();
   std::unordered_map<int, int> shape_of_definition; // product_definition id
-  std::unordered_map<int, Instance*> usage;          // relationship id
+  std::unordered_map<int, SDAI_Application_instance*> usage;          // relationship id
   for(int i = 0; i < n; ++i) {
-    Instance* e = instances_.GetApplication_instance(i);
+    SDAI_Application_instance* e = instances_.GetApplication_instance(i);
     if(IsA(e, "shape_definition_representation")) {
       int shape = ShapeOf(Ref(e, "used_representation"));
-      Instance* pd = Ref(Ref(e, "definition"), "definition");
+      SDAI_Application_instance* pd = Ref(Ref(e, "definition"), "definition");
       if(shape >= 0 && pd) {
         shape_of_definition[pd->StepFileId()] = shape;
       }
     } else if(IsA(e, "context_dependent_shape_representation")) {
-      Instance* rr = Ref(e, "representation_relation");
-      Instance* pds = Ref(e, "represented_product_relation");
-      Instance* nauo = Ref(pds, "definition");
+      SDAI_Application_instance* rr = Ref(e, "representation_relation");
+      SDAI_Application_instance* pds = Ref(e, "represented_product_relation");
+      SDAI_Application_instance* nauo = Ref(pds, "definition");
       if(rr && nauo) {
         usage[rr->StepFileId()] = nauo;
       }
@@ -1247,18 +1246,18 @@ void StepReader::ReadRelationships() {
     used_by_product.insert(shape);
   }
   for(int i = 0; i < n; ++i) {
-    Instance* e = instances_.GetApplication_instance(i);
+    SDAI_Application_instance* e = instances_.GetApplication_instance(i);
     if(!IsA(e, "representation_relationship")) {
       continue;
     }
-    Instance* r1 = Ref(e, "rep_1");
-    Instance* r2 = Ref(e, "rep_2");
+    SDAI_Application_instance* r1 = Ref(e, "rep_1");
+    SDAI_Application_instance* r2 = Ref(e, "rep_2");
     int s1 = ShapeOf(r1);
     int s2 = ShapeOf(r2);
     if(s1 < 0 || s2 < 0) {
       continue;
     }
-    Instance* t = Ref(e, "transformation_operator");
+    SDAI_Application_instance* t = Ref(e, "transformation_operator");
     if(!t) {
       // shared coordinates
       bool p1 = used_by_product.count(s1) > 0;
@@ -1280,7 +1279,7 @@ void StepReader::ReadRelationships() {
     bool child_is_1 = true;
     auto u = usage.find(e->StepFileId());
     if(u != usage.end()) {
-      Instance* related = Ref(u->second, "related_product_definition");
+      SDAI_Application_instance* related = Ref(u->second, "related_product_definition");
       auto c = related ? shape_of_definition.find(related->StepFileId())
                        : shape_of_definition.end();
       if(c != shape_of_definition.end()) {
@@ -1301,7 +1300,7 @@ void StepReader::ReadRelationships() {
 
 /* the color of a style: the first colour_rgb or pre-defined colour reached
 from it, not through the styles of curves */
-bool StepReader::FindColor(Instance* e, Color& color, int depth) {
+bool StepReader::FindColor(SDAI_Application_instance* e, Color& color, int depth) {
   if(!e || depth > 12) {
     return false;
   }
@@ -1329,8 +1328,8 @@ bool StepReader::FindColor(Instance* e, Color& color, int depth) {
     return false;
   }
   // follow every reference of the entity's attributes
-  std::vector<Instance*> next;
-  auto collect = [&](Instance* part) {
+  std::vector<SDAI_Application_instance*> next;
+  auto collect = [&](SDAI_Application_instance* part) {
     part->ResetAttributes();
     STEPattribute* a;
     while((a = part->NextAttribute())) {
@@ -1341,7 +1340,7 @@ bool StepReader::FindColor(Instance* e, Color& color, int depth) {
         const StepValue* x = stack.back();
         stack.pop_back();
         if(x->kind == StepValue::Kind::kRef) {
-          if(Instance* r = Get(x->ref)) {
+          if(SDAI_Application_instance* r = Get(x->ref)) {
             next.push_back(r);
           }
         }
@@ -1358,7 +1357,7 @@ bool StepReader::FindColor(Instance* e, Color& color, int depth) {
   } else {
     collect(e);
   }
-  for(Instance* r : next) {
+  for(SDAI_Application_instance* r : next) {
     if(FindColor(r, color, depth + 1)) {
       return true;
     }
@@ -1369,17 +1368,17 @@ bool StepReader::FindColor(Instance* e, Color& color, int depth) {
 void StepReader::ReadColors() {
   const int n = instances_.InstanceCount();
   for(int i = 0; i < n; ++i) {
-    Instance* e = instances_.GetApplication_instance(i);
+    SDAI_Application_instance* e = instances_.GetApplication_instance(i);
     if(!IsA(e, "styled_item")) {
       continue;
     }
-    Instance* item = Ref(e, "item");
+    SDAI_Application_instance* item = Ref(e, "item");
     if(!item) {
       continue;
     }
     Color color;
     bool found = false;
-    for(Instance* style : Refs(e, "styles")) {
+    for(SDAI_Application_instance* style : Refs(e, "styles")) {
       if(FindColor(style, color, 0)) {
         found = true;
         break;

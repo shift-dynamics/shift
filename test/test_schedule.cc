@@ -17,8 +17,6 @@ declared changeable at run time */
 #include "shift/core/controller/pid.h"
 #include "shift/core/force_module/track_soil.h"
 
-using shift::core::controller::Schedule;
-
 /* one body on a float joint, with a track soil module whose ground and shoe
 center are changeable at run time (shoe_length is not), and the controllers
 of the argument */
@@ -59,10 +57,10 @@ static void Load(shift::core::Context& context, const std::string& json) {
 }
 
 /* the schedule of a given name */
-static Schedule* Find(shift::core::Context& context, const std::string& name) {
+static shift::core::controller::Schedule* Find(shift::core::Context& context, const std::string& name) {
   auto base = context["assemblies"]["a"]["controllers"][name]
                 .get_data<shift::core::controller::Base>();
-  return dynamic_cast<Schedule*>(base);
+  return dynamic_cast<shift::core::controller::Schedule*>(base);
 }
 
 static std::string Controller(const std::string& interpolation,
@@ -90,7 +88,7 @@ static std::string LoadError(const std::string& controllers) {
 TEST(Schedule, LinearInterpolation) {
   shift::core::Context context;
   Load(context, Model(Controller("linear")));
-  const Schedule* s = Find(context, "s");
+  const shift::core::controller::Schedule* s = Find(context, "s");
   ASSERT_NE(s, nullptr);
   // held before the first point and after the last
   EXPECT_EQ(s->Evaluate(-1.0), 0.0);
@@ -107,7 +105,7 @@ TEST(Schedule, LinearInterpolation) {
 TEST(Schedule, CubicInterpolation) {
   shift::core::Context context;
   Load(context, Model(Controller("cubic")));
-  const Schedule* s = Find(context, "s");
+  const shift::core::controller::Schedule* s = Find(context, "s");
   ASSERT_NE(s, nullptr);
   EXPECT_EQ(s->Evaluate(-1.0), 0.0);
   EXPECT_EQ(s->Evaluate(5.0), 10.0);
@@ -141,7 +139,7 @@ TEST(Schedule, CubicInterpolation) {
 TEST(Schedule, StepInterpolation) {
   shift::core::Context context;
   Load(context, Model(Controller("step")));
-  const Schedule* s = Find(context, "s");
+  const shift::core::controller::Schedule* s = Find(context, "s");
   ASSERT_NE(s, nullptr);
   // the value of the last point passed
   EXPECT_EQ(s->Evaluate(-1.0), 0.0);
@@ -157,7 +155,7 @@ TEST(Schedule, StepInterpolation) {
 TEST(Schedule, StepWithATransition) {
   shift::core::Context context;
   Load(context, Model(Controller("step", R"(, "transition_time": 0.2)")));
-  const Schedule* s = Find(context, "s");
+  const shift::core::controller::Schedule* s = Find(context, "s");
   ASSERT_NE(s, nullptr);
   EXPECT_EQ(s->Evaluate(0.99), 0.0);
   // a smooth cubic from the old value to the new over the transition time

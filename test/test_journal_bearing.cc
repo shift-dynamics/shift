@@ -18,8 +18,6 @@ equilibrium under its weight */
 #include "shift/core/force_module/journal_bearing.h"
 #include "shift/core/joint/base.h"
 
-using shift::core::force_module::JournalBearing;
-
 static const double kRadius = 0.025, kLength = 0.025, kClearance = 5e-5;
 
 /* a shaft that can move across the bearing axis (z, down) and spin about
@@ -83,9 +81,9 @@ static void Load(shift::core::Context& context, double viscosity, double mass,
   }
 }
 
-static JournalBearing* Find(shift::core::Context& context) {
+static shift::core::force_module::JournalBearing* Find(shift::core::Context& context) {
   for(auto module : context.get_active_force_modules()) {
-    if(auto bearing = dynamic_cast<JournalBearing*>(module)) {
+    if(auto bearing = dynamic_cast<shift::core::force_module::JournalBearing*>(module)) {
       return bearing;
     }
   }
@@ -143,7 +141,7 @@ TEST(JournalBearing, TheFilmIntegralsAgreeWithADirectIntegrationOfThePressure) {
     const double s = (2.0 * uniform() - 1.0) * 3.0;
     const double q = (2.0 * uniform() - 1.0) * 3.0;
     double a_1, a_2, b_1, b_2;
-    JournalBearing::FilmIntegrals(epsilon, s, q, &a_1, &a_2);
+    shift::core::force_module::JournalBearing::FilmIntegrals(epsilon, s, q, &a_1, &a_2);
     BruteForceIntegrals(epsilon, s, q, &b_1, &b_2);
     const double scale = std::fabs(b_1) + std::fabs(b_2) + 1e-6;
     EXPECT_NEAR(a_1, b_1, 2e-5 * scale)
@@ -152,7 +150,7 @@ TEST(JournalBearing, TheFilmIntegralsAgreeWithADirectIntegrationOfThePressure) {
       << epsilon << " " << s << " " << q;
   }
   double i_1, i_2;
-  JournalBearing::FilmIntegrals(0.5, 0.0, 0.0, &i_1, &i_2);
+  shift::core::force_module::JournalBearing::FilmIntegrals(0.5, 0.0, 0.0, &i_1, &i_2);
   EXPECT_EQ(i_1, 0.0);
   EXPECT_EQ(i_2, 0.0);
 }
@@ -161,7 +159,7 @@ TEST(JournalBearing, ASteadyFilmGivesTheClassicalShortBearingResults) {
   const double mu = 0.01, omega = 100.0;
   shift::core::Context context;
   Load(context, mu, 10.0, 0.0);
-  JournalBearing* bearing = Find(context);
+  shift::core::force_module::JournalBearing* bearing = Find(context);
   ASSERT_NE(bearing, nullptr);
   const double k = mu * kRadius * std::pow(kLength, 3) * omega /
                    (kClearance * kClearance);
@@ -223,7 +221,7 @@ TEST(JournalBearing, PetroffsFrictionAndTheWorkOfThePressureForce) {
   const double mu = 0.01, omega = 100.0;
   shift::core::Context context;
   Load(context, mu, 10.0, 0.0);
-  JournalBearing* bearing = Find(context);
+  shift::core::force_module::JournalBearing* bearing = Find(context);
   ASSERT_NE(bearing, nullptr);
   // concentric: Petroff's T = 2 pi mu R^3 L w / c, against the rotation
   Evaluate(context, 1e-6 * kClearance, 0.0, 0.0, 0.0, omega);
@@ -255,7 +253,7 @@ TEST(JournalBearing, TheSqueezeDampsTheMotionOfTheCenter) {
   const double mu = 0.01, speed = 1e-3;
   shift::core::Context context;
   Load(context, mu, 10.0, 0.0);
-  JournalBearing* bearing = Find(context);
+  shift::core::force_module::JournalBearing* bearing = Find(context);
   ASSERT_NE(bearing, nullptr);
   const double damping = M_PI * mu * kRadius * std::pow(kLength, 3) /
                          (2.0 * std::pow(kClearance, 3));
@@ -278,7 +276,7 @@ TEST(JournalBearing, TheSqueezeDampsTheMotionOfTheCenter) {
 TEST(JournalBearing, TheShaftTouchingTheBearingIsPushedBackByTheWall) {
   shift::core::Context context;
   Load(context, 0.01, 10.0, 0.0, R"(, "wall_stiffness": 1e8)");
-  JournalBearing* bearing = Find(context);
+  shift::core::force_module::JournalBearing* bearing = Find(context);
   ASSERT_NE(bearing, nullptr);
   Evaluate(context, 0.995 * kClearance, 0.0, 0.0, 0.0, 0.0);
   const double fluid = bearing->get_force().x;
@@ -293,7 +291,7 @@ TEST(JournalBearing, AShaftUnderItsWeightSettlesWhereTheFilmCarriesIt) {
   const double mu = 0.005, omega = 100.0, mass = 10.0;
   shift::core::Context context;
   Load(context, mu, mass, 0.6, "", omega);
-  JournalBearing* bearing = Find(context);
+  shift::core::force_module::JournalBearing* bearing = Find(context);
   ASSERT_NE(bearing, nullptr);
   std::vector<double> state;
   context.set_state_observer(
@@ -371,8 +369,8 @@ TEST(JournalBearingFinite, ANarrowBearingIsTheShortBearing) {
   shift::core::Context short_context, finite_context;
   Load(short_context, 0.01, 10.0, 0.0, "", 0.0, length);
   Load(finite_context, 0.01, 10.0, 0.0, kFinite, 0.0, length);
-  JournalBearing* narrow = Find(short_context);
-  JournalBearing* finite = Find(finite_context);
+  shift::core::force_module::JournalBearing* narrow = Find(short_context);
+  shift::core::force_module::JournalBearing* finite = Find(finite_context);
   for(double epsilon : {0.1, 0.3, 0.6}) {
     for(double speed : {0.0, 0.002, -0.002}) {
       SCOPED_TRACE(epsilon);
@@ -420,7 +418,7 @@ TEST(JournalBearingFinite, ALongBearingHasSommerfeldsPressure) {
   const double omega = 100.0, mu = 0.01;
   shift::core::Context context;
   Load(context, mu, 10.0, 0.0, kFinite, 0.0, 12.0 * 2.0 * kRadius);
-  JournalBearing* bearing = Find(context);
+  shift::core::force_module::JournalBearing* bearing = Find(context);
   for(double epsilon : {0.2, 0.5, 0.7}) {
     SCOPED_TRACE(epsilon);
     Evaluate(context, epsilon * kClearance, 0.0, 0.0, 0.0, omega);
@@ -462,7 +460,7 @@ TEST(JournalBearingFinite, TheShortTheoryOverestimatesABearingAsLongAsItsDiamete
 TEST(JournalBearingFinite, TheForceIsInProportionToTheSpeed) {
   shift::core::Context context;
   Load(context, 0.01, 10.0, 0.0, kFinite);
-  JournalBearing* bearing = Find(context);
+  shift::core::force_module::JournalBearing* bearing = Find(context);
   Evaluate(context, 0.5 * kClearance, 0.0, 0.0, 0.0, 100.0);
   const double radial = bearing->get_radial_force();
   const double tangential = bearing->get_tangential_force();
@@ -505,7 +503,7 @@ TEST(JournalBearing, TheOilHeatsUntilTheCoolingTakesThePowerOfTheFriction) {
   context.set_state_observer(
     [&state](double, const std::vector<double>& y) { state = y; });
   context.Simulate();
-  JournalBearing* bearing = Find(context);
+  shift::core::force_module::JournalBearing* bearing = Find(context);
   bearing->UpdateOutputs(0.0, state.data());
   const double rise = bearing->get_temperature_rise();
   ASSERT_GT(rise, 1.0);

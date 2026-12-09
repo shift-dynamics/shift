@@ -124,7 +124,8 @@ be shown or hidden (kVisibleRole); a click on it sets kToggleRole
 */
 class VisibilityDelegate : public QStyledItemDelegate {
 public:
-  using QStyledItemDelegate::QStyledItemDelegate;
+  explicit VisibilityDelegate(QObject* parent = nullptr)
+    : QStyledItemDelegate(parent) {}
 
   void paint(QPainter* painter, const QStyleOptionViewItem& option,
              const QModelIndex& index) const override {

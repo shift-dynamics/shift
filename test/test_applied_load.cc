@@ -14,8 +14,6 @@ curves over time and impulses */
 #include "shift/core/exception.h"
 #include "shift/core/force_module/applied_load.h"
 
-using shift::core::force_module::AppliedLoad;
-
 static const char* kBodies =
   R"({"name": "body", "center_of_mass": [0, 0, 0],
       "frames": [{"name": "tip", "T": [1, 0, 0]}],

@@ -95,8 +95,7 @@ shift::core::force_module::tire::Pac2002Coefficients::Read(
 
   /* [UNITS]: factors to SI of the units of the dimensioned values (the
   Magic Formula coefficients are dimensionless); SI if absent */
-  using Factors = std::map<std::string, double>;
-  static const std::map<std::string, Factors> kUnits = {
+  static const std::map<std::string, std::map<std::string, double>> kUnits = {
     {"LENGTH",
      {{"METER", 1.0}, {"M", 1.0}, {"MILLIMETER", 1e-3}, {"MM", 1e-3},
       {"CENTIMETER", 1e-2}, {"CM", 1e-2}, {"KILOMETER", 1e3}, {"KM", 1e3},
@@ -124,7 +123,7 @@ shift::core::force_module::tire::Pac2002Coefficients::Read(
      {{"PASCAL", 1.0}, {"PA", 1.0}, {"KPASCAL", 1e3}, {"KPA", 1e3},
       {"MPASCAL", 1e6}, {"MPA", 1e6}, {"BAR", 1e5}, {"PSI", 6894.757293168},
       {"KSI", 6894757.293168}}}};
-  Factors unit = {{"LENGTH", 1.0}, {"FORCE", 1.0}, {"ANGLE", 1.0},
+  std::map<std::string, double> unit = {{"LENGTH", 1.0}, {"FORCE", 1.0}, {"ANGLE", 1.0},
                   {"MASS", 1.0}, {"TIME", 1.0}, {"PRESSURE", 1.0}};
   for(const auto& [quantity, names] : kUnits) {
     if(const std::string* name = find("[UNITS]", quantity)) {
@@ -176,11 +175,10 @@ shift::core::force_module::tire::Pac2002Coefficients::Read(
     p.friction_ellipsis = Word(*fe) != "NO";
   }
 
-  using Member = double Pac2002Coefficients::*;
   struct Entry {
     const char* section;
     const char* key;
-    Member member;
+    double Pac2002Coefficients::* member;
     Dimension dimension = Dimension::kNone;
   };
   static const Entry kEntries[] = {
