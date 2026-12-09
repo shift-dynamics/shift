@@ -4,4 +4,6 @@ core_src += files(
   'frame.cc',
   'joint.cc',
   'marker.cc',
+  'sound.cc',
+  'tire_sound.cc',
 )

@@ -210,6 +210,46 @@ TEST(Sensors, FrameSensorMeasuresAFrameNoJointUses) {
   }
 }
 
+/* a frame sensor of quantity "speed" measures the magnitude of the velocity
+of the frame origin, without a dof: the tip of the hinged body, a metre from
+the hinge turning at 0.5 rad/s, moves at 0.5 m/s whichever way it goes; a
+speed with a dof is refused */
+TEST(Sensors, FrameSensorMeasuresTheSpeedOfAFrame) {
+  const char* hinge =
+    R"({"name": "j", "type": "revolute", "parent": [["fixed"], "origin"],
+        "child": [["body"], "origin"], "axis": [0, 1, 0],
+        "initial_velocity": 0.5})";
+  for(const std::string system : {"global", "local"}) {
+    shift::core::Context context;
+    LoadModel(context, "sensor_frame_speed_" + system, hinge, "", "", 1.0, "",
+              R"(, "sensors": [{"type": "frame", "name": "tip_speed",
+                  "body_frame_pair": ["body", "tip"], "quantity": "speed",
+                  "coordinate_system": ")" +
+                system + R"("}])");
+    context.Simulate();
+    auto* sensor = FindSensor(context, "tip_speed");
+    ASSERT_NE(sensor, nullptr);
+    sensor->UpdateOutputs(context.get_force_time(), nullptr);
+    EXPECT_NEAR(sensor->GetOutput("value"), 0.5, 1e-7) << system;
+    EXPECT_FALSE(sensor->has_output("rate"));
+  }
+  shift::core::Context refused;
+  EXPECT_THROW(LoadModel(refused, "sensor_frame_speed_dof", hinge, "", "",
+                         0.1, "",
+                         R"(, "sensors": [{"type": "frame", "name": "s",
+                             "body_frame_pair": ["body", "tip"],
+                             "quantity": "speed", "dof": "Tx"}])"),
+               shift::core::Exception);
+  /* position and velocity still need their dof */
+  shift::core::Context missing;
+  EXPECT_THROW(LoadModel(missing, "sensor_frame_no_dof", hinge, "", "", 0.1,
+                         "",
+                         R"(, "sensors": [{"type": "frame", "name": "s",
+                             "body_frame_pair": ["body", "tip"],
+                             "quantity": "velocity"}])"),
+               shift::core::Exception);
+}
+
 /* the HDF5 logger writes a logging sensor's outputs as
 /sensors/<assembly>__<sensor>/<output>, one row per output time: the marker's
 pitch grows at 0.5 rad/s and the body load is steady */
