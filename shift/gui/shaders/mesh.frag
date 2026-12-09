@@ -24,6 +24,13 @@ layout(location = 3) in vec3 body_normal;
 layout(location = 4) in vec2 uv;
 layout(location = 5) flat in mat3 body_rotation; // body to world
 #endif
+#if !defined(CAD) && !defined(FLUID)
+// the color (sRGB) and opacity drawn in place of the material's, w = 0 for
+// none (mesh.vert)
+layout(location = 10) flat in vec4 tint;
+#else
+const vec4 tint = vec4(0.0);
+#endif
 
 layout(location = 0) out vec4 out_color;
 
@@ -62,6 +69,10 @@ layout(std140, binding = 0) uniform Frame {
   // the colors of the stress drawn on flexible bodies, sRGB, at 16 even
   // steps from 0 to 1 (Viewport::set_color_map)
   vec4 color_map[16];
+  // the section (Viewport::set_section): xyz = the unit normal of its
+  // plane, towards the half cut away, w = the plane's distance from the
+  // origin along it; xyz = 0 for none
+  vec4 section;
 } frame;
 
 #ifdef TERRAIN
@@ -289,7 +300,7 @@ vec3 DirectLight(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic,
   vec3 h = normalize(v + l);
   float n_dot_v = max(dot(n, v), 1e-4);
   vec3 f0 = mix(vec3(0.04), albedo, metallic);
-  vec3 f = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+  vec3 f = f0 + (1.0 - f0) * pow(clamp(1.0 - dot(h, v), 0.0, 1.0), 5.0);
   vec3 specular = DistributionGgx(max(dot(n, h), 0.0), roughness) *
                   GeometrySmith(n_dot_v, n_dot_l, roughness) * f /
                   (4.0 * n_dot_v * n_dot_l + 1e-4);
@@ -407,6 +418,10 @@ void main() {
     gl_FragDepth = FluidFragDepth(x);
   }
 #endif
+  // the half cut away by the section
+  if(dot(frame.section.xyz, world_position) > frame.section.w) {
+    discard;
+  }
 #ifndef FLUID
   // a terrain's holes, where regions of it draw their own surfaces
   for(int k = 0; k < mesh.layers.w; k++) {
@@ -688,6 +703,15 @@ void main() {
     }
     n = normalize(mix(n, surface_normal, m));
   }
+  // inside a solid cut by the section, seen through the cut: its back faces
+  // are lit as the face of the cut, whose normal is the section's
+  if(side < 0.0 && dot(frame.section.xyz, frame.section.xyz) > 0.5) {
+    n = dot(frame.section.xyz, v) < 0.0 ? -frame.section.xyz
+                                         : frame.section.xyz;
+  }
+  if(tint.w > 0.0) {
+    albedo = SrgbToLinear(tint.rgb);
+  }
   roughness = clamp(roughness, 0.05, 1.0);
   metallic = clamp(metallic, 0.0, 1.0);
   float n_dot_v = max(dot(n, v), 1e-4);
@@ -751,7 +775,7 @@ void main() {
   vec2 brdf = texture(environment_brdf, vec2(n_dot_v, roughness)).rg;
   vec3 irradiance = DiffuseLight(environment_irradiance, n);
   vec3 f_ambient = f0 + (max(vec3(1.0 - roughness), f0) - f0) *
-                   pow(1.0 - n_dot_v, 5.0);
+                   pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
   color += (1.0 - f_ambient) * (1.0 - metallic) * albedo * irradiance +
            prefiltered * (f0 * brdf.x + brdf.y);
 
@@ -781,5 +805,6 @@ void main() {
                  WaterSky(HorizonDirection(world_position -
                                            frame.camera_position.xyz)));
   color = ToneMap(color, frame.sky_zenith.w, frame.sky_horizon.w);
-  out_color = vec4(pow(color, vec3(1.0 / 2.2)), mesh.variation.w);
+  out_color = vec4(pow(max(color, vec3(0.0)), vec3(1.0 / 2.2)),
+                   tint.w > 0.0 ? tint.w : mesh.variation.w);
 }

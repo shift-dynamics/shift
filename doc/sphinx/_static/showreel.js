@@ -27,9 +27,9 @@
      caption: "A Volkswagen Polo R WRC on a gravel rally stage, on its own " +
               "suspension and four wheel drive (model by " +
               "amogusstrikesback2, CC-BY-4.0)"},
-    {src: "_static/rocks_hull.webm",
-     caption: "100,000 rocks of 16 convex hull shapes poured into a box, " +
-              "simulated on the GPU"}
+    {src: "_static/asteroid_impact_section.webm",
+     caption: "A probe striking a bed of 93,742 rocks like the regolith of " +
+              "the asteroid Bennu, in section, simulated on the GPU"}
   ];
 
   var figure = document.querySelector(".showreel");

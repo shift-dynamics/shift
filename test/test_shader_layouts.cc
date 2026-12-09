@@ -121,13 +121,14 @@ static std::vector<std::string> Block(const std::string& shader,
 /* the frame (FrameUniforms in viewport.cc) as the fragment shaders that
 draw the water over what they draw declare it: all of it up to the water's
 parameters; after them only mesh.frag declares the colors of the stress
-drawn on flexible bodies */
+drawn on flexible bodies and the section */
 TEST(ShaderLayouts, FramesMatchInTheFragmentShaders) {
   const auto all = Block("mesh.frag", "Frame");
-  /* mat4 x 2, vec4 x 6, mat4, vec4 x 6, vec4[16] */
-  ASSERT_EQ(all.size(), 16u);
-  EXPECT_EQ(all.back(), "vec4 color_map[16]");
-  const std::vector<std::string> fields(all.begin(), all.end() - 1);
+  /* mat4 x 2, vec4 x 6, mat4, vec4 x 6, vec4[16], vec4 */
+  ASSERT_EQ(all.size(), 17u);
+  EXPECT_EQ(all[15], "vec4 color_map[16]");
+  EXPECT_EQ(all.back(), "vec4 section");
+  const std::vector<std::string> fields(all.begin(), all.end() - 2);
   EXPECT_EQ(fields.back(), "vec4 water_extinction");
   for(const char* shader : {"floor.frag", "sky.frag"}) {
     EXPECT_EQ(Block(shader, "Frame"), fields) << shader;

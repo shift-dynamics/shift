@@ -36,6 +36,8 @@ template class shift::core::parameter::Array<
 template class shift::core::parameter::Array<
   shift::core::force_module::DemFill>;
 template class shift::core::parameter::Array<
+  shift::core::force_module::DemFrozen>;
+template class shift::core::parameter::Array<
   shift::core::force_module::DemWall>;
 template class shift::core::parameter::Array<
   shift::core::force_module::DemBody>;

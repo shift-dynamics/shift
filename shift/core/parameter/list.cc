@@ -39,7 +39,7 @@ thread_local std::vector<
   std::shared_ptr<const shift::core::parameter::List::Source>>
   shift::core::parameter::List::reading_;
 
-thread_local const shift::core::parameter::List::Sources*
+thread_local const std::map<const Json::Value*, std::shared_ptr<const shift::core::parameter::List::Source>>*
   shift::core::parameter::List::reading_sources_ = nullptr;
 
 void shift::core::parameter::List::ReadJSON(Json::Value& json_value) {

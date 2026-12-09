@@ -384,6 +384,58 @@ replay or a rendered video repeats it.
 Orbiting, panning and zooming set where the drone flies. While the run is
 paused the drone moves there at once; while the run plays it flies there.
 
+The *Section* box of the *Simulation* tab cuts the models with a plane, to
+show their insides: a bed of grains, the parts of an assembly. Ticking the
+box turns the section on. *Plane* picks the plane of the inertial frame,
+*x-y*, *y-z* or *z-x*, whose normal is :math:`z`, :math:`x` or :math:`y`.
+*Rotation* turns the plane about the :math:`x`, :math:`y` or :math:`z` axis
+through the origin, by the angle in degrees, and *Offset* moves it from the
+origin along its turned normal :math:`\underline{n}`, in the model's units
+of length; the plane holds the points :math:`\underline{p}` with
+:math:`\underline{n} \cdot \underline{p} = \mathit{offset}`. *Seen from*
+picks the side of the plane the model is looked at from: with *+*, the
+half on the side :math:`\underline{n}` points to is cut away, and with
+*-*, the other half. A solid cut shows a flat face along the plane, lit as
+a face of the plane would be. The floor, the sky and the water are not
+cut, and the ray traced view traces its rays only through the half kept,
+so its shadows and reflections are those of the cut models.
+``--section PLANE,SIDE,OFFSET[,AXIS,ANGLE]`` sets the same for an image or a
+video:
+
+.. code:: bash
+
+   # the bed of the asteroid example, cut through the impact along the z-x
+   # plane, seen from +y
+   build/shift/main/shift impact.h5 --image section.png --time 1 \
+     --view 90,15 --frame 0.02,0,-0.165,0.12 --section z-x,+,0
+
+For a model with the grains of a DEM, the *Grains colored by speed* box of
+the *Simulation* tab colors each grain by the speed :math:`v` of its center
+of mass, to show a wave moving through a bed. With *At rest below*
+:math:`v_r` and *Full at* :math:`v_f`, a grain is drawn at
+
+.. math::
+
+   s = \min\left(\max\left(\frac{v - v_r}{v_f - v_r}, 0\right), 1\right)
+
+along the color map of the stresses (*Edit > Settings > Flexible Bodies*),
+with opacity :math:`o_r + (1 - o_r)\, s`, where :math:`o_r` is *Opacity at
+rest*. Grains at rest are seen through, and the grains that move hide what
+is behind them. *At rest below* keeps grains that settle or creep from
+clouding the bed. The rasterizer draws the moving grains (opacity of at
+least one half) in depth order and blends the others over them; the ray
+tracer passes each grain with the probability of the light it lets
+through. ``--grain-speed FULL[,OPACITY[,REST]]`` sets the same for an image
+or a video; with ``--section``, the inside of the bed is seen:
+
+.. code:: bash
+
+   # grains moving faster than 3 mm/s opaque, those slower than 0.5 mm/s
+   # at rest, 3 % opaque
+   build/shift/main/shift impact.h5 --image wave.png --time 0.5 \
+     --view 90,15 --frame 0.02,0,-0.165,0.14 --section z-x,+,0 \
+     --grain-speed 0.003,0.03,0.0005
+
 To export part of a run, use the film strip in the *Video* box of the
 *Simulation* tab. Drag its two handles, or type in *Start* and *End*, to choose
 the part to keep. The view shows the frame under a handle as you drag, and

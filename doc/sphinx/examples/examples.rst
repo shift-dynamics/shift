@@ -277,6 +277,65 @@ Geometry and terrain
      - :tree:`examples/scripting`
      - building a model file from Python (``cube.py``, ``shift.py``)
 
+Regolith of an asteroid
+-----------------------
+
+.. raw:: html
+
+    <video src="../_static/asteroid_impact_section.webm" width="640" controls>
+    </video>
+
+.. raw:: html
+
+    <video src="../_static/asteroid_impact_speed.webm" width="640" controls>
+    </video>
+
+:tree:`examples/asteroid` builds a bed of regolith like the surface of the
+asteroid Bennu and drops a probe into it at low speed, with the
+:doc:`../force-modules/dem` force module. The bed holds 93,742 rocks,
+convex hulls of 3 to 25 mm, in a box 30 cm wide, 50 cm long and 15 cm
+deep, in Bennu's gravity of 7e-5 m/s². Their sizes follow a power law,
+dN/dD ∝ D\ :sup:`-3.6`, converted from the slope of the rocks counted on
+Bennu's surface, and their shapes have the aspect ratios of the rocks of
+rubble-pile asteroids. The rocks are of 2200 kg/m³, Young's modulus 5 MPa,
+Poisson's ratio 0.35, restitution 0.6 and friction 0.5.
+
+The models are too large to keep in the repository, so the program
+``asteroid-bed`` (``make_bed.cc``, built with *Shift*) writes them, here to
+``../bed``. The rocks are placed apart in a column over the floor and
+settle in a sequence of models: in 1 m/s² for 3 s (``settle.json``), in 0.01 m/s² for 0.1 s
+with the rocks nearest the floor frozen into a rough floor
+(``relax.json``), and in Bennu's gravity (``bennu.json``, ``hold.json``).
+Settling in Bennu's gravity alone would take some 65 s of simulated time.
+Between the steps of gravity, ``asteroid-rest`` (``rest_bed.cc``) writes
+the saved bed again with every rock at rest, since the elastic energy of
+the compressed bed is otherwise released as the rocks' motion.
+``asteroid-report`` (``report_bed.cc``) reports the height of a bed's
+surface, its solid fraction by depth and the speeds of its rocks.
+
+In ``impact.json`` the probe, a cube 5 cm on a side of 200 g on a float
+joint, turned at random and spinning at 2π rad/s, heads into the bed at
+10 cm/s, 45° from the vertical, from 1 cm above its surface. The rocks
+touch the triangles of the probe's box. In place of side walls, which
+would hold the ejected rocks above the bed, the rocks along each side are
+frozen, so that the ejected rocks fly out over the edges. The run logs the
+probe and the rocks to ``impact.h5``, which the viewer plays back without
+simulating again:
+
+.. code:: bash
+
+   build-release/shift/main/shift ../bed/impact.h5
+
+The first video is cut by a section plane along the probe's path; the
+second colors the rocks by their speed through the stress color map,
+translucent at rest and opaque in motion, so that the disturbance spreading
+from the probe can be seen. Both are set in the viewer's Simulation tab,
+or with ``--section`` and ``--grain-speed`` (see :ref:`getting-started`).
+In 3 s of simulated time, 84 minutes on an NVIDIA RTX 5060 Ti, the probe
+loses 72 % of its kinetic energy and leaves the bed after about 2 s.
+:source:`examples/asteroid/readme.rst` gives the commands and the details
+of each model.
+
 Environments
 ------------
 

@@ -170,8 +170,11 @@ effective radius, mass, Young's modulus and shear modulus
 with :math:`e_a`, :math:`\nu_a` the Young's modulus and Poisson's ratio of
 the material of :math:`s` (the masses are those of the whole grains, not of
 the spheres). For a sphere on a body, the radius and mass of the body are
-infinite, so that :math:`r^* = r_s` on a plane and :math:`m^* = m_a`. The
-radius of the circle of contact, :math:`r_c = \sqrt{r^* d}`, sets the
+infinite, so that :math:`r^* = r_s` on a plane and :math:`m^* = m_a`. A
+frozen grain (``frozen``, see :doc:`../force-modules/dem`) is fixed, and its
+mass is infinite to the grains it touches: with :math:`b` frozen,
+:math:`m^* = m_a`, as at a wall, while :math:`r^*` keeps the radii of both.
+The radius of the circle of contact, :math:`r_c = \sqrt{r^* d}`, sets the
 stiffnesses of the contact.
 
 Normal force
@@ -447,10 +450,37 @@ below the face:
 A tilted face touches only along its lower side, where its points are
 deepest, so the point moves toward that side and the contact holds the
 grain up as a face does, not on a single corner. With no clipped point
-below the face (two edges crossing), or a sphere in the pair, the point is
-the midpoint of the two deepest points,
-:math:`\tfrac{1}{2}(\underline{c} + \underline{s}_a(-\underline{n}) +
-\underline{s}_b(\underline{n}))`, and :math:`\rho = 0`. The contact law is
+below the face (two edges crossing, or a corner over an edge), or a sphere
+in the pair, the point is that of the portal, as in libccd's
+``ccdMPRPenetration``: each portal vertex
+:math:`\underline{v}_j = \underline{a}_j - \underline{b}_j` is the
+difference of a point :math:`\underline{a}_j = \underline{c} +
+\underline{s}_a` of :math:`a` and a point :math:`\underline{b}_j =
+\underline{s}_b` of :math:`b`, and with the barycentric coordinates
+:math:`\lambda_j` of the origin's projection :math:`d\,\hat{\underline{d}}`
+on the portal,
+
+.. math::
+    :label: eq:dem_hull_portal_point
+
+    \lambda_1 = \frac{\left((\underline{v}_2 - d\hat{\underline{d}})\times
+      (\underline{v}_3 - d\hat{\underline{d}})\right)\cdot\underline{m}}
+      {\underline{m}\cdot\underline{m}},
+    \quad \underline{m} = (\underline{v}_2 - \underline{v}_1)\times
+      (\underline{v}_3 - \underline{v}_1),
+    \qquad
+    \underline{p} = \tfrac{1}{2}\sum_{j=1}^{3}\lambda_j\,
+      (\underline{a}_j + \underline{b}_j)
+
+(:math:`\lambda_2` and :math:`\lambda_3` likewise, each clamped to be
+non-negative and the three scaled to sum to one), and :math:`\rho = 0`.
+The point is where the two shapes meet. The midpoint of their two deepest
+points, :math:`\tfrac{1}{2}(\underline{c} + \underline{s}_a(-\underline{n})
++ \underline{s}_b(\underline{n}))`, is not: where a face or an edge of a
+large hull is deepest, its support is any of its corners, centimeters from
+a small grain touching it, and the moment of the contact about that
+grain's center, on its small inertia, spun it up and flung it out of a
+bed. The contact law is
 that of two spheres :eq:`eq:dem_normal`, with the radii
 :eq:`eq:dem_hull_radius` in :math:`r^*` (a sphere's own radius) and the
 arms from the centers of mass to :math:`\underline{p}`.
@@ -607,6 +637,42 @@ material, which lengthens the step by a factor of :math:`(e/e')^{2/5}` to
 :math:`(e/e')^{1/2}` while changing the bulk behavior little as long as the
 overlaps stay well below a percent of the radius.
 
+Both estimates take the contact to push on the whole mass of the grain, which
+holds for a sphere, whose normal passes through its center. A contact at
+:math:`\underline{r}` from the center of mass of a hull, or of a cluster of
+spheres, with normal :math:`\underline{n}`, also turns the grain, and the
+normal motion of the contact point meets only the mass
+
+.. math::
+    :label: eq:dem_contact_mass
+
+    m_n = \frac{m}{1 + m\,(\underline{r}\times\underline{n})^T
+      \bar{I}^{-1}(\underline{r}\times\underline{n})}
+
+with :math:`\bar{I}` the inertia of the grain about its center of mass. In
+the principal axes, with :math:`d_i = 1/\bar{I}_i`, the largest of
+:math:`(\underline{r}\times\underline{n})^T
+\bar{I}^{-1}(\underline{r}\times\underline{n})` over unit normals is the
+largest root of
+
+.. math::
+    :label: eq:dem_contact_mass_roots
+
+    x^2 - x\sum_i d_i\,(|\underline{r}|^2 - r_i^2)
+      + |\underline{r}|^2\,(d_1 d_2\, r_3^2 + d_2 d_3\, r_1^2
+      + d_3 d_1\, r_2^2) = 0
+
+the eigenvalues of
+:math:`\bar{I}^{-1/2}(|\underline{r}|^2 I - \underline{r}\,\underline{r}^T)
+\bar{I}^{-1/2}`, one of which is zero. The quadratic form is convex in
+:math:`\underline{r}`, so over a hull its largest value is at a vertex;
+for a cluster it is taken at the centers of the spheres. ``dem::StableStep``
+uses the least :math:`m_n` of each template in :eq:`eq:dem_rayleigh`, as
+the density :math:`\rho\,m_n/m`, and in :eq:`eq:dem_collision_time`. A
+slender rock, with much of its mass far from its center, meets as little as a
+twentieth of its mass at a vertex, which shortens its step four to five
+times; a step sized for spheres lets a bed of such rocks blow up.
+
 
 Contact Search
 --------------
@@ -646,7 +712,22 @@ Each sphere keeps a list of its *neighbors*: the spheres of other grains whose
 distance is less than :math:`r_s + r_t + m`, in the order of their indices,
 up to ``max_neighbors`` of them (a sphere with more is an error, rather than
 a contact silently lost), as Chrono::GPU keeps the spheres each sphere
-touches. A pair is in the lists of both its spheres. Because the margin admits
+touches. A pair is in the lists of both its spheres. Among grains of one
+size a sphere has 12 to 16 neighbors, but a large grain among small ones has
+as many as fit around it: a hull's sphere, its bounding sphere, 20 mm in
+radius in a bed of grains of 3 mm has some 200. The CPU solver gives each
+sphere room for ``max_neighbors``, at most 8192, so the room for the largest
+sets the memory of all. The GPU solver keeps the lists of all the spheres
+in one buffer, each from its own start: a search counts each sphere's
+neighbors, sums the counts (a prefix sum) to where each new list starts,
+builds the new lists apart from the old, whose histories they take, and
+copies them back. The room in the buffer follows the neighbors found. A
+search that finds more than the room changes nothing and halts the steps
+of its submission from its own on; the solver then makes room for a
+quarter more than the search found, keeping the lists, and runs those steps
+again, so that the result is the same as with room enough from the start.
+The room starts at 16 neighbors per sphere, and is never more than
+``max_neighbors`` per sphere. Because the margin admits
 pairs that are not yet in contact, the lists stay complete for as many steps
 as it takes any two spheres to close the margin. With :math:`\Delta_{\max}`
 the largest displacement of any sphere since the lists were made, measured
@@ -1213,8 +1294,8 @@ CPU only. Each step, after the search, the GPU lists the contacts within
 the margin sphere by sphere, in the order of the CPU solver: each sphere
 counts its own (its pairs with spheres of higher index, the walls and the
 triangles), the counts are summed (a prefix sum) to where each sphere's
-contacts start, and each sphere writes its own there, into room for
-``max_neighbors`` / 2 + 1 contacts per sphere. Each sphere also finds,
+contacts start, and each sphere writes its own there, into room for half
+the room of the neighbor lists and one contact per sphere. Each sphere also finds,
 for each neighbor of lower index, the contact of their pair, so that each
 grain sums the impulses of all its contacts itself, in the order the CPU
 adds them, and no two invocations add to the same sum. The sums over all

@@ -135,8 +135,9 @@ public:
    * their JSON in the model being read (a null source: the model file
    * itself); the objects read beneath one have its source, unless given
    * their own. Set by the Context around reading its model, null after. */
-  using Sources = std::map<const Json::Value*, std::shared_ptr<const Source>>;
-  static void set_reading_sources(const Sources* sources) {
+  static void set_reading_sources(
+    const std::map<const Json::Value*,
+                   std::shared_ptr<const Source>>* sources) {
     reading_sources_ = sources;
   }
 
@@ -404,7 +405,9 @@ private:
   std::shared_ptr<const Source> source_;
   /* the sources of the objects being read, innermost last */
   static thread_local std::vector<std::shared_ptr<const Source>> reading_;
-  static thread_local const Sources* reading_sources_;
+  static thread_local const std::map<const Json::Value*,
+                                     std::shared_ptr<const Source>>*
+    reading_sources_;
 };
 
 } // namespace parameter

@@ -201,6 +201,16 @@ public:
    * the settings (Settings::get_output_scale); images and videos use it
    * with --dlss or --denoiser (Viewport::set_dlss_offscreen) */
   void set_output_scale(float scale);
+  /*! \brief show a section of the models, as the Section box of the
+   * Simulation tab: plane 0, 1, 2 for x-y, y-z, z-x; side 0 seen from +,
+   * 1 from -; offset along the plane's normal; turned by angle (degrees)
+   * about axis 0, 1, 2 for x, y, z */
+  void set_section(int plane, int side, double offset, int axis,
+                   double angle);
+  /*! \brief color the grains of DEMs by their speed, as the Grains box of
+   * the Simulation tab (Viewport::set_grain_speed_colors) */
+  void set_grain_speed_colors(double full_speed, double least_opacity,
+                              double rest_speed);
 
   /*! \brief write the edits made to the model's parameters to the files
    * they belong to, in place (File > Save): the model file, or the model
@@ -266,6 +276,13 @@ private:
   QWidget* AddCameraBox();
   /*! \brief apply the camera box to the viewport */
   void UpdateFollow();
+  QWidget* AddSectionBox();
+  QWidget* AddGrainBox();
+  /*! \brief apply the grain box to the viewport
+   * (Viewport::set_grain_speed_colors) */
+  void UpdateGrainColors();
+  /*! \brief apply the section box to the viewport (Viewport::set_section) */
+  void UpdateSection();
   QWidget* AddVideoBox();
 
   /*! \brief load filename, or the model JSON model as if read from it;
@@ -633,6 +650,27 @@ private:
     QComboBox* body = nullptr; /*!< item i is body i of the simulation */
     QComboBox* mode = nullptr; /*!< item i is Viewport::FollowMode i */
   } camera_panel_;
+
+  /* a cross section of the models: a plane of the inertial frame, x-y, y-z
+   * or z-x, rotated about the x, y or z axis and offset along its normal,
+   * seen from its + or - side, whose half is cut away */
+  struct {
+    QGroupBox* group_box = nullptr; /*!< checked: the section is shown */
+    QComboBox* plane = nullptr;     /*!< x-y, y-z, z-x */
+    QComboBox* side = nullptr;      /*!< +, - */
+    QDoubleSpinBox* offset = nullptr;
+    QComboBox* axis = nullptr; /*!< x, y, z */
+    QDoubleSpinBox* angle = nullptr; /*!< degrees */
+  } section_panel_;
+
+  /* the grains of DEMs colored by their speed, shown with models that have
+   * grains */
+  struct {
+    QGroupBox* group_box = nullptr; /*!< checked: colored by their speed */
+    QDoubleSpinBox* full_speed = nullptr;
+    QDoubleSpinBox* least_opacity = nullptr;
+    QDoubleSpinBox* rest_speed = nullptr;
+  } grain_panel_;
 
   struct {
     QGroupBox* group_box = nullptr;

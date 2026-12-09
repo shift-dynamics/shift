@@ -77,8 +77,10 @@ Follows the conventions of the original OpenGL workspace:
   normalized) and draws each grain as an instance of the mesh of its shape
   (Scene::grain_count). Run and AdoptShownState restart the grains from
   those shown (Dem::SetGrains), without the history of their contacts,
-  Reset from the grains as the model placed them. An HDF5 log holds no
-  grains: they are shown as the model placed them.
+  Reset from the grains as the model placed them. An HDF5 log holds the
+  grains of each row (/dem, see logger::HDF5), which become those of its
+  knot points; in a log without them, the grains are shown as the model
+  placed them.
 - The readouts of the overlay (shift::core::overlay::Readout) are recorded
   at each knot point, the values of their sources, and shown as their text
   (Poses::overlay) at the time shown, at their sample times
@@ -228,6 +230,10 @@ public:
    * call; Scene::terrains already holds them, for a viewport that uploads
    * the whole scene again */
   void TakeTerrainUpdates(std::vector<TerrainUpdate>& updates);
+  /*! \brief true if a terrain, the particles of an SPH soil or a deformable
+   * mesh changed since TakeTerrainUpdates, TakeParticleUpdates or
+   * TakeFlexUpdates */
+  bool HasShownUpdates();
 
   /*! \brief the ray tracing hierarchies of the scene's meshes, built while
    * the model loaded (per mesh, a deformable terrain's tagged), handed

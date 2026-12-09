@@ -3,7 +3,7 @@
 
 layout(local_size_x = 128) in;
 
-// DEM pass 7: the force on each sphere and the moment on its grain about
+// DEM pass 9: the force on each sphere and the moment on its grain about
 // the grain's center, from its neighbors in order, the walls and the
 // triangles of bodies; and the sphere's impulse on each body, about the
 // body's origin. A pair
@@ -18,7 +18,7 @@ layout(std430, binding = 1) readonly buffer SphereOffset { vec4 sphere_offset[];
 layout(std430, binding = 2) readonly buffer SphereArm { vec4 sphere_arm[]; };
 layout(std430, binding = 3) readonly buffer SphereVelocity { vec4 sphere_velocity[]; };
 layout(std430, binding = 4) readonly buffer SphereOmega { vec4 sphere_omega[]; };
-layout(std430, binding = 5) readonly buffer NeighborCount { uint neighbor_count[]; };
+layout(std430, binding = 5) readonly buffer NeighborList { uvec2 neighbor_list[]; }; // start, count
 layout(std430, binding = 6) readonly buffer Neighbor { uint neighbor[]; };
 layout(std430, binding = 7) buffer History { vec4 history[]; };
 layout(std430, binding = 8) buffer WallHistory { vec4 wall_history[]; };
@@ -41,6 +41,7 @@ layout(std430, binding = 24) readonly buffer TemplateHull { uvec4 template_hull[
 layout(std430, binding = 25) readonly buffer HullVertex { vec4 hull_vertex[]; };
 layout(std430, binding = 26) readonly buffer HullPlane { vec4 hull_plane[]; };
 layout(std430, binding = 27) readonly buffer HullFace { uvec4 hull_face[]; };
+layout(std430, binding = 28) readonly buffer Flags { uint flags[]; };
 
 #include "dem_hull.glsl"
 
@@ -139,10 +140,10 @@ void HullTriangles(uint s, ivec4 a, vec4 x, Shape shape, inout vec3 force,
       Material(s) * materials + floatBitsToUint(triangle_vertex[3u * t + 1u].w);
     vec4 xi = patch_history[i];
     vec3 f, rolling;
-    Law(n, d, shape.radius, va.w, u, wb - wa, pairs[2u * pair],
+    Law(n, d, shape.radius, abs(va.w), u, wb - wa, pairs[2u * pair],
         pairs[2u * pair + 1u], xi, f, rolling);
     if(spread > 0.0) {
-      rolling = rolling + Rocking(n, d, shape.radius, va.w, wb - wa,
+      rolling = rolling + Rocking(n, d, shape.radius, abs(va.w), wb - wa,
                                   pairs[2u * pair], spread);
     }
     triangle_history[patch_slot[i]] = xi;
@@ -159,12 +160,12 @@ void HullTriangles(uint s, ivec4 a, vec4 x, Shape shape, inout vec3 force,
 
 void main() {
   const uint s = gl_GlobalInvocationID.x;
-  if(s >= spheres) {
-    return;
+  if(s >= spheres || (flags[1] & kOutOfRoom) != 0u) {
+    return; // halted: a search found more neighbors than the room
   }
   vec3 force = vec3(0.0), torque = vec3(0.0);
-  const uint base = s * max_neighbors;
-  const uint count = neighbor_count[s];
+  const uint base = neighbor_list[s].x;
+  const uint count = neighbor_list[s].y;
   for(uint k = 0u; k < count; k++) {
     const uint t = neighbor[base + k];
     const bool first = s < t;
@@ -207,7 +208,7 @@ void main() {
     const vec3 ra = cross(wa, la), rb = cross(wb, lb);
     const vec3 u = (va.xyz + ra) - (vb.xyz + rb);
     const float r = ra_star * rb_star / (ra_star + rb_star);
-    const float m = va.w * vb.w / (va.w + vb.w);
+    const float m = EffectiveMass(va.w, vb.w);
     const uint pair = Material(lo) * materials + Material(hi);
     vec3 f, rolling;
     Law(n, d, r, m, u, wb - wa, pairs[2u * pair], pairs[2u * pair + 1u], xi,
@@ -278,11 +279,11 @@ void main() {
     const uint pair =
       Material(s) * materials + floatBitsToUint(wall_normal[w].w);
     vec3 f, rolling;
-    Law(n, d, radius, va.w, va.xyz + ra, -wa, pairs[2u * pair],
+    Law(n, d, radius, abs(va.w), va.xyz + ra, -wa, pairs[2u * pair],
         pairs[2u * pair + 1u], xi, f, rolling);
     if(spread > 0.0) {
-      rolling = rolling + Rocking(n, d, radius, va.w, -wa, pairs[2u * pair],
-                                  spread);
+      rolling = rolling + Rocking(n, d, radius, abs(va.w), -wa,
+                                  pairs[2u * pair], spread);
     }
     wall_history[slot] = xi;
     force = force + f;
@@ -335,7 +336,7 @@ void main() {
     const vec3 u = (va.xyz + cross(wa, la)) - vb;
     const uint pair = Material(s) * materials + floatBitsToUint(v1.w);
     vec3 f, rolling;
-    Law(n, d, x.w, va.w, u, poses[row + 6u].xyz - wa, pairs[2u * pair],
+    Law(n, d, x.w, abs(va.w), u, poses[row + 6u].xyz - wa, pairs[2u * pair],
         pairs[2u * pair + 1u], xi, f, rolling);
     triangle_history[triangle_base + k] = xi;
     force = force + f;

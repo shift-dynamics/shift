@@ -114,6 +114,7 @@ layout(std140, binding = 1) uniform Uniforms {
   uvec4 hardware; // xy = device address of the top level acceleration
                   // structure (low, high bits), z = 1 if there is one
   vec4 color_map[16]; // the stress's colors (sRGB), as in mesh.frag
+  vec4 section; // as in mesh.frag
 } u;
 
 // the radiance of the sky, equirectangular (see environment.glsl)
@@ -243,6 +244,8 @@ const float kLeastLight = 1.0 / 256.0;
 // the surfaces a primary ray adds up, and a bounce ray may pass
 const int kMostLayers = 12;
 const int kMostBounceLayers = 4;
+// the surfaces the last of a primary ray's layers may pass (TraceLayer)
+const int kMostPassed = 256;
 
 // ---------------------------------------------------------------------------
 // random numbers
@@ -775,14 +778,30 @@ bool Trace(vec3 origin, vec3 direction, float t_max, bool any_hit,
   hit.triangle = -1;
   hit.bary = vec2(0.0);
   bool found = false;
+  // the part of the ray in the half the section keeps, from t_min to
+  // t_cut: the models are traced from the point it enters that half
+  float t_min = 0.0;
+  float t_cut = t_max;
+  float above = dot(u.section.xyz, origin) - u.section.w;
+  float toward = dot(u.section.xyz, direction);
+  if(above > 0.0) {
+    t_min = toward < 0.0 ? -above / toward : t_max;
+  } else if(toward > 0.0) {
+    t_cut = min(t_max, -above / toward);
+  }
+  if(t_min < t_cut) {
+    vec3 start = origin + direction * t_min;
+    hit.t = t_cut - t_min;
 #ifdef HARDWARE_RAY_QUERY
-  if(u.hardware.z != 0u) {
-    found = u.control.x > 0 &&
-            TraceHardware(origin, direction, t_max, any_hit, coarse, hit);
-  } else
+    if(u.hardware.z != 0u) {
+      found = u.control.x > 0 && TraceHardware(start, direction, t_cut - t_min,
+                                               any_hit, coarse, hit);
+    } else
 #endif
-  {
-    found = TraceBvh(origin, direction, t_max, any_hit, coarse, hit);
+    {
+      found = TraceBvh(start, direction, t_cut - t_min, any_hit, coarse, hit);
+    }
+    hit.t = found ? hit.t + t_min : t_max;
   }
   if(found && any_hit) {
     return true;
@@ -833,6 +852,27 @@ bool TraceBounce(inout vec3 origin, vec3 direction, bool coarse,
     origin = PastSurface(origin, direction, hit.t);
   }
   return Trace(origin, direction, kInfinity, false, coarse, hit);
+}
+
+// the surface a primary ray meets at a layer; the last layer passes each
+// surface that lets light through with the probability of the light it
+// lets through, as TraceBounce, and stops at the one it does not pass,
+// which takes all the light left: what is beyond the layers is sampled,
+// the mean over frames exact, not dropped (a bed of grains seen through,
+// set_grain_speed_colors of viewport.h, is many layers deep)
+bool TraceLayer(inout vec3 origin, vec3 direction, int layer, out Hit hit) {
+  if(!Trace(origin, direction, kInfinity, false, false, hit)) {
+    return false;
+  }
+  for(int k = 0; layer == kMostLayers - 1 && k < kMostPassed &&
+                Random() >= Opacity(hit);
+      k++) {
+    origin = PastSurface(origin, direction, hit.t);
+    if(!Trace(origin, direction, kInfinity, false, false, hit)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 struct Surface {
@@ -1291,6 +1331,17 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
     nb = normalize(mix(nb, surface_normal, m));
   }
   s.normal = normalize(rotation * nb);
+  // inside a solid cut by the section, seen through the cut: the face of
+  // the cut, where the ray crosses the section's plane, with its normal
+  float toward = dot(u.section.xyz, direction);
+  if(side < 0.0 && dot(u.section.xyz, u.section.xyz) > 0.5 &&
+     abs(toward) > 1e-6) {
+    float t = (u.section.w - dot(u.section.xyz, origin)) / toward;
+    if(t > 0.0 && t < hit.t) {
+      s.position = origin + direction * t;
+    }
+    s.normal = toward < 0.0 ? u.section.xyz : -u.section.xyz;
+  }
   s.roughness = clamp(s.roughness, 0.05, 1.0);
   s.metallic = clamp(s.metallic, 0.0, 1.0);
   s.emission = instance.optical.yzw * s.albedo;
@@ -1457,7 +1508,7 @@ vec3 Brdf(Surface s, vec3 v, vec3 l, vec3 diffuse_light,
   float n_dot_l = max(dot(s.normal, l), 0.0);
   float n_dot_v = max(dot(s.normal, v), 1e-4);
   vec3 f0 = mix(vec3(0.04), s.albedo, s.metallic);
-  vec3 f = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+  vec3 f = f0 + (1.0 - f0) * pow(clamp(1.0 - dot(h, v), 0.0, 1.0), 5.0);
   vec3 specular = DistributionGgx(max(dot(s.normal, h), 0.0), s.roughness) *
                   GeometrySmith(n_dot_v, n_dot_l, s.roughness) * f /
                   (4.0 * n_dot_v * n_dot_l + 1e-4);
@@ -1622,7 +1673,7 @@ vec3 Shade(Surface s, vec3 direction, float t, out vec3 direct) {
   // estimated reflectance
   float n_dot_v = max(dot(s.normal, v), 1e-4);
   vec3 f0 = mix(vec3(0.04), s.albedo, s.metallic);
-  vec3 f_v = f0 + (1.0 - f0) * pow(1.0 - n_dot_v, 5.0);
+  vec3 f_v = f0 + (1.0 - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
   vec3 diffuse_albedo = (1.0 - f_v) * (1.0 - s.metallic) * s.albedo;
   float specular_weight = Luminance(f_v);
   float diffuse_weight = Luminance(diffuse_albedo);
@@ -1640,7 +1691,7 @@ vec3 Shade(Surface s, vec3 direction, float t, out vec3 direct) {
       return color; // sample below the surface
     }
     // f cos / pdf, with pdf = D (n.h) / (4 v.h)
-    vec3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
+    vec3 f = f0 + (1.0 - f0) * pow(clamp(1.0 - v_dot_h, 0.0, 1.0), 5.0);
     float g = GeometrySmithIbl(n_dot_v, n_dot_l, s.roughness);
     throughput = f * g * v_dot_h /
                  (n_dot_v * max(dot(s.normal, h), 1e-4) * p_specular);
@@ -1796,7 +1847,8 @@ void main() {
 
   for(int layer = 0; layer < kMostLayers && through >= kLeastLight; layer++) {
     Hit hit;
-    if(in_water && !Trace(origin, direction, kInfinity, false, false, hit)) {
+    const bool found = TraceLayer(origin, direction, layer, hit);
+    if(in_water && !found) {
       // deep water: its own color
       vec3 haze;
       vec3 clear = Haze(u.camera_position.xyz, crossing, u.fog_params,
@@ -1817,8 +1869,7 @@ void main() {
       }
       break;
     }
-    if(!in_water &&
-       !Trace(origin, direction, kInfinity, false, false, hit)) {
+    if(!in_water && !found) {
       color += through * Sky(direction, true);
       albedo += through;
       through = 0.0;
@@ -1837,7 +1888,8 @@ void main() {
     split_sun = layer == 0 && !in_water;
     vec3 surface_color = Shade(s, direction, hit.t, surface_direct);
     split_sun = false;
-    float weight = through * Opacity(hit);
+    // the last layer's surface takes the light left (TraceLayer)
+    float weight = through * (layer == kMostLayers - 1 ? 1.0 : Opacity(hit));
     if(in_water) {
       // dimmed on the way down to the surface and back up to the camera,
       // with the water's own light on the way up

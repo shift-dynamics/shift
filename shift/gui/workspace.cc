@@ -34,6 +34,7 @@
 
 #include "ksl/axis.h"
 #include "ksl/mat3x3.h"
+#include "ksl/matrix.h"
 #include "ksl/quaternion.h"
 
 #include <QAction>
@@ -259,6 +260,10 @@ shift::gui::Workspace::Workspace(QWidget* parent)
 }
 
 shift::gui::Workspace::~Workspace() {
+  // the viewport, a child widget, outlives the members: its signals (e.g.
+  // CompilingPipelines, when it releases its device) must not reach slots
+  // that use them
+  disconnect(viewport_, nullptr, this, nullptr);
 #ifdef SHIFT_HAVE_AUDIO
   audio_.reset();
 #endif
@@ -695,6 +700,8 @@ void shift::gui::Workspace::InitializeLeftPanel() {
   simulation_layout->setContentsMargins(0, 0, 0, 0);
   simulation_layout->addWidget(AddModelParametersBox());
   simulation_layout->addWidget(AddCameraBox());
+  simulation_layout->addWidget(AddSectionBox());
+  simulation_layout->addWidget(AddGrainBox());
   simulation_layout->addWidget(AddVideoBox());
   simulation_layout->addStretch();
   tab_widget_->addTab(simulation_box, QIcon(":/icons/clapper.png"),
@@ -877,6 +884,167 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
           &Workspace::UpdateFollow);
   camera.group_box->setVisible(false);
   return camera.group_box;
+}
+
+QWidget* shift::gui::Workspace::AddSectionBox() {
+  auto& panel = section_panel_;
+  panel.group_box = new QGroupBox("Section");
+  panel.group_box->setCheckable(true);
+  panel.group_box->setChecked(false);
+  panel.group_box->setToolTip(
+    "cut the models with a plane to see inside them: the half of every body "
+    "on the side the plane is seen from is not drawn, and the insides of "
+    "the solids cut are lit as the face of the cut. The floor is not cut");
+  auto* layout = new QGridLayout(panel.group_box);
+  layout->addWidget(new QLabel("Plane"), 0, 0);
+  panel.plane = new QComboBox;
+  panel.plane->addItems({"x-y", "y-z", "z-x"});
+  panel.plane->setToolTip(
+    "the plane of the inertial frame that cuts, before the rotation");
+  layout->addWidget(panel.plane, 0, 1);
+  layout->addWidget(new QLabel("Seen from"), 0, 2);
+  panel.side = new QComboBox;
+  panel.side->addItems({"+", "-"});
+  panel.side->setToolTip(
+    "+: seen from the side the plane's normal (z of x-y, x of y-z, y of "
+    "z-x, rotated) points to, whose half is cut away; -: from the other "
+    "side");
+  layout->addWidget(panel.side, 0, 3);
+  layout->addWidget(new QLabel("Offset"), 1, 0);
+  panel.offset = new QDoubleSpinBox;
+  panel.offset->setRange(-1e6, 1e6);
+  panel.offset->setDecimals(4);
+  panel.offset->setSingleStep(0.01);
+  panel.offset->setToolTip(
+    "the distance of the plane from the origin, along its normal (z of x-y, "
+    "x of y-z, y of z-x, rotated), in the model's units of length");
+  layout->addWidget(panel.offset, 1, 1, 1, 3);
+  layout->addWidget(new QLabel("Rotation"), 2, 0);
+  panel.axis = new QComboBox;
+  panel.axis->addItems({"x", "y", "z"});
+  panel.axis->setToolTip("the axis of the inertial frame the plane turns "
+                         "about, through the origin");
+  layout->addWidget(panel.axis, 2, 1);
+  panel.angle = new QDoubleSpinBox;
+  panel.angle->setRange(-180.0, 180.0);
+  panel.angle->setDecimals(1);
+  panel.angle->setSingleStep(1.0);
+  panel.angle->setWrapping(true);
+  panel.angle->setSuffix("°");
+  panel.angle->setToolTip("the angle the plane turns about the axis");
+  layout->addWidget(panel.angle, 2, 2, 1, 2);
+  layout->setColumnStretch(1, 1);
+  layout->setColumnStretch(3, 1);
+  connect(panel.group_box, &QGroupBox::toggled, this,
+          &Workspace::UpdateSection);
+  for(QComboBox* box : {panel.plane, panel.side, panel.axis}) {
+    connect(box, &QComboBox::currentIndexChanged, this,
+            &Workspace::UpdateSection);
+  }
+  for(QDoubleSpinBox* box : {panel.offset, panel.angle}) {
+    connect(box, &QDoubleSpinBox::valueChanged, this,
+            &Workspace::UpdateSection);
+  }
+  panel.group_box->setVisible(false);
+  return panel.group_box;
+}
+
+QWidget* shift::gui::Workspace::AddGrainBox() {
+  auto& panel = grain_panel_;
+  panel.group_box = new QGroupBox("Grains colored by speed");
+  panel.group_box->setCheckable(true);
+  panel.group_box->setChecked(false);
+  panel.group_box->setToolTip(
+    "color the grains of the DEM by their speed, to see a wave move through "
+    "a bed: grains at rest in the color at 0 of the color map of Edit > "
+    "Settings > Flexible Bodies, and seen through; faster grains in the "
+    "colors further along it, and more opaque");
+  auto* layout = new QGridLayout(panel.group_box);
+  layout->addWidget(new QLabel("Full at"), 0, 0);
+  panel.full_speed = new QDoubleSpinBox;
+  panel.full_speed->setRange(1e-6, 1e6);
+  panel.full_speed->setDecimals(4);
+  panel.full_speed->setSingleStep(0.005);
+  panel.full_speed->setValue(0.05);
+  panel.full_speed->setSuffix(" /s");
+  panel.full_speed->setToolTip(
+    "the speed, in the model's units of length per second, from which a "
+    "grain is drawn opaque, in the color at 1 of the color map");
+  layout->addWidget(panel.full_speed, 0, 1);
+  layout->addWidget(new QLabel("At rest below"), 1, 0);
+  panel.rest_speed = new QDoubleSpinBox;
+  panel.rest_speed->setRange(0.0, 1e6);
+  panel.rest_speed->setDecimals(5);
+  panel.rest_speed->setSingleStep(0.0001);
+  panel.rest_speed->setValue(0.0);
+  panel.rest_speed->setSuffix(" /s");
+  panel.rest_speed->setToolTip(
+    "grains slower than this speed (model length units per second) are "
+    "drawn as at rest, so that grains that settle or creep do not hide a "
+    "wave; the colors run from it to the speed of Full at");
+  layout->addWidget(panel.rest_speed, 1, 1);
+  layout->addWidget(new QLabel("Opacity at rest"), 2, 0);
+  panel.least_opacity = new QDoubleSpinBox;
+  panel.least_opacity->setRange(0.001, 1.0);
+  panel.least_opacity->setDecimals(3);
+  panel.least_opacity->setSingleStep(0.01);
+  panel.least_opacity->setValue(0.05);
+  panel.least_opacity->setToolTip(
+    "the opacity of a grain at rest: 0 hides it, 1 draws it opaque");
+  layout->addWidget(panel.least_opacity, 2, 1);
+  layout->setColumnStretch(1, 1);
+  connect(panel.group_box, &QGroupBox::toggled, this,
+          &Workspace::UpdateGrainColors);
+  for(QDoubleSpinBox* box :
+      {panel.full_speed, panel.rest_speed, panel.least_opacity}) {
+    connect(box, &QDoubleSpinBox::valueChanged, this,
+            &Workspace::UpdateGrainColors);
+  }
+  panel.group_box->setVisible(false);
+  return panel.group_box;
+}
+
+void shift::gui::Workspace::UpdateGrainColors() {
+  const auto& panel = grain_panel_;
+  viewport_->set_grain_speed_colors(panel.group_box->isChecked(),
+                                    float(panel.full_speed->value()),
+                                    float(panel.least_opacity->value()),
+                                    float(panel.rest_speed->value()));
+}
+
+void shift::gui::Workspace::set_grain_speed_colors(double full_speed,
+                                                   double least_opacity,
+                                                   double rest_speed) {
+  auto& panel = grain_panel_;
+  panel.full_speed->setDecimals(10);
+  panel.full_speed->setValue(full_speed);
+  panel.rest_speed->setDecimals(10);
+  panel.rest_speed->setValue(rest_speed);
+  panel.least_opacity->setValue(least_opacity);
+  panel.group_box->setChecked(true);
+  UpdateGrainColors();
+}
+
+void shift::gui::Workspace::UpdateSection() {
+  const auto& panel = section_panel_;
+  // the normal of the plane: z of x-y, x of y-z, y of z-x
+  static const int kNormalAxis[3] = {2, 0, 1};
+  float a[3] = {0.f, 0.f, 0.f};
+  a[kNormalAxis[std::clamp(panel.plane->currentIndex(), 0, 2)]] = 1.f;
+  const ksl_vec3f_t normal = ksl_vec3f(a[0], a[1], a[2]);
+  float e[3] = {0.f, 0.f, 0.f};
+  e[std::clamp(panel.axis->currentIndex(), 0, 2)] = 1.f;
+  const ksl_vec3f_t axis = ksl_vec3f(e[0], e[1], e[2]);
+  ksl_mat3x3f_t rotation;
+  ksl_mat3x3f_setFromAxisAngle(&rotation, &axis,
+                               float(panel.angle->value() * M_PI / 180.0));
+  ksl_vec3f_t turned;
+  ksl_product_drvf(&rotation, &normal, &turned);
+  // seen from the - side, the other half is cut away
+  const float sign = panel.side->currentIndex() == 1 ? -1.f : 1.f;
+  ksl_vec3f_scale(&turned, sign);
+  viewport_->set_section(panel.group_box->isChecked(), turned,
+                         sign * float(panel.offset->value()));
 }
 
 void shift::gui::Workspace::UpdateFollow() {
@@ -1531,6 +1699,8 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
     model_parameters_panel_.group_box->setVisible(false);
     camera_panel_.group_box->setVisible(false);
     video_panel_.group_box->setVisible(false);
+    section_panel_.group_box->setVisible(false);
+    grain_panel_.group_box->setVisible(false);
     UpdateStatus();
     return false;
   }
@@ -1559,6 +1729,19 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
     camera_panel_.body->addItem(QString::fromStdString(body->get_name()));
   }
   camera_panel_.group_box->setVisible(true);
+  // the offset steps by a hundredth of the floor's grid, a power of ten
+  // near a quarter of the size of the model
+  {
+    const double step = 0.01 * viewport_->get_grid_spacing();
+    section_panel_.offset->setDecimals(
+      std::max(section_panel_.offset->decimals(),
+               std::clamp(int(std::ceil(-std::log10(step))) + 1, 2, 10)));
+    section_panel_.offset->setSingleStep(step);
+  }
+  section_panel_.group_box->setVisible(true);
+  UpdateSection();
+  grain_panel_.group_box->setVisible(simulation_.get_scene().grain_count > 0);
+  UpdateGrainColors();
   if(!reselect.follow_body.isEmpty()) {
     const int index = camera_panel_.body->findText(reselect.follow_body);
     if(index >= 0) {
@@ -1981,6 +2164,21 @@ void shift::gui::Workspace::set_motion_blur(Viewport::MotionBlur blur) {
 void shift::gui::Workspace::set_shutter_angle(float degrees) {
   settings_.set_shutter_angle(degrees);
   viewport_->set_shutter_angle(degrees);
+}
+
+void shift::gui::Workspace::set_section(int plane, int side, double offset,
+                                        int axis, double angle) {
+  auto& panel = section_panel_;
+  panel.plane->setCurrentIndex(plane);
+  panel.side->setCurrentIndex(side);
+  // the decimals the offset is shown with change with the model: as many
+  // as the offset typed needs
+  panel.offset->setDecimals(10);
+  panel.offset->setValue(offset);
+  panel.axis->setCurrentIndex(axis);
+  panel.angle->setValue(angle);
+  panel.group_box->setChecked(true);
+  UpdateSection();
 }
 
 void shift::gui::Workspace::SaveImage(const ImageRequest& request) {
@@ -4740,7 +4938,7 @@ void shift::gui::Workspace::ApplyParameterEdit() {
     }
     UpdateParameterPanel();
     // what is drawn of it (a flexible body's yield strength)
-    viewport_->requestUpdate();
+    viewport_->update();
     return;
   }
   if(!row.in_file) {
@@ -5518,7 +5716,8 @@ void shift::gui::Workspace::Tick() {
     simulation_.ShowTime(playback_time_);
     playback_panel_.slider->set_time(playback_time_);
     tree_dirty_ = true;
-    viewport_->update();
+    // a frame only if the poses moved, e.g. not while waiting for the worker
+    viewport_->RequestPoses();
   }
 #ifdef SHIFT_HAVE_AUDIO
   if(audio_) {

@@ -42,6 +42,7 @@ Forces, contact and geometry
 * `CAD parts, cam and track <cad>`_
 * `Terrain modeling <terrain>`_
 * `Discrete element method <dem>`_
+* `Regolith of an asteroid, for a probe's impact <asteroid>`_
 
 Vehicles, environments and scenes
 ---------------------------------

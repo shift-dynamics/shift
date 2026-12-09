@@ -52,6 +52,10 @@ for the pair (PairProperties), as in DEM-Engine.
 Walls are fixed planes: a sphere touches one when it crosses it, with the
 wall's radius and mass infinite.
 
+A grain can be frozen (State::frozen): it stays where it is, at rest, and
+grains touch it as a grain of infinite mass, such as the grains of a rough
+floor. Frozen grains take the smooth method (SMC) only.
+
 Bodies are triangle meshes fixed in moving bodies (Body), whose motion is
 given (SetBodyPaths): a sphere touches a triangle where it overlaps it, at
 the point of the triangle nearest its center, with the body's radius and
@@ -146,6 +150,10 @@ struct Hull {
   /*! \brief the radius of the smallest sphere about the center of mass
    * that holds the hull */
   float BoundingRadius() const;
+  /*! \brief the triaxial aspect ratios b/a and c/a of a hull in its
+   * principal axes (as Template::OfHull makes it): a >= b >= c are its
+   * extents along the three axes, from its farthest vertices on each side */
+  std::array<float, 2> Aspect() const;
   /*! \brief the hull of points (m), in their coordinates, of material; its
    * triangles, counterclockwise seen from outside, appended to triangles
    * if given (indices of its vertices). Throws if the points have no hull
@@ -194,6 +202,29 @@ struct Template {
 std::vector<std::array<float, 3>> RockPoints(uint32_t seed, float size,
                                              uint32_t count = 24,
                                              float jitter = 0.15f);
+/*! \brief count points (m) of a rock on the ellipsoid of semi_axes (along
+ * x, y and z), for Template::OfHull: each at a direction drawn uniformly
+ * over the sphere, on the ellipsoid along it, then moved radially by a
+ * factor drawn uniformly from 1 - jitter to 1 + jitter, all of the
+ * generator seeded with seed, so that a seed always gives the same rock */
+std::vector<std::array<float, 3>> RockPoints(
+  uint32_t seed, const std::array<float, 3>& semi_axes, uint32_t count,
+  float jitter);
+
+/*! \brief count points of a rock of unit volume whose hull has the
+ * aspect ratios b_over_a and c_over_a (Hull::Aspect), to within tolerance of
+ * each: the points of RockPoints(draw seed, semi_axes, count, jitter), whose
+ * hull differs from its ellipsoid, on semi-axes (1, b, c) corrected from the
+ * hull's ratios, kept 1 >= b >= c, up to 20 times with the same directions
+ * and jitter; a draw that does not match is followed by a new draw of
+ * points, its seed made from seed and the number of the draw. Throws if no
+ * draw of 100 matches */
+std::vector<std::array<float, 3>> RockPointsOfAspect(uint32_t seed,
+                                                     float b_over_a,
+                                                     float c_over_a,
+                                                     uint32_t count,
+                                                     float jitter,
+                                                     float tolerance = 0.01f);
 
 /*! \brief a fixed plane: the solid is n . p <= offset, with the unit normal
  * n pointing out of it */
@@ -308,6 +339,12 @@ inline bool SplitsMasses(const Nsc& nsc) {
   return nsc.solver == NscSolver::kJacobi && nsc.mass_splitting;
 }
 
+/*! \brief the most neighbors Settings::max_neighbors may give each sphere.
+ * The CPU solver keeps that many slots of neighbors and their histories (20
+ * bytes each) for every sphere; the GPU solver keeps room for the
+ * neighbors found (40 bytes each), which grows as they need */
+const uint32_t kMaxNeighbors = 8192;
+
 struct Settings {
   ContactMethod method = ContactMethod::kSmc;
   Nsc nsc; //!< for ContactMethod::kNsc
@@ -316,7 +353,9 @@ struct Settings {
    * a fifth of the smallest radius */
   float margin = 0.0f;
   /*! the most neighbors a sphere lists: spheres within the margin; walls
-   * and triangles are not counted against it */
+   * and triangles are not counted against it. At most kMaxNeighbors; a
+   * large grain among many small ones needs room for more than a grain
+   * among its own size */
   uint32_t max_neighbors = 16;
   /*! the most triangles of bodies within the margin a sphere lists, at
    * most 32: on a flat part a sphere is near 6 to 12 (the triangles are
@@ -364,9 +403,15 @@ struct State {
   std::vector<std::array<float, 3>> velocity;
   /*! the angular velocity, in the grain's principal axes (rad/s) */
   std::vector<std::array<float, 3>> angular_velocity;
+  /*! 1 for a grain that is frozen: fixed where it is, at rest, of infinite
+   * mass to the grains it touches; a grain past the end is not frozen */
+  std::vector<uint8_t> frozen;
 
   size_t size() const {
     return position.size();
+  }
+  bool IsFrozen(size_t g) const {
+    return g < frozen.size() && frozen[g] != 0;
   }
   void resize(size_t n);
   /*! \brief add a grain of template at position, at rest, not rotated */
@@ -377,8 +422,9 @@ struct State {
  * of the names of the columns, then a line a grain: the name of its shape
  * (names[template_index]), its position x, y, z (m), orientation qx, qy, qz,
  * qw, velocity vx, vy, vz (m/s) and angular velocity wx, wy, wz (rad/s, in
- * its principal axes), with as many digits as read back exactly; lines
- * starting with # are comments. Throws if the file can't be written */
+ * its principal axes), with as many digits as read back exactly, and, when
+ * a grain is frozen, a last column frozen, 1 or 0; lines starting with # are
+ * comments. Throws if the file can't be written */
 void WriteGrains(const std::string& path, const State& state,
                  const std::vector<std::string>& names);
 /*! \brief append the grains of a file of WriteGrains to state, each of the
@@ -387,11 +433,27 @@ void WriteGrains(const std::string& path, const State& state,
 void ReadGrains(const std::string& path, const std::vector<std::string>& names,
                 State& state);
 
+/*! \brief the positions (m) of the grains of state, in their order and
+ * orientations, in the box from min to max (m), apart from each other
+ * (random sequential addition): each at a point drawn uniformly from the box
+ * shrunk by its bounding radius until it is clear of those placed, all of
+ * the generator seeded with seed. Two hulls are taken to be apart where a
+ * face of one has all of the other outside it, other grains where their
+ * bounding spheres are apart: some grains apart may be taken for touching,
+ * but none touching for apart. Placing the largest first packs the most.
+ * Throws if a grain finds no place in tries draws */
+std::vector<std::array<double, 3>> PlaceGrains(
+  const std::vector<Template>& templates, const State& state,
+  const std::array<double, 3>& min, const std::array<double, 3>& max,
+  uint32_t seed, uint32_t tries = 100000);
+
 /*! \brief counts of the steps run */
 struct Statistics {
   uint64_t steps = 0;
   uint64_t searches = 0;    //!< searches for neighbors
   uint32_t most_neighbors = 0; //!< of any sphere in any search
+  uint64_t neighbors = 0;      //!< GPU: of all spheres, in the last search
+  uint64_t neighbor_room = 0;  //!< GPU: the room of the lists
   uint32_t most_triangles = 0; //!< of any sphere in any search
   uint64_t contacts = 0; //!< NSC: of the last step
   /*! NSC: the largest change of an impulse over the last iteration of the
@@ -402,7 +464,13 @@ struct Statistics {
 /*! \brief the duration of a Hertz collision of the stiffest pair of the
  * smallest spheres at speed (m/s) and the Rayleigh time of the smallest
  * sphere; the step is a fraction (0.1 to 0.3) of the shorter. The density
- * is that of each template's mass over its spheres' volume */
+ * is that of each template's mass over its spheres' volume. A contact away
+ * from the line through the center of mass also turns the grain, so it
+ * meets less than the grain's mass: the least it can meet, over the hull's
+ * vertices or the spheres' centers and all normals, is the mass of both
+ * times. A slender rock meets as little as a twentieth of its mass, and its
+ * step is several times shorter than a sphere's; a single sphere meets all
+ * of its mass */
 double RayleighTime(const std::vector<Template>& templates,
                     const std::vector<Material>& materials);
 double CollisionTime(const std::vector<Template>& templates,
@@ -521,9 +589,12 @@ protected:
     std::vector<std::array<uint32_t, 4>> hull_face;
     bool hulls = false; //!< a template is a hull
     /* per template: mass and the principal moments; first sphere and
-    count */
+    count. The templates are followed by a twin of each, the template of its
+    frozen grains (the grain's anchor names template t + templates): the
+    same spheres, and the mass negated, which the solvers read as frozen */
     std::vector<std::array<float, 4>> template_mass;
     std::vector<std::array<uint32_t, 4>> template_spheres;
+    uint32_t templates = 0; //!< the templates given, without the twins
     /* per wall: its anchor (a point on it), offset and normal (material
     in w, as bits) */
     std::vector<std::array<int32_t, 4>> wall_anchor;

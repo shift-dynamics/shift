@@ -191,6 +191,49 @@ public:
   const Camera& get_camera() const {
     return camera_;
   }
+  /*! \brief cut the models with a plane, to see inside them: of every
+   * body, the part on the side of the plane that normal points to, in the
+   * inertial frame, is not drawn, nor met by the rays traced. The plane
+   * holds the points p with normal . p = offset. The insides of the solids
+   * cut, seen through the cut, are lit as the face of the cut. The floor,
+   * the sky and the water are not cut. */
+  void set_section(bool enabled, const ksl_vec3f_t& normal, float offset);
+  bool get_section_enabled() const {
+    return section_enabled_;
+  }
+  const ksl_vec3f_t& get_section_normal() const {
+    return section_normal_;
+  }
+  float get_section_offset() const {
+    return section_offset_;
+  }
+  /*! \brief color the grains of DEMs by their speed, to see a wave move
+   * through a bed: a grain at rest is drawn in the color at 0 of the
+   * color map of the stresses (set_color_map), and seen through, at
+   * least_opacity, as are the grains slower than rest_speed (which settle
+   * or creep); faster grains in the colors further along it, more opaque,
+   * up to the color at 1, opaque, from full_speed on (speeds in the
+   * model's units of length per second). Grains this colors are drawn
+   * untextured, by both the rasterizer and the ray tracer. */
+  void set_grain_speed_colors(bool enabled, float full_speed,
+                              float least_opacity, float rest_speed = 0.f);
+  bool get_grain_speed_colors() const {
+    return grain_speed_colors_;
+  }
+  float get_grain_full_speed() const {
+    return grain_full_speed_;
+  }
+  float get_grain_least_opacity() const {
+    return grain_least_opacity_;
+  }
+  float get_grain_rest_speed() const {
+    return grain_rest_speed_;
+  }
+  /*! \brief the spacing of the floor's grid lines, a power of ten near a
+   * quarter of the size of the model */
+  float get_grid_spacing() const {
+    return floor_spacing_;
+  }
 
   /*! \brief frame the camera on the current poses */
   void FrameScene();
@@ -215,8 +258,9 @@ public:
     return follow_body_;
   }
 
-  /*! \brief take the shown poses of the simulation, if they changed */
-  void UpdatePoses();
+  /*! \brief take the shown poses of the simulation, if they changed;
+   * returns true if they differ from the poses shown before */
+  bool UpdatePoses();
   /*! \brief with set_floor_below_model, lower the floor below the poses
    * shown if they reach below it */
   void LowerFloorBelowModel();
@@ -387,6 +431,14 @@ public:
 
   /*! \brief schedule a frame */
   void update() {
+    frame_stale_ = true;
+    requestUpdate();
+  }
+  /*! \brief schedule a frame that is rendered only if the shown poses,
+   * terrains, particles or deformable meshes of the simulation changed
+   * (Simulation::HasShownUpdates); otherwise the window keeps the previous
+   * frame */
+  void RequestPoses() {
     requestUpdate();
   }
 
@@ -553,6 +605,12 @@ private:
     std::vector<Cell> cells;
     /*! indices into Scene::instances, square after square */
     std::vector<uint32_t> cell_instances;
+    /*! of the instances of each level, how many of the first are drawn
+     * hiding what is behind them; the others, after them, are grains
+     * colored by their speed seen through (set_grain_speed_colors) */
+    std::vector<uint32_t> level_solid;
+    /*! the mesh of grains (Scene::grain_count) */
+    bool grains = false;
   };
 
   /*! the control points of a terrain (SceneTerrain) for the tessellation
@@ -698,6 +756,13 @@ private:
   void UpdateEnvironment();
   /*! \brief the floor's axes and origin, a column major 4x4 matrix */
   void CopyFloorFrame(float out[16]) const;
+  /*! \brief the color (sRGB) and opacity of a grain colored by its speed
+   * (set_grain_speed_colors); false for any other instance, or with the
+   * grains not colored */
+  bool GrainTint(const Scene& scene, const SceneInstance& instance,
+                 float tint[4]) const;
+  /*! the section's normal and offset (set_section), or zeros */
+  void SectionUniforms(float section[4]) const;
   /*! \brief uploads the lights of the model in the current poses; false
    * if it has none, and the sun lights the scene */
   bool UpdateLights(QRhiResourceUpdateBatch* batch);
@@ -902,7 +967,9 @@ private:
   /*! smooth_terrain_ when the ray tracer's terrains were shaped */
   bool rt_terrain_smooth_ = true;
   bool scene_dirty_ = false;
-  bool frame_pending_ = false;
+  /*! the window's frame no longer shows the viewport's state: set by
+   * update, cleared by each frame rendered to the window */
+  bool frame_stale_ = true;
   int frame_count_ = 0;
 
   // environment, in world coordinates
@@ -912,6 +979,13 @@ private:
   ksl_vec3f_t floor_v_ = ksl_vec3f(0.f, -1.f, 0.f);
   ksl_vec3f_t floor_normal_ = ksl_vec3f(0.f, 0.f, -1.f); // up, +z is down
   bool floor_below_model_ = false; /*!< see set_floor_below_model */
+  bool section_enabled_ = false; /*!< see set_section */
+  bool grain_speed_colors_ = false; /*!< see set_grain_speed_colors */
+  float grain_full_speed_ = 0.05f;
+  float grain_least_opacity_ = 0.05f;
+  float grain_rest_speed_ = 0.f;
+  ksl_vec3f_t section_normal_ = ksl_vec3f(0.f, 0.f, -1.f);
+  float section_offset_ = 0.f;
   float floor_spacing_ = 1.f;
   float floor_extent_ = 100.f;
 
@@ -928,9 +1002,31 @@ private:
   QRhiRenderPassDescriptor* pipeline_render_pass_ = nullptr;
   QSize output_size_;
 
+  /* The scene drawn into textures of its own and copied to the swap chain,
+   * on devices with lazily allocated memory (tile-based GPUs): there QRhi
+   * puts the swap chain's depth buffer in memory that is not kept when a
+   * driver splits a render pass, as MoltenVK does at every tessellated draw,
+   * and the depth test then fails. A depth texture is always kept.
+   * SHIFT_SCENE_TEXTURE=1 or 0 turns it on or off on any device. */
+  bool scene_in_texture_ = false;
+  std::unique_ptr<QRhiTexture> scene_color_;
+  std::unique_ptr<QRhiTexture> scene_depth_;
+  std::unique_ptr<QRhiTextureRenderTarget> scene_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> scene_render_pass_;
+  std::unique_ptr<QRhiSampler> present_sampler_;
+  std::unique_ptr<QRhiShaderResourceBindings> present_bindings_;
+  std::unique_ptr<QRhiGraphicsPipeline> present_pipeline_;
+  /* the scene target at the swap chain's size; false if it could not be
+   * made */
+  bool UpdateSceneTarget();
+  /* copies the scene texture to the swap chain's image, in a pass of its
+   * own */
+  void PresentScene(QRhiCommandBuffer* cb);
+
   // offscreen rendering (BeginOffscreen)
   std::unique_ptr<QRhiTexture> offscreen_texture_;
   std::unique_ptr<QRhiRenderBuffer> offscreen_depth_;
+  std::unique_ptr<QRhiTexture> offscreen_depth_texture_; // scene_in_texture_
   std::unique_ptr<QRhiTextureRenderTarget> offscreen_target_;
   std::unique_ptr<QRhiRenderPassDescriptor> offscreen_render_pass_;
 
@@ -950,6 +1046,7 @@ private:
   std::unique_ptr<QRhiGraphicsPipeline> mesh_pipeline_;
   /*! mesh_pipeline_ blending the meshes that let light through */
   std::unique_ptr<QRhiGraphicsPipeline> transparent_pipeline_;
+  std::unique_ptr<QRhiGraphicsPipeline> grain_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> sky_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> floor_pipeline_;
 
@@ -1206,6 +1303,11 @@ private:
   bool rt_boxes_changed_ = false;
   std::unique_ptr<QRhiTexture> rt_output_;
   std::unique_ptr<QRhiTexture> rt_accumulation_; /*!< progressive mean */
+  /* the ray tracer's images made since its last frame, which it fills with
+   * zeros before using them: a new image's memory is undefined (on Metal it
+   * holds what was there before, NaNs too, which a history weighted by 0
+   * still spreads) */
+  std::vector<QRhiTexture*> rt_images_to_clear_;
   /*! the progressive mean at the output's size when the ray tracer's is
       smaller (set_render_scale): rgb = sum, a = samples */
   std::unique_ptr<QRhiTexture> rt_upscaled_mean_;

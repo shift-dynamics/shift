@@ -104,10 +104,17 @@ The mass and inertia in the model file are the grain's own, as for a body
 clump or a hull. To make them, ``shift::core::dem::Template::OfHull`` in C++
 takes the points of a hull and a density and returns the hull in its
 principal axes with its mass and inertia; ``Template::ClumpOfHull`` fills
-such a hull with spheres; and ``RockPoints`` generates the points of a
-random rock from a seed (see :source:`shift/core/dem/dem.h`). The benchmark
+such a hull with spheres; ``RockPoints`` generates the points of a
+random rock from a seed, either of a mean size or on an ellipsoid of given
+semi-axes, each point moved radially by up to a given fraction; and
+``RockPointsOfAspect`` those of a rock of unit volume whose hull has given
+aspect ratios b/a and c/a (``Hull::Aspect``), since the hull of a few
+points differs from its ellipsoid. ``PlaceGrains`` places grains, turned
+as given, apart from each other in a box, to fill from (see
+:source:`shift/core/dem/dem.h`). The benchmark
 ``dem_rocks`` (:source:`test/dem/test_dem_model.cc`) uses them to write a
-model of 16 rocks.
+model of 16 rocks, and :source:`examples/asteroid/make_bed.cc` the models
+of a bed of 93,742 rocks of 22 sizes.
 
 Bodies
 ------
@@ -139,7 +146,9 @@ Contact method: SMC or NSC
   spring and damper on the overlap give the force (Hertz–Mindlin, see
   :ref:`dem_contact`). The substep resolves each collision: it is
   ``step_fraction`` (default 0.2) of the shorter of the Rayleigh time and
-  the time of a collision at ``max_speed``, or ``step`` if given.
+  the time of a collision at ``max_speed``, both of the least mass a
+  contact meets, which for a slender hull is a small part of its mass, or
+  ``step`` if given.
 * ``"nsc"`` (non-smooth contact): the grains are rigid, and each step
   finds the impulses that keep them from overlapping, with Coulomb friction
   and rolling resistance as limits on them, as Chrono's ``ChSystemNSC``
@@ -222,6 +231,37 @@ that follow from them:
   :ref:`dem_nsc`). The same :math:`\mu_r` therefore holds grains more
   firmly with NSC.
 
+Grains of many sizes
+--------------------
+
+Grains of a wide range of sizes need room for more neighbors: a sphere lists
+every grain within the margin of it, so a large grain among small ones lists
+as many as fit around it, some 200 for a grain 20 mm in radius among grains
+of 3 mm, where a grain among others of its own size lists 12 to 16. Raise
+``max_neighbors`` (at most 8192) to the most the largest grain needs; a
+sphere with more than ``max_neighbors`` stops the simulation with an error
+that gives the number. On the GPU the room for neighbors follows the
+neighbors found, 40 bytes each, and grows as they need, so that
+``max_neighbors`` costs no memory: 100,000 grains with 40 neighbors each
+take 160 MB of the GPU's memory, whatever ``max_neighbors``. The CPU gives
+each sphere room for ``max_neighbors``, 20 bytes a neighbor.
+
+Frozen grains
+-------------
+
+``frozen`` lists boxes, each a ``min`` and a ``max`` corner in the inertial
+frame. Grains whose centers are in a box at the start are frozen: they stay
+where they are, at rest, and the grains that touch them meet a grain of
+infinite mass, as at a wall. A layer of frozen grains is a rough floor or
+wall, of the grains' own shapes and material. A file written by ``save``
+names the frozen grains in a last column, ``frozen``, and a ``fill`` from
+the file freezes them again, so the boxes need not be repeated. Frozen
+grains take ``"contact_method": "smc"`` only.
+
+.. code:: javascript
+
+   "frozen": [{"min": [-0.15, -0.25, -0.01], "max": [0.15, 0.25, 0.0]}]
+
 Settling and filling
 --------------------
 
@@ -277,10 +317,13 @@ Each of ``grains``, a sphere, a clump of ``spheres`` or a ``hull``:
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemSphere::DeclareParameters
 
-Each of ``fill``, ``walls`` and ``bodies``:
+Each of ``fill``, ``frozen``, ``walls`` and ``bodies``:
 
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemFill::DeclareParameters
+
+.. shift-parameters:: shift/core/force_module/dem.cc
+   :function: DemFrozen::DeclareParameters
 
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemWall::DeclareParameters

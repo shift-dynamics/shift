@@ -12,6 +12,7 @@ parameters panel lists every parameter of the selected object */
 #include <QApplication>
 #include <QColor>
 #include <QDoubleSpinBox>
+#include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -717,6 +718,85 @@ TEST(WorkspaceTree, EyeShowsTheAxesOfFrames) {
   ASSERT_TRUE(workspace.Open(
     QString(SHIFT_EXAMPLES_DIR) + "/force_modules/gear_mesh.json", &error));
   EXPECT_EQ(FramesShown(workspace), 0u);
+}
+
+/* the Section box of the Simulation tab gives the viewport the plane cut:
+ * its normal, towards the half cut away, turned by the rotation, and its
+ * offset along it */
+TEST(WorkspaceTree, SectionBoxCutsTheModels) {
+  EnsureWorkspaceApplication();
+  InBuildDirectory directory;
+  shift::gui::Workspace workspace;
+  QString error;
+  ASSERT_TRUE(workspace.Open(
+    QString(SHIFT_EXAMPLES_DIR) + "/force_modules/gear_mesh.json", &error))
+    << error.toStdString();
+  const shift::gui::Viewport* viewport = workspace.get_viewport();
+  EXPECT_FALSE(viewport->get_section_enabled());
+
+  // z-x seen from -: the half at -y is cut away, the plane at y = 0.02
+  workspace.set_section(2, 1, 0.02, 0, 0.0);
+  EXPECT_TRUE(viewport->get_section_enabled());
+  EXPECT_NEAR(viewport->get_section_normal().x, 0.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_normal().y, -1.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_normal().z, 0.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_offset(), -0.02f, 1e-6f);
+
+  // x-y seen from +, turned 90 degrees about x: z turns to -y
+  workspace.set_section(0, 0, 0.5, 0, 90.0);
+  EXPECT_NEAR(viewport->get_section_normal().x, 0.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_normal().y, -1.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_normal().z, 0.f, 1e-6f);
+  EXPECT_NEAR(viewport->get_section_offset(), 0.5f, 1e-6f);
+
+  // unchecking the box shows the whole models
+  QGroupBox* box = nullptr;
+  for(QGroupBox* b : workspace.findChildren<QGroupBox*>()) {
+    if(b->title() == "Section") {
+      box = b;
+    }
+  }
+  ASSERT_TRUE(box);
+  box->setChecked(false);
+  EXPECT_FALSE(viewport->get_section_enabled());
+}
+
+/* the grains box of the Simulation tab is shown for a model with the grains
+ * of a DEM, and colors them by their speed (Viewport::
+ * set_grain_speed_colors) */
+TEST(WorkspaceTree, GrainBoxColorsGrainsBySpeed) {
+  EnsureWorkspaceApplication();
+  InBuildDirectory directory;
+  shift::gui::Workspace workspace;
+  QGroupBox* box = nullptr;
+  for(QGroupBox* b : workspace.findChildren<QGroupBox*>()) {
+    if(b->title() == "Grains colored by speed") {
+      box = b;
+    }
+  }
+  ASSERT_TRUE(box);
+  QString error;
+  ASSERT_TRUE(workspace.Open(
+    QString(SHIFT_EXAMPLES_DIR) + "/dem/grain_shapes.json", &error))
+    << error.toStdString();
+  EXPECT_FALSE(box->isHidden());
+  const shift::gui::Viewport* viewport = workspace.get_viewport();
+  EXPECT_FALSE(viewport->get_grain_speed_colors());
+
+  workspace.set_grain_speed_colors(0.2, 0.1, 0.01);
+  EXPECT_TRUE(box->isChecked());
+  EXPECT_TRUE(viewport->get_grain_speed_colors());
+  EXPECT_FLOAT_EQ(viewport->get_grain_full_speed(), 0.2f);
+  EXPECT_FLOAT_EQ(viewport->get_grain_least_opacity(), 0.1f);
+  EXPECT_FLOAT_EQ(viewport->get_grain_rest_speed(), 0.01f);
+  box->setChecked(false);
+  EXPECT_FALSE(viewport->get_grain_speed_colors());
+
+  // a model without grains: no box
+  ASSERT_TRUE(workspace.Open(
+    QString(SHIFT_EXAMPLES_DIR) + "/force_modules/gear_mesh.json", &error))
+    << error.toStdString();
+  EXPECT_TRUE(box->isHidden());
 }
 
 TEST(WorkspaceTree, EyeHidesTerrainAndSoil) {

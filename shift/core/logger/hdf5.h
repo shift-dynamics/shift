@@ -7,12 +7,16 @@
 
 #include <H5Cpp.h>
 
+#include "shift/core/dem/dem.h"
 #include "shift/core/logger/base.h"
 
 namespace shift {
 namespace core {
 namespace terrain {
 class Scm;
+}
+namespace force_module {
+class Dem;
 }
 namespace logger {
 
@@ -47,6 +51,16 @@ At each output time step the logger appends a row to each of:
   for the last row. The first row lists every node whose level is not 0, so
   the levels at row r are those of all the changes of rows 0 to r applied
   in order to a grid of zeros.
+- /dem/\<assembly\>__\<name\>, for each DEM (force_module::Dem): its
+  grains at each row, in the order of the model's (Dem::get_initial_grains),
+  so that they can be played back without simulating them again. Its
+  attribute grain_count is the number of grains n, and template_index
+  (uint32, n) the shape of each, in the order of the module's grains,
+  written once. position (float64, rows x n x 3, m), orientation (float32,
+  rows x n x 4, a unit quaternion, scalar last), velocity (float32,
+  rows x n x 3, m/s) and angular_velocity (float32, rows x n x 3, rad/s, in
+  the grain's principal axes) are the grains' states (Dem::GetGrains), as a
+  file of Dem's save holds them.
 
 The log also holds the model, so that it can be played back without the
 files it came from (the viewer opens it as it opens a model file):
@@ -139,6 +153,23 @@ private:
   void WriteModel();
   void AppendTerrainLogs();
   std::vector<TerrainLog> terrain_logs_;
+
+  /*! \brief the grains of a DEM */
+  struct DemLog {
+    shift::core::force_module::Dem* dem = nullptr;
+    hsize_t grains = 0;
+    H5::DataSet position;         //!< float64, rows x grains x 3
+    H5::DataSet orientation;      //!< float32, rows x grains x 4
+    H5::DataSet velocity;         //!< float32, rows x grains x 3
+    H5::DataSet angular_velocity; //!< float32, rows x grains x 3
+    shift::core::dem::State state;
+    std::vector<double> positions;
+    std::vector<float> values;
+  };
+  /*! \brief /dem/\<assembly\>__\<name\> for each DEM, on the first row */
+  void CreateDemLogs();
+  void AppendDemLogs();
+  std::vector<DemLog> dem_logs_;
 };
 
 } // namespace logger

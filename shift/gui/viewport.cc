@@ -16,6 +16,7 @@
 #include <QFile>
 #include <QMouseEvent>
 #include <QPlatformSurfaceEvent>
+#include <QVulkanFunctions>
 #include <QVulkanInstance>
 #include <QWheelEvent>
 #include <rhi/qrhi.h>
@@ -47,6 +48,10 @@ static constexpr float kHistoryStatic = 64.f;
 static constexpr float kBlendStart = 4.f;
 static constexpr float kBlendEnd = 256.f;
 
+/*! grains colored by their speed at least this opaque hide what is behind
+ * them (Viewport::set_grain_speed_colors) */
+static constexpr float kGrainSolidOpacity = 0.5f;
+
 // uniform and storage buffer layouts, keep in sync with the shaders
 
 struct FrameUniforms {
@@ -68,6 +73,7 @@ struct FrameUniforms {
   // the colors of the stress drawn on flexible bodies (set_color_map),
   // sRGB; only mesh.frag declares them
   float color_map[shift::gui::Viewport::kColorMapSamples][4];
+  float section[4]; // the section's normal, its plane's offset (mesh.frag)
 };
 
 /*! the soil surface over SPH particles, see fluid_common.glsl */
@@ -505,8 +511,9 @@ static QByteArray GroundContents(const shift::gui::Scene& scene) {
 /*! per instance vertex attributes: the body origin pose, column major */
 struct InstanceAttributes {
   float model[16];
+  float tint[4]; // as in mesh.vert: sRGB color, opacity; w = 0 for none
 };
-static_assert(sizeof(InstanceAttributes) == 64);
+static_assert(sizeof(InstanceAttributes) == 80);
 
 /*! a vertex of the arrows of a coordinate frame, see axes.vert */
 struct AxesVertex {
@@ -682,6 +689,7 @@ struct RtUniforms {
                         // structure (low, high bits), z = 1 if any
   float color_map[shift::gui::Viewport::kColorMapSamples][4]; // as in
                                                               // FrameUniforms
+  float section[4]; // as in FrameUniforms
 };
 
 struct shift::gui::RtInstance {
@@ -875,6 +883,12 @@ static ksl_vec3f_t Normalized(const ksl_vec3f_t& v) {
   return n;
 }
 
+/*! a color component from sRGB to linear, as SrgbToLinear in mesh.frag */
+static float SrgbToLinear(float c) {
+  return c <= 0.04045f ? c / 12.92f
+                       : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
 static void CopyArray(const float* in, float* out) {
   std::memcpy(out, in, 4 * sizeof(float));
 }
@@ -1058,7 +1072,7 @@ void shift::gui::Viewport::StartPipelineCompile() {
       pending.ok = pending.create();
     }
     pipelines_made_ = true;
-    QMetaObject::invokeMethod(this, [this]() { requestUpdate(); },
+    QMetaObject::invokeMethod(this, [this]() { update(); },
                               Qt::QueuedConnection);
   });
 }
@@ -1095,6 +1109,7 @@ void shift::gui::Viewport::set_simulation(Simulation* simulation,
     simulation_->TakePoses(poses_);
   }
   scene_dirty_ = true;
+  frame_stale_ = true;
   if(frame_scene) {
     FrameScene();
   }
@@ -1225,6 +1240,75 @@ void shift::gui::Viewport::set_floor_enabled(bool enabled) {
   rt_frame_ = 0;
   rt_history_valid_ = false;
   update();
+}
+
+void shift::gui::Viewport::set_grain_speed_colors(bool enabled,
+                                                  float full_speed,
+                                                  float least_opacity,
+                                                  float rest_speed) {
+  grain_speed_colors_ = enabled;
+  grain_full_speed_ = std::max(full_speed, 1e-30f);
+  grain_rest_speed_ = std::clamp(rest_speed, 0.f, 0.999f * grain_full_speed_);
+  grain_least_opacity_ = std::clamp(least_opacity, 0.001f, 1.f);
+  // the ray tracer's instances hold the grains' colors
+  rt_instances_dirty_ = true;
+  rt_frame_ = 0;
+  rt_history_valid_ = false;
+  update();
+}
+
+bool shift::gui::Viewport::GrainTint(const Scene& scene,
+                                     const SceneInstance& instance,
+                                     float tint[4]) const {
+  const int g = instance.body_index - scene.body_count;
+  if(!grain_speed_colors_ || g < 0) {
+    return false;
+  }
+  const float speed = size_t(g) < poses_.grain_speeds.size()
+                        ? poses_.grain_speeds[size_t(g)]
+                        : 0.f;
+  const float t =
+    std::clamp((speed - grain_rest_speed_) /
+                 (grain_full_speed_ - grain_rest_speed_), 0.f, 1.f);
+  // the color map at t, between its samples (as mesh.frag the stress's)
+  ksl_vec3f_t color = ksl_vec3f(t, 0.2f, 1.f - t);
+  const size_t n = color_map_.size();
+  if(n == 1) {
+    color = color_map_[0];
+  } else if(n > 1) {
+    const float x = t * float(n - 1);
+    const size_t k = std::min(size_t(x), n - 2);
+    const float f = x - float(k);
+    color = color_map_[k];
+    ksl_vec3f_scale(&color, 1.f - f);
+    ksl_axpy_vvf(f, &color_map_[k + 1], &color);
+  }
+  tint[0] = color.x;
+  tint[1] = color.y;
+  tint[2] = color.z;
+  tint[3] = grain_least_opacity_ + (1.f - grain_least_opacity_) * t;
+  return true;
+}
+
+void shift::gui::Viewport::set_section(bool enabled,
+                                       const ksl_vec3f_t& normal,
+                                       float offset) {
+  section_enabled_ = enabled;
+  section_normal_ = Normalized(normal);
+  section_offset_ = offset;
+  rt_frame_ = 0;
+  rt_history_valid_ = false;
+  update();
+}
+
+void shift::gui::Viewport::SectionUniforms(float section[4]) const {
+  if(section_enabled_) {
+    CopyVector(section_normal_, section_offset_, section);
+  } else {
+    // a zero normal: no point is beyond the plane
+    const float none[4] = {0.f, 0.f, 0.f, 0.f};
+    CopyArray(none, section);
+  }
 }
 
 void shift::gui::Viewport::set_frame_axes(std::vector<FrameAxes> axes) {
@@ -1452,8 +1536,23 @@ void shift::gui::Viewport::set_view(float azimuth, float elevation) {
   FrameScene();
 }
 
-void shift::gui::Viewport::UpdatePoses() {
-  if(simulation_ && simulation_->TakePoses(poses_)) {
+/*! true if two lists of poses differ, bit for bit */
+static bool PosesDiffer(const std::vector<ksl_SE3f_t>& a,
+                        const std::vector<ksl_SE3f_t>& b) {
+  return a.size() != b.size() ||
+         (!a.empty() &&
+          std::memcmp(a.data(), b.data(), a.size() * sizeof(ksl_SE3f_t)) != 0);
+}
+
+bool shift::gui::Viewport::UpdatePoses() {
+  Poses poses;
+  bool changed = false;
+  if(simulation_ && simulation_->TakePoses(poses)) {
+    changed = PosesDiffer(poses.bodies, poses_.bodies) ||
+              poses.lights != poses_.lights || poses.time != poses_.time;
+    poses_ = std::move(poses);
+  }
+  if(changed) {
     blur_bodies_dirty_ = true;
     // the ray tracer's instances that may move follow them in its next
     // frame (UploadMovingInstances)
@@ -1468,11 +1567,15 @@ void shift::gui::Viewport::UpdatePoses() {
   }
   // the drone each frame: the view may change while the poses do not
   if(is_drone_flying() && !drone_held_) {
+    const ksl_vec3f_t camera = drone_.get_camera();
     UpdateDrone();
+    const ksl_vec3f_t flown = drone_.get_camera();
+    changed = changed || std::memcmp(&camera, &flown, sizeof(camera)) != 0;
   }
   if(blur_bodies_dirty_ && WantsMotionBlur()) {
     UpdateBlurPoses();
   }
+  return changed;
 }
 
 bool shift::gui::Viewport::GroundZ(float x, float y, float& z) const {
@@ -1898,6 +2001,103 @@ void shift::gui::Viewport::InitializeRhi() {
   swapchain_render_pass_.reset(
     swapchain_->newCompatibleRenderPassDescriptor());
   swapchain_->setRenderPassDescriptor(swapchain_render_pass_.get());
+
+  // a device with lazily allocated memory gets the swap chain's depth buffer
+  // in it (QRhiVulkan::createTransientImage), which a split render pass loses
+  scene_in_texture_ = false;
+  const auto* handles =
+    static_cast<const QRhiVulkanNativeHandles*>(rhi_->nativeHandles());
+  if(handles && handles->physDev) {
+    VkPhysicalDeviceMemoryProperties memory{};
+    vulkanInstance()->functions()->vkGetPhysicalDeviceMemoryProperties(
+      handles->physDev, &memory);
+    for(uint32_t k = 0; k < memory.memoryTypeCount; k++) {
+      if(memory.memoryTypes[k].propertyFlags &
+         VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) {
+        scene_in_texture_ = true;
+      }
+    }
+  }
+  if(qEnvironmentVariableIsSet("SHIFT_SCENE_TEXTURE")) {
+    scene_in_texture_ = qEnvironmentVariableIntValue("SHIFT_SCENE_TEXTURE");
+  }
+  if(scene_in_texture_) {
+    SHIFT_INFO("Drawing the scene into a texture: the device has lazily "
+               "allocated memory, which does not keep the depth buffer");
+    // made here, before the pipeline worker uses the device
+    present_sampler_.reset(rhi_->newSampler(
+      QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None,
+      QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+    present_sampler_->create();
+    present_bindings_.reset(rhi_->newShaderResourceBindings());
+    present_bindings_->create(); // the layout; UpdateSceneTarget binds it
+    present_pipeline_.reset(rhi_->newGraphicsPipeline());
+    present_pipeline_->setShaderStages(
+      {{QRhiShaderStage::Vertex, LoadShader("fullscreen.vert.qsb")},
+       {QRhiShaderStage::Fragment, LoadShader("blit.frag.qsb")}});
+    present_pipeline_->setRenderPassDescriptor(swapchain_render_pass_.get());
+    present_pipeline_->setTopology(QRhiGraphicsPipeline::Triangles);
+    present_pipeline_->setCullMode(QRhiGraphicsPipeline::None);
+  }
+}
+
+bool shift::gui::Viewport::UpdateSceneTarget() {
+  if(!scene_in_texture_) {
+    return true;
+  }
+  const QSize size = swapchain_->currentPixelSize();
+  if(scene_target_ && scene_color_->pixelSize() == size) {
+    return true;
+  }
+  scene_target_.reset();
+  scene_color_.reset(rhi_->newTexture(QRhiTexture::RGBA8, size, 1,
+                                      QRhiTexture::RenderTarget));
+  scene_depth_.reset(rhi_->newTexture(QRhiTexture::D32F, size, 1,
+                                      QRhiTexture::RenderTarget));
+  if(!scene_color_->create() || !scene_depth_->create()) {
+    qWarning("Failed to create the scene textures");
+    scene_target_.reset();
+    return false;
+  }
+  QRhiTextureRenderTargetDescription description(
+    QRhiColorAttachment(scene_color_.get()));
+  description.setDepthTexture(scene_depth_.get());
+  scene_target_.reset(rhi_->newTextureRenderTarget(description));
+  // one render pass for every size, so that a resize keeps the pipelines
+  if(!scene_render_pass_) {
+    scene_render_pass_.reset(scene_target_->newCompatibleRenderPassDescriptor());
+  }
+  scene_target_->setRenderPassDescriptor(scene_render_pass_.get());
+  if(!scene_target_->create()) {
+    qWarning("Failed to create the scene render target");
+    scene_target_.reset();
+    return false;
+  }
+  present_bindings_->setBindings({QRhiShaderResourceBinding::sampledTexture(
+    0, QRhiShaderResourceBinding::FragmentStage, scene_color_.get(),
+    present_sampler_.get())});
+  present_bindings_->create();
+  if(!present_pipeline_->shaderResourceBindings()) {
+    present_pipeline_->setShaderResourceBindings(present_bindings_.get());
+    if(!present_pipeline_->create()) {
+      qWarning("Failed to create the pipeline that presents the scene");
+      scene_target_.reset();
+      return false;
+    }
+  }
+  return true;
+}
+
+void shift::gui::Viewport::PresentScene(QRhiCommandBuffer* cb) {
+  QRhiRenderTarget* target = swapchain_->currentFrameRenderTarget();
+  const QSize size = target->pixelSize();
+  cb->beginPass(target, QColor(0, 0, 0), {1.0f, 0});
+  cb->setGraphicsPipeline(present_pipeline_.get());
+  cb->setViewport(QRhiViewport(0, 0, float(size.width()),
+                               float(size.height())));
+  cb->setShaderResources(present_bindings_.get());
+  cb->draw(6);
+  cb->endPass();
 }
 
 /* set_gpu_profile: the mean GPU time of each pass of the ray traced
@@ -1945,8 +2145,17 @@ void shift::gui::Viewport::ReleaseRhi() {
   offscreen_target_.reset();
   offscreen_render_pass_.reset();
   offscreen_depth_.reset();
+  offscreen_depth_texture_.reset();
   offscreen_texture_.reset();
   ReleaseAll();
+  scene_target_.reset();
+  scene_render_pass_.reset();
+  scene_color_.reset();
+  scene_depth_.reset();
+  present_pipeline_.reset();
+  present_bindings_.reset();
+  present_sampler_.reset();
+  scene_in_texture_ = false;
   dlss_.Shutdown(); // before the device goes
   dlss_failed_ = false;
   ray_reconstruction_failed_ = false;
@@ -1965,6 +2174,9 @@ void shift::gui::Viewport::ReleaseRhi() {
 QRhiRenderTarget* shift::gui::Viewport::get_render_target() const {
   if(offscreen_target_) {
     return offscreen_target_.get();
+  }
+  if(scene_target_) {
+    return scene_target_.get();
   }
   return swapchain_->currentFrameRenderTarget();
 }
@@ -1989,16 +2201,26 @@ bool shift::gui::Viewport::BeginOffscreen(const QSize& size, QString& error) {
   offscreen_texture_.reset(rhi_->newTexture(
     QRhiTexture::RGBA8, size, 1,
     QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
-  offscreen_depth_.reset(
-    rhi_->newRenderBuffer(QRhiRenderBuffer::DepthStencil, size, 1));
-  if(!offscreen_texture_->create() || !offscreen_depth_->create()) {
+  QRhiTextureRenderTargetDescription description(
+    QRhiColorAttachment(offscreen_texture_.get()));
+  bool depth_made = false;
+  if(scene_in_texture_) {
+    // as the scene's target: a depth buffer the device keeps
+    offscreen_depth_texture_.reset(rhi_->newTexture(
+      QRhiTexture::D32F, size, 1, QRhiTexture::RenderTarget));
+    depth_made = offscreen_depth_texture_->create();
+    description.setDepthTexture(offscreen_depth_texture_.get());
+  } else {
+    offscreen_depth_.reset(
+      rhi_->newRenderBuffer(QRhiRenderBuffer::DepthStencil, size, 1));
+    depth_made = offscreen_depth_->create();
+    description.setDepthStencilBuffer(offscreen_depth_.get());
+  }
+  if(!offscreen_texture_->create() || !depth_made) {
     error = "could not allocate the image";
     EndOffscreen();
     return false;
   }
-  QRhiTextureRenderTargetDescription description(
-    QRhiColorAttachment(offscreen_texture_.get()));
-  description.setDepthStencilBuffer(offscreen_depth_.get());
   offscreen_target_.reset(rhi_->newTextureRenderTarget(description));
   offscreen_render_pass_.reset(
     offscreen_target_->newCompatibleRenderPassDescriptor());
@@ -2097,6 +2319,7 @@ void shift::gui::Viewport::EndOffscreen() {
   offscreen_target_.reset();
   offscreen_render_pass_.reset();
   offscreen_depth_.reset();
+  offscreen_depth_texture_.reset();
   offscreen_texture_.reset();
   // the pipelines were made for the offscreen render pass
   pipeline_render_pass_ = nullptr;
@@ -2108,7 +2331,7 @@ void shift::gui::Viewport::EndOffscreen() {
     blur_bodies_dirty_ = true;
   }
   blur_camera_set_ = false;
-  requestUpdate();
+  update();
 }
 
 void shift::gui::Viewport::exposeEvent(QExposeEvent*) {
@@ -2116,7 +2339,11 @@ void shift::gui::Viewport::exposeEvent(QExposeEvent*) {
     InitializeRhi();
   }
   if(isExposed() && rhi_) {
-    RenderFrame();
+    // drawn on the update request, not here: the expose can be delivered
+    // while the window system is presenting (macOS delivers it from Core
+    // Animation's transaction commit), and a frame drawn then waits for a
+    // swap chain image that is only released once the commit ends
+    update();
   }
 }
 
@@ -2124,7 +2351,14 @@ bool shift::gui::Viewport::event(QEvent* event) {
   switch(event->type()) {
     case QEvent::UpdateRequest:
       if(isExposed() && rhi_) {
-        RenderFrame();
+        if(UpdatePoses() ||
+           (simulation_ && simulation_->HasShownUpdates())) {
+          frame_stale_ = true;
+        }
+        // otherwise the window keeps showing the previous frame
+        if(frame_stale_) {
+          RenderFrame();
+        }
       }
       break;
     case QEvent::PlatformSurface:
@@ -2154,6 +2388,10 @@ void shift::gui::Viewport::RenderFrame() {
       return; // zero size, e.g. minimized
     }
   }
+  if(!UpdateSceneTarget()) {
+    scene_in_texture_ = false; // drawn to the swap chain after all
+    pipeline_render_pass_ = nullptr; // the pipelines are made again for it
+  }
 
   if(cad_triangles_dirty_) {
     TriangulateCad(); // in a frame of its own, before the scene's upload
@@ -2165,14 +2403,20 @@ void shift::gui::Viewport::RenderFrame() {
   const QRhi::FrameOpResult result = rhi_->beginFrame(swapchain_.get());
   if(result == QRhi::FrameOpSwapChainOutOfDate) {
     swapchain_ready_ = false;
-    requestUpdate();
+    update();
     return;
   }
   if(result != QRhi::FrameOpSuccess) {
     return;
   }
   initialize();
+  // before render, which marks the frame stale again while ray traced
+  // samples are accumulating
+  frame_stale_ = false;
   render(swapchain_->currentFrameCommandBuffer());
+  if(scene_target_) {
+    PresentScene(swapchain_->currentFrameCommandBuffer());
+  }
   rhi_->endFrame(swapchain_.get());
   // the pipelines this frame queued, made before the next draws
   StartPipelineCompile();
@@ -2325,6 +2569,7 @@ void shift::gui::Viewport::ReleaseAll() {
   film_pipeline_.reset();
   blur_active_ = false;
   rt_accumulation_.reset();
+  rt_images_to_clear_.clear();
   rt_upscaled_mean_.reset();
   rt_output_.reset();
   rt_instance_node_buffer_.reset();
@@ -2343,6 +2588,7 @@ void shift::gui::Viewport::ReleaseAll() {
   points_pipeline_.reset();
   spider_pipeline_.reset();
   transparent_pipeline_.reset();
+  grain_pipeline_.reset();
   mesh_pipeline_.reset();
   raster_bindings_.reset();
   instance_buffer_.reset();
@@ -2545,8 +2791,10 @@ void shift::gui::Viewport::CreateSizeDependentResources() {
       rhi_->newTexture(format, size.isEmpty() ? rt_size_ : size, 1,
                        QRhiTexture::UsedWithLoadStore));
     texture->create();
+    rt_images_to_clear_.push_back(texture.get());
     return texture;
   };
+  rt_images_to_clear_.clear(); // the images they were go below
   rt_output_ = make_image(QRhiTexture::RGBA8, rt_output_size_);
   // the progressive mean at the output's size, only read when scaled
   rt_upscaled_mean_ =
@@ -2790,7 +3038,8 @@ void shift::gui::Viewport::CreatePipelines() {
      QRhiVertexInputAttribute(1, 3, QRhiVertexInputAttribute::Float4, 0),
      QRhiVertexInputAttribute(1, 4, QRhiVertexInputAttribute::Float4, 16),
      QRhiVertexInputAttribute(1, 5, QRhiVertexInputAttribute::Float4, 32),
-     QRhiVertexInputAttribute(1, 6, QRhiVertexInputAttribute::Float4, 48)});
+     QRhiVertexInputAttribute(1, 6, QRhiVertexInputAttribute::Float4, 48),
+     QRhiVertexInputAttribute(1, 7, QRhiVertexInputAttribute::Float4, 64)});
   mesh_pipeline_->setVertexInputLayout(layout);
   CreatePipeline(mesh_pipeline_.get());
 
@@ -2855,6 +3104,14 @@ void shift::gui::Viewport::CreatePipelines() {
   transparent_pipeline_->setTargetBlends({blend});
   transparent_pipeline_->setVertexInputLayout(layout);
   transparent_pipeline_->create();
+  // the grains colored by their speed that are nearly opaque (the moving
+  // ones): blended by their opacity, but hiding what is behind them, so
+  // that they are seen in depth order (set_grain_speed_colors)
+  grain_pipeline_.reset(make_pipeline("mesh.vert.qsb", "mesh.frag.qsb",
+                                      raster_bindings_.get(), true));
+  grain_pipeline_->setTargetBlends({blend});
+  grain_pipeline_->setVertexInputLayout(layout);
+  grain_pipeline_->create();
 
   // particles: the meshes' vertices, and the centre of each instance
   particle_pipeline_.reset(make_pipeline("particle.vert.qsb", "mesh.frag.qsb",
@@ -2943,7 +3200,19 @@ void shift::gui::Viewport::CreatePipelines() {
                              linear_sampler_.get()),
      QRhiShaderResourceBinding::sampledTexture(10, QRhiShaderResourceBinding::FragmentStage,
                              fluid_depth_[0].get(), sampler_.get()),
-     QRhiShaderResourceBinding::uniformBuffer(11, QRhiShaderResourceBinding::FragmentStage, fluid_ubo_.get())});
+     QRhiShaderResourceBinding::uniformBuffer(11, QRhiShaderResourceBinding::FragmentStage, fluid_ubo_.get()),
+     // fluid.frag is mesh.frag, which also declares the ground, the sky and
+     // the water: every binding it declares must be in the layout (MoltenVK
+     // does not compile the pipeline otherwise)
+     QRhiShaderResourceBinding::bufferLoad(17, QRhiShaderResourceBinding::FragmentStage, ground_buffer_.get()),
+     QRhiShaderResourceBinding::sampledTexture(18, QRhiShaderResourceBinding::FragmentStage,
+                             environment_radiance_.get(),
+                             environment_sampler_.get()),
+     QRhiShaderResourceBinding::sampledTexture(20, QRhiShaderResourceBinding::FragmentStage, waves_texture_.get(),
+                             waves_sampler_.get()),
+     QRhiShaderResourceBinding::sampledTexture(21, QRhiShaderResourceBinding::FragmentStage,
+                             large_texture_array_.get(),
+                             texture_sampler_.get())});
   fluid_bindings_->create();
   fluid_pipeline_.reset(make_pipeline("fullscreen.vert.qsb", "fluid.frag.qsb",
                                       fluid_bindings_.get(), true));
@@ -4333,6 +4602,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
     }
     gpu.level_first.assign(mesh.lods.size() + 1, 0);
     gpu.level_count.assign(mesh.lods.size() + 1, 0);
+    gpu.level_solid.assign(mesh.lods.size() + 1, 0);
     gpu_meshes_.push_back(std::move(gpu));
   }
   // the instances of a mesh are contiguous (Scene::instances)
@@ -4342,6 +4612,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
       gpu.first_instance = quint32(i);
     }
     gpu.instance_count++;
+    gpu.grains = scene.instances[i].body_index >= scene.body_count;
   }
   for(size_t m = 0; m < gpu_meshes_.size(); m++) {
     PlacedCells(scene, scene.meshes[m], gpu_meshes_[m]);
@@ -4806,6 +5077,7 @@ void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
     // draws
     cb->beginPass(get_render_target(), QColor(0, 0, 0), {1.0f, 0}, batch);
     cb->endPass();
+    frame_stale_ = true;
     return;
   }
   if(simulation_) {
@@ -4874,6 +5146,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       k++) {
     CopyVector(color_map_[k], 1.f, frame.color_map[k]);
   }
+  SectionUniforms(frame.section);
   batch->updateDynamicBuffer(frame_ubo_.get(), 0, sizeof(frame), &frame);
 
   const bool have_poses = simulation_ && !poses_.bodies.empty();
@@ -4949,6 +5222,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       GpuMesh& gpu = gpu_meshes_[m];
       const SceneMesh& mesh = scene.meshes[m];
       std::fill(gpu.level_count.begin(), gpu.level_count.end(), 0u);
+      std::fill(gpu.level_solid.begin(), gpu.level_solid.end(), 0u);
       gpu.drawn_count = 0;
       if(gpu.instance_count == 0) {
         continue;
@@ -5010,12 +5284,21 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         continue;
       }
       instances.resize(first);
-      std::vector<uint32_t> filled(gpu.level_count.size(), 0u);
+      // within a level, the instances that hide what is behind them first
+      // (level_solid), then the grains colored by their speed that are seen
+      // through, from the end
+      std::vector<uint32_t> through(gpu.level_count.size(), 0u);
       for(size_t k = 0; k < drawn_instances_.size(); k++) {
         const SceneInstance& instance = scene.instances[drawn_instances_[k]];
         const size_t l = size_t(drawn_levels_[k]);
+        const uint32_t level_start = gpu.level_first[l] - gpu.first_instance;
+        float tint[4] = {0.f, 0.f, 0.f, 0.f};
+        const bool tinted = GrainTint(scene, instance, tint);
         InstanceAttributes& drawn =
-          instances[gpu.level_first[l] - gpu.first_instance + filled[l]++];
+          tinted && tint[3] < kGrainSolidOpacity
+            ? instances[level_start + gpu.level_count[l] - 1 - through[l]++]
+            : instances[level_start + gpu.level_solid[l]++];
+        std::copy(tint, tint + 4, drawn.tint);
         if(is_body_shown(instance.body_index) && is_mesh_shown(int(m))) {
           CopyPlacedMatrix(poses_.bodies[instance.body_index], instance,
                            drawn.model);
@@ -5183,22 +5466,34 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
   cb->draw(6);
 
   // one instanced draw per mesh, either those that hide what is behind
-  // them or those that let light through (Scene::meshes opacity below 1)
+  // them or those that let light through (Scene::meshes opacity below 1);
+  // the grains colored by their speed (set_grain_speed_colors) in both:
+  // the nearly opaque ones (level_solid) hiding what is behind them, the
+  // others let through
   auto draw_meshes = [&](bool transparent) {
-    cb->setGraphicsPipeline(transparent ? transparent_pipeline_.get()
-                                        : mesh_pipeline_.get());
-    cb->setViewport(viewport);
+    QRhiGraphicsPipeline* const base =
+      transparent ? transparent_pipeline_.get() : mesh_pipeline_.get();
+    QRhiGraphicsPipeline* pipeline = nullptr;
     const Scene& scene = simulation_->get_scene();
     for(size_t i = 0; i < gpu_meshes_.size(); i++) {
       const GpuMesh& gpu = gpu_meshes_[i];
+      const bool tinted = gpu.grains && grain_speed_colors_;
       if(gpu.drawn_count == 0 ||
          (tessellate && scene.meshes[i].terrain >= 0 &&
           std::any_of(gpu_terrains_.begin(), gpu_terrains_.end(),
                       [&](const GpuTerrain& t) {
                         return t.terrain_index == scene.meshes[i].terrain;
                       })) ||
-         (scene.meshes[i].opacity < 1.f) != transparent) {
+         (!tinted && (scene.meshes[i].opacity < 1.f) != transparent)) {
         continue; // terrains are tessellated below
+      }
+      QRhiGraphicsPipeline* const wanted =
+        tinted && !transparent ? grain_pipeline_.get() : base;
+      int bound = -1;
+      if(wanted != pipeline) {
+        pipeline = wanted;
+        cb->setGraphicsPipeline(pipeline);
+        cb->setViewport(viewport);
       }
       if(gpu.has_cad && cad_pipeline_ &&
          !is_flex_mesh_surface(
@@ -5207,9 +5502,15 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       }
       // the mesh, then each of its levels of detail, for its instances,
       // each with its material (an impostor's its own)
-      int bound = -1;
       for(size_t l = 0; l < gpu.level_count.size(); l++) {
-        if(gpu.level_count[l] == 0) {
+        // the instances of the level drawn in this pass
+        uint32_t skip = 0, count = gpu.level_count[l];
+        if(tinted) {
+          skip = transparent ? gpu.level_solid[l] : 0u;
+          count = transparent ? gpu.level_count[l] - gpu.level_solid[l]
+                              : gpu.level_solid[l];
+        }
+        if(count == 0) {
           continue;
         }
         const int material =
@@ -5231,10 +5532,11 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         const QRhiCommandBuffer::VertexInput inputs[2] = {
           {vertices, 0},
           {instance_buffer_.get(),
-           gpu.level_first[l] * quint32(sizeof(InstanceAttributes))}};
+           (gpu.level_first[l] + skip) *
+             quint32(sizeof(InstanceAttributes))}};
         cb->setVertexInput(0, 2, inputs, indices, 0,
                            QRhiCommandBuffer::IndexUInt32);
-        cb->drawIndexed(index_count, gpu.level_count[l]);
+        cb->drawIndexed(index_count, count);
       }
     }
   };
@@ -5634,6 +5936,16 @@ void shift::gui::Viewport::FillInstance(int i, RtInstance& record) const {
   }
   record.camera[3] =
     hardware_scene_ ? hardware_->structure_of_root(record.lod_roots[0]) : -1;
+  float tint[4];
+  if(instance.mesh_index < mesh_count && GrainTint(scene, instance, tint)) {
+    // a grain colored by its speed: that color, untextured, and seen
+    // through as much as it is not opaque
+    for(int k = 0; k < 3; k++) {
+      record.albedo[k] = SrgbToLinear(tint[k]);
+    }
+    record.optical[0] = tint[3];
+    record.offsets[1] = record.lods[1] = -1;
+  }
   // whether it is drawn, as is_instance_drawn tells
   record.owner[0] = instance.body_index;
   record.owner[1] = rt_visibility_bodies_ + instance.mesh_index;
@@ -5798,6 +6110,7 @@ void shift::gui::Viewport::UploadInstances(QRhiResourceUpdateBatch* batch) {
 
 bool shift::gui::Viewport::UploadMovingInstances(
   QRhiResourceUpdateBatch* batch, bool refill) {
+  const Scene& scene = simulation_->get_scene();
   bool moved_any = false;
   bool changed = refill || rt_boxes_changed_;
   // runs of consecutive instances uploaded at once
@@ -5822,14 +6135,19 @@ bool shift::gui::Viewport::UploadMovingInstances(
     const bool moved = !std::equal(std::begin(previous.as_array),
                                    std::end(previous.as_array),
                                    std::begin(pose.as_array));
+    // a grain colored by its speed: its color follows its speed, moved or
+    // not (GrainTint)
+    const bool tinted = grain_speed_colors_ &&
+                        instance.body_index >= scene.body_count;
     // after a frame with motion the record still holds the old previous
     // pose, so it is uploaded once more with previous = current
-    if(!(moved || rt_moving_moved_[k] || refill || rt_boxes_changed_)) {
+    if(!(moved || rt_moving_moved_[k] || refill || rt_boxes_changed_ ||
+         tinted)) {
       flush();
       continue;
     }
     RtInstance& record = rt_moving_records_[k];
-    if(refill) {
+    if(refill || tinted) {
       FillInstance(i, record);
     }
     PoseInstance(i, pose, previous, record);
@@ -5870,6 +6188,23 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
   // target's
   const QSize size = rt_size_;
   const QSize target_size = get_render_target()->pixelSize();
+  // new images start at zero, before any pass reads them
+  for(QRhiTexture* texture : rt_images_to_clear_) {
+    int bytes_per_pixel = 8; // RGBA16F
+    switch(texture->format()) {
+      case QRhiTexture::RGBA8:
+      case QRhiTexture::R32F: bytes_per_pixel = 4; break;
+      case QRhiTexture::RGBA32F: bytes_per_pixel = 16; break;
+      default: break;
+    }
+    const QSize s = texture->pixelSize();
+    const QByteArray zeros(qsizetype(s.width()) * s.height() * bytes_per_pixel,
+                           '\0');
+    batch->uploadTexture(
+      texture, QRhiTextureUploadEntry(
+                 0, 0, QRhiTextureSubresourceUploadDescription(zeros)));
+  }
+  rt_images_to_clear_.clear();
   const float aspect =
     float(target_size.width()) / float(std::max(target_size.height(), 1));
   const ksl_SE3f_t view = camera_.get_view_matrix();
@@ -5965,6 +6300,7 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
         k++) {
       CopyVector(color_map_[k], 1.f, uniforms.color_map[k]);
     }
+    SectionUniforms(uniforms.section);
     // angle subtended by a pixel, to scale the denoiser's depth tolerances
     const float spread =
       2.f * std::tan(0.5f * camera_.get_fov_y() * float(M_PI) / 180.f) /
@@ -6256,7 +6592,7 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
 void shift::gui::Viewport::set_overlay_visible(bool visible) {
   if(overlay_visible_ != visible) {
     overlay_visible_ = visible;
-    requestUpdate();
+    update();
   }
 }
 

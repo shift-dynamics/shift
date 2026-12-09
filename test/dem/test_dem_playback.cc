@@ -3,15 +3,20 @@ each shape of grain is a mesh and each grain an instance of it, its pose
 after the bodies'; the grains recorded at each knot point are played back
 forward and back; Reset starts them over as the model placed them, and the
 run after it is the first again, and Run from a time shown starts them from
-the grains shown. */
+the grains shown. An HDF5 log holds the grains of each row, and the viewer
+plays them back from it without simulating them again. */
 
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <filesystem>
+#include <json/json.h>
 
 #include <gtest/gtest.h>
 
@@ -257,6 +262,70 @@ TEST_F(DemPlayback, RunFromShownGrains) {
   EXPECT_EQ(Shown(), shown);
   simulation_.ShowTime(simulation_.get_computed_time());
   EXPECT_EQ(Shown(), Grains());
+}
+
+/* a run logged to HDF5 is played back from the log: the grains shown at its
+first and last rows are those the run started and ended with, and between
+them the grains logged, not those the model placed */
+TEST_F(DemPlayback, PlaysBackTheGrainsOfAnHdf5Log) {
+  const std::filesystem::path directory =
+    std::filesystem::path(testing::TempDir()) / "dem_hdf5_log";
+  std::filesystem::create_directories(directory);
+  const std::string h5 = (directory / "grains.h5").string();
+  Json::Value model;
+  {
+    std::istringstream in(kModel);
+    in >> model;
+  }
+  Json::Value logger;
+  logger["type"] = "hdf5";
+  logger["logfile"] = h5;
+  model["model_parameters"]["loggers"].append(logger);
+  const std::string path = (directory / "grains.json").string();
+  {
+    std::ofstream out(path);
+    out << model;
+  }
+  shift::core::Context context;
+  context.LoadJSON(path);
+  shift::core::force_module::Dem* dem = nullptr;
+  for(auto module : context.get_active_force_modules()) {
+    if(auto d = dynamic_cast<shift::core::force_module::Dem*>(module)) {
+      dem = d;
+    }
+  }
+  ASSERT_NE(dem, nullptr);
+  const std::vector<float> start = Centers(dem->get_initial_grains());
+  context.Simulate();
+  shift::core::dem::State grains;
+  dem->GetGrains(grains);
+  const std::vector<float> end = Centers(grains);
+  ASSERT_GT(MaxDifference(end, start), 1e-3f);
+
+  shift::gui::Simulation log;
+  log.Load(h5);
+  ASSERT_TRUE(log.has_results());
+  shift::gui::Poses poses;
+  const auto shown = [&]() {
+    log.TakePoses(poses);
+    const auto& scene = log.get_scene();
+    std::vector<float> centers;
+    for(size_t k = size_t(scene.body_count); k < poses.bodies.size(); k++) {
+      for(int a = 0; a < 3; a++) {
+        centers.push_back(poses.bodies[k].t.at[a]);
+      }
+    }
+    return centers;
+  };
+  log.ShowTime(log.get_computed_time());
+  EXPECT_EQ(shown(), end);
+  log.ShowTime(0.0);
+  EXPECT_EQ(shown(), start);
+  log.ShowTime(0.015);
+  const std::vector<float> between = shown();
+  EXPECT_GT(MaxDifference(between, start), 1e-4f);
+  EXPECT_GT(MaxDifference(between, end), 1e-4f);
+  std::filesystem::remove_all(directory);
 }
 
 /* the faces of a hull a few millimeters across have unit normals: the
