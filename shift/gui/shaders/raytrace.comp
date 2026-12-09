@@ -52,7 +52,8 @@ struct Instance {
   vec4 optical;       // x = opacity, yzw = glow: factor of the albedo
                       // emitted (a lamp's lens, lit)
   vec4 variation;     // x = 1: vary the tiles of triplanar textures, y =
-                      // material map + 1 (triplanar), z = alpha cutoff
+                      // material map + 1 (triplanar), z = alpha cutoff, w =
+                      // retroreflective share of its sheeting (signs)
   ivec4 surface_layers; // base color and normal of surfaces 0 and 1
   vec4 surface[2];    // x = 1 / texture scale, y = normal scale, z = noise
                       // level, w = 1 / patch size
@@ -65,6 +66,22 @@ struct Instance {
                       // flex_normals.comp; a CAD's in its motion's w), y =
                       // a flexible body's CAD: the offset of its triangles'
                       // motion from the triangles, z = 1 for such a CAD
+  vec4 sphere;        // the bounding sphere (world): xyz center, w radius
+  vec4 reach;         // x = farthest from the camera that rays see it (m;
+                      // 0: any), the draw distance of placed scenery
+  ivec4 camera;       // x = its first level in camera_lods, y = its levels,
+                      // z = 1: CAD geometry, w = the hardware structure of
+                      // the mesh itself (rt_instances.comp)
+  ivec4 owner;        // whether it is drawn: Drawn in camera_lod.glsl
+};
+
+// a level of detail that camera rays see: the rasterizer's (CameraEntry)
+struct CameraLod {
+  ivec4 lod;          // x = root node, yzw = texture layers as offsets.yzw
+  float max_pixels;   // seen where the instance spans fewer pixels than this
+  int structure;      // its hardware structure (rt_instances.comp), -1: none
+  int unused0;
+  int unused1;
 };
 
 // illumination of this frame's sample, radiance / albedo (sky: radiance)
@@ -73,7 +90,7 @@ layout(rgba16f, binding = 0) uniform writeonly image2D illumination;
 layout(std140, binding = 1) uniform Uniforms {
   mat4 inverse_view;
   mat4 inverse_projection;
-  vec4 camera_position;
+  vec4 camera_position; // w = lod_scale of CameraEntry
   vec4 sun_direction; // unit vector towards the sun, w = intensity
   vec4 sun_color;
   vec4 sky_zenith;
@@ -84,7 +101,8 @@ layout(std140, binding = 1) uniform Uniforms {
                        // w = level of detail tolerance (pixels)
     ivec4 control;      // x = instance count, y = sample index (random
                       // numbers), z = frames accumulated since the view
-                      // last changed
+                      // last changed, w = the root of the second BVH of
+                      // the instances (instance_nodes), -1: none
   mat4 floor_frame;   // columns: in-plane axes, normal up (out of the
                       // solid), origin
   vec4 fog_params;    // density, height falloff, height, 1 if any fog
@@ -114,11 +132,30 @@ layout(std430, binding = 4) readonly buffer Instances {
   Instance instances[];
 };
 
-// BVH over the instances: a leaf has triangle_count 1 and right_or_first =
-// the instance index; node 0 is the root (u.control.x > 0)
+// BVHs over the instances: a leaf has triangle_count 1 and right_or_first =
+// the instance index; node 0 is the root of one (u.control.x > 0), that of
+// the placed scenery, which stays where it is, and u.control.w that of the
+// instances that move, if both have any
 layout(std430, binding = 11) readonly buffer InstanceNodes {
   BvhNode instance_nodes[];
 };
+
+// the levels of detail that camera rays see of each mesh
+layout(std430, binding = 25) readonly buffer CameraLods {
+  CameraLod camera_lods[];
+};
+
+// which bodies and meshes are drawn (Drawn in camera_lod.glsl)
+layout(std430, binding = 26) readonly buffer Visibility {
+  uint visibility[];
+};
+#include "camera_lod.glsl"
+
+// the level of detail of instance i that camera rays see (camera_lods)
+CameraLod CameraLevel(int i) {
+  return camera_lods[CameraEntry(instances[i].sphere, instances[i].camera,
+                                 u.camera_position.xyz, u.camera_position.w)];
+}
 
 // progressive mean of the radiance since the view last changed
 layout(rgba32f, binding = 5) uniform image2D accumulation;
@@ -165,6 +202,11 @@ layout(std430, binding = 23) readonly buffer TriangleMotion {
 // the motion of the primary hit's point of its body since the previous
 // frame, body coordinates (0 but on a deforming body), for reprojection
 layout(rgba16f, binding = 24) uniform writeonly image2D gbuffer_motion;
+// the guides of DLSS Ray Reconstruction (rr_prepare.comp), written only when
+// it is on (larger than one pixel): the diffuse albedo of the surface the
+// camera sees, and its specular albedo with its linear roughness in w
+layout(rgba16f, binding = 27) uniform writeonly image2D guide_diffuse;
+layout(rgba16f, binding = 28) uniform writeonly image2D guide_specular;
 
 // the lights of the model, sampled like the sun, with shadows
 #define LIGHTS_BINDING 12
@@ -206,6 +248,8 @@ const int kMostBounceLayers = 4;
 // random numbers
 
 uint seed;
+// the pixel's and frame's, unchanged along its rays (AcceptHit)
+uint fade_seed;
 
 uint Hash(uint x) {
   x ^= x >> 16u;
@@ -440,9 +484,16 @@ float CoarseLod(int k, float t, float scale, float spread) {
 // transparent surfaces, dimming light_passed by them, until too little
 // light is left
 bool AcceptHit(int i, int k, float t, vec2 bary, bool any_hit, bool coarse) {
+  // fading out at its draw distance: in that share of the pixels, the same
+  // for all the rays of a pixel in a frame, which the denoiser blends
+  float fade = ReachFade(instances[i].sphere, instances[i].reach,
+                         u.camera_position.xyz);
+  if(fade < 1.0 &&
+     float(Hash(fade_seed ^ Hash(uint(i)))) * (1.0 / 4294967296.0) >= fade) {
+    return false;
+  }
   // a leaf or a blade of grass: where it is cut out of its card
-  int color_layer =
-    coarse ? instances[i].lods.y : instances[i].offsets.y;
+  int color_layer = coarse ? instances[i].lods.y : CameraLevel(i).lod.y;
   float cutoff = instances[i].variation.z;
   if(cutoff > 0.0 && color_layer >= 0) {
     vec2 uv = TriangleUv(k, bary);
@@ -513,12 +564,17 @@ bool TraceBvh(vec3 origin, vec3 direction, float t_max, bool any_hit,
   int instance_stack[32];
   float instance_distance[32];
   int isp = 0;
-  if(u.control.x > 0) {
-    BvhNode root = instance_nodes[0];
+  // the roots of the instances' BVHs: the scenery's and the moving ones'
+  for(int r = 0; r < 2 && u.control.x > 0; r++) {
+    int first = r == 0 ? 0 : u.control.w;
+    if(first < 0) {
+      continue;
+    }
+    BvhNode root = instance_nodes[first];
     float d_root = BoxDistance(origin, inverse_world_direction, root.box_min,
                                root.box_max, hit.t);
     if(d_root < kInfinity) {
-      instance_stack[0] = 0;
+      instance_stack[isp] = first;
       instance_distance[isp++] = d_root;
     }
   }
@@ -561,6 +617,12 @@ bool TraceBvh(vec3 origin, vec3 direction, float t_max, bool any_hit,
       continue;
     }
     int i = instance_node.right_or_first;
+    // hidden, or beyond the distance its scenery is drawn to
+    if(!Drawn(instances[i].owner) ||
+       OutOfReach(instances[i].sphere, instances[i].reach,
+                  u.camera_position.xyz)) {
+      continue;
+    }
     // rigid transform and uniform scale: the ray parameter t is the same in
     // both frames, the direction d not of unit length when scaled
     vec3 o = (instances[i].world_to_body * vec4(origin, 1.0)).xyz;
@@ -568,7 +630,7 @@ bool TraceBvh(vec3 origin, vec3 direction, float t_max, bool any_hit,
     vec3 inverse_d = 1.0 / d;
 
     int sp = 0;
-    int root = instances[i].offsets.x;
+    int root = coarse ? 0 : CameraLevel(i).lod.x;
     if(coarse) {
       // the coarsest level that strays from the mesh less than the ray
       // blurs it: by its cone (a shadow ray's the sun's disk) where it
@@ -780,6 +842,11 @@ struct Surface {
   float metallic;
   float roughness;
   vec3 emission; // radiance emitted, as by the lens of a lamp that is on
+  // the retroreflective faces of the pavement markers of a road: their
+  // share of the pixel, color and normal (GroundRetroFace)
+  float retro;
+  vec3 retro_color;
+  vec3 retro_face;
 };
 
 // ---------------------------------------------------------------------------
@@ -915,6 +982,9 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
   Surface s;
   s.position = origin + direction * hit.t;
   s.emission = vec3(0.0);
+  s.retro = 0.0;
+  s.retro_color = vec3(0.0);
+  s.retro_face = vec3(0.0, 0.0, -1.0);
   if(hit.instance == -2) {
         s.normal = u.floor_frame[2].xyz;
     vec3 on_floor = s.position - u.floor_frame[3].xyz;
@@ -927,9 +997,9 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
   }
 
   Instance instance = instances[hit.instance];
-  if(hit.coarse) {
-    instance.offsets.yzw = instance.lods.yzw; // the coarse level's textures
-  }
+  // the textures of the level hit: the coarse rays' or the camera's
+  instance.offsets.yzw = hit.coarse ? instance.lods.yzw
+                                    : CameraLevel(hit.instance).lod.yzw;
   RtTriangle tri = triangles[hit.triangle];
   float b0 = 1.0 - hit.bary.x - hit.bary.y;
   vec3 e1 = tri.v1.xyz - tri.v0.xyz;
@@ -944,8 +1014,15 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
   mat3 rotation = mat3(instance.body_to_world) /
                   max(length(instance.body_to_world[0].xyz), 1e-20);
   // two sided: seen from behind, the surface is lit as its back face, whose
-  // normal (normal mapped too) is the opposite of the front face's
+  // normal (normal mapped too) is the opposite of the front face's. Which
+  // side is seen is that of the triangle hit: on a coarse mesh of a curved
+  // surface (a terrain far off) the normal between the vertices turns away
+  // from a ray that meets the triangle's front at a glancing angle, and
+  // would light the front as the back, black (as mesh.frag does for CAD)
   float side = dot(rotation * nb, direction) > 0.0 ? -1.0 : 1.0;
+  if(dot(face, face) > 1e-20) {
+    side = dot(nb, face) * dot(rotation * face, direction) > 0.0 ? -1.0 : 1.0;
+  }
   nb *= side;
 
   vec2 uv0 = vec2(tri.v0.w, tri.n0.w);
@@ -1012,6 +1089,20 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
     ivec4 k;
     vec4 weight;
     int count = GroundWeights(ground_map, s.position, k, weight);
+    // a road of the map: its asphalt only on the road
+    // the pixel's footprint on the surface: its width across the ray, and
+    // stretched along the ray's way over the surface as it grazes it
+    vec3 road_normal = normalize(rotation * geometric);
+    vec3 road_side = cross(road_normal, direction);
+    road_side = dot(road_side, road_side) > 1e-12 ? normalize(road_side)
+                                                  : vec3(1.0, 0.0, 0.0);
+    vec3 road_ahead = normalize(cross(road_side, road_normal));
+    float road_footprint = hit.t * u.texture_params.x;
+    GroundRoadPoint road = GroundRoadAt(
+      ground_map, s.position, road_side * road_footprint,
+      road_ahead * road_footprint /
+        max(abs(dot(direction, road_normal)), 0.05));
+    weight = GroundRoadWeights(count, k, weight, road);
     // the point of the relief seen, sunk into the surface
     vec3 relief = GroundParallax(
       count, k, weight, body_position,
@@ -1062,13 +1153,70 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
       brightness_sum += weight[e] * brightness;
     }
     s.albedo = albedo_sum;
+    // the aerial image over the materials, by its share, where the line of
+    // sight meets what it shows standing up (as in mesh.frag)
+    vec3 relief_normal;
+    vec3 world_normal = normalize(rotation * geometric);
+    vec3 seen_at = GroundImageRelief(ground_map, s.position, direction,
+                                     world_normal, hit.t * u.texture_params.x,
+                                     hit.t, relief_normal);
+    vec4 image = GroundImage(ground_map, seen_at, hit.t * u.texture_params.x);
+    s.albedo = mix(s.albedo, SrgbToLinear(image.rgb), image.w);
     s.roughness = roughness_sum;
     s.metallic = 0.0;
-    nb = normalize(normal_sum);
+    nb = normalize(mix(normalize(normal_sum),
+                       normalize(transpose(rotation) * relief_normal),
+                       image.w));
     below_brightness = brightness_sum;
     if(vary) {
       s.albedo *= MacroBrightness(body_position.xy);
     }
+    // on a road of the map, its asphalt laid along the road, its paint and
+    // its sealed cracks (as in mesh.frag)
+    if(road.cover > 0.0 && road.material >= 0) {
+      GroundMaterial g = ground_materials[road.material];
+      mat3 to_body = transpose(rotation) *
+                     transpose(mat3(ground_maps[ground_map].world_to_map));
+      vec3 along = to_body * vec3(road.along, 0.0);
+      vec3 across = to_body * vec3(-road.along.y, road.along.x, 0.0);
+      float scale = g.scale.x;
+      vec2 q = road.uv * scale;
+      float ground_lod =
+        max(lod + log2(scale / max(instance.material.w, 1e-20)), 0.0);
+      vec3 c = g.color.rgb;
+      if(g.layers.x >= 0) {
+        c *= SrgbToLinear(SamplePlane(g.layers.x, q, ground_lod, vary).rgb);
+      }
+      float r = g.color.w;
+      if(g.layers.z >= 0) {
+        r *= SamplePlane(g.layers.z, q, ground_lod, vary).g;
+      }
+      vec3 nr = nb;
+      if(g.layers.y >= 0) {
+        vec3 t = SamplePlane(g.layers.y, q, ground_lod, vary).xyz * 2.0 - 1.0;
+        nr = normalize(nb * abs(t.z) + g.scale.y * (t.x * along + t.y * across));
+      }
+      if(vary) {
+        c *= MacroBrightness(body_position.xy);
+      }
+      s.albedo = mix(s.albedo, c, road.cover);
+      s.roughness = mix(s.roughness, r, road.cover);
+      nb = normalize(mix(nb, nr, road.cover));
+      // the markers' faces, which Brdf lights with each light that
+      // reaches them past its shadow ray
+      if(road.retro > 0.0) {
+        s.retro = road.retro;
+        s.retro_color = road.retro_color;
+        s.retro_face = GroundRetroFace(normalize(rotation * nb),
+                                       normalize(rotation * along), -direction);
+      }
+      // the relief of the pavement markers and their recesses (as in
+      // mesh.frag)
+      nb = normalize(nb - road.slope.x * along - road.slope.y * across);
+    }
+    s.albedo = mix(s.albedo, road.marking.rgb, road.marking.w);
+    s.albedo *= 1.0 - 0.8 * road.tar;
+    s.roughness = mix(s.roughness, 0.7, road.tar);
   }
   if(ground_map < 0 && instance.offsets.y >= 0) {
     vec4 t = hex ? HexPlanesColor(hex_planes, instance.offsets.y)
@@ -1146,6 +1294,134 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
   s.roughness = clamp(s.roughness, 0.05, 1.0);
   s.metallic = clamp(s.metallic, 0.0, 1.0);
   s.emission = instance.optical.yzw * s.albedo;
+  // retroreflective sheeting (signs, markers): returns the light toward
+  // where it came from, as the pavement markers do (Brdf)
+  if(instance.variation.w > 0.0) {
+    s.retro = instance.variation.w;
+    s.retro_color = s.albedo;
+    s.retro_face = s.normal;
+  }
+  return s;
+}
+
+// one sample of a texture layer on the plane of a triplanar projection
+// that faces the normal most (weights w of SampleTriplanar)
+vec4 SampleFacingPlane(int layer, vec3 p, vec3 w, float lod) {
+  vec2 q = w.x >= w.y && w.x >= w.z ? p.zy : (w.y >= w.z ? p.xz : p.xy);
+  return SampleLayer(layer, q, lod);
+}
+
+// the levels of detail coarser than the ray footprint that a bounce hit's
+// textures are read at: their mean color is all its light needs
+const float kBounceLodBias = 3.0;
+
+// the surface a bounce ray hits, cheaply: what lights the indirect light
+// of the surface the camera sees, which the denoiser then averages over
+// many pixels and frames, so that the detail GetSurface adds does not show.
+// Its normal is the mesh's, without normal maps; its albedo the mean color
+// of its texture (one sample of a coarse level, on one plane of a
+// triplanar projection); on a terrain with a material map, the material of
+// the nearest sample of the map under its aerial image, without the
+// blending, relief, roads and surface patches of GetSurface. The rest
+// (roughness, metallic, emission) as GetSurface finds them, without maps.
+Surface GetBounceSurface(vec3 origin, vec3 direction, Hit hit) {
+  Surface s;
+  s.position = origin + direction * hit.t;
+  s.emission = vec3(0.0);
+  s.retro = 0.0;
+  s.retro_color = vec3(0.0);
+  s.retro_face = vec3(0.0, 0.0, -1.0);
+  if(hit.instance < 0) {
+    return GetSurface(origin, direction, hit); // the floor
+  }
+  Instance instance = instances[hit.instance];
+  RtTriangle tri = triangles[hit.triangle];
+  float b0 = 1.0 - hit.bary.x - hit.bary.y;
+  vec3 e1 = tri.v1.xyz - tri.v0.xyz;
+  vec3 e2 = tri.v2.xyz - tri.v0.xyz;
+  vec3 face = cross(e1, e2);
+  vec3 nb = tri.n0.xyz * b0 + tri.n1.xyz * hit.bary.x + tri.n2.xyz * hit.bary.y;
+  if(dot(nb, nb) < 1e-12) {
+    nb = face;
+  }
+  nb = normalize(nb);
+  mat3 rotation = mat3(instance.body_to_world) /
+                  max(length(instance.body_to_world[0].xyz), 1e-20);
+  // two sided, as in GetSurface
+  float side = dot(rotation * nb, direction) > 0.0 ? -1.0 : 1.0;
+  if(dot(face, face) > 1e-20) {
+    side = dot(nb, face) * dot(rotation * face, direction) > 0.0 ? -1.0 : 1.0;
+  }
+  nb *= side;
+  s.normal = normalize(rotation * nb);
+
+  vec2 uv0 = vec2(tri.v0.w, tri.n0.w);
+  vec2 uv1 = vec2(tri.v1.w, tri.n1.w);
+  vec2 uv2 = vec2(tri.v2.w, tri.n2.w);
+  vec2 uv = uv0 * b0 + uv1 * hit.bary.x + uv2 * hit.bary.y;
+  vec2 d1 = uv1 - uv0;
+  vec2 d2 = uv2 - uv0;
+  float uv_det = d1.x * d2.y - d1.y * d2.x;
+  bool triplanar = instance.material.z > 0.5;
+  vec3 p = (instance.world_to_body * vec4(s.position, 1.0)).xyz *
+           instance.material.w;
+  vec3 w = abs(nb);
+  float texels_per_length =
+    triplanar ? u.texture_params.y * instance.material.w
+              : u.texture_params.y *
+                  sqrt(abs(uv_det) / max(length(face), 1e-20));
+  float footprint = hit.t * u.texture_params.x;
+  float lod = log2(max(footprint * texels_per_length, 1.0)) + kBounceLodBias;
+
+  s.albedo = instance.albedo.rgb;
+  if(instance.flex.x > 0.5) {
+    float t = clamp(uv.x, 0.0, 1.0) * 15.0;
+    int k = min(int(t), 14);
+    s.albedo = SrgbToLinear(
+      mix(u.color_map[k].rgb, u.color_map[k + 1].rgb, t - float(k)));
+  }
+  int cad_face = triangle_faces[hit.triangle];
+  if(cad_face >= 0) {
+    vec4 color = faces[cad_face >> 1].color;
+    if(color.w > 0.5 && instance.flex.x <= 0.5) {
+      s.albedo = SrgbToLinear(color.rgb);
+    }
+  }
+  s.metallic = instance.material.x;
+  s.roughness = instance.material.y;
+  int ground_map = triplanar ? int(instance.variation.y + 0.5) - 1 : -1;
+  if(ground_map >= 0) {
+    GroundMap m = ground_maps[ground_map];
+    vec2 xy = (m.world_to_map * vec4(s.position, 1.0)).xy * m.scale.xy;
+    GroundMaterial g =
+      ground_materials[GroundSample(m, int(floor(xy.x + 0.5)),
+                                    int(floor(xy.y + 0.5)))];
+    float scale = g.scale.x;
+    vec3 c = g.color.rgb;
+    if(g.layers.x >= 0) {
+      float ground_lod =
+        max(lod + log2(scale / max(instance.material.w, 1e-20)), 0.0);
+      vec3 q = (instance.world_to_body * vec4(s.position, 1.0)).xyz * scale;
+      c *= SrgbToLinear(SampleFacingPlane(g.layers.x, q, w, ground_lod).rgb);
+    }
+    vec4 image = GroundImage(ground_map, s.position, footprint);
+    s.albedo = mix(c, SrgbToLinear(image.rgb), image.w);
+    s.roughness = g.color.w;
+    s.metallic = 0.0;
+  } else if(instance.lods.y >= 0) {
+    // the coarse rays' texture levels, as in GetSurface
+    int layer = instance.lods.y;
+    vec4 t = triplanar ? SampleFacingPlane(layer, p, w, lod)
+                       : SampleLayer(layer, uv, lod);
+    s.albedo *= SrgbToLinear(t.rgb);
+  }
+  if(triplanar && instance.variation.x > 0.5) {
+    s.albedo *= MacroBrightness(
+      (instance.world_to_body * vec4(s.position, 1.0)).xy);
+  }
+  s.roughness = clamp(s.roughness, 0.05, 1.0);
+  s.metallic = clamp(s.metallic, 0.0, 1.0);
+  s.emission = instance.optical.yzw * s.albedo;
   return s;
 }
 
@@ -1186,7 +1462,13 @@ vec3 Brdf(Surface s, vec3 v, vec3 l, vec3 diffuse_light,
                   GeometrySmith(n_dot_v, n_dot_l, s.roughness) * f /
                   (4.0 * n_dot_v * n_dot_l + 1e-4);
   vec3 diffuse = (1.0 - f) * (1.0 - s.metallic) * s.albedo / PI;
-  return (diffuse * diffuse_light + specular * specular_light) * n_dot_l;
+  // the faces of pavement markers return the light toward where it came
+  // from, in their own lobe (its cosine included)
+  vec3 retro = s.retro > 0.0 ? s.retro * s.retro_color *
+                                 GroundRetroLobe(s.retro_face, v, l)
+                             : vec3(0.0);
+  return (diffuse * diffuse_light + specular * specular_light) * n_dot_l +
+         retro * diffuse_light;
 }
 
 // the sun's angular radius (rad), 0.2666 degrees at its mean distance
@@ -1291,6 +1573,44 @@ vec3 ModelLightsDiffuse(vec3 position, vec3 normal) {
 
 // radiance leaving the primary hit s towards the camera, at distance t:
 // returns the indirect part (one bounce) and the direct sunlight in direct
+// the directional albedo of the specular lobe, its reflectance averaged over
+// the light from every direction, for specular color f0, GGX alpha and the
+// cosine of the view to the normal: the fit of Ray Tracing Gems, chapter 32,
+// that the DLSS Ray Reconstruction integration guide gives for its specular
+// albedo guide
+vec3 SpecularAlbedo(vec3 f0, float alpha, float n_dot_v) {
+  n_dot_v = abs(n_dot_v);
+  vec4 x = vec4(1.0, n_dot_v, n_dot_v * n_dot_v, n_dot_v * n_dot_v * n_dot_v);
+  vec4 y = vec4(1.0, alpha, alpha * alpha, alpha * alpha * alpha);
+  // the guide's row-major 2x2 and 3x3 matrices, multiplied out by rows
+  vec2 m1 = vec2(0.99044 * x.x - 1.28514 * x.y,
+                 1.29678 * x.x - 0.755907 * x.y);
+  vec3 m2 = vec3(1.0 * x.x + 2.92338 * x.y + 59.4188 * x.w,
+                 20.3225 * x.x - 27.0302 * x.y + 222.592 * x.w,
+                 121.563 * x.x + 626.13 * x.y + 316.627 * x.w);
+  vec2 m3 = vec2(0.0365463 * x.x + 3.32707 * x.y,
+                 9.0632 * x.x - 9.04756 * x.y);
+  vec3 m4 = vec3(1.0 * x.x + 3.59685 * x.z - 1.36772 * x.w,
+                 9.04401 * x.x - 16.3174 * x.z + 9.22949 * x.w,
+                 5.56589 * x.x + 19.7886 * x.z - 20.2123 * x.w);
+  float bias = dot(m1, y.xy) / dot(m2, y.xyw);
+  float scale = dot(m3, y.xy) / dot(m4, y.xyw);
+  // no bias for a specular reflectance of 0
+  bias *= clamp(f0.g * 50.0, 0.0, 1.0);
+  return f0 * max(scale, 0.0) + vec3(max(bias, 0.0));
+}
+
+// the albedo guides of DLSS Ray Reconstruction for a surface seen from v:
+// the diffuse share of the albedo as Shade weighs it, and the specular
+// albedo
+void GuideAlbedos(Surface s, vec3 v, out vec3 diffuse, out vec3 specular) {
+  float n_dot_v = max(dot(s.normal, v), 1e-4);
+  vec3 f0 = mix(vec3(0.04), s.albedo, s.metallic);
+  vec3 f_v = f0 + (1.0 - f0) * pow(1.0 - n_dot_v, 5.0);
+  diffuse = (1.0 - f_v) * (1.0 - s.metallic) * s.albedo;
+  specular = SpecularAlbedo(f0, s.roughness * s.roughness, n_dot_v);
+}
+
 vec3 Shade(Surface s, vec3 direction, float t, out vec3 direct) {
   float epsilon = 1e-4 * max(t, 1.0);
   vec3 v = -direction;
@@ -1338,7 +1658,7 @@ vec3 Shade(Surface s, vec3 direction, float t, out vec3 direct) {
                   u.texture_params.x;
   ray_spread = mix(0.1, 1.0, s.roughness);
   if(TraceBounce(bounce_origin, bounce_direction, true, bounce)) {
-    Surface b = GetSurface(bounce_origin, bounce_direction, bounce);
+    Surface b = GetBounceSurface(bounce_origin, bounce_direction, bounce);
     // second surface: unshadowed sun plus a constant sky term
     float n_dot_l = max(dot(b.normal, u.sun_direction.xyz), 0.0);
     incoming = b.albedo * (u.sun_color.rgb * u.sun_direction.w * n_dot_l / PI +
@@ -1372,6 +1692,7 @@ void main() {
   }
   int frame = u.control.z;
   seed = Hash(uint(pixel.x + size.x * pixel.y) ^ Hash(uint(u.control.y)));
+  fade_seed = seed;
 
   // jittered primary ray for anti-aliasing: one sub-pixel offset per frame
   // for the whole image, from the Halton (2, 3) sequence. Independent random
@@ -1405,6 +1726,14 @@ void main() {
   float water_through = 0.0; // share of light the surface lets in
   vec3 water_normal = vec3(0.0, 0.0, -1.0);
   vec3 water_reflected = vec3(0.0); // light the surface reflects
+  float water_fresnel = 0.0;
+  float water_roughness = 0.0;
+  // DLSS Ray Reconstruction's guides (GuideAlbedos) of the first surface
+  // seen; those of the sky by default
+  bool guides = imageSize(guide_specular).x > 1;
+  vec3 guide_diffuse_albedo = vec3(0.5);
+  vec3 guide_specular_albedo = vec3(0.0);
+  float guide_roughness = 0.0;
   // the sky at the horizon under the view, the light of the air on the way
   vec3 horizon = Sky(HorizonDirection(direction), false);
   Hit first;
@@ -1424,6 +1753,8 @@ void main() {
       vec3 v = -direction;
       vec3 m = WaterVisibleNormal(n, v);
       float f = WaterFresnel(max(dot(m, v), 0.0));
+      water_fresnel = f;
+      water_roughness = roughness;
       // the sky over one of the slopes too short to draw, a frame: the
       // frames average them
       vec3 reflected = WaterReflection(n, v, roughness, true,
@@ -1475,6 +1806,9 @@ void main() {
       albedo += through;
       through = 0.0;
       if(layer == 0) {
+        guide_diffuse_albedo = vec3(0.5 * water_through);
+        guide_specular_albedo = vec3(water_fresnel);
+        guide_roughness = water_roughness;
         // the water's surface, instance -3, which the denoiser follows
         imageStore(gbuffer_position, pixel, vec4(crossing, -3.0));
         imageStore(gbuffer_normal, pixel,
@@ -1546,6 +1880,17 @@ void main() {
     // be small enough for the illumination to overflow its half floats)
     albedo += weight * max(s.albedo, vec3(0.02));
     through -= weight;
+    if(layer == 0 && guides) {
+      GuideAlbedos(s, -direction, guide_diffuse_albedo, guide_specular_albedo);
+      guide_roughness = s.roughness;
+      if(in_water) {
+        // what the water lets through, and its reflection over it
+        guide_diffuse_albedo *= tint;
+        guide_specular_albedo =
+          max(guide_specular_albedo * tint, vec3(water_fresnel));
+        guide_roughness = mix(guide_roughness, water_roughness, water_fresnel);
+      }
+    }
     if(layer == 0) {
       imageStore(gbuffer_position, pixel,
                  vec4(s.position, float(hit.instance)));
@@ -1575,6 +1920,11 @@ void main() {
   imageStore(gbuffer_albedo, pixel, vec4(albedo, 1.0));
   imageStore(direct_light, pixel, vec4(direct, first_passed));
   imageStore(sun_light, pixel, first_sun);
+  if(guides) {
+    imageStore(guide_diffuse, pixel, vec4(guide_diffuse_albedo, 1.0));
+    imageStore(guide_specular, pixel,
+               vec4(guide_specular_albedo, guide_roughness));
+  }
 
   vec3 radiance = color + direct;
   vec3 mean = radiance;

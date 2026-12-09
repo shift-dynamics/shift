@@ -1,0 +1,516 @@
+#include "gtest/gtest.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "ksl/vec3.h"
+#include "shift/gui/camera.h"
+#include "shift/gui/drone.h"
+
+/* flat ground at z = 0 with a ridge 15 m high across x from 30 to 40 m */
+static bool Ridge(float x, float, float& z) {
+  z = (x > 30.f && x < 40.f) ? -15.f : 0.f;
+  return true;
+}
+
+static bool Flat(float, float, float& z) {
+  z = 0.f;
+  return true;
+}
+
+/* the drone flies over a ridge between it and its goal, never nearer the
+ground than Drone::kFloor, and reaches the goal beyond */
+TEST(Drone, ClimbsOverARidge) {
+  shift::gui::Drone drone;
+  shift::gui::Drone::Obstacles none;
+  drone.Reset(ksl_vec3f(0.f, 0.f, -3.f));
+  const ksl_vec3f_t goal = ksl_vec3f(70.f, 0.f, -3.f);
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  const ksl_vec3f_t look_at = ksl_vec3f(80.f, 0.f, 0.f);
+  float least = 1e30f;
+  for(int k = 0; k < 600; k++) {
+    drone.Fly(0.05f, goal, still, still, look_at, Ridge, none);
+    const ksl_vec3f_t& p = drone.get_position();
+    float z;
+    Ridge(p.x, p.y, z);
+    least = std::min(least, z - p.z);
+  }
+  EXPECT_GE(least, shift::gui::Drone::kFloor - 1e-3f);
+  ksl_vec3f_t error;
+  ksl_subtract_vvf(&drone.get_position(), &goal, &error);
+  EXPECT_LT(ksl_vec3f_l2norm(&error), 0.5f);
+}
+
+/* a tree 10 m high, 4 m across, between the drone and its goal: the drone
+goes around or over it, never into it, and a goal in it is moved out */
+TEST(Drone, KeepsClearOfATree) {
+  shift::gui::Scene scene;
+  shift::gui::SceneMesh tree;
+  tree.bounds_min = ksl_vec3f(-2.f, -2.f, -10.f);
+  tree.bounds_max = ksl_vec3f(2.f, 2.f, 0.f);
+  scene.meshes.push_back(tree);
+  shift::gui::SceneInstance instance;
+  instance.mesh_index = 0;
+  instance.body_index = 0;
+  instance.placement.t = ksl_vec3f(20.f, 0.f, 0.f);
+  scene.instances.push_back(instance);
+  shift::gui::Drone::Obstacles trees;
+  trees.Build(scene, {shift::gui::Identity()});
+  ASSERT_FALSE(trees.empty());
+
+  const ksl_vec3f_t inside = ksl_vec3f(20.f, 0.5f, -3.f);
+  const ksl_vec3f_t cleared = shift::gui::Drone().Clear(inside, Flat, trees);
+  const bool over = cleared.z <= -10.f + 1e-3f;
+  const bool beside = std::hypot(cleared.x - 20.f, cleared.y) >= 2.f;
+  EXPECT_TRUE(over || beside);
+
+  shift::gui::Drone drone;
+  drone.Reset(ksl_vec3f(0.f, 0.2f, -3.f));
+  const ksl_vec3f_t goal = ksl_vec3f(40.f, 0.2f, -3.f);
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  for(int k = 0; k < 400; k++) {
+    drone.Fly(0.05f, goal, still, still, goal, Flat, trees);
+    const ksl_vec3f_t& p = drone.get_position();
+    const bool in = std::hypot(p.x - 20.f, p.y) < 2.f && p.z > -10.f;
+    ASSERT_FALSE(in) << "in the tree at " << p.x << ", " << p.y << ", "
+                     << p.z;
+  }
+  ksl_vec3f_t error;
+  ksl_subtract_vvf(&drone.get_position(), &goal, &error);
+  EXPECT_LT(ksl_vec3f_l2norm(&error), 0.5f);
+}
+
+/* the drone's camera at its eye, looking at the point, level */
+TEST(Drone, CameraLooksFromTheDrone) {
+  shift::gui::Camera camera;
+  camera.set_direction(0.4f, 0.3f);
+  const ksl_vec3f_t eye = ksl_vec3f(5.f, -3.f, -8.f);
+  const ksl_vec3f_t look_at = ksl_vec3f(20.f, 4.f, 0.f);
+  camera.set_follow_looking(eye, look_at);
+  const ksl_vec3f_t position = camera.get_position();
+  ksl_vec3f_t error;
+  ksl_subtract_vvf(&position, &eye, &error);
+  EXPECT_LT(ksl_vec3f_l2norm(&error), 1e-4f);
+  ksl_vec3f_t toward;
+  ksl_subtract_vvf(&look_at, &eye, &toward);
+  ksl_vec3f_normalize(&toward);
+  const ksl_vec3f_t forward = camera.get_forward();
+  EXPECT_GT(ksl_dot_vvf(&forward, &toward), 1.f - 1e-5f);
+  EXPECT_NEAR(camera.get_right().z, 0.f, 1e-5f);
+  EXPECT_LT(camera.get_up().z, 0.f); // up is -z
+}
+
+/* a building 8 m high, 10 m square, on the fixed body between the drone and
+its goal: the grid of what is built stands there, and the drone, flying on
+the ground and the grid as the viewer gives them, climbs over the building,
+never within Drone::kFloor of its roof */
+TEST(Drone, ClimbsOverABuilding) {
+  shift::gui::Scene scene;
+  shift::gui::SceneMesh box;
+  const float x0 = 20.f, x1 = 30.f, y0 = -5.f, y1 = 5.f, top = -8.f;
+  const float corners[8][3] = {{x0, y0, 0.f}, {x1, y0, 0.f}, {x1, y1, 0.f},
+                               {x0, y1, 0.f}, {x0, y0, top}, {x1, y0, top},
+                               {x1, y1, top}, {x0, y1, top}};
+  for(const auto& c : corners) {
+    shift::gui::Vertex v = {};
+    v.position[0] = c[0];
+    v.position[1] = c[1];
+    v.position[2] = c[2];
+    box.vertices.push_back(v);
+  }
+  // the four walls and the roof
+  box.indices = {0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6,
+                 3, 0, 4, 3, 4, 7, 4, 5, 6, 4, 6, 7};
+  scene.meshes.push_back(box);
+  shift::gui::SceneInstance instance;
+  instance.mesh_index = 0;
+  instance.body_index = 0;
+  scene.instances.push_back(instance);
+  shift::gui::Drone::Structures built;
+  built.Build(scene, {shift::gui::Identity()});
+  float z = 0.f;
+  ASSERT_TRUE(built.Top(25.f, 0.f, z));
+  EXPECT_FLOAT_EQ(z, top);
+  ASSERT_TRUE(built.Top(x0 - 0.5f, 0.f, z)); // within the margin
+  EXPECT_FALSE(built.Top(x0 - 3.f, 0.f, z));
+
+  const shift::gui::Drone::GroundQuery ground = [&](float x, float y,
+                                                    float& g) {
+    g = 0.f;
+    float t;
+    if(built.Top(x, y, t)) {
+      g = std::min(g, t);
+    }
+    return true;
+  };
+  shift::gui::Drone drone;
+  shift::gui::Drone::Obstacles none;
+  drone.Reset(ksl_vec3f(0.f, 0.f, -3.f));
+  const ksl_vec3f_t goal = ksl_vec3f(50.f, 0.f, -3.f);
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  for(int k = 0; k < 600; k++) {
+    drone.Fly(0.05f, goal, still, still, ksl_vec3f(60.f, 0.f, 0.f), ground, none);
+    const ksl_vec3f_t& p = drone.get_position();
+    const bool in = p.x > x0 && p.x < x1 && std::fabs(p.y) < 5.f &&
+                    p.z > top - shift::gui::Drone::kFloor + 1e-3f;
+    ASSERT_FALSE(in) << "in the building at " << p.x << ", " << p.y << ", "
+                     << p.z;
+  }
+  ksl_vec3f_t error;
+  ksl_subtract_vvf(&drone.get_position(), &goal, &error);
+  EXPECT_LT(ksl_vec3f_l2norm(&error), 0.5f);
+}
+
+/* ground falling away toward +y, then toward -y: the +y, then the -y side,
+faces down the mountain */
+TEST(Drone, FindsTheDownhillSide) {
+  ksl_SE3f_t frame = shift::gui::Identity();
+  frame.t = ksl_vec3f(5.f, 3.f, 0.f);
+  const shift::gui::Drone::GroundQuery toward_y = [](float, float y,
+                                                     float& z) {
+    z = 0.3f * y;
+    return true;
+  };
+  EXPECT_GT(shift::gui::Drone::DownhillSide(frame, toward_y),
+            shift::gui::Drone::kSideDrop);
+  // turned half round: its +y is the world's -y, up the hill
+  frame.R.at[0][0] = -1.f;
+  frame.R.at[1][1] = -1.f;
+  EXPECT_LT(shift::gui::Drone::DownhillSide(frame, toward_y),
+            -shift::gui::Drone::kSideDrop);
+  EXPECT_NEAR(shift::gui::Drone::DownhillSide(frame, Flat), 0.f, 1e-6f);
+}
+
+/* over a run the drone rises and sinks, and now and then pulls back and up,
+the same at the same time */
+/* the frame the drone flies in turns after the body's heading slowly, the
+shorter way around (across +-pi), and settles on it */
+TEST(Drone, TurnsSlowlyAfterTheHeading) {
+  const float pi = float(M_PI);
+  // a hairpin: the heading turned half around at once
+  float heading = 0.f;
+  heading = shift::gui::Drone::TurnHeading(heading, pi - 0.1f, 0.1f, 10.f);
+  EXPECT_NEAR(heading, shift::gui::Drone::kTurnRate * 0.1f, 1e-5f);
+  // far from the body, no faster than swings the place asked for around it
+  // at kSwingSpeed
+  heading = shift::gui::Drone::TurnHeading(0.f, pi - 0.1f, 0.1f, 150.f);
+  EXPECT_NEAR(heading, shift::gui::Drone::kSwingSpeed / 150.f * 0.1f, 1e-5f);
+  // across +-pi: from 3 rad to -3 rad is 0.28 rad on, not 6 back
+  heading = shift::gui::Drone::TurnHeading(3.f, -3.f, 0.1f, 10.f);
+  EXPECT_GT(heading > 0.f ? heading : heading + 2.f * pi, 3.f);
+  // settled after a while
+  heading = 0.f;
+  for(int k = 0; k < 600; k++) {
+    heading = shift::gui::Drone::TurnHeading(heading, 2.f, 1.f / 30.f, 10.f);
+  }
+  EXPECT_NEAR(heading, 2.f, 1e-3f);
+}
+
+/* behind the body, the drone looks ahead of it by more the farther behind
+it is, the body staying in view */
+TEST(Drone, LooksAheadOfTheBody) {
+  const ksl_vec3f_t right = ksl_vec3f(-34.f, 13.f, -17.f);
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t ahead = shift::gui::Drone::LookAhead(right, target);
+  EXPECT_NEAR(ahead.x, -shift::gui::Drone::kLead * right.x, 1e-4f);
+  EXPECT_EQ(ahead.y, target.y);
+  // the body in the lower half of the view, within its 22.5 deg half
+  // height: below the line of sight, by less than 20 deg
+  ksl_vec3f_t to_ahead, to_body;
+  ksl_subtract_vvf(&ahead, &right, &to_ahead);
+  ksl_subtract_vvf(&target, &right, &to_body);
+  const float angle = std::acos(ksl_dot_vvf(&to_ahead, &to_body) /
+                                (ksl_vec3f_l2norm(&to_ahead) *
+                                 ksl_vec3f_l2norm(&to_body)));
+  EXPECT_GT(angle, 0.1f);
+  EXPECT_LT(angle, 20.f * float(M_PI) / 180.f);
+  // in front of the body, the drone looks at it
+  const ksl_vec3f_t front = ksl_vec3f(30.f, 0.f, -10.f);
+  EXPECT_EQ(shift::gui::Drone::LookAhead(front, target).x, target.x);
+}
+
+TEST(Drone, WandersAndPullsBack) {
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t eye = ksl_vec3f(-8.f, 0.f, -4.f);
+  float nearest = 1e30f, farthest = 0.f, low = -1e30f, high = 1e30f;
+  for(int k = 0; k <= 3000; k++) {
+    const ksl_vec3f_t p =
+      shift::gui::Drone::Wander(eye, target, 0.1 * double(k));
+    ksl_vec3f_t away;
+    ksl_subtract_vvf(&p, &target, &away);
+    away.z = 0.f;
+    nearest = std::min(nearest, ksl_vec3f_l2norm(&away));
+    farthest = std::max(farthest, ksl_vec3f_l2norm(&away));
+    low = std::max(low, p.z);
+    high = std::min(high, p.z);
+  }
+  EXPECT_NEAR(nearest, 8.f, 1e-3f);    // where asked, between pulls
+  EXPECT_GT(farthest, 8.f * 2.f);      // pulled back
+  EXPECT_GT(low - high, 0.2f * 8.6f);  // and up, for its distance
+  // the same, in proportion, from twice as far: zooming does not tilt
+  const ksl_vec3f_t far_eye = ksl_vec3f(-16.f, 0.f, -7.f);
+  for(const double time : {3.0, 12.3, 40.0}) {
+    const ksl_vec3f_t n = shift::gui::Drone::Wander(eye, target, time);
+    const ksl_vec3f_t f = shift::gui::Drone::Wander(far_eye, target, time);
+    EXPECT_NEAR(f.x - target.x, 2.f * (n.x - target.x), 1e-3f);
+    EXPECT_NEAR(f.z - target.z, 2.f * (n.z - target.z), 1e-3f);
+  }
+  const ksl_vec3f_t a = shift::gui::Drone::Wander(eye, target, 12.3);
+  const ksl_vec3f_t b = shift::gui::Drone::Wander(eye, target, 12.3);
+  EXPECT_EQ(a.x, b.x);
+  EXPECT_EQ(a.z, b.z);
+}
+
+/* a box mesh from x0, y0, z0 to x1, y1, z1 (z down: z1 its top) */
+static shift::gui::SceneMesh Box(float x0, float y0, float z0, float x1,
+                                 float y1, float z1) {
+  shift::gui::SceneMesh box;
+  const float corners[8][3] = {{x0, y0, z0}, {x1, y0, z0}, {x1, y1, z0},
+                               {x0, y1, z0}, {x0, y0, z1}, {x1, y0, z1},
+                               {x1, y1, z1}, {x0, y1, z1}};
+  for(const auto& c : corners) {
+    shift::gui::Vertex v = {};
+    v.position[0] = c[0];
+    v.position[1] = c[1];
+    v.position[2] = c[2];
+    box.vertices.push_back(v);
+  }
+  box.indices = {0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6,
+                 3, 0, 4, 3, 4, 7, 4, 5, 6, 4, 6, 7};
+  return box;
+}
+
+/* following a target at 25 m/s 3 m over flat ground, the drone meets a post
+2.5 m high and a few centimetres thick in its way, at places across the
+spacing of its look ahead, then a beam across its way 5.5 m high on a post: it climbs
+over each before it reaches it, without stopping at either, and stays
+behind its goal no further than it was */
+TEST(Drone, ClimbsOverThinObstaclesAheadWithoutStopping) {
+  /* the post at places across the spacing of the drone's look ahead */
+  for(float shift = 0.f; shift < 7.f; shift += 0.7f) {
+  /* to the side, where the drone flies */
+  const float side = 6.f;
+  shift::gui::Scene scene;
+  const float sx = 150.f + shift;
+  scene.meshes.push_back(Box(sx, side - 0.4f, 0.f, sx + 0.08f, side + 0.4f,
+                             -2.5f));
+  scene.meshes.push_back(Box(300.f, -8.f, -5.f, 300.3f, 8.f, -5.5f));
+  scene.meshes.push_back(Box(300.f, -8.5f, 0.f, 300.3f, -8.f, -5.5f));
+  for(int m = 0; m < 3; m++) {
+    shift::gui::SceneInstance instance;
+    instance.mesh_index = m;
+    instance.body_index = 0;
+    scene.instances.push_back(instance);
+  }
+  shift::gui::Drone::Structures built;
+  built.Build(scene, {shift::gui::Identity()});
+  const shift::gui::Drone::GroundQuery ground = [&](float x, float y,
+                                                    float& g) {
+    g = 0.f;
+    float t;
+    if(built.Top(x, y, t)) {
+      g = std::min(g, t);
+    }
+    return true;
+  };
+  shift::gui::Drone drone;
+  shift::gui::Drone::Obstacles none;
+  const float speed = 25.f, lead = 20.f;
+  drone.Reset(ksl_vec3f(0.f, side, -3.f));
+  const ksl_vec3f_t velocity = ksl_vec3f(speed, 0.f, 0.f);
+  float slowest = 1e9f;
+  const float dt = 1.f / 30.f;
+  for(int k = 0; k < 30 * 16; k++) {
+    const float t = float(k + 1) * dt;
+    const ksl_vec3f_t goal = ksl_vec3f(speed * t - lead, side, -3.f);
+    const ksl_vec3f_t target = ksl_vec3f(speed * t, 0.f, 0.f);
+    const ksl_vec3f_t before = drone.get_position();
+    drone.Fly(dt, goal, velocity, ksl_vec3f(0.f, 0.f, 0.f), target, ground,
+              none);
+    const ksl_vec3f_t& p = drone.get_position();
+    ASSERT_FALSE(p.x > sx - 1.f && p.x < sx + 1.f &&
+                 std::fabs(p.y - side) < 1.f && p.z > -2.5f)
+      << "into the post at " << p.x << ", " << p.y << ", " << p.z;
+    ASSERT_FALSE(p.x > 299.f && p.x < 301.5f && std::fabs(p.y) < 8.5f &&
+                 p.z > -5.5f)
+      << "into the beam at " << p.x << ", " << p.y << ", " << p.z;
+    if(t > 2.f) {
+      slowest = std::min(slowest, (p.x - before.x) / dt);
+    }
+  }
+  EXPECT_GT(slowest, 0.8f * speed) << "post at " << sx;
+  EXPECT_GT(drone.get_position().x, speed * 16.f - lead - 3.f)
+    << "post at " << sx;
+  }
+}
+
+/* the target at rest just past a post, the drone waiting 3 m over the
+ground behind it: as the target sets off at 4 m/s^2, the drone rises over
+the post before it reaches it, never stopped at it
+(no fall of its speed faster than it can brake, kMaxAcceleration) */
+TEST(Drone, ClimbsOverAPostAsItsTargetSetsOff) {
+  for(const float post_x : {6.f, 10.f, 14.f}) {
+    const float side = 6.f;
+    shift::gui::Scene scene;
+    scene.meshes.push_back(Box(post_x, side - 0.4f, 0.f, post_x + 0.08f,
+                               side + 0.4f, -2.5f));
+    shift::gui::SceneInstance instance;
+    instance.mesh_index = 0;
+    instance.body_index = 0;
+    scene.instances.push_back(instance);
+    shift::gui::Drone::Structures built;
+    built.Build(scene, {shift::gui::Identity()});
+    const shift::gui::Drone::GroundQuery ground = [&](float x, float y,
+                                                      float& g) {
+      g = 0.f;
+      float t;
+      if(built.Top(x, y, t)) {
+        g = std::min(g, t);
+      }
+      return true;
+    };
+    shift::gui::Drone drone;
+    shift::gui::Drone::Obstacles none;
+    const float lead = 12.f, start_x = post_x + 1.f, accel = 4.f;
+    drone.Reset(ksl_vec3f(start_x - lead, side, -3.f));
+    const float dt = 1.f / 30.f;
+    float previous = 0.f;
+    for(int k = 0; k < 30 * 8; k++) {
+      const float t = float(k + 1) * dt;
+      const float x = start_x + 0.5f * accel * t * t;
+      const ksl_vec3f_t goal = ksl_vec3f(x - lead, side, -3.f);
+      const ksl_vec3f_t velocity = ksl_vec3f(accel * t, 0.f, 0.f);
+      const ksl_vec3f_t target = ksl_vec3f(x, 0.f, 0.f);
+      drone.Fly(dt, goal, velocity, ksl_vec3f(0.f, 0.f, 0.f), target, ground,
+              none);
+      const ksl_vec3f_t& p = drone.get_position();
+      ASSERT_FALSE(p.x > post_x - 1.f && p.x < post_x + 1.f &&
+                   std::fabs(p.y - side) < 1.f && p.z > -2.5f)
+        << "into the post at " << p.x << ", " << p.y << ", " << p.z;
+      const ksl_vec3f_t& v = drone.get_velocity();
+      const float speed = std::hypot(v.x, v.y);
+      ASSERT_GT(speed, previous - 1.1f * shift::gui::Drone::kMaxAcceleration *
+                                    dt)
+        << "stopped at " << p.x << ", " << p.y << ", " << p.z
+        << " (post at " << post_x << ")";
+      previous = speed;
+    }
+  }
+}
+
+/* a thin span across the way 6 to 12 m up, met at 20 to 40 m/s: the drone
+previews it and climbs over in time, never stopped at one (no fall
+of its speed faster than it can brake) and never through one */
+TEST(Drone, ClimbsOverHighSpansAtSpeed) {
+  for(const float height : {6.f, 12.f}) {
+    for(const float speed : {20.f, 40.f}) {
+      shift::gui::Scene scene;
+      scene.meshes.push_back(Box(200.f, -20.f, -height + 0.05f, 200.05f,
+                                 20.f, -height));
+      shift::gui::SceneInstance instance;
+      instance.mesh_index = 0;
+      instance.body_index = 0;
+      scene.instances.push_back(instance);
+      shift::gui::Drone::Structures built;
+      built.Build(scene, {shift::gui::Identity()});
+      const shift::gui::Drone::GroundQuery ground = [&](float x, float y,
+                                                        float& g) {
+        g = 0.f;
+        float t;
+        if(built.Top(x, y, t)) {
+          g = std::min(g, t);
+        }
+        return true;
+      };
+      shift::gui::Drone drone;
+      shift::gui::Drone::Obstacles none;
+      drone.Reset(ksl_vec3f(0.f, 6.f, -3.f));
+      const float dt = 1.f / 30.f;
+      float previous = 0.f;
+      for(int k = 0; k < 30 * 12; k++) {
+        const float t = float(k + 1) * dt;
+        const ksl_vec3f_t goal = ksl_vec3f(speed * t - 15.f, 6.f, -3.f);
+        drone.Fly(dt, goal, ksl_vec3f(speed, 0.f, 0.f), ksl_vec3f(0.f, 0.f, 0.f),
+                  ksl_vec3f(speed * t, 0.f, 0.f), ground, none);
+        const ksl_vec3f_t& p = drone.get_position();
+        ASSERT_FALSE(p.x > 199.f && p.x < 201.f && p.z > -height)
+          << "through the span at " << p.x << ", " << p.z;
+        const ksl_vec3f_t& v = drone.get_velocity();
+        const float horizontal = std::hypot(v.x, v.y);
+        ASSERT_GT(horizontal,
+                  previous - 1.1f * shift::gui::Drone::kMaxAcceleration * dt)
+          << "stopped at " << p.x << ", " << p.z << " (span " << height
+          << " m up, " << speed << " m/s)";
+        previous = horizontal;
+      }
+      EXPECT_GT(drone.get_position().x, 200.f);
+    }
+  }
+}
+
+TEST(Drone, StartsWithinItsDistancesAndElevation) {
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  // right over the body and far: behind it, at the most elevation and the
+  // farthest distance
+  const ksl_vec3f_t over =
+    shift::gui::Drone::Start(ksl_vec3f(-2.f, 0.f, -400.f), target);
+  ksl_vec3f_t from;
+  ksl_subtract_vvf(&over, &target, &from);
+  EXPECT_NEAR(ksl_vec3f_l2norm(&from), shift::gui::Drone::kStartFarthest,
+              1e-3f);
+  EXPECT_NEAR(std::atan2(-from.z, std::hypot(from.x, from.y)),
+              shift::gui::Drone::kStartElevation, 1e-4f);
+  EXPECT_LT(from.x, 0.f);
+  EXPECT_NEAR(from.y, 0.f, 1e-4f);
+  // low and near, to the right: on its bearing, no nearer than the nearest
+  const ksl_vec3f_t near =
+    shift::gui::Drone::Start(ksl_vec3f(-3.f, 4.f, -1.f), target);
+  ksl_subtract_vvf(&near, &target, &from);
+  EXPECT_NEAR(ksl_vec3f_l2norm(&from), shift::gui::Drone::kStartNearest,
+              1e-3f);
+  EXPECT_NEAR(std::atan2(from.y, from.x), std::atan2(4.f, -3.f), 1e-4f);
+  EXPECT_NEAR(from.z, 0.f, 1e-4f);
+  // within them: where the camera is
+  const ksl_vec3f_t eye = ksl_vec3f(-30.f, 8.f, -12.f);
+  const ksl_vec3f_t kept = shift::gui::Drone::Start(eye, target);
+  for(int k = 0; k < 3; k++) {
+    EXPECT_NEAR(kept.at[k], eye.at[k], 1e-3f);
+  }
+}
+
+/* a goal going around a bend, as the place behind a cornering body does: with
+its acceleration fed forward the drone keeps to it, where with its velocity
+alone it trails it by about a / kNaturalFrequency^2 */
+TEST(Drone, KeepsToAGoalGoingAroundABend) {
+  const shift::gui::Drone::GroundQuery flat = [](float, float, float& z) {
+    z = 0.f;
+    return true;
+  };
+  shift::gui::Drone::Obstacles none;
+  // 25 m/s around a 60 m radius: 10.4 m/s^2 toward the middle
+  const float speed = 25.f, radius = 60.f, w = speed / radius;
+  const float dt = 1.f / 30.f;
+  float misses[2];
+  for(int fed = 0; fed < 2; fed++) {
+    shift::gui::Drone drone;
+    drone.Reset(ksl_vec3f(radius, 0.f, -10.f), ksl_vec3f(0.f, speed, 0.f));
+    float worst = 0.f;
+    for(int k = 0; k < 30 * 8; k++) {
+      const float t = float(k + 1) * dt, c = std::cos(w * t),
+                  s = std::sin(w * t);
+      const ksl_vec3f_t goal = ksl_vec3f(radius * c, radius * s, -10.f);
+      const ksl_vec3f_t velocity = ksl_vec3f(-speed * s, speed * c, 0.f);
+      const ksl_vec3f_t acceleration =
+        fed ? ksl_vec3f(-speed * w * c, -speed * w * s, 0.f)
+            : ksl_vec3f(0.f, 0.f, 0.f);
+      drone.Fly(dt, goal, velocity, acceleration, goal, flat, none);
+      if(t > 4.f) {
+        const ksl_vec3f_t& p = drone.get_position();
+        worst = std::max(worst, std::hypot(p.x - goal.x, p.y - goal.y));
+      }
+    }
+    misses[fed] = worst;
+  }
+  EXPECT_GT(misses[0], 4.f);
+  EXPECT_LT(misses[1], 0.5f);
+}

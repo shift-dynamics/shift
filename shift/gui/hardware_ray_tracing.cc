@@ -22,6 +22,9 @@
 static const uint32_t kRayTraceSpirv[] =
 #include "shift/gui/raytrace_hardware.comp.inc"
   ;
+static const uint32_t kInstancesSpirv[] =
+#include "shift/gui/rt_instances.comp.inc"
+  ;
 #endif
 
 /*! a buffer and its memory; mapped if made host visible, address if made
@@ -53,9 +56,33 @@ struct HardwareTopLevel {
   VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
   HardwareBuffer storage;
   HardwareBuffer scratch;
-  HardwareBuffer instances; // host visible
+  HardwareBuffer instances; // written by rt_instances.comp
+  HardwareBuffer written;   // of instances, how many rt_instances.comp wrote
   VkDeviceAddress address = 0;
   uint32_t capacity = 0; // instances
+  VkDescriptorSet set = VK_NULL_HANDLE; // of rt_instances.comp
+  uint64_t key = 0;   // what it was last built from (RecordTopLevel)
+  uint32_t built = 0; // instances it was last built with
+};
+
+/* a mesh's structure as rt_instances.comp reads it (struct Structure) */
+struct HardwareStructure {
+  uint32_t address[2] = {0, 0}; // low, high bits; 0: none
+  int32_t first_triangle = 0;
+  int32_t micromap = 0;
+};
+static_assert(sizeof(HardwareStructure) == 16);
+
+/* the most frames in flight that rt_instances.comp has descriptor sets for */
+static constexpr uint32_t kMaxFramesInFlight = 8;
+/* the storage buffers of rt_instances.comp */
+static constexpr uint32_t kInstanceBindings = 6;
+
+/* the push constants of rt_instances.comp */
+struct HardwareInstancePush {
+  float camera[4];
+  int32_t control[4]; // x = instances, y = room for the top level's
+                      // instances
 };
 
 struct shift::gui::HardwareRayTracing::Impl {
@@ -91,7 +118,15 @@ struct shift::gui::HardwareRayTracing::Impl {
   PFN_vkCmdPipelineBarrier2 vkCmdPipelineBarrier2 = nullptr;
 
   std::vector<HardwareTopLevel> top_levels;
-  std::vector<VkAccelerationStructureInstanceKHR> instances;
+
+  // rt_instances.comp: its pipeline, and the meshes' structures it reads
+  VkDescriptorSetLayout instance_set_layout = VK_NULL_HANDLE;
+  VkPipelineLayout instance_layout = VK_NULL_HANDLE;
+  VkPipeline instance_pipeline = VK_NULL_HANDLE;
+  VkDescriptorPool instance_pool = VK_NULL_HANDLE;
+  bool instance_pipeline_failed = false;
+  HardwareBuffer structures; // host visible, HardwareStructure by mesh
+  bool warned_top_level = false; // that a top level did not fit
 
   VkQueryPool queries = VK_NULL_HANDLE; // kProfileStamps per frame slot
   int query_slots = 0;
@@ -364,7 +399,6 @@ shift::gui::HardwareRayTracing::Create(QVulkanInstance* instance,
   d.scratch_alignment = std::max<VkDeviceSize>(
     acceleration.minAccelerationStructureScratchOffsetAlignment, 1);
   d.timestamp_ms = double(properties2.properties.limits.timestampPeriod) * 1e-6;
-  hardware->profiling_ = qEnvironmentVariableIntValue("SHIFT_GPU_PROFILE") != 0;
 
   auto get_device_proc = reinterpret_cast<PFN_vkGetDeviceProcAddr>(
     instance->getInstanceProcAddr("vkGetDeviceProcAddr"));
@@ -511,6 +545,19 @@ shift::gui::HardwareRayTracing::~HardwareRayTracing() {
   }
   d.df->vkDeviceWaitIdle(d.device);
   ReleaseMeshes();
+  if(d.instance_pipeline != VK_NULL_HANDLE) {
+    d.df->vkDestroyPipeline(d.device, d.instance_pipeline, nullptr);
+  }
+  if(d.instance_layout != VK_NULL_HANDLE) {
+    d.df->vkDestroyPipelineLayout(d.device, d.instance_layout, nullptr);
+  }
+  if(d.instance_pool != VK_NULL_HANDLE) {
+    d.df->vkDestroyDescriptorPool(d.device, d.instance_pool, nullptr);
+  }
+  if(d.instance_set_layout != VK_NULL_HANDLE) {
+    d.df->vkDestroyDescriptorSetLayout(d.device, d.instance_set_layout,
+                                       nullptr);
+  }
   if(d.command_pool != VK_NULL_HANDLE) {
     d.df->vkDestroyCommandPool(d.device, d.command_pool, nullptr);
   }
@@ -551,6 +598,10 @@ void shift::gui::HardwareRayTracing::DestroyTopLevels() {
     DestroyBuffer(d, top.storage);
     DestroyBuffer(d, top.scratch);
     DestroyBuffer(d, top.instances);
+    DestroyBuffer(d, top.written);
+    if(top.set != VK_NULL_HANDLE) {
+      d.df->vkFreeDescriptorSets(d.device, d.instance_pool, 1, &top.set);
+    }
   }
   d.top_levels.clear();
 }
@@ -580,7 +631,39 @@ void shift::gui::HardwareRayTracing::ReleaseMeshes() {
   }
   meshes_.clear();
   mesh_of_root_.clear();
-  d.instances.clear();
+  DestroyBuffer(d, d.structures);
+}
+
+int shift::gui::HardwareRayTracing::structure_of_root(int root) const {
+  if(root < 0 || size_t(root) >= mesh_of_root_.size()) {
+    return -1;
+  }
+  return mesh_of_root_[size_t(root)];
+}
+
+void shift::gui::HardwareRayTracing::WriteStructures() {
+  Impl& d = *impl_;
+  d.df->vkDeviceWaitIdle(d.device);
+  const VkDeviceSize size =
+    std::max<size_t>(meshes_.size(), 1) * sizeof(HardwareStructure);
+  if(d.structures.buffer == VK_NULL_HANDLE || d.structures.size < size) {
+    DestroyBuffer(d, d.structures);
+    if(!CreateBuffer(d, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true,
+                     d.structures)) {
+      return;
+    }
+  }
+  std::vector<HardwareStructure> structures(std::max<size_t>(meshes_.size(),
+                                                             1));
+  for(size_t m = 0; m < meshes_.size(); m++) {
+    const MeshStructure& mesh = meshes_[m];
+    structures[m].address[0] = uint32_t(mesh.address);
+    structures[m].address[1] = uint32_t(mesh.address >> 32);
+    structures[m].first_triangle = mesh.first_triangle;
+    structures[m].micromap = mesh.micromap != VK_NULL_HANDLE ? 1 : 0;
+  }
+  std::memcpy(d.structures.mapped, structures.data(),
+              structures.size() * sizeof(HardwareStructure));
 }
 
 /* the first triangle and the count of the leaves under root, which are
@@ -1048,6 +1131,7 @@ bool shift::gui::HardwareRayTracing::BuildMeshes(
     ReleaseMeshes();
     return false;
   }
+  WriteStructures();
   return true;
 }
 
@@ -1065,75 +1149,100 @@ bool shift::gui::HardwareRayTracing::RebuildMesh(
   DestroyMesh(d, mesh);
   RootTriangles(nodes, root, mesh.first_triangle, mesh.triangle_count);
   std::vector<MeshStructure*> pointers(1, &mesh);
-  return mesh.triangle_count > 0 &&
-         BuildMeshStructures(d, triangles, pointers);
+  const bool built =
+    mesh.triangle_count > 0 && BuildMeshStructures(d, triangles, pointers);
+  // its address changed
+  WriteStructures();
+  return built;
 }
 
-void shift::gui::HardwareRayTracing::SetInstances(
-  const std::vector<HardwareInstance>& instances) {
+bool shift::gui::HardwareRayTracing::CreateInstancePipeline() {
   Impl& d = *impl_;
-  d.instances.clear();
-  // the mesh structure of root, or nullptr
-  auto mesh_of = [&](int root) -> const MeshStructure* {
-    if(root < 0 || size_t(root) >= mesh_of_root_.size() ||
-       mesh_of_root_[size_t(root)] < 0) {
-      return nullptr;
-    }
-    const MeshStructure& mesh = meshes_[size_t(mesh_of_root_[size_t(root)])];
-    return mesh.address != 0 ? &mesh : nullptr;
-  };
-  // with_micromap: whether rays of mask see the mesh's micromap
-  auto add = [&](const HardwareInstance& instance, const MeshStructure& mesh,
-                 uint32_t mask, bool opaque, bool with_micromap) {
-    VkAccelerationStructureInstanceKHR out{};
-    // rows of the 3 x 4 transform from the column major matrix
-    for(int r = 0; r < 3; r++) {
-      for(int c = 0; c < 4; c++) {
-        out.transform.matrix[r][c] = instance.body_to_world[4 * c + r];
-      }
-    }
-    out.instanceCustomIndex = uint32_t(instance.index) & 0xffffffu;
-    out.mask = mask;
-    out.instanceShaderBindingTableRecordOffset =
-      uint32_t(mesh.first_triangle) & 0xffffffu;
-    VkGeometryInstanceFlagsKHR flags =
-      VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-    if(mesh.micromap != VK_NULL_HANDLE && (opaque || !with_micromap)) {
-      flags |= VK_GEOMETRY_INSTANCE_DISABLE_OPACITY_MICROMAPS_EXT;
-    }
-    if(opaque) {
-      flags |= VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
-    } else if(mesh.micromap == VK_NULL_HANDLE || !with_micromap) {
-      flags |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
-    }
-    // else the micromap decides, and its unknown micro-triangles are not
-    // opaque, as the geometry is not
-    out.flags = flags;
-    out.accelerationStructureReference = mesh.address;
-    d.instances.push_back(out);
-  };
-  // camera rays (mask 1) and bounce rays (mask 2) see the meshes through
-  // their micromaps, which decide their hits as the shader's alpha test at
-  // full resolution would; shadow rays (mask 4) test every hit, at the level
-  // of detail of their cone (AcceptHit in raytrace.comp)
-  for(const HardwareInstance& instance : instances) {
-    const MeshStructure* camera = mesh_of(instance.camera_root);
-    const MeshStructure* full = mesh_of(instance.full_root);
-    const bool full_micromap =
-      full && full->micromap != VK_NULL_HANDLE && !instance.full_opaque;
-    uint32_t full_mask = full_micromap ? 2u : 6u;
-    if(camera == full && instance.camera_opaque == instance.full_opaque) {
-      full_mask |= 1u;
-    } else if(camera) {
-      add(instance, *camera, 1u, instance.camera_opaque, true);
-    }
-    if(full) {
-      add(instance, *full, full_mask, instance.full_opaque, true);
-      if(full_micromap) {
-        add(instance, *full, 4u, instance.full_opaque, false);
-      }
-    }
+  if(d.instance_pipeline != VK_NULL_HANDLE) {
+    return true;
   }
+  if(d.instance_pipeline_failed) {
+    return false;
+  }
+  d.instance_pipeline_failed = true; // until it is made
+#ifdef SHIFT_HAVE_HARDWARE_RAY_TRACING
+  // the instances, the levels of detail, the structures, the top level's
+  // instances, the bodies and meshes drawn
+  VkDescriptorSetLayoutBinding bindings[kInstanceBindings]{};
+  for(uint32_t b = 0; b < kInstanceBindings; b++) {
+    bindings[b].binding = b;
+    bindings[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    bindings[b].descriptorCount = 1;
+    bindings[b].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  }
+  VkDescriptorSetLayoutCreateInfo set_info{};
+  set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  set_info.bindingCount = kInstanceBindings;
+  set_info.pBindings = bindings;
+  if(d.df->vkCreateDescriptorSetLayout(d.device, &set_info, nullptr,
+                                       &d.instance_set_layout) != VK_SUCCESS) {
+    d.instance_set_layout = VK_NULL_HANDLE;
+    return false;
+  }
+  VkPushConstantRange push{};
+  push.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  push.size = sizeof(HardwareInstancePush);
+  VkPipelineLayoutCreateInfo layout_info{};
+  layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+  layout_info.setLayoutCount = 1;
+  layout_info.pSetLayouts = &d.instance_set_layout;
+  layout_info.pushConstantRangeCount = 1;
+  layout_info.pPushConstantRanges = &push;
+  if(d.df->vkCreatePipelineLayout(d.device, &layout_info, nullptr,
+                                  &d.instance_layout) != VK_SUCCESS) {
+    d.instance_layout = VK_NULL_HANDLE;
+    return false;
+  }
+  // a set per frame in flight, freed with the top levels
+  VkDescriptorPoolSize pool_size{};
+  pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  pool_size.descriptorCount = kInstanceBindings * kMaxFramesInFlight;
+  VkDescriptorPoolCreateInfo pool_info{};
+  pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+  pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+  pool_info.maxSets = kMaxFramesInFlight;
+  pool_info.poolSizeCount = 1;
+  pool_info.pPoolSizes = &pool_size;
+  if(d.df->vkCreateDescriptorPool(d.device, &pool_info, nullptr,
+                                  &d.instance_pool) != VK_SUCCESS) {
+    d.instance_pool = VK_NULL_HANDLE;
+    return false;
+  }
+  VkShaderModuleCreateInfo module_info{};
+  module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+  module_info.codeSize = sizeof(kInstancesSpirv);
+  module_info.pCode = kInstancesSpirv;
+  VkShaderModule module = VK_NULL_HANDLE;
+  if(d.df->vkCreateShaderModule(d.device, &module_info, nullptr, &module) !=
+     VK_SUCCESS) {
+    return false;
+  }
+  VkComputePipelineCreateInfo pipeline_info{};
+  pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+  pipeline_info.stage.sType =
+    VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  pipeline_info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+  pipeline_info.stage.module = module;
+  pipeline_info.stage.pName = "main";
+  pipeline_info.layout = d.instance_layout;
+  const VkResult result = d.df->vkCreateComputePipelines(
+    d.device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr,
+    &d.instance_pipeline);
+  d.df->vkDestroyShaderModule(d.device, module, nullptr);
+  if(result != VK_SUCCESS) {
+    d.instance_pipeline = VK_NULL_HANDLE;
+    return false;
+  }
+  d.instance_pipeline_failed = false;
+  return true;
+#else
+  return false;
+#endif
 }
 
 /* the geometry of the top level structure over instances at address */
@@ -1149,11 +1258,15 @@ static VkAccelerationStructureGeometryKHR InstanceGeometry(
   return geometry;
 }
 
-uint64_t shift::gui::HardwareRayTracing::RecordTopLevel(void* command_buffer,
-                                                         int slot,
-                                                         int slot_count) {
+uint64_t shift::gui::HardwareRayTracing::RecordTopLevel(
+  void* command_buffer, int slot, int slot_count, int instance_count,
+  const void* instances, const void* camera_lods, const void* visibility,
+  const float camera[4], int active_bound, uint64_t key) {
   Impl& d = *impl_;
-  if(d.instances.empty() || slot < 0 || slot_count <= 0) {
+  if(instance_count <= 0 || meshes_.empty() || slot < 0 || slot_count <= 0 ||
+     uint32_t(slot_count) > kMaxFramesInFlight || !instances ||
+     !camera_lods || !visibility || d.structures.buffer == VK_NULL_HANDLE ||
+     !CreateInstancePipeline()) {
     return 0;
   }
   if(int(d.top_levels.size()) != slot_count) {
@@ -1162,7 +1275,15 @@ uint64_t shift::gui::HardwareRayTracing::RecordTopLevel(void* command_buffer,
     d.top_levels.resize(size_t(slot_count));
   }
   HardwareTopLevel& top = d.top_levels[size_t(slot)];
-  const uint32_t count = uint32_t(d.instances.size());
+  // three of each instance that may be active (rt_instances.comp), the
+  // active ones written first, the rest inactive
+  const uint32_t count =
+    3 * uint32_t(std::clamp(active_bound, 1, instance_count));
+  if(key != 0 && top.key == key && top.built == count &&
+     top.structure != VK_NULL_HANDLE) {
+    return top.address; // built for the same, in a frame already waited for
+  }
+  top.key = 0;
 
   VkAccelerationStructureGeometryKHR geometry = InstanceGeometry(0);
   VkAccelerationStructureBuildGeometryInfoKHR info{};
@@ -1184,6 +1305,7 @@ uint64_t shift::gui::HardwareRayTracing::RecordTopLevel(void* command_buffer,
     DestroyBuffer(d, top.storage);
     DestroyBuffer(d, top.scratch);
     DestroyBuffer(d, top.instances);
+    DestroyBuffer(d, top.written);
     top.capacity = 0;
     VkAccelerationStructureBuildSizesInfoKHR sizes{};
     sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
@@ -1197,16 +1319,34 @@ uint64_t shift::gui::HardwareRayTracing::RecordTopLevel(void* command_buffer,
     if(!CreateBuffer(d,
                      VkDeviceSize(capacity) *
                        sizeof(VkAccelerationStructureInstanceKHR),
-                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
-                     true, top.instances) ||
+                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                       VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     false, top.instances) ||
+       !CreateBuffer(d, 16,
+                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                       VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     false, top.written) ||
        !CreateBuffer(d, sizes.accelerationStructureSize,
                      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
                      false, top.storage) ||
        !CreateBuffer(d, sizes.buildScratchSize + d.scratch_alignment,
                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
                      top.scratch)) {
+      if(!d.warned_top_level) {
+        // the camera rays then traced in software, much slower
+        SHIFT_WARNING("The top level acceleration structure of " +
+                      std::to_string(capacity) + " instances (" +
+                      std::to_string((sizes.accelerationStructureSize +
+                                      sizes.buildScratchSize) >>
+                                     20) +
+                      " MiB) does not fit in the GPU's memory; tracing rays "
+                      "in software");
+        d.warned_top_level = true;
+      }
       return 0;
     }
+
     create.buffer = top.storage.buffer;
     if(d.vkCreateAccelerationStructureKHR(d.device, &create, nullptr,
                                           &top.structure) != VK_SUCCESS) {
@@ -1221,9 +1361,88 @@ uint64_t shift::gui::HardwareRayTracing::RecordTopLevel(void* command_buffer,
       d.vkGetAccelerationStructureDeviceAddressKHR(d.device, &address);
     top.capacity = capacity;
   }
+  if(top.set == VK_NULL_HANDLE) {
+    VkDescriptorSetAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    allocate.descriptorPool = d.instance_pool;
+    allocate.descriptorSetCount = 1;
+    allocate.pSetLayouts = &d.instance_set_layout;
+    if(d.df->vkAllocateDescriptorSets(d.device, &allocate, &top.set) !=
+       VK_SUCCESS) {
+      top.set = VK_NULL_HANDLE;
+      return 0;
+    }
+  }
 
-  std::memcpy(top.instances.mapped, d.instances.data(),
-              d.instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
+  // the slot's set, its previous frame done: the ray tracer's buffers may
+  // have been made again since
+  VkDescriptorBufferInfo buffers[kInstanceBindings]{};
+  buffers[0].buffer = *static_cast<const VkBuffer*>(instances);
+  buffers[1].buffer = *static_cast<const VkBuffer*>(camera_lods);
+  buffers[2].buffer = d.structures.buffer;
+  buffers[3].buffer = top.instances.buffer;
+  buffers[4].buffer = *static_cast<const VkBuffer*>(visibility);
+  buffers[5].buffer = top.written.buffer;
+  VkWriteDescriptorSet writes[kInstanceBindings]{};
+  for(uint32_t b = 0; b < kInstanceBindings; b++) {
+    buffers[b].range = VK_WHOLE_SIZE;
+    writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[b].dstSet = top.set;
+    writes[b].dstBinding = b;
+    writes[b].descriptorCount = 1;
+    writes[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[b].pBufferInfo = &buffers[b];
+  }
+  d.df->vkUpdateDescriptorSets(d.device, kInstanceBindings, writes, 0,
+                               nullptr);
+
+  VkCommandBuffer cb = static_cast<VkCommandBuffer>(command_buffer);
+  // the instances' uploads (and the structures written by the host) before
+  // the shader reads them
+  VkMemoryBarrier uploaded{};
+  uploaded.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  uploaded.srcAccessMask =
+    VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT;
+  uploaded.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  d.df->vkCmdPipelineBarrier(
+    cb, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &uploaded, 0, nullptr, 0,
+    nullptr);
+  // none written yet: every instance inactive, the count 0
+  d.df->vkCmdFillBuffer(cb, top.instances.buffer, 0,
+                        VkDeviceSize(count) *
+                          sizeof(VkAccelerationStructureInstanceKHR),
+                        0u);
+  d.df->vkCmdFillBuffer(cb, top.written.buffer, 0, 16, 0u);
+  VkMemoryBarrier cleared{};
+  cleared.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  cleared.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  cleared.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+  d.df->vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+                             &cleared, 0, nullptr, 0, nullptr);
+  HardwareInstancePush push{};
+  std::copy(camera, camera + 4, push.camera);
+  push.control[0] = instance_count;
+  push.control[1] = int32_t(count);
+  d.df->vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE,
+                          d.instance_pipeline);
+  d.df->vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                d.instance_layout, 0, 1, &top.set, 0,
+                                nullptr);
+  d.df->vkCmdPushConstants(cb, d.instance_layout, VK_SHADER_STAGE_COMPUTE_BIT,
+                           0, sizeof(push), &push);
+  d.df->vkCmdDispatch(cb, (uint32_t(instance_count) + 63) / 64, 1, 1);
+  // the instances written before the build reads them
+  VkMemoryBarrier written{};
+  written.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  written.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+  written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  d.df->vkCmdPipelineBarrier(
+    cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+    VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &written, 0,
+    nullptr, 0, nullptr);
+
   geometry = InstanceGeometry(top.instances.address);
   info.dstAccelerationStructure = top.structure;
   info.scratchData.deviceAddress = (top.scratch.address + d.scratch_alignment -
@@ -1232,9 +1451,10 @@ uint64_t shift::gui::HardwareRayTracing::RecordTopLevel(void* command_buffer,
   VkAccelerationStructureBuildRangeInfoKHR range{};
   range.primitiveCount = count;
   const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
-  VkCommandBuffer cb = static_cast<VkCommandBuffer>(command_buffer);
   d.vkCmdBuildAccelerationStructuresKHR(cb, 1, &info, &ranges);
   BuildBarrier(d, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  top.key = key;
+  top.built = count;
   return top.address;
 }
 

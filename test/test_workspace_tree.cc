@@ -43,6 +43,20 @@ static void EnsureWorkspaceApplication() {
   }
 }
 
+/* the application deleted after the last test, before the process exits:
+Qt Multimedia, which the workspace's audio player starts, tears down its
+audio backend with the application, and crashes in its exit handlers when
+the application is still there at exit */
+class WorkspaceApplicationTeardown : public ::testing::Environment {
+public:
+  void TearDown() override {
+    delete QApplication::instance();
+  }
+};
+
+static ::testing::Environment* const kWorkspaceApplicationTeardown =
+  ::testing::AddGlobalTestEnvironment(new WorkspaceApplicationTeardown);
+
 static std::vector<std::string> ChildTexts(const QTreeWidgetItem* item) {
   std::vector<std::string> texts;
   for(int i = 0; i < item->childCount(); i++) {
@@ -1103,6 +1117,32 @@ TEST(WorkspaceTree, SettingsPersist) {
   EXPECT_EQ(full.get_lod_tolerance(), 0.0);
   read.set_lod_tolerance(shift::gui::Settings::kDefaultLodTolerance);
 
+  // of images and videos: the tolerance, 0 allowed, and the factor of the
+  // draw distance, at least 1
+  EXPECT_EQ(json["rendering"]["export_lod_tolerance"].asDouble(),
+            shift::gui::Settings::kDefaultExportLodTolerance);
+  EXPECT_EQ(json["rendering"]["export_draw_distance_scale"].asDouble(),
+            shift::gui::Settings::kDefaultExportDrawDistanceScale);
+  read.set_export_lod_tolerance(0.0);
+  read.set_export_draw_distance_scale(5.0);
+  ASSERT_TRUE(read.Save(path));
+  shift::gui::Settings exported;
+  ASSERT_TRUE(exported.Load(path));
+  EXPECT_EQ(exported.get_export_lod_tolerance(), 0.0);
+  EXPECT_EQ(exported.get_export_draw_distance_scale(), 5.0);
+  read.set_export_lod_tolerance(
+    shift::gui::Settings::kDefaultExportLodTolerance);
+  read.set_export_draw_distance_scale(
+    shift::gui::Settings::kDefaultExportDrawDistanceScale);
+  for(const char* bad : {"{\"export_lod_tolerance\": -1}",
+                         "{\"export_draw_distance_scale\": 0.5}"}) {
+    std::ofstream(path) << bad;
+    shift::gui::Settings refused;
+    std::string refused_error;
+    EXPECT_FALSE(refused.Load(path, &refused_error)) << bad;
+    EXPECT_NE(refused_error.find("export_"), std::string::npos) << bad;
+  }
+
   // the ray tracer's render scale, from kMinimumRenderScale to 1
   EXPECT_EQ(json["rendering"]["render_scale"].asDouble(),
             shift::gui::Settings::kDefaultRenderScale);
@@ -1112,6 +1152,23 @@ TEST(WorkspaceTree, SettingsPersist) {
   ASSERT_TRUE(scaled.Load(path));
   EXPECT_EQ(scaled.get_render_scale(), 0.5);
   read.set_render_scale(shift::gui::Settings::kDefaultRenderScale);
+
+  // the ray traced view's output scale, 1 by default, from
+  // kMinimumRenderScale to 1
+  EXPECT_EQ(json["rendering"]["output_scale"].asDouble(), 1.0);
+  read.set_output_scale(0.5);
+  ASSERT_TRUE(read.Save(path));
+  shift::gui::Settings output_scaled;
+  ASSERT_TRUE(output_scaled.Load(path));
+  EXPECT_EQ(output_scaled.get_output_scale(), 0.5);
+  read.set_output_scale(1.0);
+  for(const char* scale : {"0.1", "1.5"}) {
+    std::ofstream(path) << "{\"output_scale\": " << scale << "}";
+    shift::gui::Settings bad_output;
+    std::string output_error;
+    EXPECT_FALSE(bad_output.Load(path, &output_error)) << scale;
+    EXPECT_NE(output_error.find("output_scale"), std::string::npos);
+  }
 
   // the joint color, as #rrggbb
   read.set_joint_color(QColor(0x20, 0x80, 0x40));
@@ -1153,11 +1210,14 @@ TEST(WorkspaceTree, SettingsPersist) {
               shift::gui::Settings::kDefaultRenderScale);
   }
 
-  // DLSS for the ray traced view: on, in Quality mode, by default
+  // DLSS for the ray traced view: on, in Quality mode, by default, without
+  // Ray Reconstruction
   EXPECT_TRUE(thick.is_dlss_enabled());
   EXPECT_EQ(thick.get_dlss_quality(), shift::gui::Dlss::Quality::kQuality);
+  EXPECT_FALSE(thick.is_ray_reconstruction_enabled());
   thick.set_dlss_enabled(false);
   thick.set_dlss_quality(shift::gui::Dlss::Quality::kUltraPerformance);
+  thick.set_ray_reconstruction_enabled(true);
   ASSERT_TRUE(thick.Save(path));
   {
     std::ifstream saved_file(path);
@@ -1166,12 +1226,20 @@ TEST(WorkspaceTree, SettingsPersist) {
     EXPECT_FALSE(saved_json["rendering"]["dlss"].asBool());
     EXPECT_EQ(saved_json["rendering"]["dlss_mode"].asString(),
               "ultra_performance");
+    EXPECT_TRUE(saved_json["rendering"]["ray_reconstruction"].asBool());
   }
   shift::gui::Settings upscaled;
   ASSERT_TRUE(upscaled.Load(path));
   EXPECT_FALSE(upscaled.is_dlss_enabled());
   EXPECT_EQ(upscaled.get_dlss_quality(),
             shift::gui::Dlss::Quality::kUltraPerformance);
+  EXPECT_TRUE(upscaled.is_ray_reconstruction_enabled());
+  std::ofstream(path) << "{\"ray_reconstruction\": \"yes\"}";
+  shift::gui::Settings bad_reconstruction;
+  std::string reconstruction_error;
+  EXPECT_FALSE(bad_reconstruction.Load(path, &reconstruction_error));
+  EXPECT_NE(reconstruction_error.find("ray_reconstruction"),
+            std::string::npos);
   std::ofstream(path) << "{\"dlss_mode\": \"fast\"}";
   shift::gui::Settings bad_mode;
   std::string mode_error;

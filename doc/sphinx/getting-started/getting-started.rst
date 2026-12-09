@@ -236,6 +236,26 @@ file writes numbered images instead:
      --video polo.mp4 --time 2 --size 1920x1080 --samples 1 \
      --follow chassis --follow-ground
 
+A model with sound sensors (``engine_sound``, ``tire_sound``; see
+:ref:`sensors`) makes a sound track too, as heard from the camera as it
+moves: each source fainter with its distance, its sound late by the time
+the sound takes to reach the camera, so its pitch changes as it passes, and
+duller with the air's absorption. It is stereo at 48 kHz, in the container's
+audio format: AAC in an MP4 or MOV file, Opus in WebM or Matroska. The
+viewer plays the same sound as it plays a run at real time (*View >
+Sound*). A video of a run slowed or sped up has its sound slowed or sped up
+with it, its pitch lowered or raised. ``--no-audio``, or *View > Sound* off
+for a video exported from the viewer, leaves the sound track out.
+
+Images and videos are rendered with finer levels of detail and farther
+scenery than the viewer draws in its window, so that plants and grass
+neither change their detail nor appear close to the camera as it moves:
+a level of detail tolerance of 2 pixels in place of the viewer's 8, and the
+scenery out to three times its ``draw_distance``. *Settings > Rendering >
+Export level of detail tolerance* and *Export draw distance* set them, and
+``--lod-tolerance`` and ``--draw-distance-scale`` set them for a render from
+the command line. Farther scenery takes longer to render.
+
 ``shift --help`` lists the options. ``--frame X,Y,Z,RADIUS`` aims the view at a
 sphere instead of the whole model, for a close up.
 
@@ -253,6 +273,44 @@ curve is applied. Images and videos rendered from the command line use the
 saved settings; ``--tone-map reinhard|aces`` and ``--exposure STOPS`` set
 other values for one render.
 
+A camera's shutter is open for part of each frame, and what moves while it
+is open is blurred in the image. *Edit > Settings > Rendering > Motion blur*
+gives the ray traced view that blur; the exposure is the *Shutter angle*'s
+share of 360 degrees of a frame at the *Video* panel's frame rate and speed,
+so that the window shows the blur a video exported with them has. At the
+default 180 degrees and 30 frames per second the shutter is open for
+1/60 s.
+
+- *Off*, the default, shows every frame as at an instant.
+- *Fast* blurs each frame along the motion of its pixels, in real time,
+  with the reconstruction filter of McGuire et al. (*A reconstruction
+  filter for plausible motion blur*, I3D 2012). The motion is that of the
+  bodies between the opening and the closing of the shutter, from their
+  recorded poses, and that of the camera, which follows its body the same
+  way or else moves as it did since the frame before. A spinning wheel's
+  pixels blur over its own disc, the pixels of other bodies only by the
+  motion of the wheel as a whole.
+- *Shutter* renders each image and each frame of a video as the mean of its
+  ray traced samples (``--samples``, or the *Video* panel's *Ray Traced
+  Samples*), taken at the middles of equal shares of the exposure: the
+  bodies, the wheels and the camera move through the exposure, and the
+  light of the samples is averaged before the tone curve, as a sensor
+  gathers it. Each sample is blurred over its share of the exposure, which
+  joins the copies the samples would leave of a fast body. The window
+  shows *Fast*.
+
+``--motion-blur off|fast|shutter`` and ``--shutter-angle DEGREES`` set them
+for one render, and ``--fps`` gives an image's frame rate. The exposure
+reaches past the computed results only as far as their ends: an image at the
+last time computed is blurred over the first half of its exposure only.
+
+.. code:: bash
+
+   # 2 s of the rally car at a 180 degree shutter, 16 samples a frame
+   build/shift/main/shift examples/forest/polo_r_wrc_forest.json \
+     --video polo.mp4 --time 2 --size 1920x1080 --samples 16 \
+     --follow chassis --follow-ground --motion-blur shutter
+
 To keep a moving body in view, tick *follow* in the *Camera* box of the
 *Simulation* tab and pick the body. The camera then keeps its place relative to
 that body, moving and turning with it, and you can still orbit, pan and zoom.
@@ -263,6 +321,51 @@ In *body* mode the body looks still, because the camera moves with all of its
 motion. To see a vehicle bounce and tilt, choose *ground* mode
 (``--follow-ground``): the camera stays level, at the height of the ground under
 the body, and turns only with the body's heading.
+
+In *drone* mode (``--follow-drone``) the camera is that of a camera drone,
+which takes off from where the camera is and keeps that place relative to the
+body: its distance, its height and its bearing from the direction in which the
+body moves. Behind is therefore where the body has come from, whichever way the
+body faces; until the body has moved 1 m, its heading stands in for the
+direction of motion. That direction turns the place followed slowly, with a
+lag of 2 s and at most 0.5 rad/s, so that a hairpin does not swing the place
+around the body faster than the drone can fly. The camera looks ahead of the
+body by 0.6 times the distance the drone is behind it, so that the road coming
+up is in view with the body. The drone flies as a quadcopter does, its
+acceleration and speed limited, so it falls behind in tight turns and catches
+up after them. It keeps clear of what is in its way:
+
+- the ground, from the height map of the terrain: it stays at least 3 m above
+  the ground under it, climbs over a hill between it and where it is going,
+  and never comes within 1.2 m of the ground;
+- what the model fixes in place, the meshes of its fixed body other than
+  the terrain and the scenery: as the ground, at least 3 m over their tops and 1 m out from
+  their sides. It looks 3 s ahead along the way it is going, over a band
+  2 m wide, and climbs early enough to pass at least 2 m over what stands
+  there at its speed, however thin, braking as it climbs
+  where it cannot climb in time; it stops at a wall rather than flying
+  through it;
+- the trees and other upright scenery: it keeps 2.5 m from them, going round
+  them or over them, and never flies into one;
+- the line to the body: it climbs until the body is not hidden behind the
+  ground.
+
+On a mountain road the drone keeps to the side of the body that faces down
+the mountain, so that the hill does not stand between it and the body: the
+place it flies after is mirrored across the body to that side. It crosses
+to the other side when the ground there is at least 2 m lower, comparing the
+ground out to 24 m on each side, and stays on a side for at least 4 s. It
+flies across; it is never moved across at once.
+
+The drone does not hold still where it is asked to be. It rises and sinks
+by 4.5 % of its distance from the body over 17 s, and now and then, at uneven
+times for a few seconds to some tens of seconds, it pulls back to up to two
+and a half times its distance from the body and climbs by up to 22 % of it,
+showing more of the road. The same moment of the run always puts it at the same place, so a
+replay or a rendered video repeats it.
+
+Orbiting, panning and zooming set where the drone flies. While the run is
+paused the drone moves there at once; while the run plays it flies there.
 
 To export part of a run, use the film strip in the *Video* box of the
 *Simulation* tab. Drag its two handles, or type in *Start* and *End*, to choose

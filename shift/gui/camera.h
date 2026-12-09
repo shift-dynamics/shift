@@ -62,6 +62,23 @@ public:
     follow_ = motion;
   }
 
+  /*! \brief the camera's position and its target in the coordinates of the
+   * turntable, before the motion of set_follow */
+  ksl_vec3f_t get_turntable_position() const {
+    return TurntablePosition();
+  }
+  const ksl_vec3f_t& get_turntable_target() const {
+    return target_;
+  }
+
+  /*! \brief carry the turntable so that the camera is at eye, looking at
+   * look_at, level (its right horizontal): the camera of a drone, which
+   * flies where the turntable would have it (Viewport::FollowMode::kDrone).
+   * The turntable's own target, distance and direction are kept, so that
+   * orbiting, panning and zooming still set where the camera is asked to
+   * be. */
+  void set_follow_looking(const ksl_vec3f_t& eye, const ksl_vec3f_t& look_at);
+
   /*! \brief the frame on the ground under a body: at its x and y, at the
    * height ground_z, and turned by its heading, with no pitch or roll. A
    * camera that follows this frame sees the body bounce and tilt. */
@@ -70,6 +87,10 @@ public:
   /*! \brief stop following, leaving the camera where it is and looking the
    * same way. A turntable has no roll, so the view levels out. */
   void ClearFollow();
+
+  /*! \brief put the camera at eye, looking at target, both in the
+   * coordinates of the turntable; the distance is held within its limits */
+  void set_turntable(const ksl_vec3f_t& eye, const ksl_vec3f_t& target);
 
   /*! \brief look at the target from azimuth and elevation, in radians */
   void set_direction(float azimuth, float elevation);

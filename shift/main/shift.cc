@@ -28,13 +28,6 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
         return false;
       }
     }
-    if(parser.isSet("fps")) {
-      request.frame_rate = parser.value("fps").toInt(&ok);
-      if(!ok || request.frame_rate < 1) {
-        error = "--fps takes a number of frames per second of at least 1";
-        return false;
-      }
-    }
     if(parser.isSet("settle")) {
       request.settle = parser.value("settle").toInt(&ok);
       if(!ok || request.settle < 0) {
@@ -42,10 +35,17 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
         return false;
       }
     }
-  } else if(parser.isSet("start") || parser.isSet("fps") ||
-            parser.isSet("settle")) {
-    error = "--start, --fps and --settle need --video";
+  } else if(parser.isSet("start") || parser.isSet("settle")) {
+    error = "--start and --settle need --video";
     return false;
+  }
+  // an image's too: the exposure of the motion blur is a share of a frame
+  if(parser.isSet("fps")) {
+    request.frame_rate = parser.value("fps").toInt(&ok);
+    if(!ok || request.frame_rate < 1) {
+      error = "--fps takes a number of frames per second of at least 1";
+      return false;
+    }
   }
   if(parser.isSet("time")) {
     request.time = parser.value("time").toDouble(&ok);
@@ -115,6 +115,21 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
       return false;
     }
   }
+  if(parser.isSet("lod-tolerance")) {
+    request.lod_tolerance = parser.value("lod-tolerance").toDouble(&ok);
+    if(!ok || request.lod_tolerance < 0.0) {
+      error = "--lod-tolerance takes a number of pixels of at least 0";
+      return false;
+    }
+  }
+  if(parser.isSet("draw-distance-scale")) {
+    request.draw_distance_scale =
+      parser.value("draw-distance-scale").toDouble(&ok);
+    if(!ok || request.draw_distance_scale < 1.0) {
+      error = "--draw-distance-scale takes a factor of at least 1";
+      return false;
+    }
+  }
   if(parser.isSet("frame-times")) {
     if(request.video) {
       error = "--frame-times needs --image, not --video";
@@ -131,12 +146,23 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
   request.flex_constrained_nodes = parser.isSet("constrained-nodes");
   request.flex_stresses = parser.isSet("stresses");
   request.hide_floor = parser.isSet("no-floor");
+  request.hide_overlay = parser.isSet("no-overlay");
+  request.no_audio = parser.isSet("no-audio");
   request.bilinear_terrain = parser.isSet("no-smooth-terrain");
   request.particle_spheres = parser.isSet("particle-spheres");
   request.follow_body = parser.value("follow");
   request.follow_ground = parser.isSet("follow-ground");
+  request.follow_drone = parser.isSet("follow-drone");
   if(request.follow_ground && request.follow_body.isEmpty()) {
     error = "--follow-ground needs --follow";
+    return false;
+  }
+  if(request.follow_drone && request.follow_body.isEmpty()) {
+    error = "--follow-drone needs --follow";
+    return false;
+  }
+  if(request.follow_drone && request.follow_ground) {
+    error = "--follow-drone and --follow-ground cannot be given together";
     return false;
   }
   return true;
@@ -160,7 +186,10 @@ int main(int argc, char* argv[]) {
      "file"},
     {"start", "with --video: the time of the first frame (default 0 s)",
      "seconds"},
-    {"fps", "with --video: frames per second (default 30)", "n"},
+    {"fps",
+     "with --video: frames per second (default 30); with --image, those of "
+     "the camera whose exposure --motion-blur takes",
+     "n"},
     {"settle",
      "with --video and --samples: ray trace the first frame this many times "
      "before recording, as if the view had been still that long",
@@ -182,6 +211,24 @@ int main(int argc, char* argv[]) {
      "this many for each frame of the video",
      "n"},
     {"no-floor", "with --image: hide the floor"},
+    {"no-overlay",
+     "with --image or --video: do not draw the model's overlay (its "
+     "readouts, as speed and gear)"},
+    {"no-audio",
+     "with --video: no sound track (the sound of the model's sound "
+     "sensors, as heard from the camera)"},
+    {"lod-tolerance",
+     "with --image or --video: the level of detail tolerance, pixels (0: "
+     "the meshes themselves); Settings > Rendering > Export level of detail "
+     "tolerance by default (2)",
+     "pixels"},
+    {"draw-distance-scale",
+     "with --image or --video: the factor of the draw distance of scenery; "
+     "Settings > Rendering > Export draw distance by default (3)",
+     "factor"},
+    {"gpu-profile",
+     "print the mean GPU time of each pass of the ray traced frames: after "
+     "an --image or --video, or every 300 frames in the viewer"},
     {"frame-times",
      "with --image: render the image this many times more first, and print "
      "the time each frame takes (ms): the median, least and greatest",
@@ -221,9 +268,41 @@ int main(int argc, char* argv[]) {
      "the curve from the light of the scene to the colors of the screen: "
      "reinhard (default) or aces (filmic)",
      "curve"},
+    {"dlss",
+     "NVIDIA DLSS for the ray traced view in this session, in place of the "
+     "setting, and for --image and --video too (which otherwise do without "
+     "it): off, dlaa, quality, balanced, performance or ultra_performance",
+     "mode"},
+    {"output-scale",
+     "the share (0.25 to 1) of the window's width and height that the ray "
+     "traced view is made at before it is scaled up to the window, in this "
+     "session in place of the setting; for --image and --video only with "
+     "--dlss or --denoiser",
+     "share"},
+    {"denoiser",
+     "the denoiser of the ray traced view with DLSS in this session, in "
+     "place of the setting, and for --image and --video too: shift "
+     "(Shift's own) or ray_reconstruction (NVIDIA DLSS Ray Reconstruction)",
+     "denoiser"},
+    {"motion-blur",
+     "the motion blur of the ray traced view, in this session in place of "
+     "the setting, and for --image and --video: off, fast (each frame "
+     "blurred along the motion of its pixels) or shutter (images and "
+     "videos the mean of their --samples spread through the exposure)",
+     "blur"},
+    {"shutter-angle",
+     "the share of each frame, of 360 degrees, that the shutter is open "
+     "for --motion-blur, in this session in place of the setting (default "
+     "180)",
+     "degrees"},
     {"follow-ground",
      "with --follow: follow the ground under the body, level, so that the "
      "body is seen to bounce and tilt"},
+    {"follow-drone",
+     "with --follow: follow the body with a camera drone, which takes off "
+     "from the start's view and keeps that place from the body, behind it "
+     "measured from the direction it moves in, flying over the ground and "
+     "around the trees"},
   });
   parser.process(app);
 
@@ -261,6 +340,7 @@ int main(int argc, char* argv[]) {
   QApplication::setPalette(palette);
 
   shift::gui::Workspace window;
+  window.set_gpu_profile(parser.isSet("gpu-profile"));
   if(parser.isSet("exposure")) {
     bool ok = false;
     const double stops = parser.value("exposure").toDouble(&ok);
@@ -278,6 +358,62 @@ int main(int argc, char* argv[]) {
       std::fprintf(stderr, "shift: --tone-map takes reinhard or aces\n");
       return 1;
     }
+  }
+  if(parser.isSet("dlss")) {
+    const std::string mode = parser.value("dlss").toStdString();
+    shift::gui::Dlss::Quality quality = shift::gui::Dlss::Quality::kQuality;
+    if(mode == "off") {
+      window.set_dlss(false, quality);
+    } else if(shift::gui::Dlss::FindQuality(mode, quality)) {
+      window.set_dlss(true, quality);
+    } else {
+      std::fprintf(stderr, "shift: --dlss takes off, dlaa, quality, "
+                           "balanced, performance or ultra_performance\n");
+      return 1;
+    }
+  }
+  if(parser.isSet("output-scale")) {
+    bool ok = false;
+    const double scale = parser.value("output-scale").toDouble(&ok);
+    if(!ok || scale < 0.25 || scale > 1.0) {
+      std::fprintf(stderr, "shift: --output-scale takes a share from 0.25 "
+                           "to 1\n");
+      return 1;
+    }
+    window.set_output_scale(float(scale));
+  }
+  if(parser.isSet("denoiser")) {
+    const QString denoiser = parser.value("denoiser");
+    if(denoiser != "shift" && denoiser != "ray_reconstruction") {
+      std::fprintf(stderr,
+                   "shift: --denoiser takes shift or ray_reconstruction\n");
+      return 1;
+    }
+    window.set_ray_reconstruction(denoiser == "ray_reconstruction");
+  }
+  if(parser.isSet("motion-blur")) {
+    const QString blur = parser.value("motion-blur");
+    if(blur == "off") {
+      window.set_motion_blur(shift::gui::Viewport::MotionBlur::kOff);
+    } else if(blur == "fast") {
+      window.set_motion_blur(shift::gui::Viewport::MotionBlur::kFast);
+    } else if(blur == "shutter") {
+      window.set_motion_blur(shift::gui::Viewport::MotionBlur::kShutter);
+    } else {
+      std::fprintf(stderr,
+                   "shift: --motion-blur takes off, fast or shutter\n");
+      return 1;
+    }
+  }
+  if(parser.isSet("shutter-angle")) {
+    bool ok = false;
+    const double degrees = parser.value("shutter-angle").toDouble(&ok);
+    if(!ok || degrees < 1.0 || degrees > 360.0) {
+      std::fprintf(stderr, "shift: --shutter-angle takes degrees from 1 to "
+                           "360\n");
+      return 1;
+    }
+    window.set_shutter_angle(float(degrees));
   }
   window.show();
   if(!parser.positionalArguments().isEmpty()) {

@@ -58,6 +58,9 @@ class Value;
 
 namespace gui {
 
+class AudioPlayer;
+class VideoEncoder;
+
 class PlaybackSlider;
 class VideoTrimmer;
 class Viewport;
@@ -128,6 +131,13 @@ public:
     float elevation = 0.35f;   /*!< radians, see Camera */
     bool hide_floor = false;   /*!< hide the floor even if the model shows
                                 * it (a model with a terrain hides it) */
+    bool hide_overlay = false; /*!< View > Overlay off: no readouts drawn */
+    bool no_audio = false; /*!< a video without its sound track */
+    /*! the level of detail tolerance (pixels) and the factor of the draw
+     * distance of scenery of the image or video (Settings > Rendering >
+     * Export ...); below 0, as saved */
+    double lod_tolerance = -1.0;
+    double draw_distance_scale = -1.0;
     bool bilinear_terrain = false; /*!< View > Smooth deformable terrain
                                       off */
     bool particle_spheres = false; /*!< View > Soil surface off */
@@ -135,6 +145,8 @@ public:
                                 * start and follows this body to time */
     bool follow_ground = false; /*!< follow the ground under the body, see
                                  * Viewport::FollowMode */
+    bool follow_drone = false;  /*!< follow the body with the camera drone,
+                                 * see Viewport::FollowMode */
     int samples = 0;           /*!< ray traced frames; 0 renders raster */
     double deformation_scale = -1.0; /*!< Settings > Flexible Bodies >
                                       * Deformation scale; below 0, as
@@ -168,6 +180,26 @@ public:
   void set_tone_curve(Viewport::ToneCurve curve);
   /*! \brief the exposure of the image in stops, as View > Exposure */
   void set_exposure(float stops);
+  /*! \brief see Viewport::set_gpu_profile; before the window is shown */
+  void set_gpu_profile(bool profile);
+  /*! \brief DLSS on in a mode, or off, for this session, over the
+   * settings (Settings::is_dlss_enabled, Settings::get_dlss_quality), and
+   * for images and videos too (Viewport::set_dlss_offscreen) */
+  void set_dlss(bool enabled, Dlss::Quality quality);
+  /*! \brief DLSS Ray Reconstruction on or off for this session, over the
+   * settings (Settings::is_ray_reconstruction_enabled), and for images and
+   * videos too (Viewport::set_dlss_offscreen) */
+  void set_ray_reconstruction(bool enabled);
+  /*! \brief the motion blur for this session, over the settings
+   * (Settings::get_motion_blur), see Viewport::set_motion_blur */
+  void set_motion_blur(Viewport::MotionBlur blur);
+  /*! \brief the shutter angle (degrees) for this session, over the
+   * settings (Settings::get_shutter_angle) */
+  void set_shutter_angle(float degrees);
+  /*! \brief the output scale of the ray traced view for this session, over
+   * the settings (Settings::get_output_scale); images and videos use it
+   * with --dlss or --denoiser (Viewport::set_dlss_offscreen) */
+  void set_output_scale(float scale);
 
   /*! \brief write the model, with the edits made to its parameters, to a
    * JSON file (File > Save model as); the objects of each array keep the
@@ -371,8 +403,22 @@ private:
   bool SetRollPitchYaw(SliderHandle& handle, double value);
   void UpdateStatus();
 
+  /*! \brief the listener of the run's sound: the viewport's camera */
+  SoundTracks::Listener CameraListener() const;
+  /*! \brief the sound of video frame frame of a video's sound track, from
+   * its time to the next frame's, the camera moving from where it was for
+   * the frame to where it is for the next */
+  void WriteVideoSound(VideoEncoder& encoder, int frame, int frame_rate,
+                       double time, double next_time,
+                       const SoundTracks::Listener& from,
+                       const SoundTracks::Listener& to);
+
   Simulation simulation_;
   Viewport* viewport_ = nullptr;
+  /*! the run's sound, as heard from the camera; null without an audio
+   * output (or without Qt Multimedia) */
+  std::unique_ptr<AudioPlayer> audio_;
+  QAction* sound_action_ = nullptr; /*!< View > Sound */
 
   QTabWidget* tab_widget_ = nullptr;
   QTreeWidget* tree_widget_ = nullptr;
@@ -612,6 +658,7 @@ private:
   } playback_panel_;
 
   QAction* floor_action_ = nullptr; /*!< View > Floor */
+  QAction* overlay_action_ = nullptr; /*!< View > Overlay */
   /*! View > Smooth deformable terrain */
   QAction* smooth_terrain_action_ = nullptr;
   QAction* particle_surface_action_ = nullptr;

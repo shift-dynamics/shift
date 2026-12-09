@@ -113,6 +113,13 @@ struct SceneMesh {
   /*! cut out where the base color texture's alpha is below this (leaves,
    * blades of grass); 0 for none */
   float alpha_cutoff = 0.f;
+  /*! the share of the light on it that its retroreflective sheeting
+   * returns toward where the light came from (signs and markers, as the
+   * pavement markers of a road do), 0 for none */
+  float retroreflective = 0.f;
+  /*! the light it gives off of itself (linear RGB, a glTF material's
+   * emissive), added to its shading, as the lit lens of a traffic signal */
+  ksl_vec3f_t emissive = ksl_vec3f(0.f, 0.f, 0.f);
 
   // texture layers in Scene::texture_layers, -1 if none; texture values
   // multiply the factors above
@@ -208,9 +215,27 @@ struct SceneTerrain {
   /*! 0: z holds every control point; else the side of the square tiles
    * of a sparse terrain, which holds only the tiles with control points */
   int tile_size = 0;
-  /*! of a sparse terrain, its tiles along x by along y, x fastest: the
-   * index of each tile in z, -1 for one with no control points */
+  /*! of a sparse terrain, the tables of its levels one after the other
+   * (levels): of each its tiles along x by along y, x fastest, the index
+   * of each tile in z, -1 for one with no control points */
   std::vector<int32_t> tile_table;
+  /*! \brief a level of a sparse terrain (terrain::Basic::get_level), its
+   * control points 2^l times x_scale and y_scale apart, the first at the
+   * origin of the terrain frame */
+  struct Level {
+    int width = 0;   /*!< control points along x */
+    int height = 0;  /*!< control points along y */
+    int tiles_x = 0; /*!< tiles along x */
+    int tiles_y = 0; /*!< tiles along y */
+    int table = 0;   /*!< the first entry of its table in tile_table */
+  };
+  /*! of a sparse terrain its levels, the finest (width by height) first;
+   * the surface at a point is that of the finest with the control points
+   * about it, as terrain::Basic::LocalZ finds it */
+  std::vector<Level> levels;
+  /*! \brief the extent of the surface along x and y (m), of all levels */
+  float x_extent() const;
+  float y_extent() const;
   /*! the z of a missing control point */
   static constexpr float kMissingZ = 3.0e38f;
   float x_scale = 1.f; /*!< spacing of the control points (m) */
@@ -273,6 +298,93 @@ struct SceneMaterialMap {
   /*! the index of a sample with no material */
   static constexpr uint8_t kMissing = 0xff;
   std::vector<SceneGroundMaterial> materials;
+
+  /*! \brief a level of the aerial image over the map
+   * (core::terrain::MapImage): its samples over a box of them */
+  struct ImageLevel {
+    int i0 = 0, j0 = 0;        /*!< the first sample of the box */
+    int width = 0, height = 0; /*!< samples of the box along x, y */
+    /*! the samples, x fastest, each 8 bit sRGB red, green, blue and alpha
+     * from the least significant byte (unpackUnorm4x8); 0, transparent
+     * black, where the level has none */
+    std::vector<uint32_t> pixels;
+    /*! the heights above the ground at the samples, in units of
+     * image_height_scale, as pixels; empty for none */
+    std::vector<uint8_t> heights;
+  };
+  /*! the levels of the image, level l spaced 2^l image_x_scale by 2^l
+   * image_y_scale, sample (i, j) at x, y of the terrain frame (2^l
+   * image_x_scale i, 2^l image_y_scale j); empty for no image */
+  std::vector<ImageLevel> image;
+  float image_x_scale = 1.f;
+  float image_y_scale = 1.f;
+  float image_height_scale = 0.f; /*!< m of a unit of the heights */
+
+  /*! \brief a road whose lane markings are painted on the map
+   * (core::terrain::Road): its half width and its lines (m), each line's
+   * middle the distance from the middle of the road, and their colors
+   * (linear) */
+  struct Road {
+    float half_width = 0.f;
+    float center_line = 0.f; /*!< middle of each of the double line */
+    float center_width = 0.f;
+    float edge_line = 0.f; /*!< middle of each line along an edge */
+    float edge_width = 0.f;
+    ksl_vec3f_t center_color = ksl_vec3f(0.f, 0.f, 0.f);
+    ksl_vec3f_t edge_color = ksl_vec3f(0.f, 0.f, 0.f);
+    /*! the pavement markers: from one (or pair) to the next along the
+     * road (0 for none), the first half a spacing along; from the middle
+     * to each of a pair (0 for one on the middle), how much further along
+     * the left one is; the length and width of each, their color
+     * (linear) and height; and the recess of each: its length, that of its
+     * floor, its width (0 length for none) and its depth */
+    float marker_spacing = 0.f;
+    float marker_offset = 0.f;
+    float marker_stagger = 0.f;
+    float marker_length = 0.f;
+    float marker_width = 0.f;
+    ksl_vec3f_t marker_color = ksl_vec3f(0.f, 0.f, 0.f);
+    float recess_length = 0.f;
+    float recess_flat = 0.f;
+    float recess_width = 0.f;
+    float marker_height = 0.f;
+    float recess_depth = 0.f;
+    /*! 1 for non-reflective domes, marker_length across, 0 for
+     * retroreflective blocks */
+    float marker_dome = 0.f;
+    /*! the asphalt berms along its edges (core::terrain::Road): the
+     * height, crest, level top, base and offset from the edge of their
+     * section (m), and the stretches of each side, start and end along the
+     * road by start (m), none if empty */
+    float berm_height = 0.f;
+    float berm_crest = 0.f;
+    float berm_top = 0.f;
+    float berm_base = 0.f;
+    float berm_offset = 0.f;
+    std::vector<float> berm_right;
+    std::vector<float> berm_left;
+    /*! the asphalt, in materials: the material most found under the
+     * middle, -1 for none */
+    int material = -1;
+  };
+  std::vector<Road> roads;
+  /*! the middles of the roads as straight pieces, x0, y0, x1, y1 each (m,
+   * terrain frame), and the index in roads of each */
+  std::vector<float> road_pieces;
+  std::vector<int32_t> road_piece_road;
+  /*! the distance along its road of the start of each piece (m) */
+  std::vector<float> road_piece_station;
+  /*! a grid of squares road_cell (m) a side from road_origin (x, y of the
+   * terrain frame), road_cells_x by road_cells_y, x fastest: square k lists
+   * the pieces within reach of it (those nearest a point in it, within the
+   * half width of their road), road_cell_pieces[road_cell_start[k]] to
+   * road_cell_pieces[road_cell_start[k + 1] - 1] */
+  float road_origin[2] = {0.f, 0.f};
+  float road_cell = 0.f;
+  int road_cells_x = 0;
+  int road_cells_y = 0;
+  std::vector<int32_t> road_cell_start;
+  std::vector<int32_t> road_cell_pieces;
 };
 
 /*! \brief a light of the model (shift::core::light), attached to a frame
@@ -314,6 +426,36 @@ struct SceneInstance {
 /*! \brief renderable content of a model, in shift world coordinates (+z
  * down). Bodies that load the same mesh files share one SceneMesh and are
  * drawn as instances of it. */
+/*! \brief a readout of the overlay (shift::core::overlay::Readout) as the
+ * viewport draws it: where, how large and in what style; its text at the
+ * time shown comes with the poses (Poses::overlay) */
+struct SceneReadout {
+  float position[2] = {0.04f, 0.06f}; /*!< fractions of the frame, top left */
+  /*! the point of the readout at position: -1, 0 or 1 across (left, middle,
+   * right) and down (top, middle, bottom) */
+  int anchor[2] = {-1, -1};
+  float size = 0.05f; /*!< height of the number, fraction of the frame's */
+  float units_size = 0.6f; /*!< of size */
+  float label_size = 0.6f; /*!< of size */
+  std::string font;        /*!< family; empty: Inter */
+  int weight = 600;        /*!< of the number, as CSS: 400, 600 or 700 */
+  float color[4] = {1.f, 1.f, 1.f, 1.f};
+  float label_color[4] = {1.f, 1.f, 1.f, 0.75f};
+  float background[4] = {0.f, 0.f, 0.f, 0.45f};
+  float shadow[4] = {0.f, 0.f, 0.f, 0.6f};
+};
+
+/*! \brief the text of a readout at the time shown */
+struct OverlayText {
+  std::string label;
+  std::string number;
+  std::string units;
+  bool operator==(const OverlayText& other) const {
+    return label == other.label && number == other.number &&
+           units == other.units;
+  }
+};
+
 struct Scene {
   static constexpr int kTextureSize = 1024;
   /*! the side of the images larger than kTextureSize (large_texture_layers),
@@ -349,6 +491,8 @@ struct Scene {
 
   /*! the lights of the model; the viewer draws them in place of its sun */
   std::vector<SceneLight> lights;
+  /*! the readouts of the overlay of the model, in the order drawn */
+  std::vector<SceneReadout> readouts;
   /*! IES distributions over kIesVertical vertical angles, 0 (the nadir,
    * -z of the light frame) to pi, by kIesHorizontal horizontal angles, 0
    * to 2 pi inclusive, vertical fastest; normalized to a peak of 1 */
@@ -452,6 +596,8 @@ struct Poses {
   /*! the intensity of each of Scene::lights at the time (a controller may
    * change it, as a brake lamp); empty: SceneLight::intensity */
   std::vector<float> lights;
+  /*! the text of each of Scene::readouts at the time */
+  std::vector<OverlayText> overlay;
 };
 
 /*! \brief a rectangle of control points of a terrain (SceneTerrain) that
@@ -593,10 +739,21 @@ constexpr float kSceneBoundsSurroundings = 10.f;
 
 /*! \brief world space bounding box of the model's meshes in the given
  * poses, to frame it: those of its moving bodies, and of the fixed body
- * those no larger than kSceneBoundsSurroundings times them; not the
+ * those no larger than kSceneBoundsSurroundings times them and no farther
+ * from them than that; not the
  * terrains, the scenery or the land about the model */
 void SceneBounds(const Scene& scene, const Poses& poses, ksl_vec3f_t& box_min,
                  ksl_vec3f_t& box_max);
+
+/*! \brief the instances SceneBounds may frame: of the model, not of the
+ * terrains or the scenery placed on them, of which there may be many */
+std::vector<int> SceneModelInstances(const Scene& scene);
+
+/*! \brief SceneBounds over the instances SceneModelInstances gave, to
+ * frame the model often without going through all the scene's instances */
+void SceneBounds(const Scene& scene, const Poses& poses,
+                 const std::vector<int>& model_instances,
+                 ksl_vec3f_t& box_min, ksl_vec3f_t& box_max);
 
 /*! \brief the bounding sphere of all the meshes drawn in the given poses,
  * the terrains and the land about the model too, but the scenery; radius 0

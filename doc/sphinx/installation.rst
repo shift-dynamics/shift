@@ -150,8 +150,29 @@ DLSS needs an NVIDIA RTX GPU and a recent driver. The viewer checks at start;
 anywhere else it says why in the log and keeps its own anti-aliasing.
 **Edit → Settings** turns DLSS off or picks its mode, from DLAA (anti-aliasing
 at full resolution) to Ultra Performance (the fewest pixels traced), and
-shows the resolution each mode traces at. Saved images and videos are always
-traced at full resolution, so they do not depend on the setting.
+shows the resolution each mode traces at. Saved images and videos are
+traced at full resolution, so they do not depend on the setting, unless
+``--dlss MODE`` is given on the command line.
+
+On a large screen, *Ray traced output* in the same dialog makes the ray
+traced view at a share of the window's width and height and scales it up to
+fill the window with a cubic filter; DLSS's modes and the ray tracing
+resolution are then shares of that smaller output. The rays traced go about
+as the square of the share: at 50 %, a quarter of them. Text and the overlay
+are still drawn at the window's resolution. ``--output-scale SHARE`` sets
+it for one session.
+
+The same dialog chooses the *Denoiser* of the ray traced view while DLSS is
+on. *Shift's own* removes the noise of each frame's few rays with the
+viewer's denoiser, and DLSS then fills in the window's resolution. *NVIDIA
+DLSS Ray Reconstruction* (DLSS-RR) instead receives the noisy image together
+with the color, normal and roughness of the surface seen in each pixel, and
+one neural network both removes the noise and fills in the resolution. It
+keeps reflections and lighting detail closer to the fully converged image,
+and on an RTX 5060 Ti it takes slightly less time than the viewer's denoiser
+and DLSS together. ``--dlss MODE`` and ``--denoiser shift|ray_reconstruction``
+choose both for one session, and for ``--image`` and ``--video`` too, so
+that the two denoisers can be compared on the same frame.
 
 Running a model
 ---------------

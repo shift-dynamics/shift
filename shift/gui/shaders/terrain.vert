@@ -17,6 +17,8 @@ layout(std140, binding = 6) uniform Terrain {
   vec4 tessellation; // w = cells along a side of a patch of a sparse terrain
   vec4 scale;
   ivec4 samples; // w = side of the tiles of a sparse terrain, 0 if not
+  ivec4 levels[12]; // of a sparse terrain (terrain_common.glsl)
+  ivec4 level_count;
 } terrain;
 
 layout(std430, binding = 10) readonly buffer TerrainTiles {
@@ -29,7 +31,7 @@ void main() {
   int size = terrain.samples.w;
   if(size > 0) {
     float cells = terrain.tessellation.w;
-    int first = tiles.header.x * tiles.header.y + 2 * gl_InstanceIndex;
+    int first = tiles.header.x + 2 * gl_InstanceIndex;
     int packed = tiles.data[first];
     uint lod = uint(tiles.data[first + 1]);
     vec2 patch_index = vec2(float(packed & 0xffff), float(packed >> 16));

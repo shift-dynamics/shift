@@ -1,6 +1,7 @@
 /* the records shaders share must have the same layout in each. The
-instances (RtInstance in viewport.cc) are read by raytrace.comp and by the
-denoiser's temporal and TAA passes, and a field
+instances (RtInstance in viewport.cc) are read by raytrace.comp, by the
+pass that writes the hardware ray tracer's instances (rt_instances.comp),
+and by the denoiser's temporal and TAA passes, and a field
 missing from one of them shifts every instance after the first, so that the
 denoiser reprojects the bodies through the poses of others */
 
@@ -44,13 +45,24 @@ static std::vector<std::string> Fields(const std::string& shader,
 TEST(ShaderLayouts, InstancesMatchTheRayTracer) {
   const auto fields = Fields("raytrace.comp", "Instance");
   ASSERT_FALSE(fields.empty());
-  /* mat4 x 3 (48 floats), vec4 x 8, ivec4 x 4 and vec4[2] (56): 416 bytes,
-  the size of RtInstance */
-  EXPECT_EQ(fields.size(), 16u);
-  for(const char* shader :
-      {"svgf_temporal.comp", "svgf_taa.comp", "dlss_prepare.comp"}) {
+  /* mat4 x 3 (48 floats), vec4 x 10, ivec4 x 6 and vec4[2] (72): 480
+  bytes, the size of RtInstance */
+  EXPECT_EQ(fields.size(), 20u);
+  for(const char* shader : {"svgf_temporal.comp", "svgf_taa.comp",
+                            "dlss_prepare.comp", "rr_prepare.comp",
+                            "rt_instances.comp"}) {
     EXPECT_EQ(Fields(shader, "Instance"), fields) << shader;
   }
+}
+
+/* the levels of detail that camera rays see (RtCameraLod in viewport.cc),
+which the ray tracer and the pass that writes the hardware ray tracer's
+instances choose alike */
+TEST(ShaderLayouts, CameraLevelsMatch) {
+  const auto fields = Fields("raytrace.comp", "CameraLod");
+  /* ivec4, float, int x 3: 32 bytes */
+  EXPECT_EQ(fields.size(), 5u);
+  EXPECT_EQ(Fields("rt_instances.comp", "CameraLod"), fields);
 }
 
 /* the material of a mesh (MaterialUniforms in viewport.cc) is declared by
@@ -123,10 +135,11 @@ TEST(ShaderLayouts, FramesMatchInTheFragmentShaders) {
 }
 
 /* the material maps of the terrains (GroundBuffer in viewport.cc): their
-records in ground.glsl, 96 and 48 bytes */
+records in ground.glsl, 160 and 48 bytes */
 TEST(ShaderLayouts, GroundRecords) {
-  const std::vector<std::string> map = {"mat4 world_to_map", "vec4 scale",
-                                        "ivec4 size"};
+  const std::vector<std::string> map = {
+    "mat4 world_to_map", "vec4 scale", "ivec4 size", "vec4 image_scale",
+    "ivec4 image", "vec4 road_grid", "ivec4 roads"};
   const std::vector<std::string> material = {"vec4 color", "vec4 scale",
                                              "ivec4 layers"};
   EXPECT_EQ(Fields("ground.glsl", "GroundMap"), map);
@@ -138,8 +151,8 @@ TEST(ShaderLayouts, GroundRecords) {
 (terrain_common.glsl) alike */
 TEST(ShaderLayouts, TerrainBlocksMatch) {
   const auto uniforms = Block("terrain_common.glsl", "Terrain");
-  /* mat4 and vec4 x 3, ivec4: 128 bytes */
-  ASSERT_EQ(uniforms.size(), 5u);
+  /* mat4 and vec4 x 3, ivec4, ivec4[12], ivec4: 336 bytes */
+  ASSERT_EQ(uniforms.size(), 7u);
   EXPECT_EQ(Block("terrain.vert", "Terrain"), uniforms);
   auto tiles = [](const std::string& shader) {
     std::ifstream in(std::string(SHIFT_ROOT_DIR) + "/shift/gui/shaders/" +

@@ -113,6 +113,30 @@ bool shift::gui::Settings::Load(const std::string& path, std::string* error) {
     }
     lod_tolerance = number.asDouble();
   }
+  double export_lod_tolerance = kDefaultExportLodTolerance;
+  if(json.isMember("export_lod_tolerance")) {
+    const Json::Value& number = json["export_lod_tolerance"];
+    if(!number.isNumeric() || number.asDouble() < 0.0) {
+      if(error) {
+        *error = path + ": export_lod_tolerance must be a number of pixels, "
+                        "0 or more";
+      }
+      return false;
+    }
+    export_lod_tolerance = number.asDouble();
+  }
+  double export_draw_distance_scale = kDefaultExportDrawDistanceScale;
+  if(json.isMember("export_draw_distance_scale")) {
+    const Json::Value& number = json["export_draw_distance_scale"];
+    if(!number.isNumeric() || number.asDouble() < 1.0) {
+      if(error) {
+        *error = path + ": export_draw_distance_scale must be a factor of 1 "
+                        "or more";
+      }
+      return false;
+    }
+    export_draw_distance_scale = number.asDouble();
+  }
   double render_scale = kDefaultRenderScale;
   if(json.isMember("render_scale")) {
     const Json::Value& number = json["render_scale"];
@@ -125,6 +149,19 @@ bool shift::gui::Settings::Load(const std::string& path, std::string* error) {
       return false;
     }
     render_scale = number.asDouble();
+  }
+  double output_scale = 1.0;
+  if(json.isMember("output_scale")) {
+    const Json::Value& number = json["output_scale"];
+    if(!number.isNumeric() || number.asDouble() < kMinimumRenderScale ||
+       number.asDouble() > 1.0) {
+      if(error) {
+        *error = path + ": output_scale must be a number from " +
+                 std::to_string(kMinimumRenderScale) + " to 1";
+      }
+      return false;
+    }
+    output_scale = number.asDouble();
   }
   QColor joint_color = get_default_joint_color();
   if(json.isMember("joint_color")) {
@@ -204,6 +241,16 @@ bool shift::gui::Settings::Load(const std::string& path, std::string* error) {
       return false;
     }
   }
+  bool ray_reconstruction = false;
+  if(json.isMember("ray_reconstruction")) {
+    if(!json["ray_reconstruction"].isBool()) {
+      if(error) {
+        *error = path + ": ray_reconstruction must be true or false";
+      }
+      return false;
+    }
+    ray_reconstruction = json["ray_reconstruction"].asBool();
+  }
   bool tone_aces = false;
   if(json.isMember("tone_mapping")) {
     const Json::Value& curve = json["tone_mapping"];
@@ -225,6 +272,32 @@ bool shift::gui::Settings::Load(const std::string& path, std::string* error) {
       return false;
     }
     exposure = json["exposure"].asDouble();
+  }
+  int motion_blur = 0;
+  if(json.isMember("motion_blur")) {
+    const Json::Value& blur = json["motion_blur"];
+    const std::string name = blur.isString() ? blur.asString() : "";
+    if(name != "off" && name != "fast" && name != "shutter") {
+      if(error) {
+        *error = path + ": motion_blur must be \"off\", \"fast\" or "
+                        "\"shutter\"";
+      }
+      return false;
+    }
+    motion_blur = name == "off" ? 0 : name == "fast" ? 1 : 2;
+  }
+  double shutter_angle = 180.0;
+  if(json.isMember("shutter_angle")) {
+    const Json::Value& number = json["shutter_angle"];
+    if(!number.isNumeric() || number.asDouble() < 1.0 ||
+       number.asDouble() > 360.0) {
+      if(error) {
+        *error = path + ": shutter_angle must be a number of degrees from 1 "
+                        "to 360";
+      }
+      return false;
+    }
+    shutter_angle = number.asDouble();
   }
   // true or false at key, default if the file has none
   auto boolean = [&](const char* key, bool& value) {
@@ -268,6 +341,8 @@ bool shift::gui::Settings::Load(const std::string& path, std::string* error) {
   frame_scale_ = frame_scale;
   tone_aces_ = tone_aces;
   exposure_ = exposure;
+  motion_blur_ = motion_blur;
+  shutter_angle_ = shutter_angle;
   smooth_terrain_ = smooth_terrain;
   soil_surface_ = soil_surface;
   flex_mesh_surface_ = flex_mesh_surface;
@@ -278,9 +353,13 @@ bool shift::gui::Settings::Load(const std::string& path, std::string* error) {
   joint_color_ = joint_color;
   joint_thickness_ = joint_thickness;
   lod_tolerance_ = lod_tolerance;
+  export_lod_tolerance_ = export_lod_tolerance;
+  export_draw_distance_scale_ = export_draw_distance_scale;
   render_scale_ = render_scale;
+  output_scale_ = output_scale;
   dlss_enabled_ = dlss_enabled;
   dlss_quality_ = dlss_quality;
+  ray_reconstruction_enabled_ = ray_reconstruction;
   json_ = file_json;
   return true;
 }
@@ -317,11 +396,19 @@ bool shift::gui::Settings::Save(const std::string& path,
   put("safety_factor_minimum", safety_minimum_);
   put("safety_factor_maximum", safety_maximum_);
   put("lod_tolerance", lod_tolerance_);
+  put("export_lod_tolerance", export_lod_tolerance_);
+  put("export_draw_distance_scale", export_draw_distance_scale_);
   put("render_scale", render_scale_);
+  put("output_scale", output_scale_);
   put("dlss", dlss_enabled_);
   put("dlss_mode", Dlss::get_quality_key(dlss_quality_));
+  put("ray_reconstruction", ray_reconstruction_enabled_);
   put("tone_mapping", tone_aces_ ? "aces" : "reinhard");
   put("exposure", exposure_);
+  put("motion_blur", motion_blur_ == 0   ? "off"
+                     : motion_blur_ == 1 ? "fast"
+                                         : "shutter");
+  put("shutter_angle", shutter_angle_);
   put("smooth_terrain", smooth_terrain_);
   put("soil_surface", soil_surface_);
   put("deformation_scale", deformation_scale_);

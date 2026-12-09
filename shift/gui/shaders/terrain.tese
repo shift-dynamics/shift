@@ -23,9 +23,14 @@ layout(location = 5) flat out mat3 body_rotation;
 #include "terrain_common.glsl"
 
 void main() {
+  // from the corner along each side: of a sparse terrain the corners and
+  // sides are dyadic, and the steps i / n of equal spacing too, so a vertex
+  // that patches side by side share is the same float in each, wherever
+  // the terrain reaches (a blend of the corners rounds differently in each,
+  // and the gaps show as dots along the edges)
   vec2 u = gl_TessCoord.xy;
-  vec2 xy = mix(mix(patch_xy[0], patch_xy[1], u.x),
-                mix(patch_xy[2], patch_xy[3], u.x), u.y);
+  vec2 xy = patch_xy[0] + u * vec2(patch_xy[1].x - patch_xy[0].x,
+                                   patch_xy[2].y - patch_xy[0].y);
   vec2 slope;
   float z = LocalZ(xy, slope);
   vec3 world = (terrain.pose * vec4(xy, z, 1.0)).xyz;

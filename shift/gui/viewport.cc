@@ -1,4 +1,5 @@
 #include "shift/gui/viewport.h"
+#include "shift/gui/overlay_layer.h"
 
 #include "shift/core/log.h"
 #include "shift/gui/opacity_micromap.h"
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
@@ -93,6 +95,9 @@ static constexpr int kFluidBlurLevels =
 static constexpr float kFluidBlurMaxPixels = 64.f;
 static_assert(kFluidBlurLevels % 2 == 0, "the last level writes [0]");
 
+/*! the most levels of a sparse terrain the shaders take */
+static constexpr int kMaxTerrainLevels = 12;
+
 /*! per terrain, see terrain_common.glsl */
 struct TerrainUniforms {
   float pose[16];
@@ -101,14 +106,23 @@ struct TerrainUniforms {
                          // maximum level
   float scale[4];        // spacing of the control points (m)
   int32_t samples[4];    // control points along x, y; 1: bicubic
+  // of a sparse terrain, each level: control points along x, y, tiles
+  // along x, the first entry of its table
+  int32_t levels[kMaxTerrainLevels][4];
+  int32_t level_count[4]; // x: levels (1 for a dense terrain)
 };
-static_assert(sizeof(TerrainUniforms) == 128);
+static_assert(sizeof(TerrainUniforms) == 144 + 16 * kMaxTerrainLevels);
 
 /* a terrain patch covers this many control point cells a side; the
 tessellator divides it into up to kTerrainMaximumLevel segments a side */
 static constexpr int kTerrainPatchCells = 4;
 static constexpr float kTerrainMaximumLevel = 64.f;
 static constexpr float kTerrainPixelsPerEdge = 6.f;
+/* a patch of a sparse terrain is divided into this many segments a side,
+half as many along a side beside a larger patch */
+static constexpr int kTerrainPatchSegments = 16;
+/* the most patches of a sparse terrain drawn in a view */
+static constexpr int kTerrainMaximumPatches = 1 << 17;
 
 /*! CAD tessellation and edges, see cad_uniforms.glsl */
 struct CadUniforms {
@@ -157,7 +171,8 @@ struct MaterialUniforms {
   int32_t surface_layers[4]; // base color and normal of surfaces 0 and 1
   float surface[2][4]; // x = 1 / texture scale, y = normal scale, z = noise
                        // level, w = 1 / patch size
-  float emission[4]; // rgb: factor of the base color added to the shading
+  float emission[4]; // rgb: factor of the base color added to the shading,
+                     // w: retroreflective share (SceneMesh)
   float holes[4][4]; // of a terrain, in its uv: x0, y0, x1, y1 (SceneMesh)
   float flex[4]; // x = 1: a flexible body's stress drawn (FlexUpdate)
 };
@@ -175,6 +190,16 @@ struct GroundMapData {
                    // w = side of the tiles of a sparse map, 0 if not
   int32_t size[4]; // samples along x, y; first index byte (of a sparse
                    // map, of its table of tiles), first material
+  float image_scale[4]; // x, y = spacing of the image's first level (m),
+                        // z = m of a unit of its heights, w = the most
+                        // of them (m), 0 for none
+  int32_t image[4];     // x = first word of the table of its levels, y =
+                        // its levels, 0 for no image
+  float road_grid[4];   // x, y = the corner of the grid of its roads
+                        // (terrain frame), z = 1 / side of its squares
+  int32_t roads[4];     // x = first word of the table of its roads, y = of
+                        // the grid's starts, z, w = squares along x, y (w =
+                        // 0 for no roads)
 };
 struct GroundBuffer {
   int32_t counts[4];
@@ -182,55 +207,8 @@ struct GroundBuffer {
   GroundMaterialData materials[shift::gui::Scene::kMaxGroundMaterials];
 };
 static_assert(sizeof(GroundMaterialData) == 48);
-static_assert(sizeof(GroundMapData) == 96);
-static_assert(sizeof(GroundBuffer) == 16 + 8 * 96 + 64 * 48);
-
-/*! whether the surface is whole under each patch of cells a side of a
- * sparse terrain (SceneTerrain::tile_size), as terrain::Basic::LocalZ sees
- * it: the bilinear surface needs the corners of each cell, the bicubic the
- * 4 x 4 control points around it. patches_x by patches_y, x fastest. */
-static std::vector<uint8_t>
-WholeTerrainPatches(const shift::gui::SceneTerrain& terrain, int cells,
-                    int& patches_x, int& patches_y) {
-  const int size = terrain.tile_size;
-  const int tiles_x = (terrain.width + size - 1) / size;
-  auto missing = [&](int i, int j) {
-    i = std::clamp(i, 0, terrain.width - 1);
-    j = std::clamp(j, 0, terrain.height - 1);
-    const int index = terrain.tile_table[size_t(j / size) * size_t(tiles_x) +
-                                         size_t(i / size)];
-    if(index < 0) {
-      return true;
-    }
-    const float z =
-      terrain.z[size_t(index) * size * size + size_t(j % size) * size +
-                size_t(i % size)];
-    return z >= shift::gui::SceneTerrain::kMissingZ;
-  };
-  const int ring = terrain.bicubic ? 1 : 0;
-  patches_x = (terrain.width - 1 + cells - 1) / cells;
-  patches_y = (terrain.height - 1 + cells - 1) / cells;
-  std::vector<uint8_t> whole(size_t(patches_x) * size_t(patches_y), 0);
-  for(int pj = 0; pj < patches_y; pj++) {
-    for(int pi = 0; pi < patches_x; pi++) {
-      const int i0 = pi * cells, j0 = pj * cells;
-      if(terrain.tile_table[size_t(j0 / size) * size_t(tiles_x) +
-                            size_t(i0 / size)] < 0) {
-        continue; // a patch is within a tile
-      }
-      const int i1 = std::min(i0 + cells, terrain.width - 1);
-      const int j1 = std::min(j0 + cells, terrain.height - 1);
-      bool is_whole = true;
-      for(int j = j0 - ring; j <= j1 + ring && is_whole; j++) {
-        for(int i = i0 - ring; i <= i1 + ring && is_whole; i++) {
-          is_whole = !missing(i, j);
-        }
-      }
-      whole[size_t(pj) * size_t(patches_x) + size_t(pi)] = is_whole ? 1 : 0;
-    }
-  }
-  return whole;
-}
+static_assert(sizeof(GroundMapData) == 160);
+static_assert(sizeof(GroundBuffer) == 16 + 8 * 160 + 64 * 48);
 
 void shift::gui::Viewport::SelectTerrainPatches(GpuTerrain& gpu,
                                                 const SceneTerrain& terrain,
@@ -238,161 +216,79 @@ void shift::gui::Viewport::SelectTerrainPatches(GpuTerrain& gpu,
                                                 const float planes[6][4],
                                                 float pixels_per_angle) {
   gpu.drawn.clear();
-  const int size = terrain.tile_size;
-  const int levels = int(gpu.whole.size()); // sizes of patch, up to a tile
   const float sx = terrain.x_scale, sy = terrain.y_scale;
-  // the vertex spacing, log2 of the cells, for a distance (m) from the eye:
-  // a triangle edge about kTerrainPixelsPerEdge pixels on screen, from a
-  // quarter of a cell to a tile
-  const float cells_per_meter =
-    kTerrainPixelsPerEdge / (pixels_per_angle * std::min(sx, sy));
-  const int finest = -2;
-  const int coarsest = levels - 1 + 2; // log2(size / kTerrainPatchCells) + 2
-  auto spacing = [&](float distance) {
-    const float cells = distance * cells_per_meter;
-    const int g = cells > 0.f ? int(std::floor(std::log2(cells))) : finest;
-    return std::clamp(g, finest, coarsest);
+  const float x_end = terrain.x_extent(), y_end = terrain.y_extent();
+  // the box of node (m, a, b), its z widened by a margin: the surface keeps
+  // within its control points
+  auto box = [&](int m, long a, long b, const TerrainTree::Node& node,
+                 float lo[3], float hi[3]) {
+    const float cells = std::ldexp(1.f, m);
+    lo[0] = float(a) * cells * sx;
+    lo[1] = float(b) * cells * sy;
+    hi[0] = std::min(lo[0] + cells * sx, x_end);
+    hi[1] = std::min(lo[1] + cells * sy, y_end);
+    const float margin = 1.f + 0.1f * (node.z1 - node.z0);
+    lo[2] = node.z0 - margin;
+    hi[2] = node.z1 + margin;
   };
-  // the range of z of the tiles on either side of a line between them, or
-  // of the one tile that a line within it crosses: alike for the patches
-  // on either side
-  auto z_range = [&](int ta, int tb, int other, bool along_x, float& lo,
-                     float& hi) {
-    lo = INFINITY;
-    hi = -INFINITY;
-    for(int t : {ta, tb}) {
-      const size_t index = along_x ? size_t(other) * size_t(gpu.tiles_x) + t
-                                   : size_t(t) * size_t(gpu.tiles_x) + other;
-      if(!std::isnan(gpu.tile_z_min[index])) {
-        lo = std::min(lo, gpu.tile_z_min[index]);
-        hi = std::max(hi, gpu.tile_z_max[index]);
-      }
+  // a node is divided while its segments would be longer on screen than
+  // kTerrainPixelsPerEdge pixels, down to a quarter of a cell of the finest
+  // level in it
+  const float meters_per_pixel = 1.f / pixels_per_angle;
+  auto split = [&](int m, long a, long b, const TerrainTree::Node& node) {
+    if(m <= node.finest + 2) {
+      return false;
     }
-  };
-  auto clamp_z = [](float z, float lo, float hi) {
-    return lo <= hi ? std::clamp(z, lo, hi) : z;
-  };
-  // the spacing along the vertical line i (cells) within tile row ty, and
-  // along the horizontal line j within tile column tx
-  auto vertical = [&](int i, int ty) {
-    const int ta = std::clamp((i - 1) / size, 0, gpu.tiles_x - 1);
-    const int tb = std::clamp(i / size, 0, gpu.tiles_x - 1);
-    float lo, hi;
-    z_range(ta, tb, ty, true, lo, hi);
-    const float y0 = float(ty * size) * sy;
-    const float y1 = float(std::min((ty + 1) * size, terrain.height - 1)) * sy;
-    const float dx = eye.x - float(i) * sx;
-    const float dy = eye.y - std::clamp(eye.y, y0, y1);
-    const float dz = eye.z - clamp_z(eye.z, lo, hi);
-    return spacing(std::sqrt(dx * dx + dy * dy + dz * dz));
-  };
-  auto horizontal = [&](int j, int tx) {
-    const int ta = std::clamp((j - 1) / size, 0, gpu.tiles_y - 1);
-    const int tb = std::clamp(j / size, 0, gpu.tiles_y - 1);
-    float lo, hi;
-    z_range(ta, tb, tx, false, lo, hi);
-    const float x0 = float(tx * size) * sx;
-    const float x1 = float(std::min((tx + 1) * size, terrain.width - 1)) * sx;
-    const float dy = eye.y - float(j) * sy;
-    const float dx = eye.x - std::clamp(eye.x, x0, x1);
-    const float dz = eye.z - clamp_z(eye.z, lo, hi);
-    return spacing(std::sqrt(dx * dx + dy * dy + dz * dz));
+    float lo[3], hi[3];
+    box(m, a, b, node, lo, hi);
+    float d2 = 0.f;
+    for(int k = 0; k < 3; k++) {
+      const float d = eye.at[k] - std::clamp(eye.at[k], lo[k], hi[k]);
+      d2 += d * d;
+    }
+    const float segment =
+      std::ldexp(1.f, m) * std::max(sx, sy) / float(kTerrainPatchSegments);
+    return segment > kTerrainPixelsPerEdge * meters_per_pixel *
+                       std::sqrt(d2);
   };
   // whether the box is (partly) in the view
-  auto visible = [&](float x0, float x1, float y0, float y1, float z0,
-                     float z1) {
+  auto visible = [&](const float lo[3], const float hi[3]) {
     for(int k = 0; k < 6; k++) {
       const float* p = planes[k];
-      const float x = p[0] >= 0.f ? x1 : x0;
-      const float y = p[1] >= 0.f ? y1 : y0;
-      const float z = p[2] >= 0.f ? z1 : z0;
+      const float x = p[0] >= 0.f ? hi[0] : lo[0];
+      const float y = p[1] >= 0.f ? hi[1] : lo[1];
+      const float z = p[2] >= 0.f ? hi[2] : lo[2];
       if(p[0] * x + p[1] * y + p[2] * z + p[3] < 0.f) {
         return false;
       }
     }
     return true;
   };
-  // the patches of 4 << k cells at patch (pi, pj) of their size, from the
-  // tiles down: each drawn whole, or as its quarters where it is only
-  // partly whole under it or would need more than 16 segments along an
-  // edge; z0, z1 the range of z of its tile
-  struct Node {
-    int k, pi, pj;
-    float z0, z1;
-  };
-  std::vector<Node> stack;
-  auto patch = [&](const Node& node) {
-    const int k = node.k, pi = node.pi, pj = node.pj;
-    const uint8_t whole =
-      gpu.whole[size_t(k)][size_t(pj) * size_t(gpu.whole_x[size_t(k)]) +
-                           size_t(pi)];
-    if(whole == 0) {
-      return;
+  std::vector<TerrainTree::Leaf> leaves;
+  gpu.tree.Leaves(2, split, leaves);
+  for(const TerrainTree::Leaf& leaf : leaves) {
+    float lo[3], hi[3];
+    box(leaf.m, leaf.a, leaf.b, leaf.node, lo, hi);
+    if(!visible(lo, hi)) {
+      continue;
     }
-    const int cells = kTerrainPatchCells << k;
-    const int i0 = pi * cells, j0 = pj * cells;
-    const int i1 = std::min(i0 + cells, terrain.width - 1);
-    const int j1 = std::min(j0 + cells, terrain.height - 1);
-    if(!visible(float(i0) * sx, float(i1) * sx, float(j0) * sy,
-                float(j1) * sy, node.z0, node.z1)) {
-      return;
+    if(int(gpu.drawn.size() / 2) >= kTerrainMaximumPatches) {
+      break;
     }
-    auto split = [&]() {
-      for(int q = 0; q < 4; q++) {
-        const int ci = 2 * pi + (q & 1), cj = 2 * pj + (q >> 1);
-        if(ci < gpu.whole_x[size_t(k - 1)] &&
-           (ci * (cells / 2) < terrain.width - 1) &&
-           (cj * (cells / 2) < terrain.height - 1)) {
-          stack.push_back({k - 1, ci, cj, node.z0, node.z1});
-        }
-      }
-    };
-    if(whole == 1) { // only partly whole: k > 0
-      split();
-      return;
+    // its corner in patches of kTerrainPatchCells, its size k (log2 of
+    // those patches) and the levels of its edges u = 0, v = 0, u = 1, v = 1
+    const int k = leaf.m - 2;
+    const long scale = 1L << k;
+    uint32_t edges = uint32_t(k);
+    for(int side = 0; side < 4; side++) {
+      const uint32_t level = (leaf.larger & (1 << side))
+                               ? kTerrainPatchSegments / 2
+                               : kTerrainPatchSegments;
+      edges |= level << (4 + 7 * side);
     }
-    const int tx = i0 / size, ty = j0 / size;
-    const int g[4] = {vertical(i0, ty), horizontal(j0, tx),
-                      vertical(i0 + cells, ty), horizontal(j0 + cells, tx)};
-    int edge[4];
-    int most = 0;
-    for(int e = 0; e < 4; e++) {
-      // cells / 2^g segments, at least 1 and at most kTerrainMaximumLevel
-      const long segments =
-        g[e] >= 0 ? long(cells) >> g[e] : long(cells) << -g[e];
-      edge[e] = int(std::clamp<long>(segments, 1,
-                                     long(kTerrainMaximumLevel)));
-      most = std::max(most, edge[e]);
-    }
-    if(k > 0 && most > 16) {
-      split();
-      return;
-    }
-    const int scale = 1 << k; // the corner in patches of the finest size
-    gpu.drawn.push_back(int32_t(pi * scale) | (int32_t(pj * scale) << 16));
-    gpu.drawn.push_back(int32_t(uint32_t(k) | uint32_t(edge[0]) << 4 |
-                                uint32_t(edge[1]) << 11 |
-                                uint32_t(edge[2]) << 18 |
-                                uint32_t(edge[3]) << 25));
-  };
-  const int top = levels - 1;
-  for(int ty = 0; ty < gpu.tiles_y; ty++) {
-    for(int tx = 0; tx < gpu.tiles_x; tx++) {
-      const size_t t = size_t(ty) * size_t(gpu.tiles_x) + size_t(tx);
-      if(std::isnan(gpu.tile_z_min[t])) {
-        continue;
-      }
-      // the surface keeps within its control points, and those of the
-      // ring of the next tiles, which a margin stands for
-      const float lo = gpu.tile_z_min[t], hi = gpu.tile_z_max[t];
-      const float margin = 1.f + 0.1f * (hi - lo);
-      stack.push_back({top, tx, ty, lo - margin, hi + margin});
-      while(!stack.empty()) {
-        const Node node = stack.back();
-        stack.pop_back();
-        patch(node);
-      }
-    }
+    gpu.drawn.push_back(int32_t(leaf.a * scale) |
+                        (int32_t(leaf.b * scale) << 16));
+    gpu.drawn.push_back(int32_t(edges));
   }
 }
 
@@ -439,6 +335,146 @@ static QByteArray GroundContents(const shift::gui::Scene& scene) {
     } else {
       m.size[2] = int32_t(bytes.size());
       bytes.insert(bytes.end(), map.indices.begin(), map.indices.end());
+    }
+    if(!map.image.empty()) {
+      /* the aerial image: a table of its levels, 6 words each (the first
+      sample of its box, its samples along x and y, the word of its first
+      sample, the word of its first height, four a word, -1 for none),
+      then their samples and heights */
+      bytes.resize((bytes.size() + 3) / 4 * 4, 0);
+      const size_t table = bytes.size() / 4;
+      m.image[0] = int32_t(table);
+      m.image[1] = int32_t(map.image.size());
+      m.image_scale[0] = map.image_x_scale;
+      m.image_scale[1] = map.image_y_scale;
+      m.image_scale[2] = map.image_height_scale;
+      size_t first = table + 6 * map.image.size();
+      std::vector<int32_t> entries;
+      uint8_t highest = 0;
+      for(const auto& level : map.image) {
+        entries.insert(entries.end(),
+                       {level.i0, level.j0, level.width, level.height,
+                        int32_t(first)});
+        first += level.pixels.size();
+        entries.push_back(level.heights.empty() ? -1 : int32_t(first));
+        first += (level.heights.size() + 3) / 4;
+        for(uint8_t h : level.heights) {
+          highest = std::max(highest, h);
+        }
+      }
+      m.image_scale[3] = map.image_height_scale * float(highest);
+      const size_t start = bytes.size();
+      bytes.resize(start + 4 * first - 4 * table, 0);
+      std::memcpy(&bytes[start], entries.data(), 4 * entries.size());
+      size_t at = start + 4 * entries.size();
+      for(const auto& level : map.image) {
+        std::memcpy(&bytes[at], level.pixels.data(), 4 * level.pixels.size());
+        at += 4 * level.pixels.size();
+        if(!level.heights.empty()) {
+          std::memcpy(&bytes[at], level.heights.data(), level.heights.size());
+          at += 4 * ((level.heights.size() + 3) / 4);
+        }
+      }
+    }
+    if(!map.road_cell_start.empty()) {
+      /* the roads: a table of them, kRoadWords words each (half width,
+      middle and width of the double line, of the edge lines, the colors of
+      both, the asphalt in the buffer's materials or -1, the spacing,
+      offset, stagger, length and width of the markers, their color, and
+      the length, floor and width of their recesses, the height of the
+      markers, the depth of the recesses, 1 for domes, the height, crest,
+      top, base and offset of the berms, and the word of the first stretch
+      of the berms on the right and their count, and on the left), the
+      pieces, kPieceWords words each (x0, y0, x1, y1, the distance along the
+      road of the start, the road), the starts of the squares' lists, the
+      words of their first entries, the lists, the word of each piece, and
+      the stretches of the berms, start and end along the road each */
+      constexpr size_t kRoadWords = 35;
+      constexpr size_t kPieceWords = 6;
+      bytes.resize((bytes.size() + 3) / 4 * 4, 0);
+      const size_t table = bytes.size() / 4;
+      const size_t pieces = table + kRoadWords * map.roads.size();
+      const size_t piece_count = map.road_piece_road.size();
+      const size_t starts = pieces + kPieceWords * piece_count;
+      const size_t lists = starts + map.road_cell_start.size();
+      const size_t stretches = lists + map.road_cell_pieces.size();
+      size_t stretch_words = 0;
+      for(const auto& road : map.roads) {
+        stretch_words += road.berm_right.size() + road.berm_left.size();
+      }
+      std::vector<uint32_t> words(stretches + stretch_words - table, 0);
+      auto put = [&](size_t word, float v) {
+        std::memcpy(&words[word - table], &v, 4);
+      };
+      for(size_t r = 0; r < map.roads.size(); r++) {
+        const auto& road = map.roads[r];
+        const size_t w = table + kRoadWords * r;
+        const float values[11] = {
+          road.half_width,     road.center_line,    road.center_width,
+          road.edge_line,      road.edge_width,     road.center_color.x,
+          road.center_color.y, road.center_color.z, road.edge_color.x,
+          road.edge_color.y,   road.edge_color.z};
+        for(size_t k = 0; k < 11; k++) {
+          put(w + k, values[k]);
+        }
+        words[w + 11 - table] = uint32_t(
+          road.material < 0 ? -1 : int32_t(materials) + road.material);
+        const float markers[14] = {
+          road.marker_spacing, road.marker_offset,  road.marker_stagger,
+          road.marker_length,  road.marker_width,   road.marker_color.x,
+          road.marker_color.y, road.marker_color.z, road.recess_length,
+          road.recess_flat,    road.recess_width,   road.marker_height,
+          road.recess_depth,   road.marker_dome};
+        for(size_t k = 0; k < 14; k++) {
+          put(w + 12 + k, markers[k]);
+        }
+      }
+      size_t next = stretches;
+      for(size_t r = 0; r < map.roads.size(); r++) {
+        const auto& road = map.roads[r];
+        const size_t w = table + kRoadWords * r;
+        const float berm[5] = {road.berm_height, road.berm_crest,
+                               road.berm_top, road.berm_base,
+                               road.berm_offset};
+        for(size_t k = 0; k < 5; k++) {
+          put(w + 26 + k, berm[k]);
+        }
+        size_t at = 31;
+        for(const auto* side : {&road.berm_right, &road.berm_left}) {
+          words[w + at - table] = uint32_t(next);
+          words[w + at + 1 - table] = uint32_t(side->size() / 2);
+          for(float v : *side) {
+            put(next++, v);
+          }
+          at += 2;
+        }
+      }
+      for(size_t k = 0; k < piece_count; k++) {
+        for(size_t c = 0; c < 4; c++) {
+          put(pieces + kPieceWords * k + c, map.road_pieces[4 * k + c]);
+        }
+        put(pieces + kPieceWords * k + 4, map.road_piece_station[k]);
+        words[pieces + kPieceWords * k + 5 - table] =
+          uint32_t(map.road_piece_road[k]);
+      }
+      for(size_t c = 0; c < map.road_cell_start.size(); c++) {
+        words[starts + c - table] =
+          uint32_t(lists + size_t(map.road_cell_start[c]));
+      }
+      for(size_t e = 0; e < map.road_cell_pieces.size(); e++) {
+        words[lists + e - table] =
+          uint32_t(pieces + kPieceWords * size_t(map.road_cell_pieces[e]));
+      }
+      const size_t start = bytes.size();
+      bytes.resize(start + 4 * words.size());
+      std::memcpy(&bytes[start], words.data(), 4 * words.size());
+      m.road_grid[0] = map.road_origin[0];
+      m.road_grid[1] = map.road_origin[1];
+      m.road_grid[2] = 1.f / map.road_cell;
+      m.roads[0] = int32_t(table);
+      m.roads[1] = int32_t(starts);
+      m.roads[2] = map.road_cells_x;
+      m.roads[3] = map.road_cells_y;
     }
     for(const auto& g : map.materials) {
       GroundMaterialData& d = header.materials[materials++];
@@ -647,7 +683,7 @@ struct RtUniforms {
                                                               // FrameUniforms
 };
 
-struct RtInstance {
+struct shift::gui::RtInstance {
   float body_to_world[16];
   float world_to_body[16];
   float box_min[4];
@@ -658,7 +694,8 @@ struct RtInstance {
                       // MaterialUniforms
   float previous_body_to_world[16]; // pose in the previous frame
   float optical[4]; // x = opacity, yzw = glow (CopyEmission)
-  float variation[4]; // as in MaterialUniforms
+  float variation[4]; // as in MaterialUniforms, but w = the retroreflective
+                      // share (SceneMesh)
   int32_t surface_layers[4];
   float surface[2][4];
   int32_t lods[4]; // x = the levels in lod_roots, yzw = the mesh's own
@@ -669,8 +706,29 @@ struct RtInstance {
   float flex[4]; // x = 1: colored by the stress (FlexUpdate; a mesh's in u,
                  // a CAD's in its motion's w); a flexible body's CAD's: y =
                  // its motion's entry - its triangle, z = 1
+  float sphere[4]; // the bounding sphere in the world: center, radius, of
+                   // which the camera's level of detail follows (LodPixels)
+  float reach[4];  // x = the draw distance of placed scenery (0: none), y =
+                   // the last stretch of it over which it fades out
+  int32_t camera[4]; // x = first level in rt_camera_lod_buffer_, y =
+                     // levels, z = 1: CAD geometry, w = the hardware
+                     // structure of the mesh itself
+  int32_t owner[4];  // whether it is drawn (Drawn in camera_lod.glsl): x =
+                     // its body, y = its mesh's entry of
+                     // rt_visibility_buffer_, z = 1: a flexible body's mesh,
+                     // drawn with its surface, 2: its CAD, drawn without
 };
-static_assert(sizeof(RtInstance) == 416);
+static_assert(sizeof(shift::gui::RtInstance) == 480);
+
+/* a level of detail that camera rays see (CameraLod in raytrace.comp) */
+struct RtCameraLod {
+  int32_t lod[4] = {-1, -1, -1, -1}; // root node, texture layers as
+                                     // RtInstance::offsets 1..3
+  float max_pixels = 0.f; // seen where the instance spans fewer pixels
+  int32_t structure = -1; // HardwareRayTracing::structure_of_root
+  int32_t unused[2] = {0, 0};
+};
+static_assert(sizeof(RtCameraLod) == 32);
 static_assert(sizeof(MaterialUniforms) == 208);
 
 struct DenoiseUniforms {
@@ -686,6 +744,21 @@ struct DenoiseUniforms {
   float tone[4];    // x = exposure (stops), y = curve, see tonemap.glsl
 };
 static_assert(sizeof(DenoiseUniforms) == 208);
+
+/* the uniforms of the motion blur passes, std140 (blur_uniforms.glsl) */
+struct BlurUniforms {
+  float view_projection[16];
+  float open_view_projection[16];
+  float close_view_projection[16];
+  float scale[4];
+  int32_t control[4];
+  float tone[4];
+};
+static_assert(sizeof(BlurUniforms) == 240);
+
+/* the longest simulated time between two frames over which the camera's
+ * motion is taken for the motion blur; longer is a jump of the playback */
+static constexpr double kBlurLongestStep = 1.0;
 
 /* the radical inverse of index in base, as in raytrace.comp */
 static float Halton(uint32_t index, uint32_t base) {
@@ -844,12 +917,18 @@ static void CopySurfaces(const shift::gui::SceneMesh& mesh, float* variation,
   }
 }
 
-/*! the glow of a mesh at the time shown, as rgb: the diffuse color times
- * the intensity of the light it glows with (SceneMesh::glow_light), or 0 */
+/*! the glow of a mesh at the time shown, as rgb factors of its base color:
+ * the light it gives off of itself (SceneMesh::emissive) and the diffuse
+ * color times the intensity of the light it glows with
+ * (SceneMesh::glow_light) */
 static void CopyEmission(const shift::gui::Scene& scene,
                          const shift::gui::SceneMesh& mesh,
                          const shift::gui::Poses& poses, float* emission) {
-  emission[0] = emission[1] = emission[2] = 0.f;
+  // the light it gives off of itself, as a factor of its base color (the
+  // emissive color itself where it has no texture)
+  for(int k = 0; k < 3; k++) {
+    emission[k] = mesh.emissive.at[k] / std::max(mesh.albedo.at[k], 1e-3f);
+  }
   if(mesh.glow_light < 0 ||
      mesh.glow_light >= static_cast<int>(scene.lights.size())) {
     return;
@@ -859,7 +938,7 @@ static void CopyEmission(const shift::gui::Scene& scene,
                             ? poses.lights[mesh.glow_light]
                             : light.intensity;
   for(int k = 0; k < 3; k++) {
-    emission[k] = light.diffuse.at[k] * intensity;
+    emission[k] += light.diffuse.at[k] * intensity;
   }
 }
 
@@ -1010,6 +1089,7 @@ void shift::gui::Viewport::set_simulation(Simulation* simulation,
   cad_triangles_.clear();
   cad_triangle_faces_.clear();
   cad_triangles_dirty_ = simulation_ != nullptr;
+  drone_obstacles_built_ = false;
   if(simulation_) {
     simulation_->TakePoses(poses_);
   }
@@ -1053,6 +1133,92 @@ void shift::gui::Viewport::set_exposure(float stops) {
   update();
 }
 
+void shift::gui::Viewport::set_motion_blur(MotionBlur blur) {
+  motion_blur_ = blur;
+  blur_bodies_dirty_ = true;
+  blur_camera_set_ = false;
+  update(); // initialize makes or drops the images
+}
+
+void shift::gui::Viewport::set_shutter_angle(float degrees) {
+  shutter_angle_ = std::clamp(degrees, 1.f, 360.f);
+  blur_bodies_dirty_ = true;
+  rt_frame_ = 0;
+  update();
+}
+
+void shift::gui::Viewport::set_motion_blur_frame(double frame_rate,
+                                                 double speed) {
+  if(frame_rate > 0.0 && speed > 0.0 &&
+     (frame_rate != blur_frame_rate_ || speed != blur_speed_)) {
+    blur_frame_rate_ = frame_rate;
+    blur_speed_ = speed;
+    blur_bodies_dirty_ = true;
+    rt_frame_ = 0;
+    update();
+  }
+}
+
+bool shift::gui::Viewport::WantsMotionBlur() const {
+  return motion_blur_ != MotionBlur::kOff && ray_tracing_supported_ &&
+         render_mode_ == RenderMode::kRayTraced;
+}
+
+void shift::gui::Viewport::UpdateBlurPoses() {
+  blur_bodies_dirty_ = false;
+  blur_records_dirty_ = true;
+  blur_open_bodies_.clear();
+  blur_close_bodies_.clear();
+  if(!simulation_ || poses_.bodies.empty()) {
+    return;
+  }
+  // half the exposure, or of a sub-frame's share of it
+  const double h =
+    0.5 * get_exposure_time() / double(std::max(blur_subframes_, 1));
+  double open_time = 0.0, close_time = 0.0;
+  if(!simulation_->BodyPosesAt(poses_.time - h, blur_open_bodies_,
+                               open_time) ||
+     !simulation_->BodyPosesAt(poses_.time + h, blur_close_bodies_,
+                               close_time)) {
+    blur_open_bodies_.clear();
+    blur_close_bodies_.clear();
+  }
+}
+
+void shift::gui::Viewport::UploadBlurInstances(
+  QRhiResourceUpdateBatch* batch) {
+  if(!blur_records_dirty_ || !rt_blur_buffer_) {
+    return;
+  }
+  blur_records_dirty_ = false;
+  const bool known = !blur_open_bodies_.empty();
+  for(size_t k = 0; k < rt_moving_.size(); k++) {
+    const int i = rt_moving_[k];
+    const SceneInstance& instance = rt_instance_list_[size_t(i)];
+    const size_t b = size_t(instance.body_index);
+    ksl_SE3f_t open, close;
+    ksl_SE3f_setIdentity(&open);
+    ksl_SE3f_setIdentity(&close);
+    if(known && b < blur_open_bodies_.size() && b < poses_.bodies.size()) {
+      // from the world now to the world then: the instance's placement on
+      // its body cancels
+      ksl_SE3f_t inverse;
+      ksl_SE3f_inverted(&poses_.bodies[b], &inverse);
+      ksl_product_ddf(&blur_open_bodies_[b], &inverse, &open);
+      ksl_product_ddf(&blur_close_bodies_[b], &inverse, &close);
+    }
+    float record[36];
+    CopyMatrix(open, record);
+    CopyMatrix(close, record + 16);
+    // the center of its sphere (PoseInstance)
+    const RtInstance& placed = rt_moving_records_[k];
+    std::copy(placed.sphere, placed.sphere + 4, record + 32);
+    batch->uploadStaticBuffer(rt_blur_buffer_.get(),
+                              quint32(size_t(i) * sizeof(record)),
+                              quint32(sizeof(record)), record);
+  }
+}
+
 void shift::gui::Viewport::set_floor_enabled(bool enabled) {
   floor_enabled_ = enabled;
   rt_frame_ = 0;
@@ -1091,9 +1257,33 @@ void shift::gui::Viewport::set_render_scale(float scale) {
   update();
 }
 
-QSize shift::gui::Viewport::RayTracedSize() const {
+void shift::gui::Viewport::set_output_scale(float scale) {
+  output_scale_ = std::clamp(scale, 0.25f, 1.f);
+  update(); // initialize makes the images of the new size
+}
+
+QSize shift::gui::Viewport::ScaledOutputSize(const QSize& window) const {
+  if(output_scale_ >= 1.f) {
+    return window;
+  }
+  return QSize(
+    std::max(int(std::lround(window.width() * output_scale_)), 1),
+    std::max(int(std::lround(window.height() * output_scale_)), 1));
+}
+
+QSize shift::gui::Viewport::RayTracedOutputSize() const {
   const QSize full = get_render_target()->pixelSize();
-  if(is_offscreen()) {
+  // offscreen images at their full size, unless they are to be made as the
+  // window makes them
+  if(is_offscreen() && !dlss_offscreen_) {
+    return full;
+  }
+  return ScaledOutputSize(full);
+}
+
+QSize shift::gui::Viewport::RayTracedSize() const {
+  const QSize full = RayTracedOutputSize();
+  if(is_offscreen() && !dlss_offscreen_) {
     return full;
   }
   if(WantsDlss()) {
@@ -1111,23 +1301,47 @@ QSize shift::gui::Viewport::RayTracedSize() const {
 
 void shift::gui::Viewport::set_lod_tolerance(float pixels) {
   lod_tolerance_ = std::max(pixels, 0.f);
-  // the ray tracer's instances hold the levels they trace
-  rt_instances_dirty_ = true;
+  // the ray tracer's levels follow it (CameraEntry)
   rt_frame_ = 0;
   update();
 }
 
+void shift::gui::Viewport::set_export_quality(float lod_tolerance,
+                                              float draw_distance_scale) {
+  export_lod_tolerance_ = std::max(lod_tolerance, 0.f);
+  export_draw_distance_scale_ = std::max(draw_distance_scale, 1.f);
+  if(offscreen_target_) {
+    rt_instances_dirty_ = true;
+    rt_frame_ = 0;
+  }
+}
+
+float shift::gui::Viewport::RenderLodTolerance() const {
+  return offscreen_target_ ? export_lod_tolerance_ : lod_tolerance_;
+}
+
+float shift::gui::Viewport::DrawDistanceScale() const {
+  return offscreen_target_ ? export_draw_distance_scale_ : 1.f;
+}
+
+float shift::gui::Viewport::MeshReach(const SceneMesh& mesh) const {
+  const bool impostor = !mesh.lods.empty() && mesh.lods.back().material >= 0;
+  return mesh.draw_distance *
+         (impostor ? std::max(DrawDistanceScale(), kImpostorReach)
+                   : DrawDistanceScale());
+}
+
 void shift::gui::Viewport::set_hidden_bodies(std::vector<bool> hidden) {
   hidden_bodies_ = std::move(hidden);
-  // the ray tracer's instances hold the bodies' boxes
-  rt_instances_dirty_ = true;
+  // which the ray tracer reads from its table of the bodies drawn
+  rt_visibility_dirty_ = true;
   rt_frame_ = 0;
   update();
 }
 
 void shift::gui::Viewport::set_hidden_terrains(std::vector<bool> hidden) {
   hidden_terrains_ = std::move(hidden);
-  rt_instances_dirty_ = true;
+  rt_visibility_dirty_ = true;
   rt_frame_ = 0;
   update();
 }
@@ -1153,8 +1367,8 @@ bool shift::gui::Viewport::is_mesh_shown(int mesh) const {
 void shift::gui::Viewport::set_flex_mesh_surfaces(
   std::vector<bool> mesh_surface) {
   flex_mesh_surfaces_ = std::move(mesh_surface);
-  // the ray tracer's instances: those of the surface drawn
-  rt_instances_dirty_ = true;
+  // the ray tracer's instances: those of the surface drawn (Drawn)
+  rt_visibility_dirty_ = true;
   rt_frame_ = 0;
   update();
 }
@@ -1239,9 +1453,11 @@ void shift::gui::Viewport::set_view(float azimuth, float elevation) {
 
 void shift::gui::Viewport::UpdatePoses() {
   if(simulation_ && simulation_->TakePoses(poses_)) {
-    rt_instances_dirty_ = true;
+    blur_bodies_dirty_ = true;
+    // the ray tracer's instances that may move follow them in its next
+    // frame (UploadMovingInstances)
     LowerFloorBelowModel();
-    if(follow_body_ >= 0 &&
+    if(follow_body_ >= 0 && follow_mode_ != FollowMode::kDrone &&
        follow_body_ < static_cast<int>(poses_.bodies.size())) {
       const ksl_SE3f_t frame = FollowFrame(follow_body_, follow_mode_);
       ksl_SE3f_t follow;
@@ -1249,10 +1465,232 @@ void shift::gui::Viewport::UpdatePoses() {
       camera_.set_follow(follow);
     }
   }
+  // the drone each frame: the view may change while the poses do not
+  if(is_drone_flying() && !drone_held_) {
+    UpdateDrone();
+  }
+  if(blur_bodies_dirty_ && WantsMotionBlur()) {
+    UpdateBlurPoses();
+  }
+}
+
+bool shift::gui::Viewport::GroundZ(float x, float y, float& z) const {
+  bool found = false;
+  const ksl_vec3_t point = {{x, y, 0.0}};
+  for(const auto* terrain : simulation_->get_context()->get_active_terrain()) {
+    ksl_vec3_t surface, normal;
+    const auto* basic =
+      dynamic_cast<const shift::core::terrain::Basic*>(terrain);
+    if(basic ? basic->QueryUndisturbed(point, surface, normal)
+             : terrain->Query(point, surface, normal)) {
+      // the highest
+      z = found ? std::min(z, float(surface.z)) : float(surface.z);
+      found = true;
+    }
+  }
+  float top;
+  if(drone_structures_.Top(x, y, top)) {
+    z = found ? std::min(z, top) : top;
+    found = true;
+  }
+  return found;
+}
+
+void shift::gui::Viewport::UpdateDrone() {
+  if(follow_body_ >= static_cast<int>(poses_.bodies.size())) {
+    return;
+  }
+  // where the camera is asked to be, held to the frame on the ground under
+  // the body, and what it looks at; the frame headed the way the body
+  // moves, so that behind is where it has come from (its heading while it
+  // has not moved, or sliding sideways, or reversing), and turned slowly
+  // (Drone::TurnHeading), so that a hairpin does not swing the place asked
+  // for around the body faster than the drone can fly
+  ksl_SE3f_t frame = FollowFrame(follow_body_, FollowMode::kGround);
+  {
+    const ksl_vec3f_t& at = poses_.bodies[follow_body_].t;
+    const double since_flown = poses_.time - drone_time_;
+    const bool flown = since_flown > 0.0 && since_flown < Drone::kLongestFlight;
+    if(!drone_track_set_ || (since_flown != 0.0 && !flown)) {
+      // from here on: the playback jumped, which is no motion
+      drone_moving_ = false;
+      drone_track_ = at;
+      drone_track_set_ = true;
+    }
+    const float dx = at.x - drone_track_.x, dy = at.y - drone_track_.y;
+    if(std::hypot(dx, dy) >= Drone::kMotionStep) {
+      drone_motion_heading_ = std::atan2(dy, dx);
+      drone_moving_ = true;
+      drone_track_ = at;
+    }
+    const float heading =
+      drone_moving_ ? drone_motion_heading_
+                    : std::atan2(frame.R.at[0][1], frame.R.at[0][0]);
+    if(flown && drone_heading_set_) {
+      // as far from the body as the place last asked for
+      const float reach = std::hypot(drone_goal_.x - at.x, drone_goal_.y - at.y);
+      drone_heading_ = Drone::TurnHeading(drone_heading_, heading,
+                                          float(since_flown), reach);
+    } else if(since_flown != 0.0 || !drone_heading_set_) {
+      drone_heading_ = heading;
+      drone_heading_set_ = true;
+    }
+    const float c = std::cos(drone_heading_), s = std::sin(drone_heading_);
+    frame.R.at[0][0] = c;
+    frame.R.at[0][1] = s;
+    frame.R.at[1][0] = -s;
+    frame.R.at[1][1] = c;
+  }
+  if(!drone_obstacles_built_) {
+    drone_obstacles_.Build(simulation_->get_scene(), poses_.bodies);
+    drone_structures_.Build(simulation_->get_scene(), poses_.bodies);
+    drone_obstacles_built_ = true;
+  }
+  const Drone::GroundQuery ground = [this](float x, float y, float& z) {
+    return GroundZ(x, y, z);
+  };
+  // the eye and the target in the frame followed
+  const ksl_vec3f_t eye = camera_.get_turntable_position();
+  ksl_vec3f_t eye_local, target_local;
+  ksl_product_dvf(&follow_offset_, &eye, &eye_local);
+  ksl_product_dvf(&follow_offset_, &camera_.get_turntable_target(),
+                  &target_local);
+  // to the side facing down the mountain: crossed to when the ground there
+  // is clearly lower, and not again for a while; where it was asked for
+  // until the ground decides
+  // the view steered (dragged or zoomed) since the last update: the side
+  // is the one the view is steered to, and stays a while
+  const bool steered = drone_steered_;
+  drone_steered_ = false;
+  const float drop = Drone::DownhillSide(frame, ground);
+  const double since = std::fabs(poses_.time - drone_side_time_);
+  if(drone_side_ == 0.f || steered) {
+    if(steered && (eye_local.y < 0.f ? -1.f : 1.f) != drone_side_) {
+      drone_side_time_ = poses_.time;
+    }
+    drone_side_ = eye_local.y < 0.f ? -1.f : 1.f;
+  }
+  bool crossed = false;
+  if(!steered && drop * drone_side_ < -Drone::kSideDrop &&
+     since >= Drone::kSideDwell) {
+    drone_side_ = -drone_side_;
+    drone_side_time_ = poses_.time;
+    crossed = true;
+  }
+  if(eye_local.y * drone_side_ < 0.f) {
+    // the turntable mirrored across the body with the camera, so that it
+    // holds the view shown and steering starts from there
+    eye_local.y = -eye_local.y;
+    target_local.y = -target_local.y;
+    ksl_vec3f_t eye_turntable, target_turntable;
+    ksl_product_dinvvf(&follow_offset_, &eye_local, &eye_turntable);
+    ksl_product_dinvvf(&follow_offset_, &target_local, &target_turntable);
+    camera_.set_turntable(eye_turntable, target_turntable);
+  }
+  // up and down, and now and then pulled back to show more of the road
+  eye_local = Drone::Wander(eye_local, target_local, poses_.time);
+  ksl_vec3f_t goal, look_at;
+  ksl_product_dvf(&frame, &eye_local, &goal);
+  ksl_product_dvf(&frame, &target_local, &look_at);
+  // the camera looks ahead of the body, to show the road coming up; the
+  // drone keeps the body itself in sight (look_at)
+  const ksl_vec3f_t ahead_local = Drone::LookAhead(eye_local, target_local);
+  ksl_vec3f_t view_at;
+  ksl_product_dvf(&frame, &ahead_local, &view_at);
+  const double dt = poses_.time - drone_time_;
+  ksl_vec3f_t moved;
+  ksl_subtract_vvf(&goal, &drone_goal_, &moved);
+  if(!steered && dt > 0.0 && dt < Drone::kLongestFlight) {
+    // the goal's velocity, smoothed over a few tenths of a second
+    // (not the jump of the goal across the body to the other side), and
+    // its acceleration, the change of that velocity smoothed again, no more
+    // than the drone has
+    const float blend = crossed ? 0.f : std::min(float(dt) / 0.3f, 1.f);
+    const float blend_acceleration =
+      crossed ? 0.f : std::min(float(dt) / 0.4f, 1.f);
+    for(int k = 0; k < 3; k++) {
+      const float before = drone_goal_velocity_.at[k];
+      drone_goal_velocity_.at[k] +=
+        blend * (moved.at[k] / float(dt) - drone_goal_velocity_.at[k]);
+      drone_goal_acceleration_.at[k] +=
+        blend_acceleration *
+        ((drone_goal_velocity_.at[k] - before) / float(dt) -
+         drone_goal_acceleration_.at[k]);
+    }
+    const float acceleration = ksl_vec3f_l2norm(&drone_goal_acceleration_);
+    if(acceleration > Drone::kMaxAcceleration) {
+      ksl_vec3f_scale(&drone_goal_acceleration_,
+                      Drone::kMaxAcceleration / acceleration);
+    }
+    drone_.Fly(float(dt), goal, drone_goal_velocity_,
+               drone_goal_acceleration_, look_at, ground, drone_obstacles_);
+  } else if(steered || dt != 0.0) {
+    // the playback jumped, or the view was steered: the drone where the
+    // camera is asked to be, clear of what is there, so that the view
+    // answers the mouse as the other modes do. With the poses still and the
+    // view not steered (another update in the same frame), the drone stays
+    // where it is: a goal moved then (to the other side) is flown to with
+    // the poses that follow, not jumped to
+    if(steered && dt > 0.0 && dt < Drone::kLongestFlight) {
+      // steered while playing: moving on with the body, as it was
+      drone_.Reset(drone_.Clear(goal, ground, drone_obstacles_),
+                   drone_goal_velocity_);
+    } else {
+      drone_.Reset(drone_.Clear(goal, ground, drone_obstacles_));
+      drone_goal_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+      drone_goal_acceleration_ = ksl_vec3f(0.f, 0.f, 0.f);
+    }
+  }
+  drone_time_ = poses_.time;
+  drone_goal_ = goal;
+  drone_view_at_ = view_at;
+  camera_.set_follow_looking(drone_.get_camera(), view_at);
+}
+
+bool shift::gui::Viewport::BlurCameraViews(const QMatrix4x4& projection,
+                                           QMatrix4x4& open,
+                                           QMatrix4x4& close) const {
+  const size_t b = size_t(follow_body_);
+  if(follow_body_ < 0 || b >= blur_open_bodies_.size() ||
+     b >= poses_.bodies.size()) {
+    return false;
+  }
+  const float h = float(0.5 * get_exposure_time() /
+                        double(std::max(blur_subframes_, 1)));
+  for(int k = 0; k < 2; k++) {
+    const ksl_SE3f_t& pose = k == 0 ? blur_open_bodies_[b]
+                                    : blur_close_bodies_[b];
+    Camera camera = camera_;
+    if(follow_mode_ == FollowMode::kDrone) {
+      if(!is_drone_flying()) {
+        return false;
+      }
+      // the drone along its velocity; where it looks, with the body
+      const float sign = k == 0 ? -h : h;
+      const ksl_vec3f_t velocity = drone_.get_velocity();
+      ksl_vec3f_t eye = drone_.get_camera(), moved, look_at;
+      ksl_axpy_vvf(sign, &velocity, &eye);
+      ksl_subtract_vvf(&pose.t, &poses_.bodies[b].t, &moved);
+      ksl_add_vvf(&drone_view_at_, &moved, &look_at);
+      camera.set_follow_looking(eye, look_at);
+    } else {
+      const ksl_SE3f_t frame = FollowFrameOf(pose, follow_mode_);
+      ksl_SE3f_t follow;
+      ksl_product_ddf(&frame, &follow_offset_, &follow);
+      camera.set_follow(follow);
+    }
+    (k == 0 ? open : close) =
+      projection * ToQMatrix4x4(camera.get_view_matrix());
+  }
+  return true;
 }
 
 ksl_SE3f_t shift::gui::Viewport::FollowFrame(int body, FollowMode mode) const {
-  const ksl_SE3f_t& pose = poses_.bodies[body];
+  return FollowFrameOf(poses_.bodies[body], mode);
+}
+
+ksl_SE3f_t shift::gui::Viewport::FollowFrameOf(const ksl_SE3f_t& pose,
+                                               FollowMode mode) const {
   if(mode == FollowMode::kBody) {
     return pose;
   }
@@ -1276,15 +1714,45 @@ ksl_SE3f_t shift::gui::Viewport::FollowFrame(int body, FollowMode mode) const {
 }
 
 void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
+  const bool was_flying = is_drone_flying();
   if(body < 0 || body >= static_cast<int>(poses_.bodies.size())) {
     follow_body_ = -1;
     camera_.ClearFollow();
   } else {
     // the camera does not move: changing bodies keeps the current view
+    const bool drone = mode == FollowMode::kDrone;
+    ksl_vec3f_t position = camera_.get_position();
+    if(drone && !was_flying) {
+      // the drone on the camera's bearing from the body, asked to stay there
+      // (Drone::Start: within its distances and elevation); the turntable
+      // about the body, so that orbiting and zooming move the place asked
+      // for about it
+      const ksl_SE3f_t ground = FollowFrame(body, FollowMode::kGround);
+      ksl_vec3f_t eye_local, target_local;
+      ksl_product_dinvvf(&ground, &position, &eye_local);
+      ksl_product_dinvvf(&ground, &poses_.bodies[body].t, &target_local);
+      const ksl_vec3f_t start = Drone::Start(eye_local, target_local);
+      ksl_product_dvf(&ground, &start, &position);
+      camera_.ClearFollow();
+      camera_.set_turntable(position, poses_.bodies[body].t);
+    }
     follow_body_ = body;
     follow_mode_ = mode;
-    const ksl_SE3f_t frame = FollowFrame(body, mode);
+    const ksl_SE3f_t frame =
+      FollowFrame(body, drone ? FollowMode::kGround : mode);
     ksl_product_dinvdf(&frame, &camera_.get_follow(), &follow_offset_);
+    if(drone && !was_flying) {
+      drone_.Reset(position);
+      drone_goal_ = position;
+      drone_goal_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+      drone_goal_acceleration_ = ksl_vec3f(0.f, 0.f, 0.f);
+      drone_time_ = poses_.time;
+      drone_side_ = 0.f; // the side the camera is on
+      drone_side_time_ = poses_.time;
+      drone_heading_set_ = false; // the heading taken at once
+      drone_track_set_ = false;   // the motion taken from here on
+      drone_moving_ = false;
+    }
   }
   rt_frame_ = 0;
   update();
@@ -1300,8 +1768,17 @@ void shift::gui::Viewport::LowerFloorBelowModel() {
   if(!floor_below_model_ || !simulation_ || poses_.bodies.empty()) {
     return;
   }
+  // the model's instances, listed once for each scene: a scene may have
+  // many placed on its terrains
+  const Scene& scene = simulation_->get_scene();
+  if(floor_instances_scene_ != &scene ||
+     floor_instances_count_ != scene.instances.size()) {
+    floor_instances_ = SceneModelInstances(scene);
+    floor_instances_scene_ = &scene;
+    floor_instances_count_ = scene.instances.size();
+  }
   ksl_vec3f_t box_min, box_max, size;
-  SceneBounds(simulation_->get_scene(), poses_, box_min, box_max);
+  SceneBounds(scene, poses_, floor_instances_, box_min, box_max);
   // +z is down: the lowest point has the largest z; leave a small gap so
   // the floor does not touch the model
   ksl_subtract_vvf(&box_max, &box_min, &size);
@@ -1388,6 +1865,7 @@ void shift::gui::Viewport::InitializeRhi() {
   hardware_ = HardwareRayTracing::Create(vulkanInstance(), this,
                                          params.deviceExtensions);
   if(hardware_) {
+    hardware_->set_profiling(gpu_profile_);
     QRhiVulkanNativeHandles handles;
     hardware_->FillNativeHandles(&handles);
     rhi_.reset(QRhi::create(QRhi::Vulkan, &params, {}, &handles));
@@ -1421,7 +1899,7 @@ void shift::gui::Viewport::InitializeRhi() {
   swapchain_->setRenderPassDescriptor(swapchain_render_pass_.get());
 }
 
-/* SHIFT_GPU_PROFILE: the mean GPU time of each pass of the ray traced
+/* set_gpu_profile: the mean GPU time of each pass of the ray traced
 frames, to the standard error */
 void shift::gui::Viewport::PrintGpuProfile() {
   if(hardware_ && hardware_->is_profiling()) {
@@ -1431,12 +1909,24 @@ void shift::gui::Viewport::PrintGpuProfile() {
     for(int i = 0; i < kAtrousIterations; i++) {
       names.push_back("denoise: a-trous " + std::to_string(i + 1));
     }
-    names.push_back("denoise: composite");
-    if(dlss_profiled_) {
+    if(dlss_profiled_ == 2) {
+      names.resize(3);
+      names.push_back("Ray Reconstruction: inputs");
+      names.push_back("Ray Reconstruction");
+      names.push_back("tone mapping");
+    } else if(dlss_profiled_ == 1) {
+      names.push_back("denoise: composite");
       names.push_back("DLSS: inputs");
       names.push_back("DLSS");
     } else {
+      names.push_back("denoise: composite");
       names.push_back("anti-aliasing");
+    }
+    if(blur_active_) {
+      names.push_back("motion blur: motion");
+      names.push_back("motion blur: tiles");
+      names.push_back("motion blur: neighbors");
+      names.push_back("motion blur: gather");
     }
     std::vector<const char*> pointers;
     for(const auto& name : names) {
@@ -1458,6 +1948,7 @@ void shift::gui::Viewport::ReleaseRhi() {
   ReleaseAll();
   dlss_.Shutdown(); // before the device goes
   dlss_failed_ = false;
+  ray_reconstruction_failed_ = false;
   device_resources_ready_ = false;
   swapchain_ready_ = false;
   swapchain_render_pass_.reset();
@@ -1516,11 +2007,20 @@ bool shift::gui::Viewport::BeginOffscreen(const QSize& size, QString& error) {
     EndOffscreen();
     return false;
   }
+  // the ray tracer's reach of placed scenery follows the export's draw
+  // distance (FillInstance)
+  rt_instances_dirty_ = true;
   return true;
 }
 
 bool shift::gui::Viewport::RenderOffscreen(int samples,
                                            std::vector<uint8_t>& rgba) {
+  return RenderOffscreen(samples, rgba, nullptr);
+}
+
+bool shift::gui::Viewport::RenderOffscreen(
+  int samples, std::vector<uint8_t>& rgba,
+  const std::function<void(double)>& show_offset) {
   if(!rhi_ || !offscreen_target_) {
     return false;
   }
@@ -1530,14 +2030,35 @@ bool shift::gui::Viewport::RenderOffscreen(int samples,
   if(render_mode_ != RenderMode::kRayTraced || !ray_tracing_supported_) {
     samples = 1;
   }
+  const int count = std::max(samples, 1);
+  // the shutter: sub-frames at the middles of equal shares of the exposure
+  const bool shutter = show_offset && motion_blur_ == MotionBlur::kShutter &&
+                       WantsMotionBlur();
+  if(shutter && blur_subframes_ != count) {
+    blur_subframes_ = count;
+    blur_bodies_dirty_ = true;
+  }
+  const double exposure = get_exposure_time();
   QRhiReadbackResult readback;
-  for(int s = 0; s < std::max(samples, 1); s++) {
+  for(int s = 0; s < count; s++) {
+    if(shutter) {
+      show_offset(exposure * ((double(s) + 0.5) / double(count) - 0.5));
+      film_sample_ = s;
+      film_samples_ = count;
+    }
     QRhiCommandBuffer* cb = nullptr;
     if(rhi_->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) {
+      rt_still_ = false;
+      film_samples_ = 0;
       return false;
     }
     initialize();
+    // the samples after the first see what the first did: the scene's
+    // structure is built once (RenderRayTraced); not so the sub-frames of
+    // a shutter, which move
+    rt_still_ = !shutter && s > 0;
     render(cb);
+    rt_still_ = false;
     if(s == std::max(samples, 1) - 1) {
       QRhiResourceUpdateBatch* batch = rhi_->nextResourceUpdateBatch();
       batch->readBackTexture(QRhiReadbackDescription(offscreen_texture_.get()),
@@ -1546,9 +2067,11 @@ bool shift::gui::Viewport::RenderOffscreen(int samples,
     }
     // waits for the GPU, so the readback is complete after the last frame
     if(rhi_->endOffscreenFrame() != QRhi::FrameOpSuccess) {
+      film_samples_ = 0;
       return false;
     }
   }
+  film_samples_ = 0;
   const int width = readback.pixelSize.width();
   const int height = readback.pixelSize.height();
   const size_t row = size_t(width) * 4;
@@ -1578,6 +2101,12 @@ void shift::gui::Viewport::EndOffscreen() {
   pipeline_render_pass_ = nullptr;
   rt_history_valid_ = false;
   rt_frame_ = 0;
+  rt_instances_dirty_ = true; // the viewer's draw distance again
+  if(blur_subframes_ != 1) {
+    blur_subframes_ = 1;
+    blur_bodies_dirty_ = true;
+  }
+  blur_camera_set_ = false;
   requestUpdate();
 }
 
@@ -1655,8 +2184,12 @@ void shift::gui::Viewport::initialize() {
     scene_dirty_ = simulation_ != nullptr;
   }
   if(output_size_ != get_render_target()->pixelSize() ||
-     (ray_tracing_supported_ && (rt_size_ != RayTracedSize() ||
-                                 WantsDlss() != dlss_active_))) {
+     (ray_tracing_supported_ &&
+      (rt_size_ != RayTracedSize() ||
+       rt_output_size_ != RayTracedOutputSize() ||
+       WantsDlss() != dlss_active_ ||
+       WantsRayReconstruction() != ray_reconstruction_active_ ||
+       WantsMotionBlur() != blur_active_))) {
     CreateSizeDependentResources();
   }
   if(pipeline_render_pass_ != get_render_target()->renderPassDescriptor()) {
@@ -1671,6 +2204,10 @@ void shift::gui::Viewport::ReleaseAll() {
   cad_triangulate_layout_.reset();
   cad_triangulate_dummies_.clear();
   axes_pipeline_.reset();
+  overlay_pipeline_.reset();
+  overlay_bindings_.reset();
+  overlay_texture_.reset();
+  overlay_uploaded_ = false;
   axes_instances_.reset();
   axes_indices_.reset();
   axes_vertices_.reset();
@@ -1715,6 +2252,7 @@ void shift::gui::Viewport::ReleaseAll() {
   blit_pipeline_.reset();
   blit_bindings_.reset();
   sampler_.reset();
+  linear_clamp_sampler_.reset();
   svgf_taa_pipeline_.reset();
   sun_shadow_pipeline_.reset();
   svgf_composite_pipeline_.reset();
@@ -1724,9 +2262,18 @@ void shift::gui::Viewport::ReleaseAll() {
   rt_pipeline_.reset();
   dlss_.Release();
   dlss_active_ = false;
+  ray_reconstruction_active_ = false;
   dlss_prepare_pipeline_.reset();
   dlss_prepare_bindings_[0].reset();
   dlss_prepare_bindings_[1].reset();
+  rr_prepare_pipeline_.reset();
+  rr_prepare_bindings_[0].reset();
+  rr_prepare_bindings_[1].reset();
+  rr_tonemap_pipeline_.reset();
+  rr_tonemap_bindings_.reset();
+  rr_diffuse_.reset();
+  rr_specular_.reset();
+  rr_normals_.reset();
   dlss_output_.reset();
   dlss_motion_.reset();
   dlss_depth_.reset();
@@ -1757,6 +2304,25 @@ void shift::gui::Viewport::ReleaseAll() {
   rt_albedo_.reset();
   rt_illumination_.reset();
   svgf_ubo_.reset();
+  blur_ubo_.reset();
+  rt_blur_buffer_.reset();
+  blur_velocity_.reset();
+  blur_outline_.reset();
+  blur_tiles_.reset();
+  blur_neighbors_.reset();
+  film_accumulation_.reset();
+  film_output_.reset();
+  for(auto& bindings : blur_motion_bindings_) {
+    bindings.reset();
+  }
+  blur_tile_bindings_.reset();
+  blur_neighbor_bindings_.reset();
+  film_bindings_.reset();
+  blur_motion_pipeline_.reset();
+  blur_tile_pipeline_.reset();
+  blur_neighbor_pipeline_.reset();
+  film_pipeline_.reset();
+  blur_active_ = false;
   rt_accumulation_.reset();
   rt_upscaled_mean_.reset();
   rt_output_.reset();
@@ -1887,6 +2453,10 @@ void shift::gui::Viewport::CreateDeviceResources() {
   sampler_.reset(rhi_->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest,
                                   QRhiSampler::None, QRhiSampler::ClampToEdge,
                                   QRhiSampler::ClampToEdge));
+  linear_clamp_sampler_.reset(rhi_->newSampler(
+    QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
+    QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+  linear_clamp_sampler_->create();
   sampler_->create();
   blit_bindings_.reset(rhi_->newShaderResourceBindings());
 
@@ -1902,7 +2472,8 @@ void shift::gui::Viewport::CreateDeviceResources() {
       QRhiBuffer::Immutable, QRhiBuffer::StorageBuffer, sizeof(RtTriangle)));
     rt_triangle_buffer_->create();
     for(auto* buffer : {&rt_triangle_face_buffer_, &rt_cad_face_buffer_,
-                        &rt_cad_segment_buffer_, &rt_cad_trim_index_buffer_}) {
+                        &rt_cad_segment_buffer_, &rt_cad_trim_index_buffer_,
+                        &rt_camera_lod_buffer_, &rt_visibility_buffer_}) {
       buffer->reset(rhi_->newBuffer(QRhiBuffer::Immutable,
                                     QRhiBuffer::StorageBuffer, 16));
       (*buffer)->create();
@@ -1911,7 +2482,8 @@ void shift::gui::Viewport::CreateDeviceResources() {
       QRhiBuffer::Immutable, QRhiBuffer::StorageBuffer, sizeof(BvhNode)));
     rt_node_buffer_->create();
     rt_instance_buffer_.reset(rhi_->newBuffer(
-      QRhiBuffer::Static, QRhiBuffer::StorageBuffer, sizeof(RtInstance)));
+      QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
+      sizeof(shift::gui::RtInstance)));
     rt_instance_buffer_->create();
     rt_instance_node_buffer_.reset(rhi_->newBuffer(
       QRhiBuffer::Static, QRhiBuffer::StorageBuffer, sizeof(BvhNode)));
@@ -1922,6 +2494,13 @@ void shift::gui::Viewport::CreateDeviceResources() {
       QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
       svgf_ubo_stride_ * quint32(1 + kAtrousIterations)));
     svgf_ubo_->create();
+    blur_ubo_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic,
+                                    QRhiBuffer::UniformBuffer,
+                                    sizeof(BlurUniforms)));
+    blur_ubo_->create();
+    rt_blur_buffer_.reset(rhi_->newBuffer(
+      QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 36 * sizeof(float)));
+    rt_blur_buffer_->create();
   }
 }
 
@@ -1935,16 +2514,29 @@ void shift::gui::Viewport::CreateSizeDependentResources() {
   // DLSS's views of its images go before the images do
   dlss_.Release();
   dlss_active_ = false;
+  ray_reconstruction_active_ = false;
   dlss_color_.reset();
   dlss_depth_.reset();
   dlss_motion_.reset();
   dlss_output_.reset();
+  rr_diffuse_.reset();
+  rr_specular_.reset();
+  rr_normals_.reset();
+  blur_active_ = false;
+  blur_velocity_.reset();
+  blur_outline_.reset();
+  blur_tiles_.reset();
+  blur_neighbors_.reset();
+  film_accumulation_.reset();
+  film_output_.reset();
   if(!ray_tracing_supported_) {
     return;
   }
   rt_size_ = RayTracedSize();
-  dlss_active_ =
-    WantsDlss() && !dlss_.RenderSize(output_size_, dlss_quality_).isEmpty();
+  rt_output_size_ = RayTracedOutputSize();
+  dlss_active_ = WantsDlss() &&
+                 !dlss_.RenderSize(rt_output_size_, dlss_quality_).isEmpty();
+  ray_reconstruction_active_ = dlss_active_ && WantsRayReconstruction();
   // the anti-aliasing pass and its history at the output's size: it scales
   // the ray traced images up (svgf_taa.comp)
   auto make_image = [&](QRhiTexture::Format format, QSize size = QSize()) {
@@ -1954,11 +2546,11 @@ void shift::gui::Viewport::CreateSizeDependentResources() {
     texture->create();
     return texture;
   };
-  rt_output_ = make_image(QRhiTexture::RGBA8, output_size_);
+  rt_output_ = make_image(QRhiTexture::RGBA8, rt_output_size_);
   // the progressive mean at the output's size, only read when scaled
   rt_upscaled_mean_ =
     make_image(QRhiTexture::RGBA32F,
-               rt_size_ == output_size_ ? QSize(1, 1) : output_size_);
+               rt_size_ == rt_output_size_ ? QSize(1, 1) : rt_output_size_);
   rt_accumulation_ = make_image(QRhiTexture::RGBA32F);
   rt_illumination_ = make_image(QRhiTexture::RGBA16F);
   rt_albedo_ = make_image(QRhiTexture::RGBA16F);
@@ -1966,6 +2558,10 @@ void shift::gui::Viewport::CreateSizeDependentResources() {
   rt_sun_ = make_image(QRhiTexture::RGBA16F);
   rt_color_ = make_image(QRhiTexture::RGBA16F);
   rt_motion_ = make_image(QRhiTexture::RGBA16F);
+  // raytrace.comp writes the guides only into images larger than a pixel
+  const QSize guide_size = ray_reconstruction_active_ ? rt_size_ : QSize(1, 1);
+  rr_diffuse_ = make_image(QRhiTexture::RGBA16F, guide_size);
+  rr_specular_ = make_image(QRhiTexture::RGBA16F, guide_size);
   for(int p = 0; p < 2; p++) {
     rt_position_[p] = make_image(QRhiTexture::RGBA32F);
     rt_sun_passed_[p] = make_image(QRhiTexture::R32F);
@@ -1974,17 +2570,46 @@ void shift::gui::Viewport::CreateSizeDependentResources() {
     rt_history_moments_[p] = make_image(QRhiTexture::RGBA32F);
     rt_history_albedo_[p] = make_image(QRhiTexture::RGBA16F);
     rt_filter_[p] = make_image(QRhiTexture::RGBA16F);
-    rt_taa_[p] = make_image(QRhiTexture::RGBA16F, output_size_);
+    rt_taa_[p] = make_image(QRhiTexture::RGBA16F, rt_output_size_);
+  }
+  blur_active_ = WantsMotionBlur();
+  if(blur_active_) {
+    // tiles a 24th of the height square: a motion blurs at most that far
+    // each way (blur_neighbor_max.comp)
+    blur_tile_ = std::max(8, int(std::lround(rt_size_.height() / 24.0)));
+    const QSize tiles((rt_size_.width() + blur_tile_ - 1) / blur_tile_,
+                      (rt_size_.height() + blur_tile_ - 1) / blur_tile_);
+    blur_velocity_ = make_image(QRhiTexture::RGBA32F);
+    blur_outline_ = make_image(QRhiTexture::RGBA16F);
+    blur_tiles_ = make_image(QRhiTexture::RGBA16F, tiles);
+    blur_neighbors_ = make_image(QRhiTexture::RGBA16F, tiles);
+    film_accumulation_ = make_image(QRhiTexture::RGBA32F, rt_output_size_);
+    film_output_ = make_image(QRhiTexture::RGBA8, rt_output_size_);
+    blur_camera_set_ = false;
+    blur_bodies_dirty_ = true;
   }
   if(dlss_active_) {
     // DLSS's inputs at the ray traced size, its output at the target's
     dlss_color_ = make_image(QRhiTexture::RGBA16F);
     dlss_depth_ = make_image(QRhiTexture::R32F);
     dlss_motion_ = make_image(QRhiTexture::RGBA16F);
-    dlss_output_ = make_image(QRhiTexture::RGBA16F, output_size_);
-    const Dlss::Images images{dlss_color_.get(), dlss_depth_.get(),
-                              dlss_motion_.get(), dlss_output_.get()};
-    if(!dlss_.Prepare(images, dlss_quality_)) {
+    dlss_output_ = make_image(QRhiTexture::RGBA16F, rt_output_size_);
+    Dlss::Images images{dlss_color_.get(), dlss_depth_.get(),
+                        dlss_motion_.get(), dlss_output_.get()};
+    if(ray_reconstruction_active_) {
+      rr_normals_ = make_image(QRhiTexture::RGBA16F);
+      images.diffuse_albedo = rr_diffuse_.get();
+      images.specular_albedo = rr_specular_.get();
+      images.normals = rr_normals_.get();
+      if(!dlss_.Prepare(images, dlss_quality_, true)) {
+        SHIFT_WARNING("NVIDIA DLSS Ray Reconstruction: " +
+                      dlss_.get_reason().toStdString() +
+                      "; ray tracing uses the viewer's own denoiser");
+        ray_reconstruction_failed_ = true;
+        CreateSizeDependentResources(); // again, without it
+        return;
+      }
+    } else if(!dlss_.Prepare(images, dlss_quality_)) {
       SHIFT_WARNING("NVIDIA DLSS: " + dlss_.get_reason().toStdString() +
                     "; ray tracing uses the viewer's own anti-aliasing");
       dlss_failed_ = true;
@@ -1996,15 +2621,30 @@ void shift::gui::Viewport::CreateSizeDependentResources() {
   pipeline_render_pass_ = nullptr;
 }
 
+bool shift::gui::Viewport::WantsRayReconstruction() const {
+  return WantsDlss() && ray_reconstruction_enabled_ &&
+         !ray_reconstruction_failed_ &&
+         dlss_.is_ray_reconstruction_available();
+}
+
 bool shift::gui::Viewport::WantsDlss() const {
   return dlss_enabled_ && !dlss_failed_ && dlss_.is_available() &&
          ray_tracing_supported_ && render_mode_ == RenderMode::kRayTraced &&
-         !is_offscreen();
+         (!is_offscreen() || dlss_offscreen_);
 }
 
 void shift::gui::Viewport::set_dlss_enabled(bool enabled) {
   dlss_enabled_ = enabled;
   update(); // initialize makes the images of the new size
+}
+
+void shift::gui::Viewport::set_dlss_offscreen(bool offscreen) {
+  dlss_offscreen_ = offscreen;
+}
+
+void shift::gui::Viewport::set_ray_reconstruction_enabled(bool enabled) {
+  ray_reconstruction_enabled_ = enabled;
+  update(); // initialize makes the images it needs
 }
 
 void shift::gui::Viewport::set_dlss_quality(Dlss::Quality quality) {
@@ -2016,11 +2656,11 @@ void shift::gui::Viewport::set_dlss_quality(Dlss::Quality quality) {
 }
 
 QSize shift::gui::Viewport::get_dlss_render_size(Dlss::Quality quality) const {
-  const QSize output = output_size_.isValid()
+  const QSize window = output_size_.isValid()
                          ? output_size_
                          : QSize(int(std::lround(width() * devicePixelRatio())),
                                  int(std::lround(height() * devicePixelRatio())));
-  return dlss_.RenderSize(output, quality);
+  return dlss_.RenderSize(ScaledOutputSize(window), quality);
 }
 
 void shift::gui::Viewport::CreateFluidTargets() {
@@ -2341,6 +2981,25 @@ void shift::gui::Viewport::CreatePipelines() {
   axes_pipeline_->setVertexInputLayout(axes_layout);
   CreatePipeline(axes_pipeline_.get());
 
+  // the overlay, blended over the frame: its image is premultiplied
+  if(!overlay_texture_) {
+    overlay_texture_.reset(
+      rhi_->newTexture(QRhiTexture::RGBA8, QSize(1, 1), 1));
+    overlay_texture_->create();
+    overlay_uploaded_ = false;
+  }
+  BindOverlay();
+  overlay_pipeline_.reset(make_pipeline("fullscreen.vert.qsb", "blit.frag.qsb",
+                                        overlay_bindings_.get(), false));
+  QRhiGraphicsPipeline::TargetBlend overlay_blend;
+  overlay_blend.enable = true;
+  overlay_blend.srcColor = QRhiGraphicsPipeline::One;
+  overlay_blend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+  overlay_blend.srcAlpha = QRhiGraphicsPipeline::One;
+  overlay_blend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+  overlay_pipeline_->setTargetBlends({overlay_blend});
+  CreatePipeline(overlay_pipeline_.get());
+
   // terrains: the bindings of the meshes, with the terrain's uniforms and
   // control points for the tessellation stages
   terrain_pipeline_.reset();
@@ -2365,11 +3024,17 @@ void shift::gui::Viewport::CreatePipelines() {
                                  linear_sampler_.get()),
          QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage,
                                  texture_array_.get(), texture_sampler_.get()),
-         QRhiShaderResourceBinding::uniformBuffer(6, QRhiShaderResourceBinding::VertexStage | tessellation,
+         // the surface, also for the fragments (terrain.frag), which
+         // find by it the lights a crest hides
+         QRhiShaderResourceBinding::uniformBuffer(6,
+                                QRhiShaderResourceBinding::VertexStage | tessellation |
+                                  QRhiShaderResourceBinding::FragmentStage,
                                 gpu.uniforms.get()),
-         QRhiShaderResourceBinding::sampledTexture(7, tessellation, gpu.control_points.get(),
-                                 sampler_.get()),
-         QRhiShaderResourceBinding::bufferLoad(10, QRhiShaderResourceBinding::VertexStage | tessellation,
+         QRhiShaderResourceBinding::sampledTexture(7, tessellation | QRhiShaderResourceBinding::FragmentStage,
+                                 gpu.control_points.get(), sampler_.get()),
+         QRhiShaderResourceBinding::bufferLoad(10,
+                             QRhiShaderResourceBinding::VertexStage | tessellation |
+                               QRhiShaderResourceBinding::FragmentStage,
                              gpu.tiles.get()),
          QRhiShaderResourceBinding::uniformBuffer(8, QRhiShaderResourceBinding::FragmentStage, lights_ubo_.get()),
          QRhiShaderResourceBinding::sampledTexture(9, QRhiShaderResourceBinding::FragmentStage,
@@ -2392,7 +3057,7 @@ void shift::gui::Viewport::CreatePipelines() {
        {QRhiShaderStage::TessellationControl, LoadShader("terrain.tesc.qsb")},
        {QRhiShaderStage::TessellationEvaluation,
         LoadShader("terrain.tese.qsb")},
-       {QRhiShaderStage::Fragment, LoadShader("mesh.frag.qsb")}});
+       {QRhiShaderStage::Fragment, LoadShader("terrain.frag.qsb")}});
     terrain_pipeline_->setShaderResourceBindings(
       gpu_terrains_[0].bindings.get());
     terrain_pipeline_->setRenderPassDescriptor(pipeline_render_pass_);
@@ -2552,7 +3217,10 @@ void shift::gui::Viewport::CreatePipelines() {
                                texture_sampler_.get()),
        store(22, rt_sun_),
        QRhiShaderResourceBinding::bufferLoad(23, compute, rt_triangle_motion_buffer_.get()),
-       store(24, rt_motion_)});
+       store(24, rt_motion_),
+       QRhiShaderResourceBinding::bufferLoad(25, compute, rt_camera_lod_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoad(26, compute, rt_visibility_buffer_.get()),
+       store(27, rr_diffuse_), store(28, rr_specular_)});
     sun_shadow_bindings_[p] = make_bindings(
       {denoise_uniforms, load(1, rt_position_[p]), load(2, rt_normal_[p]),
        load(3, rt_sun_),
@@ -2597,7 +3265,14 @@ void shift::gui::Viewport::CreatePipelines() {
        QRhiShaderResourceBinding::imageLoadStore(14, compute, rt_upscaled_mean_.get(), 0),
        load(15, rt_sun_passed_[p]), load(16, rt_sun_passed_[q]),
        load(17, rt_motion_)});
-    if(dlss_active_) {
+    if(ray_reconstruction_active_) {
+      rr_prepare_bindings_[p] = make_bindings(
+        {denoise_uniforms, instances, load(2, rt_position_[p]),
+         load(3, rt_illumination_), load(4, rt_albedo_), load(5, rt_direct_),
+         load(6, rt_normal_[p]), load(7, rt_motion_), load(8, rr_specular_),
+         store(9, dlss_color_), store(10, dlss_motion_),
+         store(11, dlss_depth_), store(12, rr_normals_)});
+    } else if(dlss_active_) {
       dlss_prepare_bindings_[p] = make_bindings(
         {denoise_uniforms, instances, load(2, rt_position_[p]),
          load(3, rt_color_), store(4, dlss_color_), store(5, dlss_motion_),
@@ -2629,18 +3304,77 @@ void shift::gui::Viewport::CreatePipelines() {
   svgf_taa_pipeline_.reset(
     NewComputePipeline("svgf_taa.comp.qsb", svgf_taa_bindings_[0].get()));
   dlss_prepare_pipeline_.reset();
-  if(dlss_active_) {
+  rr_prepare_pipeline_.reset();
+  rr_tonemap_pipeline_.reset();
+  rr_tonemap_bindings_.reset();
+  if(ray_reconstruction_active_) {
+    rr_prepare_pipeline_.reset(NewComputePipeline(
+      "rr_prepare.comp.qsb", rr_prepare_bindings_[0].get()));
+    rr_tonemap_bindings_ = make_bindings(
+      {denoise_uniforms, load(1, dlss_output_), store(2, rt_output_)});
+    rr_tonemap_pipeline_.reset(
+      NewComputePipeline("rr_tonemap.comp.qsb", rr_tonemap_bindings_.get()));
+  } else if(dlss_active_) {
     dlss_prepare_pipeline_.reset(NewComputePipeline(
       "dlss_prepare.comp.qsb", dlss_prepare_bindings_[0].get()));
   }
 
-  // DLSS's output is at the target's size, as rt_output_ is
+  // DLSS's output is at the target's size, as rt_output_ is; Ray
+  // Reconstruction's is tone mapped into rt_output_
+  const bool blit_dlss = dlss_active_ && !ray_reconstruction_active_;
+  QRhiTexture* shown = blit_dlss ? dlss_output_.get() : rt_output_.get();
+  for(auto& bindings : blur_motion_bindings_) {
+    bindings.reset();
+  }
+  blur_tile_bindings_.reset();
+  blur_neighbor_bindings_.reset();
+  film_bindings_.reset();
+  blur_motion_pipeline_.reset();
+  blur_tile_pipeline_.reset();
+  blur_neighbor_pipeline_.reset();
+  film_pipeline_.reset();
+  if(blur_active_) {
+    // the motion blur of the image shown, which is then shown in its place;
+    // of Ray Reconstruction's light before its tone curve
+    const QRhiShaderResourceBinding blur_uniforms = QRhiShaderResourceBinding::uniformBuffer(
+      0, compute, blur_ubo_.get(), 0, sizeof(BlurUniforms));
+    film_input_linear_ = ray_reconstruction_active_;
+    QRhiTexture* blurred =
+      ray_reconstruction_active_ ? dlss_output_.get() : shown;
+    for(int p = 0; p < 2; p++) {
+      blur_motion_bindings_[p] = make_bindings(
+        {blur_uniforms, QRhiShaderResourceBinding::bufferLoad(1, compute, rt_blur_buffer_.get()),
+         load(2, rt_position_[p]), store(3, blur_velocity_),
+         store(4, blur_outline_)});
+    }
+    blur_tile_bindings_ = make_bindings(
+      {blur_uniforms, load(1, blur_outline_), store(2, blur_tiles_)});
+    blur_neighbor_bindings_ = make_bindings(
+      {blur_uniforms, load(1, blur_tiles_), store(2, blur_neighbors_)});
+    film_bindings_ = make_bindings(
+      {blur_uniforms,
+       QRhiShaderResourceBinding::sampledTexture(1, compute, blurred,
+                               linear_clamp_sampler_.get()),
+       load(2, blur_velocity_), load(3, blur_neighbors_),
+       QRhiShaderResourceBinding::imageLoadStore(4, compute, film_accumulation_.get(), 0),
+       store(5, film_output_), load(6, blur_outline_)});
+    blur_motion_pipeline_.reset(NewComputePipeline(
+      "blur_motion.comp.qsb", blur_motion_bindings_[0].get()));
+    blur_tile_pipeline_.reset(NewComputePipeline(
+      "blur_tile_max.comp.qsb", blur_tile_bindings_.get()));
+    blur_neighbor_pipeline_.reset(NewComputePipeline(
+      "blur_neighbor_max.comp.qsb", blur_neighbor_bindings_.get()));
+    film_pipeline_.reset(
+      NewComputePipeline("motion_blur.comp.qsb", film_bindings_.get()));
+    shown = film_output_.get();
+  }
   blit_bindings_->setBindings({QRhiShaderResourceBinding::sampledTexture(
-    0, QRhiShaderResourceBinding::FragmentStage,
-    dlss_active_ ? dlss_output_.get() : rt_output_.get(), sampler_.get())});
+    0, QRhiShaderResourceBinding::FragmentStage, shown, linear_clamp_sampler_.get())});
   blit_bindings_->create();
-  blit_pipeline_.reset(make_pipeline("fullscreen.vert.qsb", "blit.frag.qsb",
-                                     blit_bindings_.get(), false));
+  // scaled up to the window where the output is smaller (set_output_scale)
+  blit_pipeline_.reset(make_pipeline("fullscreen.vert.qsb",
+                                     "upscale.frag.qsb", blit_bindings_.get(),
+                                     false));
   CreatePipeline(blit_pipeline_.get());
 }
 
@@ -3025,7 +3759,8 @@ static const shift::gui::SceneMesh& LodMaterial(const shift::gui::Scene& scene,
 }
 
 /* the pixels across the screen that the bounding sphere of mesh drawn with
-model spans, seen from eye; pixels_per_slope: the pixels across the screen
+model spans, seen from eye as if it were at the sphere's nearest point;
+pixels_per_slope: the pixels across the screen
 of a sphere of radius 1 at distance 1 */
 static float LodPixels(const shift::gui::SceneMesh& mesh,
                        const ksl_SE3f_t& pose, float scale,
@@ -3046,7 +3781,12 @@ static float LodPixels(const shift::gui::SceneMesh& mesh,
   if(world_radius) {
     *world_radius = radius;
   }
-  return pixels_per_slope * radius / std::max(distance, radius);
+  // as seen from the nearest point of the sphere, where its errors are
+  // seen largest: a mesh much larger than its errors (the furniture of a
+  // road in squares of hundreds of meters) keeps its detail beside the
+  // camera; inside the sphere, all of it (CameraEntry in camera_lod.glsl)
+  return pixels_per_slope * radius /
+         std::max(distance - radius, 1e-3f * radius);
 }
 
 /* the center and radius of the bounding sphere of mesh placed by instance,
@@ -3245,7 +3985,7 @@ void shift::gui::Viewport::UploadFlexUpdates(QRhiResourceUpdateBatch* batch,
     if(gpu.flex >= 0 && flex_gpu_) {
       flex_gpu_->Update(gpu.flex, mesh, update, batch);
       if(flex_gpu_->is_ray_traced(gpu.flex) || gpu.has_cad) {
-        rt_instances_dirty_ = true; // the instance's box
+        rt_boxes_changed_ = true; // the instance's box
         rt_frame_ = 0;
       }
       continue;
@@ -3320,7 +4060,7 @@ void shift::gui::Viewport::UploadTerrainUpdates(
         hardware_->RebuildMesh(pick_triangles_, pick_nodes_,
                                terrain.first_node);
       }
-      rt_instances_dirty_ = true; // the terrain's box
+      rt_boxes_changed_ = true; // the terrain's box
       rt_frame_ = 0;
     }
   }
@@ -3653,78 +4393,16 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
         }
         upload.setEntries(entries.begin(), entries.end());
         batch->uploadTexture(gpu.control_points.get(), upload);
-        const int tiles_x = (terrain.width + size - 1) / size;
-        const int tiles_y = (terrain.height + size - 1) / size;
-        gpu.tiles_x = tiles_x;
-        gpu.tiles_y = tiles_y;
         gpu.atlas_row = row;
-        // the range of z of each tile, to cull those out of the view
-        gpu.tile_z_min.assign(size_t(tiles_x) * size_t(tiles_y), NAN);
-        gpu.tile_z_max.assign(size_t(tiles_x) * size_t(tiles_y), NAN);
-        for(size_t t = 0; t < terrain.tile_table.size(); t++) {
-          const int index = terrain.tile_table[t];
-          if(index < 0) {
-            continue;
-          }
-          float lo = INFINITY, hi = -INFINITY;
-          const float* z = terrain.z.data() + size_t(index) * size * size;
-          for(size_t k = 0; k < size_t(size) * size; k++) {
-            if(z[k] < SceneTerrain::kMissingZ) {
-              lo = std::min(lo, z[k]);
-              hi = std::max(hi, z[k]);
-            }
-          }
-          if(lo <= hi) {
-            gpu.tile_z_min[t] = lo;
-            gpu.tile_z_max[t] = hi;
-          }
-        }
-        // whether the surface is whole under each patch, of each size up
-        // to a tile, 2, partly, 1, or not at all, 0: a patch is whole if
-        // its quarters within the map are
-        gpu.whole.clear();
-        gpu.whole_x.clear();
-        int nx = 0, ny = 0;
-        gpu.whole.push_back(
-          WholeTerrainPatches(terrain, kTerrainPatchCells, nx, ny));
-        gpu.whole_x.push_back(nx);
-        size_t whole_count = 0;
-        for(uint8_t& w : gpu.whole[0]) {
-          whole_count += w;
-          w = w ? 2 : 0;
-        }
-        for(int cells = 2 * kTerrainPatchCells; cells <= size; cells *= 2) {
-          const std::vector<uint8_t>& fine = gpu.whole.back();
-          const int fx = nx, fy = ny;
-          nx = (fx + 1) / 2;
-          ny = (fy + 1) / 2;
-          std::vector<uint8_t> coarse(size_t(nx) * size_t(ny), 0);
-          for(int pj = 0; pj < ny; pj++) {
-            for(int pi = 0; pi < nx; pi++) {
-              bool all = true, some = false;
-              for(int q = 0; q < 4; q++) {
-                const int i = 2 * pi + (q & 1), j = 2 * pj + (q >> 1);
-                if(i >= fx || j >= fy) {
-                  continue;
-                }
-                const uint8_t w = fine[size_t(j) * size_t(fx) + size_t(i)];
-                all = all && w == 2;
-                some = some || w != 0;
-              }
-              coarse[size_t(pj) * size_t(nx) + size_t(pi)] =
-                all ? 2 : some ? 1 : 0;
-            }
-          }
-          gpu.whole.push_back(std::move(coarse));
-          gpu.whole_x.push_back(nx);
-        }
-        // the header and the table; room after them for every patch of
-        // the finest size, each two ints, written for each view
-        tiles = {tiles_x, tiles_y, 0, row};
+        // where it has a surface, from which each view's patches are chosen
+        gpu.tree.Build(terrain);
+        // the header and the tables of the levels; room after them for the
+        // patches of a view, each two ints, written for each view
+        tiles = {int32_t(terrain.tile_table.size()), 0, 0, row};
         tiles.insert(tiles.end(), terrain.tile_table.begin(),
                      terrain.tile_table.end());
         gpu.table_size = int(tiles.size());
-        tiles.resize(tiles.size() + 2 * std::max<size_t>(whole_count, 1), 0);
+        tiles.resize(tiles.size() + 2 * size_t(kTerrainMaximumPatches), 0);
         gpu.patch_count = 0;
       } else {
         gpu.control_points.reset(rhi_->newTexture(
@@ -3953,8 +4631,29 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
       quint32(std::max<size_t>(rt_instance_list_.size(), 1));
     rt_instance_buffer_.reset(
       rhi_->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
-                      quint32(rt_instance_count * sizeof(RtInstance))));
+                      quint32(rt_instance_count *
+                              sizeof(shift::gui::RtInstance))));
     rt_instance_buffer_->create();
+    // the motion blur's motion of each instance over the shutter: none,
+    // but for those that may move (UploadBlurInstances)
+    {
+      const size_t floats = 36 * size_t(rt_instance_count);
+      rt_blur_buffer_.reset(
+        rhi_->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
+                        quint32(floats * sizeof(float))));
+      rt_blur_buffer_->create();
+      std::vector<float> identity(floats, 0.f);
+      for(size_t record = 0; record < floats; record += 36) {
+        for(size_t k = record; k < record + 32; k += 16) {
+          identity[k] = identity[k + 5] = identity[k + 10] =
+            identity[k + 15] = 1.f;
+        }
+      }
+      batch->uploadStaticBuffer(rt_blur_buffer_.get(), 0,
+                                quint32(floats * sizeof(float)),
+                                identity.data());
+      blur_records_dirty_ = true;
+    }
     // one leaf per instance: 2 n - 1 nodes
     rt_instance_node_buffer_.reset(rhi_->newBuffer(
       QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
@@ -4055,6 +4754,20 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
       hardware_scene_ = hardware_->BuildMeshes(pick_triangles_, pick_nodes_,
                                                roots, coverages);
     }
+    UploadCameraLods(batch);
+    // the bodies of the instances, then their meshes and CAD geometry
+    rt_visibility_bodies_ = 1;
+    for(const auto& instance : rt_instance_list_) {
+      rt_visibility_bodies_ =
+        std::max(rt_visibility_bodies_, instance.body_index + 1);
+    }
+    rt_visibility_buffer_.reset(rhi_->newBuffer(
+      QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
+      quint32((size_t(rt_visibility_bodies_) + scene.meshes.size() +
+               scene.cads.size()) *
+              sizeof(uint32_t))));
+    rt_visibility_buffer_->create();
+    rt_visibility_dirty_ = true;
     rt_triangles_ = std::vector<RtTriangle>();
     rt_triangle_faces_ = std::vector<int32_t>();
     rt_nodes_ = std::vector<BvhNode>();
@@ -4064,7 +4777,6 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
   rt_instances_dirty_ = true;
   rt_frame_ = 0;
   rt_history_valid_ = false;
-  rt_previous_poses_.clear();
 }
 
 void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
@@ -4180,6 +4892,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         material.flex[0] = 1.f;
       }
       CopyEmission(scene, mesh, poses_, material.emission);
+      material.emission[3] = mesh.retroreflective;
       const int holes = std::min<int>(int(mesh.holes.size()), 4);
       material.layers[3] = holes;
       for(int k = 0; k < holes; k++) {
@@ -4205,7 +4918,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     // the pixels across the screen of a sphere of radius 1 at distance 1
     const float pixels_per_slope =
       camera_.get_projection_matrix(aspect)(1, 1) * float(size.height());
-    const float looseness = lod_tolerance_ / SceneMeshLod::kPixelError;
+    const float looseness = RenderLodTolerance() / SceneMeshLod::kPixelError;
     // whether a sphere is in view and within draw_distance (0: any)
     auto in_view = [&](const ksl_vec3f_t& center, float radius,
                        float draw_distance) {
@@ -4241,6 +4954,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       }
       drawn_instances_.clear();
       drawn_levels_.clear();
+      const float draw_distance = MeshReach(mesh);
       // the instance i, if drawn, at its level
       auto test = [&](uint32_t i) {
         const SceneInstance& instance = scene.instances[i];
@@ -4254,7 +4968,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
             LodPixels(mesh, Placed(poses_.bodies[body], instance),
                       instance.scale, eye, pixels_per_slope, &center, &radius);
           if(placed && !(is_body_shown(body) && is_mesh_shown(int(m)) &&
-                         in_view(center, radius, mesh.draw_distance))) {
+                         in_view(center, radius, draw_distance))) {
             return;
           }
           level = LodLevel(mesh, pixels, looseness);
@@ -4270,7 +4984,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
           for(const GpuMesh::Cell& cell : gpu.cells) {
             ksl_vec3f_t center;
             ksl_product_dvf(&pose, &cell.center, &center);
-            if(!in_view(center, cell.radius, mesh.draw_distance)) {
+            if(!in_view(center, cell.radius, draw_distance)) {
               continue;
             }
             for(uint32_t k = cell.first; k < cell.first + cell.count; k++) {
@@ -4392,7 +5106,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     const ksl_vec3f_t eye = camera_.get_position();
     for(auto& gpu : gpu_terrains_) {
       const SceneTerrain& terrain = scene.terrains[gpu.terrain_index];
-      if(terrain.tile_size > 0 && !gpu.whole.empty()) {
+      if(terrain.tile_size > 0 && !gpu.tree.empty()) {
         // the eye and the planes in the terrain frame, and the patches in
         // view for them
         ksl_vec3f_t local_eye;
@@ -4410,8 +5124,8 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         }
         SelectTerrainPatches(gpu, terrain, local_eye, planes, pixels_per_angle);
         gpu.patch_count = int(gpu.drawn.size() / 2);
-        const int32_t header[4] = {gpu.tiles_x, gpu.tiles_y, gpu.patch_count,
-                                   gpu.atlas_row};
+        const int32_t header[4] = {int32_t(terrain.tile_table.size()), 0,
+                                   gpu.patch_count, gpu.atlas_row};
         batch->uploadStaticBuffer(gpu.tiles.get(), 0, sizeof(header), header);
         if(!gpu.drawn.empty()) {
           batch->uploadStaticBuffer(
@@ -4421,8 +5135,8 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       }
       TerrainUniforms u{};
       CopyMatrix(terrain.pose, u.pose);
-      u.extent[0] = terrain.x_scale * float(terrain.width - 1);
-      u.extent[1] = terrain.y_scale * float(terrain.height - 1);
+      u.extent[0] = terrain.x_extent();
+      u.extent[1] = terrain.y_extent();
       u.extent[2] = float(gpu.patches_x);
       u.extent[3] = float(gpu.patches_y);
       u.tessellation[0] = pixels_per_angle;
@@ -4437,6 +5151,16 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
                                                              : 0;
       u.samples[3] = terrain.tile_size;
       u.tessellation[3] = float(kTerrainPatchCells);
+      const int levels =
+        std::min(int(terrain.levels.size()), kMaxTerrainLevels);
+      for(int l = 0; l < levels; l++) {
+        const SceneTerrain::Level& level = terrain.levels[size_t(l)];
+        u.levels[l][0] = level.width;
+        u.levels[l][1] = level.height;
+        u.levels[l][2] = level.tiles_x;
+        u.levels[l][3] = level.table;
+      }
+      u.level_count[0] = terrain.tile_size > 0 ? std::max(levels, 1) : 1;
       batch->updateDynamicBuffer(gpu.uniforms.get(), 0, sizeof(u), &u);
     }
   }
@@ -4447,6 +5171,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     have_poses && particle_surface_ && fluid_pipeline_ &&
     RenderFluidDepth(cb, batch, view_projection, aspect);
 
+  batch = UploadOverlay(batch);
   cb->beginPass(get_render_target(), QColor(0, 0, 0), {1.0f, 0}, batch);
   const QRhiViewport viewport(0, 0, float(size.width()), float(size.height()));
   const QRhiCommandBuffer::DynamicOffset zero_offset(1, 0);
@@ -4647,6 +5372,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     draw_meshes(true);
   }
   DrawFrameAxes(cb, viewport);
+  DrawOverlay(cb, viewport);
   cb->endPass();
 }
 
@@ -4721,207 +5447,420 @@ bool shift::gui::Viewport::RenderFluidDepth(
   return true;
 }
 
-bool shift::gui::Viewport::UploadInstances(QRhiResourceUpdateBatch* batch,
-                                           int instance_count) {
-  const Scene& scene = simulation_->get_scene();
-  // without history (new scene, first frame) the previous pose is the
-  // current one
-  if(!rt_history_valid_ ||
-     static_cast<int>(rt_previous_poses_.size()) != instance_count) {
-    rt_previous_poses_.clear();
+/* the BVH over the world boxes of records (RtInstance), its leaves naming
+the instances of indices (one per record), its nodes from first on in the
+buffer of the instances' BVHs */
+static std::vector<shift::gui::BvhNode> InstanceBvh(
+  const std::vector<const shift::gui::RtInstance*>& records,
+  const std::vector<int>& indices, int first) {
+  std::vector<float> box_min(4 * records.size()), box_max(4 * records.size());
+  for(size_t k = 0; k < records.size(); k++) {
+    std::copy(records[k]->box_min, records[k]->box_min + 4, &box_min[4 * k]);
+    std::copy(records[k]->box_max, records[k]->box_max + 4, &box_max[4 * k]);
   }
-  bool moved = false;
-  // the levels of detail of camera rays follow the camera; shadow and
-  // bounce rays choose their own (raytrace.comp, Trace)
-  const ksl_vec3f_t eye = camera_.get_position();
-  const float pixels_per_slope =
-    camera_.get_projection_matrix(1.f)(1, 1) *
-    float(get_render_target()->pixelSize().height());
-  std::vector<RtInstance> instances(std::max(instance_count, 1));
+  std::vector<shift::gui::BvhNode> nodes =
+    shift::gui::BuildBoxBvh(box_min, box_max);
+  for(auto& node : nodes) {
+    if(node.triangle_count >= 0) {
+      node.right_or_first = indices[size_t(node.right_or_first)];
+    } else {
+      node.right_or_first += first;
+    }
+  }
+  return nodes;
+}
+
+bool shift::gui::Viewport::may_move(int i) const {
+  const Scene& scene = simulation_->get_scene();
+  const SceneInstance& instance = rt_instance_list_[size_t(i)];
+  if(instance.body_index != 0 || !instance.is_placed() ||
+     instance.mesh_index >= static_cast<int>(scene.meshes.size())) {
+    return true;
+  }
+  const SceneMesh& mesh = scene.meshes[size_t(instance.mesh_index)];
+  return mesh.glow_light >= 0 || mesh.deformable || mesh.terrain >= 0;
+}
+
+void shift::gui::Viewport::UploadCameraLods(QRhiResourceUpdateBatch* batch) {
+  const Scene& scene = simulation_->get_scene();
+  const size_t meshes = scene.meshes.size();
+  const size_t total = meshes + scene.cads.size();
+  auto structure = [&](int root) {
+    return hardware_scene_ ? hardware_->structure_of_root(root) : -1;
+  };
+  std::vector<RtCameraLod> lods;
+  rt_camera_lod_first_.assign(total, 0);
+  rt_camera_lod_count_.assign(total, 1);
+  for(size_t m = 0; m < total; m++) {
+    rt_camera_lod_first_[m] = static_cast<int>(lods.size());
+    const std::vector<int>* roots =
+      m < rt_lod_roots_.size() && !rt_lod_roots_[m].empty() ? &rt_lod_roots_[m]
+                                                            : nullptr;
+    // the mesh itself, with its own textures, then its levels with theirs
+    // (an impostor's its own)
+    RtCameraLod own;
+    own.lod[0] = roots ? (*roots)[0] : m < rt_roots_.size() ? rt_roots_[m] : -1;
+    float unused[4];
+    if(m < meshes) {
+      CopyMaterial(scene.meshes[m], unused, own.lod + 1);
+    }
+    own.structure = structure(own.lod[0]);
+    lods.push_back(own);
+    if(roots) {
+      const SceneMesh& mesh = scene.meshes[m];
+      for(size_t k = 0; k < mesh.lods.size() && k + 1 < roots->size(); k++) {
+        RtCameraLod level;
+        level.lod[0] = (*roots)[k + 1];
+        CopyMaterial(LodMaterial(scene, int(m), int(k + 1)), unused,
+                     level.lod + 1);
+        level.max_pixels = mesh.lods[k].max_pixels;
+        level.structure = structure(level.lod[0]);
+        lods.push_back(level);
+      }
+    }
+    rt_camera_lod_count_[m] =
+      static_cast<int>(lods.size()) - rt_camera_lod_first_[m];
+  }
+  rt_camera_lod_buffer_.reset(rhi_->newBuffer(
+    QRhiBuffer::Immutable, QRhiBuffer::StorageBuffer,
+    quint32(std::max<size_t>(lods.size(), 1) * sizeof(RtCameraLod))));
+  rt_camera_lod_buffer_->create();
+  if(!lods.empty()) {
+    batch->uploadStaticBuffer(rt_camera_lod_buffer_.get(), 0,
+                              quint32(lods.size() * sizeof(RtCameraLod)),
+                              lods.data());
+  }
+}
+
+void shift::gui::Viewport::FillInstance(int i, RtInstance& record) const {
+  const Scene& scene = simulation_->get_scene();
+  const SceneInstance& instance = rt_instance_list_[size_t(i)];
   const int mesh_count = static_cast<int>(scene.meshes.size());
-  for(int i = 0; i < instance_count; i++) {
-    const SceneInstance& instance = rt_instance_list_[i];
+  record = RtInstance{};
+  if(instance.mesh_index < mesh_count) {
+    const SceneMesh& mesh = scene.meshes[instance.mesh_index];
+    CopyVector(mesh.albedo, mesh.normal_scale, record.albedo);
+    CopyMaterial(mesh, record.material, record.offsets + 1);
+    record.optical[0] = mesh.opacity;
+    CopyEmission(scene, mesh, poses_, record.optical + 1);
+    CopySurfaces(mesh, record.variation, record.surface_layers,
+                 record.surface);
+    // the tracer takes the opacity from optical: w the retroreflective share
+    record.variation[3] = mesh.retroreflective;
+    if(mesh.deformable && size_t(instance.mesh_index) < gpu_meshes_.size() &&
+       gpu_meshes_[size_t(instance.mesh_index)].flex_shown.stress !=
+         FlexUpdate::Stress::kNone) {
+      record.flex[0] = 1.f;
+    }
+    // placed scenery is traced as far as it is drawn, fading out over the
+    // last kReachFade of it
+    if(instance.is_placed()) {
+      record.reach[0] = MeshReach(mesh);
+      record.reach[1] = kReachFade * record.reach[0];
+    }
+  } else {
+    // CAD geometry: its triangles are scaled, its faces may have colors
+    const int c = instance.mesh_index - mesh_count;
+    const SceneCad& cad = scene.cads[size_t(c)];
+    CopyVector(cad.albedo, 1.f, record.albedo);
+    record.material[0] = cad.metallic;
+    record.material[1] = cad.roughness;
+    record.material[2] = 0.f;
+    record.material[3] = 1.f;
+    record.optical[0] = cad.opacity;
+    record.offsets[1] = record.offsets[2] = record.offsets[3] = -1;
+    CopySurfaces(SceneMesh(), record.variation, record.surface_layers,
+                 record.surface);
+    // a flexible body's: its triangles' motion
+    int flex = -1;
+    for(const auto& gpu : gpu_cads_) {
+      if(gpu.cad_index == c && gpu.flex >= 0) {
+        flex = gpu.flex;
+      }
+    }
+    for(const auto& rt : pick_flex_) {
+      if(flex >= 0 && rt.cad == c && flex_gpu_->is_ray_traced(flex)) {
+        record.flex[1] = float(rt.motion_base - rt.first_triangle);
+        record.flex[2] = 1.f;
+        // its stress drawn: colored by it (flex_cad.comp)
+        if(size_t(cad.flex_mesh) < gpu_meshes_.size() &&
+           gpu_meshes_[size_t(cad.flex_mesh)].flex_shown.stress !=
+             FlexUpdate::Stress::kNone) {
+          record.flex[0] = 1.f;
+        }
+      }
+    }
+    record.camera[2] |= 1;
+  }
+  record.offsets[0] = rt_roots_[instance.mesh_index];
+  record.lods[0] = 1;
+  for(int k = 1; k < 4; k++) {
+    record.lods[k] = record.offsets[k];
+  }
+  for(int k = 0; k < 4; k++) {
+    record.lod_roots[k] = record.offsets[0];
+    record.lod_errors[k] = 0.f;
+  }
+  if(size_t(instance.mesh_index) < rt_lod_roots_.size() &&
+     !rt_lod_roots_[instance.mesh_index].empty()) {
+    const SceneMesh& mesh = scene.meshes[instance.mesh_index];
+    const std::vector<int>& roots = rt_lod_roots_[instance.mesh_index];
+    // shadow and bounce rays: the mesh and its simplified levels (not the
+    // impostors, which show it to the camera only), with their errors in
+    // the world
+    ksl_vec3f_t sides;
+    ksl_subtract_vvf(&mesh.bounds_max, &mesh.bounds_min, &sides);
+    const float extent =
+      std::max({sides.x, sides.y, sides.z}) * instance.scale;
+    int count = 1;
+    for(size_t k = 0; k < mesh.lods.size() && count < 4; k++) {
+      if(mesh.lods[k].material >= 0) {
+        continue;
+      }
+      record.lod_roots[count] = roots[k + 1];
+      record.lod_errors[count] = mesh.lods[k].error * extent;
+      count++;
+    }
+    record.lods[0] = count;
+  }
+  // camera rays: the level the rasterizer draws (CameraEntry in
+  // camera_lod.glsl)
+  if(size_t(instance.mesh_index) < rt_camera_lod_first_.size()) {
+    record.camera[0] = rt_camera_lod_first_[size_t(instance.mesh_index)];
+    record.camera[1] = rt_camera_lod_count_[size_t(instance.mesh_index)];
+  } else {
+    record.camera[1] = 0;
+  }
+  record.camera[3] =
+    hardware_scene_ ? hardware_->structure_of_root(record.lod_roots[0]) : -1;
+  // whether it is drawn, as is_instance_drawn tells
+  record.owner[0] = instance.body_index;
+  record.owner[1] = rt_visibility_bodies_ + instance.mesh_index;
+  if(instance.mesh_index < mesh_count) {
+    const size_t m = size_t(instance.mesh_index);
+    record.owner[2] = m < gpu_meshes_.size() && gpu_meshes_[m].has_cad ? 1 : 0;
+  } else {
+    const size_t c = size_t(instance.mesh_index - mesh_count);
+    record.owner[2] = scene.cads[c].flex_mesh >= 0 ? 2 : 0;
+  }
+}
+
+void shift::gui::Viewport::UploadVisibility(QRhiResourceUpdateBatch* batch) {
+  const Scene& scene = simulation_->get_scene();
+  const size_t meshes = scene.meshes.size();
+  std::vector<uint32_t> visibility(size_t(rt_visibility_bodies_) + meshes +
+                                   scene.cads.size());
+  for(int b = 0; b < rt_visibility_bodies_; b++) {
+    visibility[size_t(b)] = (is_body_shown(b) ? 1u : 0u) |
+                            (is_flex_mesh_surface(b) ? 2u : 0u);
+  }
+  for(size_t m = 0; m < meshes + scene.cads.size(); m++) {
+    visibility[size_t(rt_visibility_bodies_) + m] =
+      m >= meshes || is_mesh_shown(int(m)) ? 1u : 0u;
+  }
+  batch->uploadStaticBuffer(rt_visibility_buffer_.get(), 0,
+                            quint32(visibility.size() * sizeof(uint32_t)),
+                            visibility.data());
+}
+
+void shift::gui::Viewport::PoseInstance(int i, const ksl_SE3f_t& pose,
+                                        const ksl_SE3f_t& previous,
+                                        RtInstance& record) const {
+  const Scene& scene = simulation_->get_scene();
+  const SceneInstance& instance = rt_instance_list_[size_t(i)];
+  const int mesh_count = static_cast<int>(scene.meshes.size());
+  // scenery is scaled before it is placed
+  const float scale = instance.scale;
+  CopyScaledMatrix(pose, scale, record.body_to_world);
+  CopyInverseScaledMatrix(pose, scale, record.world_to_body);
+  CopyScaledMatrix(previous, scale, record.previous_body_to_world);
+  // the box of the mesh or CAD geometry, and of the sphere about it that
+  // the camera's level of detail follows (LodPixels)
+  ksl_vec3f_t own_min, own_max;
+  ksl_vec3f_t bounds_min, bounds_max;
+  if(instance.mesh_index < mesh_count) {
+    const SceneMesh& mesh = scene.meshes[instance.mesh_index];
+    own_min = bounds_min = mesh.bounds_min;
+    own_max = bounds_max = mesh.bounds_max;
+    // a flexible body's: a box that holds its deformation
+    if(size_t(instance.mesh_index) < gpu_meshes_.size()) {
+      const GpuMesh& gpu = gpu_meshes_[size_t(instance.mesh_index)];
+      if(flex_gpu_ && flex_gpu_->is_ray_traced(gpu.flex)) {
+        flex_gpu_->get_bounds(gpu.flex, bounds_min, bounds_max);
+      }
+    }
+    ksl_vec3f_scale(&bounds_min, scale);
+    ksl_vec3f_scale(&bounds_max, scale);
+    for(const auto& terrain : rt_terrains_) {
+      // a deformable terrain's box is that of its refitted BVH
+      if(terrain.mesh == instance.mesh_index &&
+         terrain.first_node < static_cast<int>(pick_nodes_.size())) {
+        const BvhNode& root = pick_nodes_[terrain.first_node];
+        bounds_min =
+          ksl_vec3f(root.box_min[0], root.box_min[1], root.box_min[2]);
+        bounds_max =
+          ksl_vec3f(root.box_max[0], root.box_max[1], root.box_max[2]);
+      }
+    }
+  } else {
+    const int c = instance.mesh_index - mesh_count;
+    const SceneCad& cad = scene.cads[size_t(c)];
+    own_min = bounds_min = cad.bounds_min;
+    own_max = bounds_max = cad.bounds_max;
+    // a flexible body's: a box that holds its deformation
+    for(const auto& gpu : gpu_cads_) {
+      if(gpu.cad_index == c && gpu.flex >= 0) {
+        flex_gpu_->get_bounds(gpu.flex, bounds_min, bounds_max);
+      }
+    }
+    ksl_vec3f_scale(&bounds_min, scale);
+    ksl_vec3f_scale(&bounds_max, scale);
+  }
+  TransformBox(pose, bounds_min, bounds_max, record.box_min, record.box_max);
+  ksl_vec3f_t local, center, side;
+  ksl_add_vvf(&own_min, &own_max, &local);
+  ksl_vec3f_scale(&local, 0.5f * scale);
+  ksl_product_dvf(&pose, &local, &center);
+  ksl_subtract_vvf(&own_max, &own_min, &side);
+  CopyVector(center, 0.5f * ksl_vec3f_l2norm(&side) * scale, record.sphere);
+}
+
+int shift::gui::Viewport::ActiveBound(const float camera[3]) const {
+  // as OutOfReach in camera_lod.glsl, a little looser, so as never to
+  // count fewer than the shader finds
+  int active = rt_always_active_;
+  for(const ReachSphere& s : rt_reach_spheres_) {
+    const float dx = s.x - camera[0], dy = s.y - camera[1],
+                dz = s.z - camera[2];
+    const float near = s.reach + s.radius + 1.f;
+    if(dx * dx + dy * dy + dz * dz < near * near * 1.001f) {
+      active++;
+    }
+  }
+  return active;
+}
+
+void shift::gui::Viewport::UploadInstances(QRhiResourceUpdateBatch* batch) {
+  const int count = static_cast<int>(rt_instance_list_.size());
+  std::vector<RtInstance> records(size_t(std::max(count, 1)));
+  rt_moving_.clear();
+  rt_moving_records_.clear();
+  rt_moving_poses_.clear();
+  rt_moving_moved_.clear();
+  std::vector<int> scenery;
+  std::vector<const RtInstance*> scenery_records;
+  for(int i = 0; i < count; i++) {
+    const SceneInstance& instance = rt_instance_list_[size_t(i)];
     const ksl_SE3f_t pose =
       Placed(poses_.bodies[instance.body_index], instance);
-    const ksl_SE3f_t& previous =
-      rt_previous_poses_.empty() ? pose : rt_previous_poses_[i];
-    moved = moved || !std::equal(std::begin(previous.as_array),
-                                 std::end(previous.as_array),
-                                 std::begin(pose.as_array));
-    // scenery is scaled before it is placed
-    const float scale = instance.scale;
-    CopyScaledMatrix(pose, scale, instances[i].body_to_world);
-    CopyInverseScaledMatrix(pose, scale, instances[i].world_to_body);
-    CopyScaledMatrix(previous, scale, instances[i].previous_body_to_world);
-    if(instance.mesh_index < mesh_count) {
-      const SceneMesh& mesh = scene.meshes[instance.mesh_index];
-      ksl_vec3f_t bounds_min = mesh.bounds_min, bounds_max = mesh.bounds_max;
-      // a flexible body's: a box that holds its deformation
-      if(size_t(instance.mesh_index) < gpu_meshes_.size()) {
-        const GpuMesh& gpu = gpu_meshes_[size_t(instance.mesh_index)];
-        if(flex_gpu_ && flex_gpu_->is_ray_traced(gpu.flex)) {
-          flex_gpu_->get_bounds(gpu.flex, bounds_min, bounds_max);
-        }
-      }
-      ksl_vec3f_scale(&bounds_min, scale);
-      ksl_vec3f_scale(&bounds_max, scale);
-      for(const auto& terrain : rt_terrains_) {
-        // a deformable terrain's box is that of its refitted BVH
-        if(terrain.mesh == instance.mesh_index &&
-           terrain.first_node < static_cast<int>(pick_nodes_.size())) {
-          const BvhNode& root = pick_nodes_[terrain.first_node];
-          bounds_min =
-            ksl_vec3f(root.box_min[0], root.box_min[1], root.box_min[2]);
-          bounds_max =
-            ksl_vec3f(root.box_max[0], root.box_max[1], root.box_max[2]);
-        }
-      }
-      TransformBox(pose, bounds_min, bounds_max, instances[i].box_min,
-                   instances[i].box_max);
-      CopyVector(mesh.albedo, mesh.normal_scale, instances[i].albedo);
-      CopyMaterial(mesh, instances[i].material, instances[i].offsets + 1);
-      instances[i].optical[0] = mesh.opacity;
-      CopyEmission(scene, mesh, poses_, instances[i].optical + 1);
-      CopySurfaces(mesh, instances[i].variation, instances[i].surface_layers,
-                   instances[i].surface);
-      if(mesh.deformable &&
-         size_t(instance.mesh_index) < gpu_meshes_.size() &&
-         gpu_meshes_[size_t(instance.mesh_index)].flex_shown.stress !=
-           FlexUpdate::Stress::kNone) {
-        instances[i].flex[0] = 1.f;
-      }
+    FillInstance(i, records[size_t(i)]);
+    PoseInstance(i, pose, pose, records[size_t(i)]);
+    if(may_move(i)) {
+      rt_moving_.push_back(i);
+      rt_moving_records_.push_back(records[size_t(i)]);
+      rt_moving_poses_.push_back(pose);
+      rt_moving_moved_.push_back(false);
     } else {
-      // CAD geometry: its triangles are scaled, its faces may have colors
-      const int c = instance.mesh_index - mesh_count;
-      const SceneCad& cad = scene.cads[size_t(c)];
-      ksl_vec3f_t bounds_min = cad.bounds_min, bounds_max = cad.bounds_max;
-      // a flexible body's: a box that holds its deformation
-      int flex = -1;
-      for(const auto& gpu : gpu_cads_) {
-        if(gpu.cad_index == c && gpu.flex >= 0) {
-          flex = gpu.flex;
-          flex_gpu_->get_bounds(flex, bounds_min, bounds_max);
-        }
-      }
-      TransformBox(pose, bounds_min, bounds_max, instances[i].box_min,
-                   instances[i].box_max);
-      CopyVector(cad.albedo, 1.f, instances[i].albedo);
-      instances[i].material[0] = cad.metallic;
-      instances[i].material[1] = cad.roughness;
-      instances[i].material[2] = 0.f;
-      instances[i].material[3] = 1.f;
-      instances[i].optical[0] = cad.opacity;
-      instances[i].offsets[1] = instances[i].offsets[2] =
-        instances[i].offsets[3] = -1;
-      CopySurfaces(SceneMesh(), instances[i].variation,
-                   instances[i].surface_layers, instances[i].surface);
-      // its triangles' motion
-      for(const auto& rt : pick_flex_) {
-        if(flex >= 0 && rt.cad == c && flex_gpu_->is_ray_traced(flex)) {
-          instances[i].flex[1] = float(rt.motion_base - rt.first_triangle);
-          instances[i].flex[2] = 1.f;
-          // its stress drawn: colored by it (flex_cad.comp)
-          if(size_t(cad.flex_mesh) < gpu_meshes_.size() &&
-             gpu_meshes_[size_t(cad.flex_mesh)].flex_shown.stress !=
-               FlexUpdate::Stress::kNone) {
-            instances[i].flex[0] = 1.f;
-          }
-        }
-      }
+      scenery.push_back(i);
+      scenery_records.push_back(&records[size_t(i)]);
     }
-    instances[i].offsets[0] = rt_roots_[instance.mesh_index];
-    instances[i].lods[0] = 1;
-    for(int k = 1; k < 4; k++) {
-      instances[i].lods[k] = instances[i].offsets[k];
-    }
-    for(int k = 0; k < 4; k++) {
-      instances[i].lod_roots[k] = instances[i].offsets[0];
-      instances[i].lod_errors[k] = 0.f;
-    }
-    if(size_t(instance.mesh_index) < rt_lod_roots_.size()) {
-      const SceneMesh& mesh = scene.meshes[instance.mesh_index];
-      const std::vector<int>& roots = rt_lod_roots_[instance.mesh_index];
-      // camera rays: the level the rasterizer draws, with its textures (an
-      // impostor's its own)
-      const float pixels =
-        LodPixels(mesh, pose, scale, eye, pixels_per_slope);
-      const int level = LodLevel(mesh, pixels,
-                                 lod_tolerance_ / SceneMeshLod::kPixelError);
-      instances[i].offsets[0] = roots[size_t(level)];
-      float unused[4];
-      CopyMaterial(LodMaterial(scene, instance.mesh_index, level), unused,
-                   instances[i].offsets + 1);
-      // shadow and bounce rays: the mesh and its simplified levels (not
-      // the impostors, which show it to the camera only), with their errors
-      // in the world
-      ksl_vec3f_t sides;
-      ksl_subtract_vvf(&mesh.bounds_max, &mesh.bounds_min, &sides);
-      const float extent = std::max({sides.x, sides.y, sides.z}) * scale;
-      int count = 1;
-      for(size_t k = 0; k < mesh.lods.size() && count < 4; k++) {
-        if(mesh.lods[k].material >= 0) {
-          continue;
-        }
-        instances[i].lod_roots[count] = roots[k + 1];
-        instances[i].lod_errors[count] = mesh.lods[k].error * extent;
-        count++;
-      }
-      instances[i].lods[0] = count;
-    }
-    if(!is_instance_drawn(instance)) {
-      // far beyond anything a ray reaches: its triangles are never tested
-      for(int k = 0; k < 3; k++) {
-        instances[i].box_min[k] = instances[i].box_max[k] = 1e30f;
-      }
+  }
+  // what the top level structure must have room for (ActiveBound): those
+  // with a draw distance by their spheres, the others all
+  rt_reach_spheres_.clear();
+  rt_always_active_ = 0;
+  for(int i = 0; i < count; i++) {
+    const RtInstance& record = records[size_t(i)];
+    if(record.reach[0] > 0.f && !may_move(i)) {
+      rt_reach_spheres_.push_back({record.sphere[0], record.sphere[1],
+                                   record.sphere[2], record.sphere[3],
+                                   record.reach[0]});
+    } else {
+      rt_always_active_++;
     }
   }
   batch->uploadStaticBuffer(rt_instance_buffer_.get(), 0,
-                            quint32(instances.size() * sizeof(RtInstance)),
-                            instances.data());
-  if(hardware_scene_) {
-    // the camera's level and the mesh itself; opaque where AcceptHit in
-    // raytrace.comp would accept every hit
-    std::vector<HardwareInstance> hardware;
-    hardware.reserve(size_t(instance_count));
-    for(int i = 0; i < instance_count; i++) {
-      if(!is_instance_drawn(rt_instance_list_[i])) {
-        continue;
-      }
-      const RtInstance& r = instances[i];
-      const bool cad = rt_instance_list_[i].mesh_index >= mesh_count;
-      const bool solid = r.optical[0] >= 1.f && !cad;
-      const bool cut = r.variation[2] > 0.f;
-      HardwareInstance h;
-      std::copy(r.body_to_world, r.body_to_world + 16, h.body_to_world);
-      h.index = i;
-      h.camera_root = r.offsets[0];
-      h.full_root = r.lod_roots[0];
-      h.camera_opaque = solid && !(cut && r.offsets[1] >= 0);
-      h.full_opaque = solid && !(cut && r.lods[1] >= 0);
-      hardware.push_back(h);
+                            quint32(records.size() * sizeof(RtInstance)),
+                            records.data());
+  // the scenery's BVH first, which stays as it is
+  const std::vector<BvhNode> nodes = InstanceBvh(scenery_records, scenery, 0);
+  rt_scenery_nodes_ = static_cast<int>(nodes.size());
+  if(!nodes.empty()) {
+    batch->uploadStaticBuffer(rt_instance_node_buffer_.get(), 0,
+                              quint32(nodes.size() * sizeof(BvhNode)),
+                              nodes.data());
+  }
+  rt_moving_nodes_ = 0;
+  rt_boxes_changed_ = true; // the BVH of those that may move
+  UploadMovingInstances(batch, false);
+}
+
+bool shift::gui::Viewport::UploadMovingInstances(
+  QRhiResourceUpdateBatch* batch, bool refill) {
+  bool moved_any = false;
+  bool changed = refill || rt_boxes_changed_;
+  // runs of consecutive instances uploaded at once
+  size_t run = 0, run_count = 0;
+  auto flush = [&]() {
+    if(run_count > 0) {
+      batch->uploadStaticBuffer(
+        rt_instance_buffer_.get(),
+        quint32(size_t(rt_moving_[run]) * sizeof(RtInstance)),
+        quint32(run_count * sizeof(RtInstance)), &rt_moving_records_[run]);
     }
-    hardware_->SetInstances(hardware);
+    run_count = 0;
+  };
+  for(size_t k = 0; k < rt_moving_.size(); k++) {
+    const int i = rt_moving_[k];
+    const SceneInstance& instance = rt_instance_list_[size_t(i)];
+    const ksl_SE3f_t pose =
+      Placed(poses_.bodies[instance.body_index], instance);
+    // without history (new scene, first frame) the previous pose is the
+    // current one
+    const ksl_SE3f_t previous = rt_history_valid_ ? rt_moving_poses_[k] : pose;
+    const bool moved = !std::equal(std::begin(previous.as_array),
+                                   std::end(previous.as_array),
+                                   std::begin(pose.as_array));
+    // after a frame with motion the record still holds the old previous
+    // pose, so it is uploaded once more with previous = current
+    if(!(moved || rt_moving_moved_[k] || refill || rt_boxes_changed_)) {
+      flush();
+      continue;
+    }
+    RtInstance& record = rt_moving_records_[k];
+    if(refill) {
+      FillInstance(i, record);
+    }
+    PoseInstance(i, pose, previous, record);
+    rt_moving_poses_[k] = pose;
+    rt_moving_moved_[k] = moved;
+    moved_any = moved_any || moved;
+    changed = true;
+    if(run_count > 0 && rt_moving_[run + run_count - 1] + 1 != i) {
+      flush();
+    }
+    if(run_count == 0) {
+      run = k;
+    }
+    run_count++;
   }
-  // the BVH over the instances' world boxes; the shader skips it without
-  // instances
-  std::vector<float> box_min(4 * instance_count), box_max(4 * instance_count);
-  for(int i = 0; i < instance_count; i++) {
-    std::copy(instances[i].box_min, instances[i].box_min + 4, &box_min[4 * i]);
-    std::copy(instances[i].box_max, instances[i].box_max + 4, &box_max[4 * i]);
-  }
-  const std::vector<BvhNode> instance_nodes = BuildBoxBvh(box_min, box_max);
-  if(!instance_nodes.empty()) {
+  flush();
+  rt_boxes_changed_ = false;
+  if(changed && !rt_moving_.empty()) {
+    // their BVH, after the scenery's
+    std::vector<const RtInstance*> records;
+    for(const RtInstance& record : rt_moving_records_) {
+      records.push_back(&record);
+    }
+    const std::vector<BvhNode> nodes =
+      InstanceBvh(records, rt_moving_, rt_scenery_nodes_);
+    rt_moving_nodes_ = static_cast<int>(nodes.size());
     batch->uploadStaticBuffer(
-      rt_instance_node_buffer_.get(), 0,
-      quint32(instance_nodes.size() * sizeof(BvhNode)), instance_nodes.data());
+      rt_instance_node_buffer_.get(),
+      quint32(size_t(rt_scenery_nodes_) * sizeof(BvhNode)),
+      quint32(nodes.size() * sizeof(BvhNode)), nodes.data());
   }
-  rt_previous_poses_.resize(instance_count);
-  for(int i = 0; i < instance_count; i++) {
-    rt_previous_poses_[i] =
-      Placed(poses_.bodies[rt_instance_list_[i].body_index],
-             rt_instance_list_[i]);
-  }
-  return moved;
+  return moved_any;
 }
 
 void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
@@ -4939,11 +5878,11 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
 
   // restart the progressive mean whenever anything in view changes; the
   // denoiser's history survives through reprojection
+  // the levels of detail follow the camera in the shaders (CameraEntry)
   const bool camera_moved = view_projection != rt_last_view_projection_;
   if(camera_moved) {
     rt_last_view_projection_ = view_projection;
     rt_frame_ = 0;
-    rt_instances_dirty_ = true; // the levels of detail follow the camera
   }
   if(!rt_history_valid_) {
     rt_previous_view_projection_ = view_projection;
@@ -4952,25 +5891,43 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
   const bool have_poses = simulation_ && !poses_.bodies.empty();
   int instance_count = 0;
   bool bodies_moved = false;
+  // the instances, their levels of detail or visibility changed: the top
+  // level structure built again (a new key), else that of the sample before
+  bool rebuild = !rt_still_ || camera_moved;
   if(have_poses) {
     instance_count = static_cast<int>(rt_instance_list_.size());
     // a light switched on or off changes the glow of its meshes, which the
-    // instances hold, and what the progressive mean converges to
+    // instances hold (of those that may move), and what the progressive
+    // mean converges to
+    bool refill = false;
     if(poses_.lights != rt_light_values_) {
       rt_light_values_ = poses_.lights;
-      rt_instances_dirty_ = true;
+      refill = true;
       rt_frame_ = 0;
     }
-    // after a frame with motion the instances still hold the old previous
-    // poses, so upload once more with previous = current
-    if(rt_instances_dirty_ || rt_instances_moving_) {
-      bodies_moved = UploadInstances(batch, instance_count);
-      rt_instances_moving_ = bodies_moved;
+    // all of them once; then only those that may move, where they moved
+    if(rt_instances_dirty_) {
+      UploadInstances(batch);
       rt_instances_dirty_ = false;
-      if(bodies_moved) {
-        rt_frame_ = 0;
-      }
+      refill = false;
+      rebuild = true;
     }
+    // bodies or terrains hidden or shown
+    if(rt_visibility_dirty_) {
+      UploadVisibility(batch);
+      rt_visibility_dirty_ = false;
+      rebuild = true;
+    }
+    rebuild = rebuild || refill;
+    bodies_moved = UploadMovingInstances(batch, refill);
+    if(bodies_moved) {
+      rt_frame_ = 0;
+      rebuild = true;
+    }
+  }
+  if(rebuild) {
+    rt_top_level_key_++;
+    rt_active_bound_ = -1; // counted again where the camera is
   }
 
   if(rt_frame_ < kRtMaxFrames) {
@@ -4979,7 +5936,17 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
     ksl_SE3f_inverted(&view, &inverse_view);
     CopyMatrix(inverse_view, uniforms.inverse_view);
     CopyMatrix(projection.inverted(), uniforms.inverse_projection);
-    CopyVector(camera_.get_position(), 1.f, uniforms.camera_position);
+    // the levels of detail of camera rays: the pixels across the screen of
+    // a sphere of radius 1 at distance 1, over the looseness of the
+    // tolerance (CameraEntry in camera_lod.glsl)
+    const float pixels_per_slope =
+      camera_.get_projection_matrix(1.f)(1, 1) *
+      float(rt_output_size_.height());
+    const float looseness = RenderLodTolerance() / SceneMeshLod::kPixelError;
+    const float lod_scale = looseness > 0.f
+                              ? pixels_per_slope / looseness
+                              : std::numeric_limits<float>::infinity();
+    CopyVector(camera_.get_position(), lod_scale, uniforms.camera_position);
     const bool lights_on = UpdateLights(batch);
     SunUniforms(lights_on, uniforms.sun_direction, uniforms.sun_color);
     CopyVector(sky_zenith_, 0.f, uniforms.sky_zenith);
@@ -5006,20 +5973,28 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
     // detail of the output's pixels from the jittered samples, as the
     // meshes' levels of detail are chosen for them (UploadInstances)
     const float output_spread =
-      spread * float(size.height()) / float(std::max(target_size.height(), 1));
+      spread * float(size.height()) /
+      float(std::max(rt_output_size_.height(), 1));
     const float texture_params[4] = {
       output_spread, float(texture_array_->pixelSize().width()),
       std::log2(float(large_texture_array_->pixelSize().width()) /
                 float(texture_array_->pixelSize().width())),
-      lod_tolerance_};
+      RenderLodTolerance()};
     CopyArray(texture_params, uniforms.texture_params);
     uniforms.control[0] = instance_count;
     uniforms.control[1] = rt_sample_;
     uniforms.control[2] = rt_frame_;
+    // the root of the BVH of the instances that may move, if the scenery's
+    // is at 0
+    uniforms.control[3] =
+      rt_scenery_nodes_ > 0 && rt_moving_nodes_ > 0 ? rt_scenery_nodes_ : -1;
     const bool profile = hardware_scene_ && hardware_->is_profiling();
     int stamp = 0;
     if(hardware_scene_) {
       // the instances' acceleration structure, built ahead of the passes
+      // from the instances uploaded first
+      cb->resourceUpdate(batch);
+      batch = rhi_->nextResourceUpdateBatch();
       cb->beginExternal();
       const auto* native =
         static_cast<const QRhiVulkanCommandBufferNativeHandles*>(
@@ -5033,9 +6008,16 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
         hardware_->Stamp(native->commandBuffer, rhi_->currentFrameSlot(),
                          stamp++);
       }
+      if(rt_active_bound_ < 0) {
+        rt_active_bound_ = ActiveBound(uniforms.camera_position);
+      }
       const uint64_t address = hardware_->RecordTopLevel(
         native->commandBuffer, rhi_->currentFrameSlot(),
-        rhi_->resourceLimit(QRhi::FramesInFlight));
+        rhi_->resourceLimit(QRhi::FramesInFlight), instance_count,
+        rt_instance_buffer_->nativeBuffer().objects[0],
+        rt_camera_lod_buffer_->nativeBuffer().objects[0],
+        rt_visibility_buffer_->nativeBuffer().objects[0],
+        uniforms.camera_position, rt_active_bound_, rt_top_level_key_);
       if(profile) {
         hardware_->Stamp(native->commandBuffer, rhi_->currentFrameSlot(),
                          stamp++);
@@ -5070,13 +6052,14 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
     const uint32_t halton_index = uint32_t(rt_sample_) + 1u;
     denoise.upscale[0] = Halton(halton_index, 2u) - 0.5f;
     denoise.upscale[1] = Halton(halton_index, 3u) - 0.5f;
-    denoise.upscale[2] = size == output_size_ ? 1.f
-                                              : float(size.width()) /
-                                                  float(output_size_.width());
-    denoise.upscale[3] = size == output_size_
+    denoise.upscale[2] = size == rt_output_size_
+                           ? 1.f
+                           : float(size.width()) /
+                               float(rt_output_size_.width());
+    denoise.upscale[3] = size == rt_output_size_
                            ? 1.f
                            : float(size.height()) /
-                               float(output_size_.height());
+                               float(rt_output_size_.height());
     for(int i = 0; i <= kAtrousIterations; i++) {
       denoise.params[3] = i == 0 ? 0.f : float(1 << (i - 1));
       batch->updateDynamicBuffer(svgf_ubo_.get(), quint32(i) * svgf_ubo_stride_,
@@ -5090,20 +6073,22 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
     auto dispatch = [&](QRhiComputePipeline* pipeline,
                         QRhiShaderResourceBindings* bindings,
                         const QRhiCommandBuffer::DynamicOffset* offset,
-                        bool output_size = false) {
+                        bool output_size = false, QSize groups = QSize()) {
       cb->beginComputePass(batch);
       batch = nullptr;
       cb->setComputePipeline(pipeline);
       cb->setShaderResources(bindings, offset ? 1 : 0, offset);
-      if(output_size) {
-        cb->dispatch((output_size_.width() + 7) / 8,
-                     (output_size_.height() + 7) / 8, 1);
+      if(groups.isValid()) {
+        cb->dispatch(groups.width(), groups.height(), 1);
+      } else if(output_size) {
+        cb->dispatch((rt_output_size_.width() + 7) / 8,
+                     (rt_output_size_.height() + 7) / 8, 1);
       } else {
         cb->dispatch(groups_x, groups_y, 1);
       }
       cb->endComputePass();
       if(profile) {
-        // SHIFT_GPU_PROFILE: the GPU time of each pass
+        // set_gpu_profile: the GPU time of each pass
         cb->beginExternal();
         hardware_->Stamp(
           static_cast<const QRhiVulkanCommandBufferNativeHandles*>(
@@ -5117,31 +6102,7 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
     dispatch(rt_pipeline_.get(), rt_bindings_[p].get(), nullptr);
     dispatch(sun_shadow_pipeline_.get(), sun_shadow_bindings_[p].get(),
              nullptr);
-    dispatch(svgf_temporal_pipeline_.get(), svgf_temporal_bindings_[p].get(),
-             nullptr);
-    dispatch(svgf_variance_pipeline_.get(), svgf_variance_bindings_[p].get(),
-             nullptr);
-    for(int i = 0; i < kAtrousIterations; i++) {
-      const QRhiCommandBuffer::DynamicOffset offset(
-        0, quint32(i + 1) * svgf_ubo_stride_);
-      dispatch(svgf_atrous_pipeline_.get(),
-               svgf_atrous_bindings_[p][i % 2].get(), &offset);
-    }
-    dispatch(svgf_composite_pipeline_.get(),
-             svgf_composite_bindings_[p].get(), nullptr);
-    dlss_profiled_ = dlss_active_;
-    if(dlss_active_) {
-      // DLSS in place of the anti-aliasing pass: its inputs, then DLSS
-      // itself, given the jitter of this frame's primary rays
-      dispatch(dlss_prepare_pipeline_.get(), dlss_prepare_bindings_[p].get(),
-               nullptr);
-      if(!dlss_.Evaluate(cb, denoise.upscale[0], denoise.upscale[1],
-                         !rt_history_valid_)) {
-        SHIFT_WARNING("NVIDIA DLSS: " + dlss_.get_reason().toStdString() +
-                      "; ray tracing uses the viewer's own anti-aliasing");
-        dlss_failed_ = true; // the next frame is made without it
-        update();
-      }
+    auto stamp_external = [&] {
       if(profile) {
         cb->beginExternal();
         hardware_->Stamp(
@@ -5151,9 +6112,123 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
           rhi_->currentFrameSlot(), stamp++);
         cb->endExternal();
       }
-    } else {
-      dispatch(svgf_taa_pipeline_.get(), svgf_taa_bindings_[p].get(), nullptr,
+    };
+    if(ray_reconstruction_active_) {
+      // Ray Reconstruction in place of the denoiser and the anti-aliasing:
+      // its inputs, then DLSS, given the jitter of this frame's primary
+      // rays, then the tone curve
+      dlss_profiled_ = 2;
+      dispatch(rr_prepare_pipeline_.get(), rr_prepare_bindings_[p].get(),
+               nullptr);
+      if(!dlss_.Evaluate(cb, denoise.upscale[0], denoise.upscale[1],
+                         !rt_history_valid_)) {
+        SHIFT_WARNING("NVIDIA DLSS Ray Reconstruction: " +
+                      dlss_.get_reason().toStdString() +
+                      "; ray tracing uses the viewer's own denoiser");
+        // the next frame is made without it
+        ray_reconstruction_failed_ = true;
+        update();
+      }
+      stamp_external();
+      dispatch(rr_tonemap_pipeline_.get(), rr_tonemap_bindings_.get(), nullptr,
                true);
+    } else {
+      dispatch(svgf_temporal_pipeline_.get(), svgf_temporal_bindings_[p].get(),
+               nullptr);
+      dispatch(svgf_variance_pipeline_.get(), svgf_variance_bindings_[p].get(),
+               nullptr);
+      for(int i = 0; i < kAtrousIterations; i++) {
+        const QRhiCommandBuffer::DynamicOffset offset(
+          0, quint32(i + 1) * svgf_ubo_stride_);
+        dispatch(svgf_atrous_pipeline_.get(),
+                 svgf_atrous_bindings_[p][i % 2].get(), &offset);
+      }
+      dispatch(svgf_composite_pipeline_.get(),
+               svgf_composite_bindings_[p].get(), nullptr);
+      dlss_profiled_ = dlss_active_ ? 1 : 0;
+      if(dlss_active_) {
+        // DLSS in place of the anti-aliasing pass: its inputs, then DLSS
+        // itself, given the jitter of this frame's primary rays
+        dispatch(dlss_prepare_pipeline_.get(),
+                 dlss_prepare_bindings_[p].get(), nullptr);
+        if(!dlss_.Evaluate(cb, denoise.upscale[0], denoise.upscale[1],
+                           !rt_history_valid_)) {
+          SHIFT_WARNING("NVIDIA DLSS: " + dlss_.get_reason().toStdString() +
+                        "; ray tracing uses the viewer's own anti-aliasing");
+          dlss_failed_ = true; // the next frame is made without it
+          update();
+        }
+        stamp_external();
+      } else {
+        dispatch(svgf_taa_pipeline_.get(), svgf_taa_bindings_[p].get(),
+                 nullptr, true);
+      }
+    }
+
+    if(blur_active_ && film_pipeline_) {
+      // the camera's motion: its rate of change between the last two frames
+      // of different times, held while the time stands and the view with it
+      const double now = have_poses ? poses_.time : 0.0;
+      if(!blur_camera_set_) {
+        blur_camera_set_ = true;
+        blur_camera_time_ = now;
+        blur_camera_view_projection_ = view_projection;
+        blur_rate_view_projection_ = view_projection;
+        blur_camera_rate_.fill(0.f);
+      } else if(now != blur_camera_time_) {
+        const double dt = now - blur_camera_time_;
+        if(dt > 0.0 && dt <= kBlurLongestStep) {
+          blur_camera_rate_ =
+            (view_projection - blur_camera_view_projection_) * float(1.0 / dt);
+        } else {
+          blur_camera_rate_.fill(0.f); // a jump, or played backward
+        }
+        blur_camera_time_ = now;
+        blur_camera_view_projection_ = view_projection;
+        blur_rate_view_projection_ = view_projection;
+      } else if(view_projection != blur_rate_view_projection_) {
+        // steered while the time stands: the camera's motion is not known
+        blur_camera_rate_.fill(0.f);
+        blur_camera_view_projection_ = view_projection;
+        blur_rate_view_projection_ = view_projection;
+      }
+      const float h = float(0.5 * get_exposure_time() /
+                            double(std::max(blur_subframes_, 1)));
+      BlurUniforms blur{};
+      CopyMatrix(view_projection, blur.view_projection);
+      // the camera that follows a body, placed by the body's poses at the
+      // opening and the closing; else moving at its measured rate
+      QMatrix4x4 open_view_projection, close_view_projection;
+      if(!BlurCameraViews(projection, open_view_projection,
+                          close_view_projection)) {
+        open_view_projection = view_projection - blur_camera_rate_ * h;
+        close_view_projection = view_projection + blur_camera_rate_ * h;
+      }
+      CopyMatrix(open_view_projection, blur.open_view_projection);
+      CopyMatrix(close_view_projection, blur.close_view_projection);
+      blur.scale[0] =
+        float(rt_output_size_.width()) / float(std::max(size.width(), 1));
+      blur.scale[1] =
+        float(rt_output_size_.height()) / float(std::max(size.height(), 1));
+      blur.scale[2] = float(blur_tile_) * blur.scale[1];
+      blur.control[0] = blur_tile_;
+      blur.control[1] = film_sample_;
+      blur.control[2] = film_samples_;
+      blur.control[3] = film_input_linear_ ? 1 : 0;
+      blur.tone[0] = ToneCurveValue(tone_curve_);
+      blur.tone[1] = float(blur_frame_++ % 64u);
+      batch = rhi_->nextResourceUpdateBatch();
+      batch->updateDynamicBuffer(blur_ubo_.get(), 0, sizeof(blur), &blur);
+      UploadBlurInstances(batch);
+      const QSize tiles = blur_tiles_->pixelSize();
+      dispatch(blur_motion_pipeline_.get(), blur_motion_bindings_[p].get(),
+               nullptr);
+      dispatch(blur_tile_pipeline_.get(), blur_tile_bindings_.get(), nullptr,
+               false, tiles);
+      dispatch(blur_neighbor_pipeline_.get(), blur_neighbor_bindings_.get(),
+               nullptr, false,
+               QSize((tiles.width() + 7) / 8, (tiles.height() + 7) / 8));
+      dispatch(film_pipeline_.get(), film_bindings_.get(), nullptr, true);
     }
 
     rt_parity_ = 1 - p;
@@ -5164,6 +6239,7 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
   }
 
   batch = UploadFrameAxes(batch, view_projection, true);
+  batch = UploadOverlay(batch);
   cb->beginPass(get_render_target(), QColor(0, 0, 0), {1.0f, 0}, batch);
   const QRhiViewport viewport(0, 0, float(target_size.width()),
                               float(target_size.height()));
@@ -5172,7 +6248,73 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
   cb->setShaderResources(blit_bindings_.get());
   cb->draw(6);
   DrawFrameAxes(cb, viewport);
+  DrawOverlay(cb, viewport);
   cb->endPass();
+}
+
+void shift::gui::Viewport::set_overlay_visible(bool visible) {
+  if(overlay_visible_ != visible) {
+    overlay_visible_ = visible;
+    requestUpdate();
+  }
+}
+
+void shift::gui::Viewport::BindOverlay() {
+  if(!overlay_bindings_) {
+    overlay_bindings_.reset(rhi_->newShaderResourceBindings());
+  }
+  overlay_bindings_->setBindings({QRhiShaderResourceBinding::sampledTexture(
+    0, QRhiShaderResourceBinding::FragmentStage, overlay_texture_.get(),
+    sampler_.get())});
+  overlay_bindings_->create();
+}
+
+QRhiResourceUpdateBatch*
+shift::gui::Viewport::UploadOverlay(QRhiResourceUpdateBatch* batch) {
+  overlay_drawn_ = false;
+  if(!overlay_visible_ || !overlay_pipeline_ || !simulation_) {
+    return batch;
+  }
+  const std::vector<shift::gui::SceneReadout>& readouts =
+    simulation_->get_scene().readouts;
+  overlay_drawn_ =
+    !readouts.empty() && poses_.overlay.size() == readouts.size();
+  if(!overlay_drawn_) {
+    return batch;
+  }
+  const QSize size = get_render_target()->pixelSize();
+  if(overlay_texture_->pixelSize() != size) {
+    overlay_texture_.reset(rhi_->newTexture(QRhiTexture::RGBA8, size, 1));
+    if(!overlay_texture_->create()) {
+      overlay_drawn_ = false;
+      return batch;
+    }
+    BindOverlay();
+    overlay_uploaded_ = false;
+  }
+  if(overlay_uploaded_ && overlay_texts_ == poses_.overlay) {
+    return batch;
+  }
+  if(!batch) {
+    batch = rhi_->nextResourceUpdateBatch();
+  }
+  batch->uploadTexture(overlay_texture_.get(),
+                       shift::gui::OverlayLayer::Draw(readouts, poses_.overlay,
+                                                      size));
+  overlay_texts_ = poses_.overlay;
+  overlay_uploaded_ = true;
+  return batch;
+}
+
+void shift::gui::Viewport::DrawOverlay(QRhiCommandBuffer* cb,
+                                       const QRhiViewport& viewport) {
+  if(!overlay_drawn_) {
+    return;
+  }
+  cb->setGraphicsPipeline(overlay_pipeline_.get());
+  cb->setViewport(viewport);
+  cb->setShaderResources(overlay_bindings_.get());
+  cb->draw(6);
 }
 
 QRhiResourceUpdateBatch* shift::gui::Viewport::UploadFrameAxes(
@@ -5297,6 +6439,7 @@ void shift::gui::Viewport::mouseMoveEvent(QMouseEvent* event) {
   } else {
     return;
   }
+  drone_steered_ = is_drone_flying();
   update();
 }
 
@@ -5312,12 +6455,16 @@ void shift::gui::Viewport::wheelEvent(QWheelEvent* event) {
   // zoom towards the surface under the cursor, so that it can be seen up
   // close without the camera passing through it; elsewhere (the sky, the
   // floor, terrain) towards the target
+  // a drone's view zooms about the body it follows: its camera is not
+  // carried by the turntable's motion, so a point picked in view is not
+  // where the turntable has it
   ksl_vec3f_t point;
-  if(Pick(event->position(), point)) {
+  if(!is_drone_flying() && Pick(event->position(), point)) {
     camera_.ZoomTowards(point, factor);
   } else {
     camera_.Zoom(factor);
   }
+  drone_steered_ = is_drone_flying();
   update();
 }
 

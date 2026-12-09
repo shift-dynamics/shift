@@ -1,6 +1,7 @@
 // tone mapping of linear scene colors to display colors in [0, 1] (before
 // gamma), shared by every pass that writes the image: sky.frag, floor.frag,
-// mesh.frag (and cad.frag, fluid.frag), svgf_taa.comp and dlss_prepare.comp.
+// mesh.frag (and cad.frag, fluid.frag), svgf_taa.comp and dlss_prepare.comp;
+// and its inverse, for motion_blur.comp.
 //
 // Two curves (Viewport::ToneCurve): Reinhard's x / (1 + x), the default, and
 // the ACES filmic curve, as fitted by S. Hill (the reference rendering and
@@ -46,4 +47,24 @@ vec3 ToneMap(vec3 color, float exposure, float curve) {
   }
   vec3 v = kAcesInput * (x * kAcesGain);
   return clamp(kAcesOutput * AcesFit(v), 0.0, 1.0);
+}
+
+// the inverse of ToneMap at exposure 0: the linear scene color, scaled by the
+// exposure, of a display color c before gamma, as far as the curve can be
+// turned back; c is held below 0.995 (each channel), where the curves are so
+// flat that the 8 bits of the image no longer tell the light apart. The
+// ACES fit is a ratio of quadratics, solved for its positive root.
+vec3 InverseToneMap(vec3 c, float curve) {
+  if(curve < 0.5) {
+    c = clamp(c, vec3(0.0), vec3(0.995));
+    return c / (vec3(1.0) - c);
+  }
+  vec3 y = clamp(inverse(kAcesOutput) * min(c, vec3(0.995)), vec3(0.0),
+                 vec3(1.0));
+  // y (b2 v^2 + b1 v + b0) = v^2 + a1 v + a0
+  vec3 a = 0.983729 * y - 1.0;
+  vec3 b = 0.4329510 * y - 0.0245786;
+  vec3 k = 0.238081 * y + 0.000090537;
+  vec3 v = (-b - sqrt(max(b * b - 4.0 * a * k, vec3(0.0)))) / (2.0 * a);
+  return max(inverse(kAcesInput) * v / kAcesGain, vec3(0.0));
 }

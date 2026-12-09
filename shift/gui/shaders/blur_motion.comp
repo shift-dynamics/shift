@@ -1,0 +1,99 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// The motion of the primary hit of each ray traced pixel while the shutter
+// is open, in output pixels, for the motion blur (motion_blur.comp): where
+// its point was at the opening, t - h, and will be at the closing, t + h,
+// both projected by the camera at that time. A point of a body moves with
+// the body's pose at those times (Simulation::BodyPosesAt), not by its
+// motion since the previous frame, which a wheel turning more than half a
+// spoke a frame reverses; the camera follows its body the same way, or
+// moves at its velocity between the last two frames shown.
+//
+// Each pixel has two motions: its point's, and its body's as a whole, the
+// motion the point would have if the body only moved with its center
+// (the center of the sphere about its mesh). A spinning wheel's points move
+// along its rim, but its outline moves only with the car: the filter
+// spreads a pixel over the pixels of other bodies by the motion of its body
+// as a whole, and over those of its own body by its own (motion_blur.comp),
+// so that a turning wheel blurs within its disc and does not smear the
+// ground around it as its straight motion would. Both are held to twice the
+// longest half motion, the tiles' size, which the filter gathers from.
+//
+// Out: velocity xy = the point's motion from the opening to the closing
+// (output pixels), z = the distance in front of the camera (m; 65000 for
+// the sky), w = the instance (-1 the sky, other negatives fixed surfaces);
+// outline xy = the body's motion as a whole.
+
+#include "blur_uniforms.glsl"
+
+// from the world at t to the world at the opening and at the closing, of
+// each instance (identity where it cannot move)
+// and the center of its sphere at t (world)
+struct BlurInstance {
+  mat4 open;
+  mat4 close;
+  vec4 center;
+};
+layout(std430, binding = 1) readonly buffer BlurInstances {
+  BlurInstance blur[];
+};
+layout(rgba32f, binding = 2) uniform readonly image2D position;
+layout(rgba32f, binding = 3) uniform writeonly image2D velocity;
+layout(rgba16f, binding = 4) uniform writeonly image2D outline;
+
+vec2 Held(vec2 motion) {
+  float length_motion = length(motion);
+  float longest = 2.0 * u.scale.z;
+  return length_motion > longest ? motion * (longest / length_motion)
+                                 : motion;
+}
+
+// the motion in output pixels of a point that is at open_point at the
+// opening and close_point at the closing
+vec2 Motion(vec4 open_point, vec4 close_point, vec2 output_size) {
+  vec4 open_clip = u.open_view_projection * open_point;
+  vec4 close_clip = u.close_view_projection * close_point;
+  if(open_clip.w <= 1e-6 || close_clip.w <= 1e-6) {
+    return vec2(0.0);
+  }
+  return (close_clip.xy / close_clip.w - open_clip.xy / open_clip.w) * 0.5 *
+         output_size;
+}
+
+void main() {
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 size = imageSize(velocity);
+  if(pixel.x >= size.x || pixel.y >= size.y) {
+    return;
+  }
+  // the G-buffer's position (raytrace.comp): w = the instance, -1 the sky
+  // (xyz its direction), other negatives fixed surfaces
+  vec4 g = imageLoad(position, pixel);
+  int id = int(round(g.w));
+  vec4 point = id == -1 ? vec4(g.xyz, 0.0) : vec4(g.xyz, 1.0);
+  vec4 open_point = point;
+  vec4 close_point = point;
+  vec4 open_whole = point;
+  vec4 close_whole = point;
+  if(id >= 0) {
+    open_point = blur[id].open * point;
+    close_point = blur[id].close * point;
+    // moved as the center moves
+    vec4 center = vec4(blur[id].center.xyz, 1.0);
+    open_whole.xyz += (blur[id].open * center).xyz - center.xyz;
+    close_whole.xyz += (blur[id].close * center).xyz - center.xyz;
+  }
+  vec4 now = u.view_projection * point;
+  vec2 output_size = vec2(size) * u.scale.xy;
+  vec2 motion = vec2(0.0);
+  vec2 whole = vec2(0.0);
+  if(now.w > 1e-6) {
+    motion = Held(Motion(open_point, close_point, output_size));
+    whole = Held(Motion(open_whole, close_whole, output_size));
+  }
+  float depth = id == -1 ? 65000.0 : clamp(now.w, 0.0, 65000.0);
+  imageStore(velocity, pixel, vec4(motion, depth, float(id)));
+  imageStore(outline, pixel, vec4(whole, 0.0, 0.0));
+}

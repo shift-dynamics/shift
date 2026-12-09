@@ -1,0 +1,603 @@
+#include "shift/gui/drone.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "ksl/matrix.h"
+
+void shift::gui::Drone::Obstacles::Build(const Scene& scene,
+                                         const std::vector<ksl_SE3f_t>& poses) {
+  cylinders_.clear();
+  cells_.clear();
+  largest_ = 0.f;
+  for(const SceneInstance& instance : scene.instances) {
+    if(!instance.is_placed() || instance.body_index < 0 ||
+       instance.body_index >= int(poses.size()) ||
+       instance.mesh_index >= int(scene.meshes.size())) {
+      continue;
+    }
+    const SceneMesh& mesh = scene.meshes[size_t(instance.mesh_index)];
+    if(mesh.terrain >= 0 ||
+       instance.scale * (mesh.bounds_max.z - mesh.bounds_min.z) <
+         kLeastHeight) {
+      continue;
+    }
+    ksl_SE3f_t pose;
+    ksl_product_ddf(&poses[size_t(instance.body_index)], &instance.placement,
+                    &pose);
+    // the middle of its box at its top, upright
+    const ksl_vec3f_t top_local =
+      ksl_vec3f(0.5f * instance.scale *
+                  (mesh.bounds_min.x + mesh.bounds_max.x),
+                0.5f * instance.scale *
+                  (mesh.bounds_min.y + mesh.bounds_max.y),
+                instance.scale * mesh.bounds_min.z);
+    ksl_vec3f_t top;
+    ksl_product_dvf(&pose, &top_local, &top);
+    const float radius =
+      0.5f * instance.scale *
+      std::max(mesh.bounds_max.x - mesh.bounds_min.x,
+               mesh.bounds_max.y - mesh.bounds_min.y);
+    cylinders_.push_back({top.x, top.y, radius, top.z});
+    largest_ = std::max(largest_, radius);
+  }
+  std::vector<std::pair<int64_t, int>> keyed(cylinders_.size());
+  for(size_t k = 0; k < cylinders_.size(); k++) {
+    keyed[k] = {Key(int(std::floor(cylinders_[k].x / kCell)),
+                    int(std::floor(cylinders_[k].y / kCell))),
+                int(k)};
+  }
+  std::sort(keyed.begin(), keyed.end());
+  std::vector<Cylinder> sorted(cylinders_.size());
+  for(size_t k = 0; k < keyed.size(); k++) {
+    sorted[k] = cylinders_[size_t(keyed[k].second)];
+    if(k == 0 || keyed[k].first != keyed[k - 1].first) {
+      cells_.push_back({keyed[k].first, int(k)});
+    }
+  }
+  cylinders_ = std::move(sorted);
+}
+
+void shift::gui::Drone::Obstacles::Visit(
+  float x, float y, float reach,
+  const std::function<void(float, float, float, float)>& visit) const {
+  if(cylinders_.empty()) {
+    return;
+  }
+  const float r = reach + largest_;
+  const int i0 = int(std::floor((x - r) / kCell)),
+            i1 = int(std::floor((x + r) / kCell));
+  const int j0 = int(std::floor((y - r) / kCell)),
+            j1 = int(std::floor((y + r) / kCell));
+  for(int i = i0; i <= i1; i++) {
+    for(int j = j0; j <= j1; j++) {
+      const int64_t key = Key(i, j);
+      const auto it = std::lower_bound(
+        cells_.begin(), cells_.end(), std::make_pair(key, -1));
+      if(it == cells_.end() || it->first != key) {
+        continue;
+      }
+      const int last = it + 1 == cells_.end() ? int(cylinders_.size())
+                                              : (it + 1)->second;
+      for(int k = it->second; k < last; k++) {
+        const Cylinder& c = cylinders_[size_t(k)];
+        if(std::hypot(c.x - x, c.y - y) <= reach + c.radius) {
+          visit(c.x, c.y, c.radius, c.top);
+        }
+      }
+    }
+  }
+}
+
+/* the distance from p to the triangle a, b, c in the plane (0 inside) */
+static float TriangleDistance(const float p[2], const float a[2],
+                              const float b[2], const float c[2]) {
+  const float* v[3] = {a, b, c};
+  // inside: on the same side of each edge (either winding)
+  float sides[3];
+  for(int k = 0; k < 3; k++) {
+    const float* u = v[k];
+    const float* w = v[(k + 1) % 3];
+    sides[k] = (w[0] - u[0]) * (p[1] - u[1]) - (w[1] - u[1]) * (p[0] - u[0]);
+  }
+  if((sides[0] >= 0.f && sides[1] >= 0.f && sides[2] >= 0.f) ||
+     (sides[0] <= 0.f && sides[1] <= 0.f && sides[2] <= 0.f)) {
+    // a triangle seen edge on (a wall) has no inside but its edges
+    const float area = std::fabs((b[0] - a[0]) * (c[1] - a[1]) -
+                                 (b[1] - a[1]) * (c[0] - a[0]));
+    if(area > 1e-6f) {
+      return 0.f;
+    }
+  }
+  float best = 1e30f;
+  for(int k = 0; k < 3; k++) {
+    const float* u = v[k];
+    const float* w = v[(k + 1) % 3];
+    const float ex = w[0] - u[0], ey = w[1] - u[1];
+    const float length = ex * ex + ey * ey;
+    float t = length > 0.f ? ((p[0] - u[0]) * ex + (p[1] - u[1]) * ey) / length
+                           : 0.f;
+    t = std::clamp(t, 0.f, 1.f);
+    best = std::min(best, std::hypot(p[0] - u[0] - t * ex,
+                                     p[1] - u[1] - t * ey));
+  }
+  return best;
+}
+
+void shift::gui::Drone::Structures::Build(
+  const Scene& scene, const std::vector<ksl_SE3f_t>& poses) {
+  tiles_.clear();
+  // a square counts what reaches within the margin of its middle and half
+  // its diagonal
+  const float reach = kMargin + 0.5f * float(M_SQRT2) * kGrid;
+  for(const SceneInstance& instance : scene.instances) {
+    if(instance.body_index != 0 || instance.is_placed() ||
+       instance.body_index >= int(poses.size()) ||
+       instance.mesh_index >= int(scene.meshes.size())) {
+      continue; // moving bodies, scenery and the drone
+    }
+    const SceneMesh& mesh = scene.meshes[size_t(instance.mesh_index)];
+    if(mesh.terrain >= 0) {
+      continue;
+    }
+    const ksl_SE3f_t& pose = poses[0];
+    std::vector<ksl_vec3f_t> world(mesh.vertices.size());
+    for(size_t k = 0; k < mesh.vertices.size(); k++) {
+      const float* q = mesh.vertices[k].position;
+      const ksl_vec3f_t local = ksl_vec3f(q[0], q[1], q[2]);
+      ksl_product_dvf(&pose, &local, &world[k]);
+    }
+    for(size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+      const ksl_vec3f_t& a = world[mesh.indices[t]];
+      const ksl_vec3f_t& b = world[mesh.indices[t + 1]];
+      const ksl_vec3f_t& c = world[mesh.indices[t + 2]];
+      const float top = std::min({a.z, b.z, c.z});
+      const float pa[2] = {a.x, a.y}, pb[2] = {b.x, b.y}, pc[2] = {c.x, c.y};
+      const int i0 = int(std::floor((std::min({a.x, b.x, c.x}) - reach) /
+                                    kGrid));
+      const int i1 = int(std::floor((std::max({a.x, b.x, c.x}) + reach) /
+                                    kGrid));
+      const int j0 = int(std::floor((std::min({a.y, b.y, c.y}) - reach) /
+                                    kGrid));
+      const int j1 = int(std::floor((std::max({a.y, b.y, c.y}) + reach) /
+                                    kGrid));
+      for(int i = i0; i <= i1; i++) {
+        for(int j = j0; j <= j1; j++) {
+          const float p[2] = {(float(i) + 0.5f) * kGrid,
+                              (float(j) + 0.5f) * kGrid};
+          if(TriangleDistance(p, pa, pb, pc) > reach) {
+            continue;
+          }
+          const int ti = int(std::floor(float(i) / float(kTile)));
+          const int tj = int(std::floor(float(j) / float(kTile)));
+          std::vector<float>& tile = tiles_[Key(ti, tj)];
+          if(tile.empty()) {
+            tile.assign(size_t(kTile * kTile),
+                        std::numeric_limits<float>::infinity());
+          }
+          float& cell = tile[size_t((i - ti * kTile) + kTile * (j - tj * kTile))];
+          cell = std::min(cell, top);
+        }
+      }
+    }
+  }
+}
+
+bool shift::gui::Drone::Structures::Top(float x, float y, float& z) const {
+  if(tiles_.empty()) {
+    return false;
+  }
+  const int i = int(std::floor(x / kGrid)), j = int(std::floor(y / kGrid));
+  const int ti = int(std::floor(float(i) / float(kTile)));
+  const int tj = int(std::floor(float(j) / float(kTile)));
+  const auto it = tiles_.find(Key(ti, tj));
+  if(it == tiles_.end()) {
+    return false;
+  }
+  const float top =
+    it->second[size_t((i - ti * kTile) + kTile * (j - tj * kTile))];
+  if(!std::isfinite(top)) {
+    return false;
+  }
+  z = top;
+  return true;
+}
+
+float shift::gui::Drone::DownhillSide(const ksl_SE3f_t& frame,
+                                      const GroundQuery& ground) {
+  // the frame's level axes in the world
+  float ax = frame.R.at[0][0], ay = frame.R.at[0][1];
+  float sx = frame.R.at[1][0], sy = frame.R.at[1][1];
+  const float a = std::max(std::hypot(ax, ay), 1e-6f);
+  const float s = std::max(std::hypot(sx, sy), 1e-6f);
+  ax /= a;
+  ay /= a;
+  sx /= s;
+  sy /= s;
+  float sum[2] = {0.f, 0.f};
+  int count[2] = {0, 0};
+  for(const float along : {-10.f, 0.f, 10.f}) {
+    for(const float reach : kSideReach) {
+      for(int side = 0; side < 2; side++) {
+        const float r = side == 0 ? reach : -reach;
+        float z;
+        if(ground(frame.t.x + along * ax + r * sx,
+                  frame.t.y + along * ay + r * sy, z)) {
+          sum[side] += z;
+          count[side]++;
+        }
+      }
+    }
+  }
+  if(count[0] == 0 || count[1] == 0) {
+    return 0.f;
+  }
+  // z down: the larger z the lower
+  return sum[0] / float(count[0]) - sum[1] / float(count[1]);
+}
+
+ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
+                                      const ksl_vec3f_t& target,
+                                      double time) {
+  const double two_pi = 2.0 * M_PI;
+  // the two waves, each 0 to 1, high together now and then
+  const float wave =
+    float(0.25 * (2.0 + std::sin(two_pi * time / kPullPeriods[0]) +
+                  std::sin(two_pi * time / kPullPeriods[1] + 1.0)));
+  // pulled back above the middle of the waves' range, smoothly
+  const float t = std::clamp((wave - 0.55f) / 0.35f, 0.f, 1.f);
+  const float pull = t * t * (3.f - 2.f * t);
+  const float bob = float(std::sin(two_pi * time / kBobPeriod + 2.0));
+  ksl_vec3f_t away;
+  ksl_subtract_vvf(&eye, &target, &away);
+  ksl_vec3f_t moved = target;
+  ksl_axpy_vvf(1.f + kPullDistance * pull, &away, &moved);
+  const float distance = ksl_vec3f_l2norm(&away);
+  moved.z -= (kPullHeight * pull + kBobHeight * bob) * distance;
+  return moved;
+}
+
+ksl_vec3f_t shift::gui::Drone::Start(const ksl_vec3f_t& eye,
+                                     const ksl_vec3f_t& target) {
+  // z down: up from the body is negative z
+  const float x = eye.x - target.x, y = eye.y - target.y,
+              z = eye.z - target.z;
+  const float level = std::hypot(x, y);
+  const float distance = std::clamp(std::sqrt(level * level + z * z),
+                                    kStartNearest, kStartFarthest);
+  const float elevation =
+    std::clamp(std::atan2(-z, std::max(level, 1e-3f)), 0.f, kStartElevation);
+  // the camera's bearing, or behind the body when it is right over it
+  const float bearing = level > 1e-3f ? std::atan2(y, x) : float(M_PI);
+  const float along = distance * std::cos(elevation);
+  return ksl_vec3f(target.x + along * std::cos(bearing),
+                   target.y + along * std::sin(bearing),
+                   target.z - distance * std::sin(elevation));
+}
+
+ksl_vec3f_t shift::gui::Drone::LookAhead(const ksl_vec3f_t& eye,
+                                         const ksl_vec3f_t& target) {
+  const float behind = std::max(target.x - eye.x, 0.f);
+  ksl_vec3f_t ahead = target;
+  ahead.x += kLead * behind;
+  return ahead;
+}
+
+float shift::gui::Drone::TurnHeading(float heading, float wanted,
+                                     float time, float reach) {
+  const float two_pi = 2.f * float(M_PI);
+  float turn = std::remainder(wanted - heading, two_pi);
+  turn *= 1.f - std::exp(-time / kHeadingLag);
+  const float most =
+    std::min(kTurnRate, kSwingSpeed / std::max(reach, 1.f)) * time;
+  turn = std::clamp(turn, -most, most);
+  return std::remainder(heading + turn, two_pi);
+}
+
+void shift::gui::Drone::Reset(const ksl_vec3f_t& position,
+                              const ksl_vec3f_t& velocity) {
+  position_ = position;
+  velocity_ = velocity;
+}
+
+ksl_vec3f_t shift::gui::Drone::Clear(const ksl_vec3f_t& goal,
+                                     const GroundQuery& ground,
+                                     const Obstacles& obstacles) const {
+  ksl_vec3f_t clear = goal;
+  for(int pass = 0; pass < 3; pass++) {
+    float z;
+    if(ground(clear.x, clear.y, z)) {
+      clear.z = std::min(clear.z, z - kClearance);
+    }
+    // out of the trees: over the top or out to the side, the nearer
+    obstacles.Visit(
+      clear.x, clear.y, kTreeMargin,
+      [&](float x, float y, float radius, float top) {
+        const float over = clear.z - (top - kTreeMargin);
+        if(over <= 0.f) {
+          return; // above it
+        }
+        const float dx = clear.x - x, dy = clear.y - y;
+        const float d = std::max(std::hypot(dx, dy), 1e-3f);
+        const float side = radius + kTreeMargin - d;
+        if(side <= 0.f) {
+          return;
+        }
+        if(over <= side) {
+          clear.z -= over;
+        } else {
+          clear.x += dx / d * side;
+          clear.y += dy / d * side;
+        }
+      });
+  }
+  return clear;
+}
+
+ksl_vec3f_t shift::gui::Drone::Predict(
+  float t, const ksl_vec3f_t& goal, const ksl_vec3f_t& goal_velocity,
+  const ksl_vec3f_t& goal_acceleration) const {
+  // the goal on its arc: at its speed, turning at the rate its acceleration
+  // across its velocity turns it, w = (v x a) / |v|^2
+  const float vx = goal_velocity.x, vy = goal_velocity.y;
+  const float speed_squared = vx * vx + vy * vy;
+  float along = t, across = 0.f;
+  if(speed_squared > 1e-6f) {
+    const float rate = std::clamp(
+      (vx * goal_acceleration.y - vy * goal_acceleration.x) / speed_squared,
+      -kMaxTurnRate, kMaxTurnRate);
+    if(std::fabs(rate * t) > 1e-4f) {
+      along = std::sin(rate * t) / rate;
+      across = (1.f - std::cos(rate * t)) / rate;
+    }
+  }
+  const float gx = goal.x + along * vx - across * vy;
+  const float gy = goal.y + along * vy + across * vx;
+  const float gz = goal.z + t * goal_velocity.z;
+  // the drone's miss of the goal closed as the critically damped spring
+  // closes it: e(t) = (e(0) (1 + w t) + e'(0) t) exp(-w t)
+  const float w = kNaturalFrequency;
+  const float decay = std::exp(-w * t);
+  ksl_vec3f_t at = ksl_vec3f(gx, gy, gz);
+  for(int k = 0; k < 3; k++) {
+    const float e = position_.at[k] - goal.at[k];
+    const float r = velocity_.at[k] - goal_velocity.at[k];
+    at.at[k] += (e * (1.f + w * t) + r * t) * decay;
+  }
+  return at;
+}
+
+ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
+                                       const ksl_vec3f_t& goal_velocity,
+                                       const ksl_vec3f_t& goal_acceleration,
+                                       const ksl_vec3f_t& look_at,
+                                       const GroundQuery& ground,
+                                       const Obstacles& obstacles) const {
+  const ksl_vec3f_t& p = position_;
+  const ksl_vec3f_t& v = velocity_;
+  ksl_vec3f_t target = goal;
+  float z;
+  // the ground on the way to the goal, and under where the drone is going:
+  // over it, kClearance above
+  ksl_vec3f_t way;
+  ksl_subtract_vvf(&goal, &p, &way);
+  const float length = ksl_vec3f_l2norm(&way);
+  const int samples = std::min(int(length / 2.f) + 1, 40);
+  for(int k = 1; k <= samples; k++) {
+    const float f = float(k) / float(samples);
+    if(ground(p.x + f * way.x, p.y + f * way.y, z)) {
+      target.z = std::min(target.z, z - kClearance);
+    }
+  }
+  // the way it will fly over the next kPreview seconds (Predict), every
+  // kPreviewSpacing m along it and kCorridor to each side: over what stands
+  // on it, raising the target, and the upward acceleration, more than the
+  // spring's, that takes it kPassClearance over each before it gets there
+  // (z down: the least c with q_z(t) + c t^2 / 2 <= top - kPassClearance,
+  // where the spring alone would take it to q_z(t))
+  float climb = 0.f;
+  const float speed = std::hypot(v.x, v.y);
+  const float goal_speed = std::hypot(goal_velocity.x, goal_velocity.y);
+  if(std::max(speed, goal_speed) > 0.5f) {
+    const float step = kPreviewSpacing / std::max(speed, goal_speed);
+    const int count =
+      std::min(int(kPreview / step) + 1, kPreviewSamples);
+    float last_x = p.x, last_y = p.y;
+    float ux = speed > 0.f ? v.x / speed : goal_velocity.x / goal_speed;
+    float uy = speed > 0.f ? v.y / speed : goal_velocity.y / goal_speed;
+    for(int k = 1; k <= count; k++) {
+      const float t = step * float(k);
+      const ksl_vec3f_t q = Predict(t, goal, goal_velocity, goal_acceleration);
+      const float cx = q.x, cy = q.y;
+      const float dx = cx - last_x, dy = cy - last_y;
+      const float d = std::hypot(dx, dy);
+      if(d > 1e-3f) {
+        ux = dx / d;
+        uy = dy / d;
+      }
+      last_x = cx;
+      last_y = cy;
+      for(const float lateral : {0.f, -kCorridor, kCorridor}) {
+        const float qx = cx - lateral * uy;
+        const float qy = cy + lateral * ux;
+        if(!ground(qx, qy, z)) {
+          continue;
+        }
+        if(t <= kLookAhead) {
+          target.z = std::min(target.z, z - kClearance);
+        }
+        const float pass = z - kPassClearance;
+        climb = std::min(climb, 2.f * (pass - q.z) / (t * t));
+      }
+    }
+  }
+  // the point looked at in sight: the line to it kSightClearance over the
+  // ground, less toward the point, which may be on it. The point no lower
+  // than kSightClearance over the ground there (ahead of a body climbing a
+  // road, at the body's height, it is under the road), and the line tested
+  // over the first kSightShare of the way: nearer the point the clearance
+  // asked of the drone grows as 1 / (1 - f), and a little ground there
+  // would throw it up far over the body
+  ksl_vec3f_t seen = look_at;
+  if(ground(look_at.x, look_at.y, z)) {
+    seen.z = std::min(seen.z, z - kSightClearance);
+  }
+  for(int k = 1; k <= kSightSamples; k++) {
+    const float f = kSightShare * float(k) / float(kSightSamples);
+    if(ground(p.x + f * (seen.x - p.x), p.y + f * (seen.y - p.y), z)) {
+      const float limit =
+        (z - kSightClearance * (1.f - f) - f * seen.z) / (1.f - f);
+      target.z = std::min(target.z, limit);
+    }
+  }
+  // the spring toward the target, the goal's velocity and acceleration fed
+  // forward
+  const float w = kNaturalFrequency;
+  ksl_vec3f_t a;
+  for(int k = 0; k < 3; k++) {
+    a.at[k] = w * w * (target.at[k] - p.at[k]) +
+              2.f * w * (goal_velocity.at[k] - v.at[k]) +
+              goal_acceleration.at[k];
+  }
+  // the ground right under it: up, harder the closer
+  constexpr float kFloorFrequency = 4.f;
+  if(ground(p.x, p.y, z) && p.z > z - kClearance) {
+    a.z -= kFloorFrequency * kFloorFrequency * (p.z - (z - kClearance)) +
+           2.f * kFloorFrequency * std::max(v.z, 0.f);
+  }
+  // a hillside beside it: away from it, and up
+  constexpr float kWallGain = 8.f;
+  for(const float r : {3.f, 6.f}) {
+    for(int k = 0; k < 8; k++) {
+      const float angle = float(M_PI) * 0.25f * float(k);
+      const float cx = std::cos(angle), cy = std::sin(angle);
+      if(!ground(p.x + r * cx, p.y + r * cy, z)) {
+        continue;
+      }
+      const float above = p.z + kFloor - z; // ground over the drone's level
+      if(above > 0.f) {
+        const float push = kWallGain * above * (3.f / r);
+        a.x -= push * cx;
+        a.y -= push * cy;
+        a.z -= 0.5f * push;
+      }
+    }
+  }
+  // the trees about it now and in half a second: away, and up over them
+  constexpr float kTreePush = 25.f, kTreeClimb = 15.f;
+  for(const float t : {0.f, 0.25f, 0.5f, 1.f}) {
+    const float qx = p.x + t * v.x, qy = p.y + t * v.y, qz = p.z + t * v.z;
+    obstacles.Visit(qx, qy, kTreeMargin,
+                    [&](float x, float y, float radius, float top) {
+                      if(qz < top - kTreeMargin) {
+                        return; // over it
+                      }
+                      const float dx = qx - x, dy = qy - y;
+                      const float d = std::max(std::hypot(dx, dy), 1e-3f);
+                      const float gap = d - radius;
+                      if(gap >= kTreeMargin) {
+                        return;
+                      }
+                      const float s = std::min(
+                        (kTreeMargin - gap) / kTreeMargin, 2.f);
+                      a.x += kTreePush * s * dx / d;
+                      a.y += kTreePush * s * dy / d;
+                      a.z -= kTreeClimb * s;
+                    });
+  }
+  // the climb first: what the way ahead asks for, the rest of the
+  // acceleration across; where it cannot climb in time, it also brakes, to
+  // reach the obstacle later
+  a.z += climb;
+  if(a.z < -kMaxAcceleration) {
+    const float brake = std::min(speed, kMaxAcceleration * kBrakeShare);
+    a.z = -std::sqrt(kMaxAcceleration * kMaxAcceleration - brake * brake);
+    a.x = speed > 0.f ? -brake * v.x / speed : 0.f;
+    a.y = speed > 0.f ? -brake * v.y / speed : 0.f;
+    return a;
+  }
+  const float across = std::hypot(a.x, a.y);
+  const float budget =
+    std::sqrt(std::max(kMaxAcceleration * kMaxAcceleration - a.z * a.z, 0.f));
+  if(across > budget) {
+    a.x *= budget / across;
+    a.y *= budget / across;
+  }
+  return a;
+}
+
+void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
+                            const ksl_vec3f_t& goal_velocity,
+                            const ksl_vec3f_t& goal_acceleration,
+                            const ksl_vec3f_t& look_at,
+                            const GroundQuery& ground,
+                            const Obstacles& obstacles) {
+  if(time <= 0.f) {
+    return;
+  }
+  const int steps = std::max(int(std::ceil(time / kStep)), 1);
+  const float h = time / float(steps);
+  for(int n = 1; n <= steps; n++) {
+    const ksl_vec3f_t before = position_;
+    // the goal where it is at this step, and its velocity then, from the
+    // end of the time back: x(t - u) = x - u v + u^2 a / 2, v(t - u) =
+    // v - u a
+    const float u = time - h * float(n);
+    ksl_vec3f_t at = goal, moving = goal_velocity;
+    ksl_axpy_vvf(-u, &goal_velocity, &at);
+    ksl_axpy_vvf(0.5f * u * u, &goal_acceleration, &at);
+    ksl_axpy_vvf(-u, &goal_acceleration, &moving);
+    const ksl_vec3f_t clear = Clear(at, ground, obstacles);
+    const ksl_vec3f_t a = Command(clear, moving, goal_acceleration, look_at,
+                                  ground, obstacles);
+    ksl_axpy_vvf(h, &a, &velocity_);
+    const float speed = ksl_vec3f_l2norm(&velocity_);
+    if(speed > kMaxSpeed) {
+      ksl_vec3f_scale(&velocity_, kMaxSpeed / speed);
+    }
+    ksl_axpy_vvf(h, &velocity_, &position_);
+    // never into the ground: up over it where it rises gradually, and
+    // stopped at it where it rises as a wall
+    float z, z_before;
+    if(ground(position_.x, position_.y, z) && position_.z > z - kFloor) {
+      if(ground(before.x, before.y, z_before) && z < z_before - kStepUp) {
+        position_.x = before.x;
+        position_.y = before.y;
+        velocity_.x = 0.f;
+        velocity_.y = 0.f;
+        z = z_before;
+      }
+      if(position_.z > z - kFloor) {
+        position_.z = z - kFloor;
+        velocity_.z = std::min(velocity_.z, 0.f);
+      }
+    }
+    // nor into a tree: out over its top or to its side, the nearer, the
+    // velocity into it taken away
+    obstacles.Visit(
+      position_.x, position_.y, 0.f,
+      [&](float x, float y, float radius, float top) {
+        const float over = position_.z - top;
+        const float dx = position_.x - x, dy = position_.y - y;
+        const float d = std::max(std::hypot(dx, dy), 1e-3f);
+        const float side = radius - d;
+        if(over <= 0.f || side <= 0.f) {
+          return;
+        }
+        if(over <= side) {
+          position_.z = top;
+          velocity_.z = std::min(velocity_.z, 0.f);
+        } else {
+          const float nx = dx / d, ny = dy / d;
+          position_.x += nx * side;
+          position_.y += ny * side;
+          const float in = velocity_.x * nx + velocity_.y * ny;
+          if(in < 0.f) {
+            velocity_.x -= in * nx;
+            velocity_.y -= in * ny;
+          }
+        }
+      });
+  }
+}

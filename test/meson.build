@@ -111,16 +111,17 @@ test_deps = [shift_core_dep, gtest_dep]
 # tests of the viewer library, when it is built (option gui)
 if not is_disabler(shift_gui_dep)
   test_sources += ['test_instance_bvh.cc', 'test_video_encoder.cc',
-                   'test_embedded_texture.cc', 'test_camera.cc',
+                   'test_embedded_texture.cc', 'test_camera.cc', 'test_drone.cc',
                    'test_cad_scene.cc', 'test_video_trimmer.cc',
                    'terramechanics/test_scm_playback.cc', 'test_shader_layouts.cc',
                    'dem/test_dem_playback.cc',
                    'test_workspace_tree.cc', 'test_surface_noise.cc',
                    'test_opacity_micromap.cc',
                    'test_light_glow.cc', 'test_sky.cc', 'test_scene_placement.cc',
+                   'test_overlay_playback.cc',
                    'test_ocean_waves.cc', 'test_flex_playback.cc',
-                   'test_sparse_terrain_scene.cc',
-                   'test_flex_gpu.cc']
+                   'test_sparse_terrain_scene.cc', 'test_terrain_tree.cc',
+                   'test_flex_gpu.cc', 'test_sound_tracks.cc']
   test_deps += [shift_gui_dep]
 endif
 

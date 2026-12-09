@@ -1,0 +1,52 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// The longest motion of each tile of the ray traced pixels, of their bodies
+// as a whole (blur_motion.comp), which is how far they blur over others,
+// the tile u.control.x pixels square: the first step of the reconstruction
+// filter of McGuire, Hennessy, Bukowski and Osman, "A reconstruction filter
+// for plausible motion blur" (I3D 2012). A work group per tile; its threads
+// take every sixteenth pixel each way, then reduce in shared memory.
+
+#include "blur_uniforms.glsl"
+
+layout(rgba16f, binding = 1) uniform readonly image2D outline;
+layout(rgba16f, binding = 2) uniform writeonly image2D tiles;
+
+shared vec2 longest[256];
+
+void main() {
+  ivec2 tile = ivec2(gl_WorkGroupID.xy);
+  ivec2 size = imageSize(outline);
+  int side = u.control.x;
+  ivec2 origin = tile * side;
+  vec2 best = vec2(0.0);
+  float best_length = 0.0;
+  for(int y = int(gl_LocalInvocationID.y); y < side; y += 16) {
+    for(int x = int(gl_LocalInvocationID.x); x < side; x += 16) {
+      ivec2 p = origin + ivec2(x, y);
+      if(p.x >= size.x || p.y >= size.y) {
+        continue;
+      }
+      vec2 v = imageLoad(outline, p).xy;
+      float l = dot(v, v);
+      if(l > best_length) {
+        best_length = l;
+        best = v;
+      }
+    }
+  }
+  uint i = gl_LocalInvocationIndex;
+  longest[i] = best;
+  barrier();
+  for(uint s = 128u; s > 0u; s >>= 1) {
+    if(i < s && dot(longest[i + s], longest[i + s]) > dot(longest[i], longest[i])) {
+      longest[i] = longest[i + s];
+    }
+    barrier();
+  }
+  if(i == 0u && tile.x < imageSize(tiles).x && tile.y < imageSize(tiles).y) {
+    imageStore(tiles, tile, vec4(longest[0], 0.0, 0.0));
+  }
+}

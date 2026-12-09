@@ -20,20 +20,6 @@ namespace gui {
 
 class AlphaCoverage;
 
-/*! \brief an instance of a mesh in the top level acceleration structure */
-struct HardwareInstance {
-  float body_to_world[16]; /*!< column major, rigid with a uniform scale */
-  int index = 0;           /*!< the instance's index in the ray tracer */
-  /*! the BVH root (as in raytrace.comp) of the level the camera sees, and of
-      the mesh itself, which shadow and bounce rays see; -1 for none */
-  int camera_root = -1;
-  int full_root = -1;
-  /*! whether the hits of each need no test in the shader (AcceptHit in
-      raytrace.comp): no cut-out texture, no trimmed CAD face, opaque */
-  bool camera_opaque = false;
-  bool full_opaque = false;
-};
-
 /*!
 @brief ray tracing in hardware, through Vulkan ray queries
 (VK_KHR_acceleration_structure, VK_KHR_ray_query), where the device has them
@@ -49,9 +35,13 @@ The meshes' structures are built over the triangles of the ray tracer's
 BVH roots (BuildMeshes), once per scene, so that the hit of a ray query
 names the same triangle in the triangle buffer: an instance's shader binding
 table offset is the index of the first triangle of its root. The top level
-structure is built in every frame from the instances (SetInstances), in the
-frame's command buffer (RecordTopLevel), one per frame in flight. Its
-instance masks: 1 for camera rays, 2 for bounce rays, 4 for shadow rays.
+structure is built in every frame in the frame's command buffer
+(RecordTopLevel), one per frame in flight, from instances that a compute
+shader (rt_instances.comp) writes on the device from the ray tracer's
+instances and the camera: the level of detail each shows the camera, and
+none beyond the distance its scenery is drawn to, so that nothing of the
+instances passes through the CPU from frame to frame. Its instance masks: 1
+for camera rays, 2 for bounce rays, 4 for shadow rays.
 
 Without the extensions, or with SHIFT_NO_HARDWARE_RAY_TRACING=1, Create
 gives nothing and the viewport keeps QRhi's device and the compute shader's
@@ -105,28 +95,49 @@ public:
   void ReleaseMeshes();
   /*! \brief whether BuildMeshes built the meshes' structures */
   bool has_meshes() const;
+  /*! \brief the index of the structure of root that rt_instances.comp
+   * knows it by (CameraLod::structure and RtInstance::camera in
+   * raytrace.comp), -1 if it has none */
+  int structure_of_root(int root) const;
 
-  /*! \brief the instances of the next top level structures */
-  void SetInstances(const std::vector<HardwareInstance>& instances);
   /*!
-  @brief record the build of the top level structure of frame slot (of
-  slot_count) into command_buffer (a VkCommandBuffer, outside a pass), with
-  a barrier before the compute shaders that read it; returns its device
-  address, 0 without instances
+  @brief record into command_buffer (a VkCommandBuffer, outside a pass) the
+  instances of the top level structure of frame slot (of slot_count),
+  written by rt_instances.comp from instance_count of the ray tracer's
+  instances, and its build, with a barrier before the compute shaders that
+  read it; returns its device address, 0 without instances. instances,
+  camera_lods and visibility point to the VkBuffers of the ray tracer's
+  instances, levels of detail and the bodies and meshes drawn
+  (QRhiBuffer::nativeBuffer), whose uploads were recorded before; camera:
+  the camera's position and the lod_scale of CameraEntry (camera_lod.glsl).
+  active_bound: no fewer than the instances that may be active (those
+  nearer the camera than their draw distance), for which the structure is
+  made, so that it takes the memory of those, not of all. key names what the structure is built from: a slot last built for the
+  same nonzero key is not built again (another sample of a still view, its
+  instances, levels of detail and visibility as they were); 0 always builds.
   */
-  uint64_t RecordTopLevel(void* command_buffer, int slot, int slot_count);
+  uint64_t RecordTopLevel(void* command_buffer, int slot, int slot_count,
+                          int instance_count, const void* instances,
+                          const void* camera_lods, const void* visibility,
+                          const float camera[4], int active_bound,
+                          uint64_t key = 0);
 
   /*!
-  @brief GPU times of the passes of a frame (SHIFT_GPU_PROFILE=1): Stamp
+  @brief GPU times of the passes of a frame (set_profiling, shift
+  --gpu-profile): Stamp
   writes timestamp index (0 to kProfileStamps - 1) of frame slot into
   command_buffer, outside a pass; Collect adds the times between the stamps
   that slot wrote in its previous frame, once its results are in;
   TakeProfileReport gives the mean time between each stamp and the next,
   and starts the means again
   */
-  static constexpr int kProfileStamps = 16;
+  static constexpr int kProfileStamps = 24;
   bool is_profiling() const {
     return profiling_;
+  }
+  /*! \brief time the passes, set once, before the first frame */
+  void set_profiling(bool profiling) {
+    profiling_ = profiling;
   }
   void Stamp(void* command_buffer, int slot, int index);
   void Collect(int slot);
@@ -141,6 +152,12 @@ private:
   HardwareRayTracing();
 
   void DestroyTopLevels();
+  /*! \brief the pipeline of rt_instances.comp, made once; false if it
+   * cannot be */
+  bool CreateInstancePipeline();
+  /*! \brief the structures of the meshes as rt_instances.comp reads them,
+   * after they were built; waits for the device */
+  void WriteStructures();
 
   std::unique_ptr<Impl> impl_;
   std::string device_name_;
