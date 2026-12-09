@@ -24,6 +24,8 @@ template class shift::core::parameter::FactoryArray<
 template class shift::core::parameter::FactoryArray<shift::core::joint::Base>;
 template class shift::core::parameter::FactoryArray<shift::core::light::Base>;
 template class shift::core::parameter::FactoryArray<shift::core::logger::Base>;
+template class shift::core::parameter::FactoryArray<
+  shift::core::overlay::Base>;
 template class shift::core::parameter::FactoryArray<shift::core::sensor::Base>;
 template class shift::core::parameter::FactoryArray<shift::core::solver::Base>;
 template class shift::core::parameter::FactoryArray<shift::core::terrain::Base>;

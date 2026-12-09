@@ -128,11 +128,9 @@ public:
 
 protected:
   virtual void DeclareParameters() override;
-  /*! \brief add the channels of entry, of the components of kind, to
+  /*! \brief add the channels of entry, a component of kind, to
    * channels_ */
-  template <class T>
-  void ConnectEntry(const LoggedComponent& entry, const std::string& kind,
-                    const std::vector<T*>& components);
+  void ConnectEntry(const LoggedComponent& entry, const std::string& kind);
   bool log_all_channels_ = true;
   /*! \brief the components whose outputs are recorded, by kind */
   parameter::Array<LoggedComponent> force_modules_, sensors_, controllers_;

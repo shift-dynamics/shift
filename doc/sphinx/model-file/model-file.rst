@@ -45,6 +45,7 @@ Layout
      "environment": {...},        // sky, sun, fog and water
      "contact": {...},            // contact model of the environment
      "collision_geometry": [...], // collision geometry of the fixed body
+     "overlay": [...],            // readouts drawn over the 3D view
      "assemblies": [              // the model itself
        {
          "name": "machine",
@@ -191,6 +192,8 @@ hide the modes of the mechanism.
 of ``step_size``.
 
 .. shift-parameters:: shift/core/integrator/rk4.cc
+
+.. _loggers:
 
 Loggers
 *******
@@ -1031,3 +1034,98 @@ pressed. A mesh file that several bodies load is drawn once for all of
 them, and glows on all of them.
 
 .. shift-parameters:: shift/core/light/base.cc shift/core/light/spot.cc shift/core/light/ies.cc
+
+.. _overlay:
+
+Overlay
+-------
+
+The overlay lists quantities of the model that the viewer draws over the 3D
+view and over the images and video it exports, as the speed of a vehicle and
+the gear it is in. Each element of ``overlay`` is created from its ``type``;
+``readout``, the default and the one type at present, writes a number with a
+label before it and units after it:
+
+.. code:: javascript
+
+   "overlay": [
+     {"type": "readout", "name": "speed",
+      "source": ["sensors", "polo__ground_speed", "value"],
+      "scale": 2.2369363, "format": "%.0f", "units": " mph",
+      "position": [0.96, 0.92], "anchor": "bottom_right", "size": 0.06},
+     {"type": "readout", "name": "gear",
+      "source": ["force_modules", "polo__powertrain", "gear"],
+      "format": "%d", "label": "GEAR ",
+      "labels": [{"value": 0, "text": "N"}, {"value": -1, "text": "R"}],
+      "position": [0.96, 0.80], "anchor": "bottom_right", "size": 0.04,
+      "interpolation": "hold"}
+   ]
+
+``source`` names the value shown as a logger names the outputs it records
+(see :ref:`loggers`): the kind of the component (``force_modules``,
+``sensors`` or ``controllers``), its name, or its fully qualified name where
+the name is not unique, and the key of the output; or ``["time"]``, the
+simulated time. A component's description lists its outputs. A model with a
+source that does not exist is not loaded.
+
+Shift computes in SI units and has no unit system for display. The value
+:math:`v` of the source is shown as
+
+.. math::
+
+   w = s \, v + o
+
+with the ``scale`` :math:`s` and ``offset`` :math:`o`, the magnitude
+:math:`|v|` in place of :math:`v` where ``absolute`` is true. ``units`` is
+text written after the number, exactly as given, and ``label`` text written
+before it:
+
+========================== ================ ================
+Conversion                 ``scale``        ``offset``
+========================== ================ ================
+m/s to mph                 2.2369363        0
+m/s to km/h                3.6              0
+rad/s to rpm               9.5492966        0
+rad to degrees             57.295780        0
+K to degrees Celsius       1                -273.15
+K to degrees Fahrenheit    1.8              -459.67
+Pa to bar                  1e-5             0
+N m to lb ft               0.73756215       0
+========================== ================ ================
+
+``format`` is a printf conversion of :math:`w`: one of ``%f``, ``%e``,
+``%g`` or ``%d``, with flags, width and precision (``%.0f``, ``%+5.1f``),
+and ``%%`` for a percent sign. Where :math:`w`, rounded, equals the
+``value`` of one of ``labels``, its ``text`` is written in place of the
+number. A value that is not finite is written as an em dash.
+
+The viewer records the sources at every output time of a run (see
+``time_step`` of the integrator) and shows them at the time shown:
+interpolated linearly between output times, or, with ``interpolation``
+``hold``, as they were at the last output time before it, for a value that
+steps, as a gear. With ``update_rate``, the number shown changes at most
+that often, as on a real display: it is the value at the last multiple of
+:math:`1 / \mathrm{update\_rate}` before the time shown, so that playback
+and the video show the same. An HDF5 log gives the outputs it recorded; a
+readout of an output that the log does not hold shows an em dash.
+
+A readout is placed at ``position``, fractions of the width and height of
+the frame from its top left, by its ``anchor``, the point of the readout at
+that position (``top_left``, ``top``, ``top_right``, ``left``, ``center``,
+``right``, ``bottom_left``, ``bottom`` or ``bottom_right``). ``size`` is the
+height of the number as a fraction of the height of the frame, so that a
+readout looks the same in the window and in a video of any size; the label
+and the units are ``label_size`` and ``units_size`` of it. The text is set
+in Inter (SIL Open Font License 1.1), which the viewer holds, unless
+``font`` names another family, with tabular figures, so that a number keeps
+its width as its digits change; the number in ``weight``, the label in
+capitals. A readout stands on a rounded panel of color ``background``, or,
+where the background is transparent, over a shadow of the text, of color
+``shadow``.
+
+The viewer draws the overlay after tone mapping, so its colors are those
+given, unaffected by exposure, and its edges are sharp in both render
+modes. View > Overlay hides it, and the command-line option
+``--no-overlay`` renders images and video without it.
+
+.. shift-parameters:: shift/core/overlay/base.cc shift/core/overlay/readout.cc

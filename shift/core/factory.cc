@@ -38,3 +38,6 @@ template class shift::core::Factory<shift::core::solver::Base>;
 
 /* explicit instantiation of Base class */
 template class shift::core::Factory<shift::core::terrain::Base>;
+
+/* explicit instantiation of Base class */
+template class shift::core::Factory<shift::core::overlay::Base>;

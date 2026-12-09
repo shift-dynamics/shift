@@ -81,6 +81,73 @@ void shift::core::Context::DeclareParameters() {
     "bodies, joints, force modules, controllers, etc.; Each assembly at a given "
     "level must have a unique name identifier",
     true);
+
+  DeclareParameter(
+    "overlay", &overlay_,
+    "quantities of the model the viewer draws over its viewport and in the "
+    "video it exports, as the speed of a vehicle and its gear: an array of "
+    "elements, each created from its type, \"readout\" by default (see "
+    "overlay::Base, overlay::Readout); optional",
+    false);
+}
+
+/* the component of the name among components, as Context::FindActiveBody
+finds a body for an object outside the assemblies: the one of that fully
+qualified name, else the one of that name */
+template <class T>
+static const shift::core::parameter::List*
+FindNamed(const std::vector<T*>& components, const std::string& singular,
+          const std::string& name, std::string* qualified) {
+  const T* found = nullptr;
+  std::vector<const T*> matches;
+  for(const T* component : components) {
+    if(component->FullyQualifiedName(component->get_name()) == name) {
+      found = component;
+    } else if(component->get_name() == name) {
+      matches.push_back(component);
+    }
+  }
+  if(found == nullptr) {
+    if(matches.size() > 1) {
+      std::string candidates;
+      for(const T* component : matches) {
+        candidates += (candidates.empty() ? "'" : ", '") +
+                      component->FullyQualifiedName(component->get_name()) +
+                      "'";
+      }
+      throw shift::core::Exception("the name is ambiguous: use the fully "
+                                   "qualified name, one of " +
+                                   candidates);
+    }
+    if(matches.empty()) {
+      throw shift::core::Exception("there is no active " + singular +
+                                   " of that name");
+    }
+    found = matches.front();
+  }
+  if(qualified) {
+    *qualified = found->FullyQualifiedName(found->get_name());
+  }
+  return found;
+}
+
+const shift::core::parameter::List*
+shift::core::Context::FindActiveComponent(const std::string& kind,
+                                          const std::string& name,
+                                          std::string* qualified) const {
+  if(kind == "force_modules") {
+    return FindNamed(get_active_force_modules(), "force module", name,
+                     qualified);
+  }
+  if(kind == "sensors") {
+    return FindNamed(get_active_sensors(), "sensor", name, qualified);
+  }
+  if(kind == "controllers") {
+    return FindNamed(get_active_controllers(), "controller", name, qualified);
+  }
+  throw shift::core::Exception("'" + kind +
+                               "' is not a kind of component with outputs: "
+                               "force_modules, sensors or controllers");
 }
 
 void shift::core::Context::LoadJSON(const std::string filename) {
@@ -189,6 +256,15 @@ void shift::core::Context::PostLoad(const std::string) {
   // InitializeJointForces();
   // FlattenForceModules();
   ActivateLoggers();
+  ConnectOverlay();
+}
+
+void shift::core::Context::ConnectOverlay() {
+  /* every component has declared its outputs by now, as for the loggers */
+  for(auto& element : overlay_.get_data()) {
+    element->Check();
+    element->Connect(*this);
+  }
 }
 
 void shift::core::Context::ActivateLoggers() {

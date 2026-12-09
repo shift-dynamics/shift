@@ -78,6 +78,7 @@ test_sources = [
   'test_component_io.cc',
   'test_electric_motor.cc',
   'test_logger_outputs.cc',
+  'test_overlay.cc',
   'test_lead_screw.cc',
   'test_yaml.cc',
   'test_gear_mesh.cc',
