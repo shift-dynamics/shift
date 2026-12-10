@@ -71,8 +71,6 @@ void shift::core::solver::ABA::Setup() {
     elastic_count_[j] = (int)body->get_elastic_count();
     assert(elastic_count_[j] == (int)elastic_count_compressed[j]);
     elastic_dq_[j] = body->get_elastic_dq_index();
-    c_offset_[j] = c_size;
-    c_size += elastic_count_[j] * elastic_count_[j];
   }
   for(const auto& slot : context_->get_node_slots()) {
     slot_he_[slot.index] = slot.he_offset;
@@ -85,7 +83,6 @@ void shift::core::solver::ABA::Setup() {
   r_.assign(dq_count_, 0.0);
   y_.assign(dq_count_, 0.0);
   y_b_.assign(dq_count_, zero_coscrew);
-  c_.assign(c_size, 0.0);
 
   /* when nothing hangs at its node slots (no mass, no children), C_j is
   M_ee, which does not change: factor it once */
@@ -99,30 +96,47 @@ void shift::core::solver::ABA::Setup() {
       constant_c_[slot.body->get_va_index()] = 0;
     }
   }
+  ee_factor_.assign(n, EnvelopeCholesky());
   for(size_t j = 0; j < n; j++) {
+    if(constant_c_[j] && elastic_body_[j] &&
+       !elastic_body_[j]->has_constant_mass_ee()) {
+      constant_c_[j] = 0;
+    }
     if(constant_c_[j]) {
-      const int m = elastic_count_[j];
-      double* C = &c_[c_offset_[j]];
-      const double* mass_ee = elastic_body_[j]->get_mass_ee();
-      std::copy(mass_ee, mass_ee + m * m, C);
-      /* if it is singular, SolveTrees reports it at each evaluation */
-      constant_c_[j] = CholeskyFactor(m, C);
+      /* by its pattern; if it is singular, the dense path below reports it
+      at each evaluation */
+      constant_c_[j] =
+        ee_factor_[j].Factor(*elastic_body_[j]->get_mass_ee()) ? 1 : 0;
+    }
+    /* C_j changes (or would not factor): dense, n_e^2 */
+    if(elastic_count_[j] > 0 && !constant_c_[j]) {
+      c_offset_[j] = c_size;
+      c_size += elastic_count_[j] * elastic_count_[j];
     }
   }
+  c_.assign(c_size, 0.0);
 }
 
 bool shift::core::solver::ABA::EliminateElastic(int j) {
   const int n = elastic_count_[j];
   const int e = elastic_dq_[j];
-  double* C = &c_[c_offset_[j]];
-  if(!constant_c_[j] && !CholeskyFactor(n, C)) {
+  const bool constant = constant_c_[j];
+  double* C = constant ? nullptr : &c_[c_offset_[j]];
+  if(!constant && !CholeskyFactor(n, C)) {
     return false;
   }
+  auto solve = [&](double* x) {
+    if(constant) {
+      ee_factor_[j].Solve(x);
+    } else {
+      CholeskySolve(n, C, x);
+    }
+  };
   /* y = C^-1 r, the rows of C^-1 B^T */
   for(int m = 0; m < n; m++) {
     y_[e + m] = r_[e + m];
   }
-  CholeskySolve(n, C, &y_[e]);
+  solve(&y_[e]);
   for(int c = 0; c < 6; c++) {
     double t[64];
     std::vector<double> big;
@@ -134,7 +148,7 @@ bool shift::core::solver::ABA::EliminateElastic(int j) {
     for(int m = 0; m < n; m++) {
       column[m] = b_[e + m].at[c];
     }
-    CholeskySolve(n, C, column);
+    solve(column);
     for(int m = 0; m < n; m++) {
       y_b_[e + m].at[c] = column[m];
     }
@@ -260,8 +274,7 @@ bool shift::core::solver::ABA::SolveTrees() {
                     ksl_dot_cs(&mass_be[e + m], &dhva.aq[j]);
       }
       if(!constant_c_[j]) {
-        const double* mass_ee = elastic_body_[j]->get_mass_ee();
-        std::copy(mass_ee, mass_ee + n * n, &c_[c_offset_[j]]);
+        elastic_body_[j]->get_mass_ee()->CopyTo(&c_[c_offset_[j]]);
       }
     }
   }

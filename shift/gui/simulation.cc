@@ -1,6 +1,7 @@
 #include "shift/gui/simulation.h"
 #include "shift/gui/terrain_tree.h"
 
+#include "shift/core/body/ancf.h"
 #include "shift/core/body/flex.h"
 
 #include "shift/core/context.h"
@@ -1780,6 +1781,7 @@ void shift::gui::Simulation::LoadModel(
   }
   ReportLoad("Preparing the flexible bodies for drawing");
   AddFlexViews();
+  AddCableViews();
   /* CAD geometry: one SceneCad per file read (geometry::Cad::get_asset),
   scale, color and opacity, drawn once per body */
   std::map<std::tuple<const shift::core::geometry::CadAsset*, double,
@@ -2643,6 +2645,561 @@ void shift::gui::Simulation::AddFlexViews() {
   }
 }
 
+/* x turned by the smallest rotation that takes the unit vector from to the
+unit vector to: c x + v x x + v (v . x) / (1 + c), v = from x to, c = from
+. to; half a turn (c = -1) about an axis across from */
+static ksl_vec3_t TurnSmallest(const ksl_vec3_t& from, const ksl_vec3_t& to,
+                               const ksl_vec3_t& x) {
+  const double c = ksl_dot_vv(&from, &to);
+  ksl_vec3_t v;
+  ksl_cross_vv(&from, &to, &v);
+  if(1.0 + c < 1e-12) {
+    /* about an axis across from: x reflected through it, then along from */
+    ksl_vec3_t across = std::fabs(from.x) < 0.9 ? ksl_vec3(1.0, 0.0, 0.0)
+                                                : ksl_vec3(0.0, 1.0, 0.0);
+    ksl_axpy_vv(-ksl_dot_vv(&across, &from), &from, &across);
+    ksl_vec3_scale(&across, 1.0 / ksl_vec3_l2norm(&across));
+    ksl_vec3_t out;
+    ksl_product_av(2.0 * ksl_dot_vv(&across, &x), &across, &out);
+    ksl_axpy_vv(-1.0, &x, &out);
+    return out;
+  }
+  ksl_vec3_t out, temp;
+  ksl_product_av(c, &x, &out);
+  ksl_cross_vv(&v, &x, &temp);
+  ksl_axpy_vv(1.0, &temp, &out);
+  ksl_axpy_vv(ksl_dot_vv(&v, &x) / (1.0 + c), &v, &out);
+  return out;
+}
+
+/* the tube of a cable: its rings' centres and section axes, carried from
+the first ring along the cable by the smallest rotations between the
+tangents of neighbouring rings; the first ring's axes turned by the smallest
+rotation from its undeformed tangent */
+static void CableRings(const shift::core::body::Ancf& cable,
+                       const std::vector<unsigned int>& ring_element,
+                       const std::vector<double>& ring_xi, const double* eta,
+                       const ksl_vec3_t& root_tangent,
+                       const ksl_vec3_t& root_n1, const ksl_vec3_t& root_n2,
+                       std::vector<ksl_vec3_t>& centre,
+                       std::vector<ksl_vec3_t>& n1,
+                       std::vector<ksl_vec3_t>& n2) {
+  const size_t rings = ring_element.size();
+  centre.resize(rings);
+  n1.resize(rings);
+  n2.resize(rings);
+  ksl_vec3_t previous = root_tangent;
+  ksl_vec3_t a1 = root_n1, a2 = root_n2;
+  for(size_t i = 0; i < rings; i++) {
+    ksl_vec3_t slope;
+    cable.CablePoint(ring_element[i], ring_xi[i], eta, &centre[i], &slope);
+    /* the beam's rings are its sections, turned with them */
+    if(cable.is_beam() || cable.is_shear_beam()) {
+      ksl_mat3x3_t A;
+      cable.BeamSectionAxes(ring_element[i], ring_xi[i], eta, &A);
+      n1[i] = ksl_vec3(A.at[1][0], A.at[1][1], A.at[1][2]);
+      n2[i] = ksl_vec3(A.at[2][0], A.at[2][1], A.at[2][2]);
+      continue;
+    }
+    ksl_vec3_t tangent;
+    ksl_product_av(1.0 / ksl_vec3_l2norm(&slope), &slope, &tangent);
+    a1 = TurnSmallest(previous, tangent, a1);
+    a2 = TurnSmallest(previous, tangent, a2);
+    n1[i] = a1;
+    n2[i] = a2;
+    previous = tangent;
+  }
+}
+
+/* a vertex of a ring of the tube about its centre: on the circle of the
+cable's radius, or, for a beam's rectangular section, on the rectangle,
+the point (c, s) of the circle taken out to the unit square */
+static ksl_vec3_t RingOffset(const shift::core::body::Ancf& cable, double c,
+                             double s, const ksl_vec3_t& n1,
+                             const ksl_vec3_t& n2) {
+  double u = c, v = s;
+  double a = cable.get_draw_radius(), b = a;
+  if(cable.get_draw_half_width() > 0.0) {
+    const double largest = std::fmax(std::fabs(c), std::fabs(s));
+    if(largest > 0.0) {
+      u = c / largest;
+      v = s / largest;
+    }
+    a = cable.get_draw_half_width();
+    b = cable.get_draw_half_height();
+  }
+  ksl_vec3_t out;
+  ksl_product_av(a * u, &n1, &out);
+  ksl_axpy_vv(b * v, &n2, &out);
+  return out;
+}
+
+void shift::gui::Simulation::AddCableViews() {
+  /* rings per element and vertices around a ring */
+  const unsigned int per_element = 8;
+  const unsigned int sides = 16;
+  for(size_t i = 0; i < bodies_.size(); i++) {
+    auto cable = dynamic_cast<const shift::core::body::Ancf*>(bodies_[i]);
+    if(cable && cable->is_shell()) {
+      AddShellView(static_cast<int>(i), cable);
+      continue;
+    }
+    if(!cable || cable->get_element_count() == 0) {
+      continue;
+    }
+    FlexView view;
+    view.flex = cable;
+    view.cable = cable;
+    view.body = static_cast<int>(i);
+    view.mesh = static_cast<int>(scene_.meshes.size());
+    view.eta.assign(cable->get_elastic_count(), 0.0);
+    const unsigned int elements = cable->get_element_count();
+    for(unsigned int k = 0; k < elements; k++) {
+      for(unsigned int r = 0; r < per_element; r++) {
+        view.ring_element.push_back(k);
+        view.ring_xi.push_back(double(r) / per_element);
+      }
+    }
+    view.ring_element.push_back(elements - 1);
+    view.ring_xi.push_back(1.0);
+    const size_t rings = view.ring_element.size();
+
+    /* the undeformed rings, their axes carried along from an axis across
+    the first tangent */
+    const std::vector<double> zero(cable->get_elastic_count(), 0.0);
+    ksl_vec3_t r0, slope;
+    cable->CablePoint(0, 0.0, zero.data(), &r0, &slope);
+    ksl_product_av(1.0 / ksl_vec3_l2norm(&slope), &slope, &view.root_tangent);
+    const ksl_vec3_t& t = view.root_tangent;
+    ksl_vec3_t across = std::fabs(t.z) < 0.9 ? ksl_vec3(0.0, 0.0, 1.0)
+                                             : ksl_vec3(1.0, 0.0, 0.0);
+    ksl_axpy_vv(-ksl_dot_vv(&across, &t), &t, &across);
+    ksl_product_av(1.0 / ksl_vec3_l2norm(&across), &across, &view.root_n1);
+    ksl_cross_vv(&t, &view.root_n1, &view.root_n2);
+    std::vector<ksl_vec3_t> centre, n1, n2;
+    CableRings(*cable, view.ring_element, view.ring_xi, zero.data(),
+               view.root_tangent, view.root_n1, view.root_n2, centre, n1, n2);
+
+    SceneMesh mesh;
+    mesh.deformable = true;
+    mesh.flex_direct = true;
+    auto add = [&](unsigned int ring, double c, double s) {
+      view.vertex_ring.push_back(ring);
+      view.vertex_cos.push_back(c);
+      view.vertex_sin.push_back(s);
+      return uint32_t(view.vertex_ring.size() - 1);
+    };
+    /* the tube: sides + 1 vertices a ring, the last on the first, so that
+    the surface's edges close */
+    for(unsigned int r = 0; r < rings; r++) {
+      for(unsigned int k = 0; k <= sides; k++) {
+        const double phi = 2.0 * M_PI * double(k % sides) / sides;
+        add(r, std::cos(phi), std::sin(phi));
+      }
+    }
+    const uint32_t row = sides + 1;
+    for(unsigned int r = 0; r + 1 < rings; r++) {
+      for(unsigned int k = 0; k < sides; k++) {
+        const uint32_t a = r * row + k, b = a + 1, c = a + row, d = c + 1;
+        mesh.indices.insert(mesh.indices.end(), {a, b, c, b, d, c});
+      }
+    }
+    /* the end caps, of vertices of their own so that the rims stay sharp */
+    for(int end = 0; end < 2; end++) {
+      const unsigned int r = end == 0 ? 0u : (unsigned int)(rings - 1);
+      const uint32_t centre_vertex = add(r, 0.0, 0.0);
+      const uint32_t first = uint32_t(view.vertex_ring.size());
+      for(unsigned int k = 0; k < sides; k++) {
+        const double phi = 2.0 * M_PI * double(k) / sides;
+        add(r, std::cos(phi), std::sin(phi));
+      }
+      for(unsigned int k = 0; k < sides; k++) {
+        const uint32_t p = first + k, q = first + (k + 1) % sides;
+        if(end == 0) {
+          mesh.indices.insert(mesh.indices.end(), {centre_vertex, q, p});
+        } else {
+          mesh.indices.insert(mesh.indices.end(), {centre_vertex, p, q});
+        }
+      }
+    }
+    /* the elements' ends: their rings as edges, and the rings of the nodes
+    that carry frames as the attachments' points, in their colors */
+    std::map<unsigned int, float> node_color;
+    node_color[cable->get_root_node()] = float(1 + AttachmentColorIndex(0));
+    for(unsigned int k = 0; k < cable->get_node_count(); k++) {
+      node_color.emplace(cable->get_node_cable_node(k),
+                         float(1 + AttachmentColorIndex(k + 1)));
+    }
+    std::map<uint32_t, float> vertex_color;
+    for(unsigned int node = 0; node <= elements; node++) {
+      const uint32_t base = node * per_element * row;
+      for(unsigned int k = 0; k < sides; k++) {
+        mesh.edge_indices.push_back(base + k);
+        mesh.edge_indices.push_back(base + k + 1);
+      }
+      auto color = node_color.find(node);
+      if(color != node_color.end()) {
+        for(unsigned int k = 0; k < sides; k++) {
+          mesh.constrained_vertices.push_back(base + k);
+          vertex_color[base + k] = color->second;
+        }
+      }
+    }
+    mesh.vertices.resize(view.vertex_ring.size());
+    view.rest.resize(mesh.vertices.size());
+    for(size_t v = 0; v < mesh.vertices.size(); v++) {
+      const unsigned int r = view.vertex_ring[v];
+      ksl_vec3_t x = centre[r];
+      const ksl_vec3_t offset =
+        RingOffset(*cable, view.vertex_cos[v], view.vertex_sin[v], n1[r], n2[r]);
+      ksl_axpy_vv(1.0, &offset, &x);
+      view.rest[v] = x;
+      Vertex& vertex = mesh.vertices[v];
+      for(int c = 0; c < 3; c++) {
+        vertex.position[c] = float(x.at[c]);
+      }
+      vertex.uv[0] = 0.f;
+      auto color = vertex_color.find(uint32_t(v));
+      vertex.uv[1] = color != vertex_color.end() ? color->second : 0.f;
+    }
+    mesh.flex_columns = uint32_t(3 * mesh.vertices.size());
+    ComputeMeshNormals(mesh);
+    EmptyBox(mesh.bounds_min, mesh.bounds_max);
+    for(const Vertex& v : mesh.vertices) {
+      for(int c = 0; c < 3; c++) {
+        mesh.bounds_min.at[c] = std::min(mesh.bounds_min.at[c], v.position[c]);
+        mesh.bounds_max.at[c] = std::max(mesh.bounds_max.at[c], v.position[c]);
+      }
+    }
+    scene_.meshes.push_back(std::move(mesh));
+    scene_.instances.push_back({view.mesh, view.body});
+    flex_views_.push_back(std::move(view));
+  }
+}
+
+/* the weights of the points before, at, after and two after the start of
+a span, at s (0 to 1) along it, of the uniform Catmull-Rom spline: C1,
+through the points */
+static void CatmullRom(double s, double w[4]) {
+  const double s2 = s * s, s3 = s2 * s;
+  w[0] = 0.5 * (-s3 + 2.0 * s2 - s);
+  w[1] = 0.5 * (3.0 * s3 - 5.0 * s2 + 2.0);
+  w[2] = 0.5 * (-3.0 * s3 + 4.0 * s2 + s);
+  w[3] = 0.5 * (s3 - s2);
+}
+
+std::vector<ksl_vec3_t>
+shift::gui::Simulation::ShellVertices(const FlexView& view,
+                                      const double* eta) const {
+  const shift::core::body::Ancf& shell = *view.cable;
+  const size_t count = view.vertex_element.size();
+  std::vector<ksl_vec3_t> x(count);
+  if(!shell.is_layered_shell() || shell.is_bicubic_shell() || shell_facets_) {
+    for(size_t v = 0; v < count; v++) {
+      const unsigned int k = view.vertex_element[v];
+      ksl_vec3_t normal;
+      shell.ShellPoint(k, view.vertex_xi[v], view.vertex_zeta[v], eta, &x[v],
+                       &normal);
+      ksl_axpy_vv(0.5 * view.vertex_side[v] * shell.ShellThickness(k),
+                  &normal, &x[v]);
+    }
+    return x;
+  }
+  /* the nodes' r and r_z in the origin's coordinates, on a grid with a
+  border of one past an open edge, where they are extended linearly (2 P_0
+  - P_1); around a closed surface the grid wraps */
+  const int nx = int(shell.get_shell_count_x());
+  const int ny = int(shell.get_shell_count_y());
+  const bool closed = shell.is_shell_closed();
+  const int ring = closed ? ny : ny + 1;
+  const int width = ring + 2;
+  std::vector<ksl_vec3_t> r(size_t((nx + 3) * width)), d(r.size());
+  auto at = [&](int i, int j) {
+    if(closed) {
+      j = ((j % ring) + ring) % ring;
+    }
+    return size_t((i + 1) * width + (j + 1));
+  };
+  for(int i = 0; i <= nx; i++) {
+    for(int j = 0; j < ring; j++) {
+      /* node (i, j) as a corner of the element holding it */
+      const int ei = std::min(i, nx - 1), ej = closed ? j % ny : std::min(j, ny - 1);
+      shell.ShellPoint((unsigned int)(ei * ny + ej), double(i - ei),
+                       double(j - ej), eta, &r[at(i, j)], &d[at(i, j)]);
+    }
+  }
+  /* past an open edge, the parabola through the last three nodes (3 P_0 -
+  3 P_1 + P_2), or the line through the last two of a single element */
+  auto extend = [&](size_t outer, size_t edge, size_t inner, size_t next,
+                    bool parabola) {
+    for(std::vector<ksl_vec3_t>* field : {&r, &d}) {
+      ksl_vec3_t& p = (*field)[outer];
+      p = (*field)[edge];
+      ksl_vec3_scale(&p, parabola ? 3.0 : 2.0);
+      ksl_axpy_vv(parabola ? -3.0 : -1.0, &(*field)[inner], &p);
+      if(parabola) {
+        ksl_axpy_vv(1.0, &(*field)[next], &p);
+      }
+    }
+  };
+  if(!closed) {
+    for(int i = 0; i <= nx; i++) {
+      const bool parabola = ny > 1;
+      extend(at(i, -1), at(i, 0), at(i, 1), at(i, parabola ? 2 : 1),
+             parabola);
+      extend(at(i, ring), at(i, ring - 1), at(i, ring - 2),
+             at(i, parabola ? ring - 3 : ring - 2), parabola);
+    }
+  }
+  for(int j = closed ? 0 : -1; j <= (closed ? ring - 1 : ring); j++) {
+    const bool parabola = nx > 1;
+    extend(at(-1, j), at(0, j), at(1, j), at(parabola ? 2 : 1, j), parabola);
+    extend(at(nx + 1, j), at(nx, j), at(nx - 1, j),
+           at(parabola ? nx - 2 : nx - 1, j), parabola);
+  }
+  for(size_t v = 0; v < count; v++) {
+    const unsigned int k = view.vertex_element[v];
+    const int i = int(k) / ny, j = int(k) % ny;
+    double wx[4], wy[4];
+    CatmullRom(view.vertex_xi[v], wx);
+    CatmullRom(view.vertex_zeta[v], wy);
+    ksl_vec3_t position = ksl_vec3(0.0, 0.0, 0.0), director = position;
+    for(int a = 0; a < 4; a++) {
+      for(int b = 0; b < 4; b++) {
+        const size_t n = at(i - 1 + a, j - 1 + b);
+        ksl_axpy_vv(wx[a] * wy[b], &r[n], &position);
+        ksl_axpy_vv(wx[a] * wy[b], &d[n], &director);
+      }
+    }
+    ksl_axpy_vv(0.5 * view.vertex_side[v] * shell.ShellThickness(k),
+                &director, &position);
+    x[v] = position;
+  }
+  return x;
+}
+
+void shift::gui::Simulation::set_shell_facets(bool facets) {
+  if(facets != shell_facets_) {
+    shell_facets_ = facets;
+    for(auto& view : flex_views_) {
+      view.changed = true;
+    }
+  }
+}
+
+void shift::gui::Simulation::AddShellView(
+  int body, const shift::core::body::Ancf* shell) {
+  /* the subdivisions of an element along x and y */
+  const unsigned int per_element = 4;
+  FlexView view;
+  view.flex = shell;
+  view.cable = shell;
+  view.body = body;
+  view.mesh = static_cast<int>(scene_.meshes.size());
+  view.eta.assign(shell->get_elastic_count(), 0.0);
+  const unsigned int nx = shell->get_shell_count_x();
+  const unsigned int ny = shell->get_shell_count_y();
+  const bool closed = shell->is_shell_closed();
+  const unsigned int columns = nx * per_element + 1;
+  const unsigned int rows = closed ? ny * per_element : ny * per_element + 1;
+  SceneMesh mesh;
+  mesh.deformable = true;
+  mesh.flex_direct = true;
+  /* a vertex at grid point (u, w) of a face: in the element of the lowest
+  index that holds it */
+  auto add = [&](unsigned int u, unsigned int w, int side) {
+    const unsigned int i = std::min(u / per_element, nx - 1);
+    const unsigned int j = closed ? (w / per_element) % ny
+                                  : std::min(w / per_element, ny - 1);
+    view.vertex_element.push_back(i * ny + j);
+    view.vertex_xi.push_back(double(u - i * per_element) / per_element);
+    view.vertex_zeta.push_back(double(w - j * per_element) / per_element);
+    view.vertex_side.push_back(side);
+    return uint32_t(view.vertex_element.size() - 1);
+  };
+  /* the faces, of columns x rows vertices each, the one at -t/2 wound the
+  other way */
+  for(int side : {1, -1}) {
+    const uint32_t base = uint32_t(view.vertex_element.size());
+    for(unsigned int u = 0; u < columns; u++) {
+      for(unsigned int w = 0; w < rows; w++) {
+        add(u, w, side);
+      }
+    }
+    const unsigned int cells_w = closed ? rows : rows - 1;
+    for(unsigned int u = 0; u + 1 < columns; u++) {
+      for(unsigned int w = 0; w < cells_w; w++) {
+        const uint32_t a = base + u * rows + w;
+        const uint32_t b = base + u * rows + (w + 1) % rows;
+        const uint32_t c = base + (u + 1) * rows + w;
+        const uint32_t d = base + (u + 1) * rows + (w + 1) % rows;
+        if(side > 0) {
+          mesh.indices.insert(mesh.indices.end(), {a, c, b, b, c, d});
+        } else {
+          mesh.indices.insert(mesh.indices.end(), {a, b, c, b, d, c});
+        }
+      }
+    }
+  }
+  /* the walls of the open edges, of vertices of their own so that the
+  faces' rims stay sharp: along x = 0 and x = a, and on an open surface
+  along y = 0 and y = b */
+  auto wall = [&](std::vector<std::array<unsigned int, 2>> line, bool flip) {
+    const uint32_t base = uint32_t(view.vertex_element.size());
+    for(const auto& point : line) {
+      add(point[0], point[1], 1);
+      add(point[0], point[1], -1);
+    }
+    for(uint32_t k = 0; k + 1 < line.size(); k++) {
+      const uint32_t a = base + 2 * k, b = a + 1, c = a + 2, d = a + 3;
+      if(flip) {
+        mesh.indices.insert(mesh.indices.end(), {a, c, b, b, c, d});
+      } else {
+        mesh.indices.insert(mesh.indices.end(), {a, b, c, b, d, c});
+      }
+    }
+  };
+  for(unsigned int end = 0; end < 2; end++) {
+    std::vector<std::array<unsigned int, 2>> line;
+    const unsigned int u = end == 0 ? 0u : columns - 1;
+    for(unsigned int w = 0; w < rows + (closed ? 1u : 0u); w++) {
+      line.push_back({u, w % rows});
+    }
+    wall(line, end == 0);
+  }
+  if(!closed) {
+    for(unsigned int end = 0; end < 2; end++) {
+      std::vector<std::array<unsigned int, 2>> line;
+      const unsigned int w = end == 0 ? 0u : rows - 1;
+      for(unsigned int u = 0; u < columns; u++) {
+        line.push_back({u, w});
+      }
+      wall(line, end == 1);
+    }
+  }
+  /* the elements' edges on both faces, and the root's, the clamped edge's
+  and the frames' nodes as constrained points in their colors */
+  for(unsigned int face = 0; face < 2; face++) {
+    const uint32_t base = face * columns * rows;
+    for(unsigned int u = 0; u < columns; u++) {
+      for(unsigned int w = 0; w < rows; w++) {
+        const uint32_t a = base + u * rows + w;
+        if(u % per_element == 0 && (closed || w + 1 < rows)) {
+          mesh.edge_indices.push_back(a);
+          mesh.edge_indices.push_back(base + u * rows + (w + 1) % rows);
+        }
+        if(w % per_element == 0 && u + 1 < columns) {
+          mesh.edge_indices.push_back(a);
+          mesh.edge_indices.push_back(a + rows);
+        }
+      }
+    }
+  }
+  std::map<unsigned int, float> node_color;
+  const std::vector<double> zero(shell->get_elastic_count(), 0.0);
+  for(unsigned int node = 0; node < shell->get_shell_node_count(); node++) {
+    /* a node with no elastic coordinates of its position is held */
+    ksl_vec3_t v[4], w[4];
+    shell->ShellNodeState(node, zero.data(), v);
+    std::vector<double> unit(zero.size(), 0.0);
+    bool moves = false;
+    for(size_t j = 0; j < unit.size() && !moves; j++) {
+      unit[j] = 1.0;
+      shell->ShellNodeState(node, unit.data(), w);
+      unit[j] = 0.0;
+      moves = w[0].x != v[0].x || w[0].y != v[0].y || w[0].z != v[0].z;
+    }
+    if(!moves) {
+      node_color[node] = float(1 + AttachmentColorIndex(0));
+    }
+  }
+  for(unsigned int k = 0; k < shell->get_node_count(); k++) {
+    node_color.emplace(shell->get_node_cable_node(k),
+                       float(1 + AttachmentColorIndex(k + 1)));
+  }
+  std::map<uint32_t, float> vertex_color;
+  for(unsigned int face = 0; face < 2; face++) {
+    for(unsigned int i = 0; i <= nx; i++) {
+      for(unsigned int j = 0; j < (closed ? ny : ny + 1); j++) {
+        auto color = node_color.find(shell->ShellNode(i, j));
+        if(color == node_color.end()) {
+          continue;
+        }
+        const uint32_t vertex =
+          face * columns * rows + i * per_element * rows + j * per_element;
+        mesh.constrained_vertices.push_back(vertex);
+        vertex_color[vertex] = color->second;
+      }
+    }
+  }
+  mesh.vertices.resize(view.vertex_element.size());
+  view.rest = ShellVertices(view, zero.data());
+  for(size_t v = 0; v < mesh.vertices.size(); v++) {
+    const ksl_vec3_t& x = view.rest[v];
+    Vertex& vertex = mesh.vertices[v];
+    for(int c = 0; c < 3; c++) {
+      vertex.position[c] = float(x.at[c]);
+    }
+    vertex.uv[0] = 0.f;
+    auto color = vertex_color.find(uint32_t(v));
+    vertex.uv[1] = color != vertex_color.end() ? color->second : 0.f;
+  }
+  mesh.flex_columns = uint32_t(3 * mesh.vertices.size());
+  ComputeMeshNormals(mesh);
+  EmptyBox(mesh.bounds_min, mesh.bounds_max);
+  for(const Vertex& v : mesh.vertices) {
+    for(int c = 0; c < 3; c++) {
+      mesh.bounds_min.at[c] = std::min(mesh.bounds_min.at[c], v.position[c]);
+      mesh.bounds_max.at[c] = std::max(mesh.bounds_max.at[c], v.position[c]);
+    }
+  }
+  scene_.meshes.push_back(std::move(mesh));
+  scene_.instances.push_back({view.mesh, view.body});
+  flex_views_.push_back(std::move(view));
+}
+
+void shift::gui::Simulation::CableCoefficients(const FlexView& view,
+                                               FlexUpdate& update) const {
+  const shift::core::body::Ancf& cable = *view.cable;
+  if(cable.is_shell()) {
+    update.coefficients.resize(3 * view.rest.size());
+    const std::vector<ksl_vec3_t> vertices =
+      ShellVertices(view, view.eta.data());
+    for(size_t v = 0; v < view.rest.size(); v++) {
+      const ksl_vec3_t& x = vertices[v];
+      for(int c = 0; c < 3; c++) {
+        update.coefficients[3 * v + size_t(c)] =
+          float(x.at[c] - view.rest[v].at[c]);
+      }
+    }
+    return;
+  }
+  std::vector<ksl_vec3_t> centre, n1, n2;
+  CableRings(cable, view.ring_element, view.ring_xi, view.eta.data(),
+             view.root_tangent, view.root_n1, view.root_n2, centre, n1, n2);
+  update.coefficients.resize(3 * view.rest.size());
+  for(size_t v = 0; v < view.rest.size(); v++) {
+    const unsigned int r = view.vertex_ring[v];
+    ksl_vec3_t x = centre[r];
+    const ksl_vec3_t offset =
+      RingOffset(cable, view.vertex_cos[v], view.vertex_sin[v], n1[r], n2[r]);
+    ksl_axpy_vv(1.0, &offset, &x);
+    for(int c = 0; c < 3; c++) {
+      update.coefficients[3 * v + size_t(c)] =
+        float(x.at[c] - view.rest[v].at[c]);
+    }
+  }
+}
+
+bool shift::gui::Simulation::is_cable_body(int body) const {
+  for(const auto& view : flex_views_) {
+    if(view.body == body) {
+      return view.cable != nullptr;
+    }
+  }
+  return false;
+}
+
 std::vector<int> shift::gui::Simulation::get_flex_bodies() const {
   std::vector<int> bodies;
   for(const auto& view : flex_views_) {
@@ -2741,10 +3298,14 @@ void shift::gui::Simulation::ClearShapePreview() {
 
 void shift::gui::Simulation::FlexCoefficients(const FlexView& view,
                                               FlexUpdate& update) const {
+  update.mesh = view.mesh;
+  if(view.cable) {
+    CableCoefficients(view, update);
+    return;
+  }
   const shift::core::body::Flex& flex = *view.flex;
   const size_t n = flex.get_elastic_count();
   const size_t computed = flex.get_frequencies().size();
-  update.mesh = view.mesh;
   update.coefficients.assign(n + computed, 0.f);
   update.translation = ksl_vec3f(0.f, 0.f, 0.f);
   update.rotation = ksl_vec3f(0.f, 0.f, 0.f);

@@ -95,6 +95,7 @@ void shift::core::integrator::Alpha::Reset() {
   states_first_count_ = 0;
   mixed_matrix_count_ = 0;
   rescaled_matrix_count_ = 0;
+  reformed_matrix_count_ = 0;
   mixed_columns_.clear();
   accepted_steps_ = 0;
   rejected_steps_ = 0;
@@ -762,25 +763,46 @@ bool shift::core::integrator::Alpha::Step(double h, bool truncated) {
   MatrixKind kind = MatrixKind::kTangent;
   bool rescuing = false;
   bool formed = false;
+  /* the matrix from the tangents was formed again at an iterate of this
+  step */
+  bool reformed = false;
   bool converged = false;
   double previous_norm = 0.0;
   int iteration = 0;
 
   /* Newton is in trouble (diverging, too slow, or out of iterations): a
-  matrix of an earlier step is formed again at this one, one from the
-  tangents is formed again by differences while that rescues steps (see
-  kRescueRate), both from the predictor; otherwise the step is rejected.
-  Returns false to go on. */
+  matrix of an earlier step is formed again at this one, from the
+  predictor; one from the tangents formed at this step is formed again from
+  the tangents at the current iterate, once, and Newton goes on from there;
+  then it is formed by differences, from the predictor, while that rescues
+  steps (see kRescueRate) and costs no more than kRescueColumns
+  evaluations; otherwise the step is rejected. Returns false to go on. */
   std::string trouble;
   auto record_rescue = [&](bool success) {
     rescue_rate_ = (1.0 - kRescueWeight) * rescue_rate_ +
                    kRescueWeight * (success ? 1.0 : 0.0);
   };
   auto escalate = [&](const std::string& reason) {
+    if(formed && matrix_kind_ == MatrixKind::kTangent && !reformed) {
+      SHIFT_DEBUG("Alpha integrator: " + reason + " at t = " +
+                  std::to_string(t_) + ", h = " + std::to_string(h) +
+                  ", with a matrix from the tangents: formed again from "
+                  "the tangents at the current iterate");
+      reformed = true;
+      reformed_matrix_count_++;
+      kind = MatrixKind::kTangent;
+      form = true;
+      rescale = false;
+      iteration = 0;
+      previous_norm = 0.0;
+      converged = false;
+      return false;
+    }
     if(formed && matrix_kind_ == MatrixKind::kTangent) {
       tangent_failures_++;
     }
     if(formed && (matrix_kind_ == MatrixKind::kDifferenced ||
+                  dq_count_ + other_count_ > kRescueColumns ||
                   (rescue_rate_ < kRescueRate &&
                    tangent_failures_ % kRescueProbe != 0))) {
       if(rescuing) {
@@ -1039,5 +1061,9 @@ void shift::core::integrator::Alpha::Integrate() {
              " of them with columns by differences), " +
              std::to_string(rescaled_matrix_count_) +
              " factored again for a new step size, " +
+             std::to_string(reformed_matrix_count_) +
+             " formed again at an iterate, " +
+             std::to_string(differenced_matrix_count_) +
+             " by differences, " +
              std::to_string(newton_iterations_) + " Newton iterations)");
 }

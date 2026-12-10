@@ -193,8 +193,10 @@ public:
    * entries between velocities, and the blocks between bodies mapped by the
    * influence coefficients of the velocities on the path of each body to the
    * fixed body (Context::GetLoadPath), \f$\underline{\mathbf{h}}_a^T K_{ab}
-   * \underline{\mathbf{h}}_b\f$. An entry may come more than once, to be
-   * summed. */
+   * \underline{\mathbf{h}}_b\f$, the elastic blocks of flexible bodies
+   * entry by entry, and the couplings of elastic coordinates and bodies
+   * mapped by the influence coefficients of the body. An entry may come
+   * more than once, to be summed. */
   static void ForEachTangentEntry(
     const Context& context, const Tangents& tangents, double c, double k,
     const std::function<void(int row, int column, double value)>& add);

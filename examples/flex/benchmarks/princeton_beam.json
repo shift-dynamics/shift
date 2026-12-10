@@ -1,0 +1,111 @@
+{
+  "model_parameters": {
+    "version": "2.0.0",
+    "units": {
+      "angle": "radians",
+      "length": "meters",
+      "mass": "kilograms",
+      "time": "seconds"
+    },
+    "gravity": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "solvers": [
+      {
+        "type": "rnca"
+      }
+    ],
+    "integrators": [
+      {
+        "type": "hht",
+        "time_span": 0.001,
+        "time_step": 0.001
+      }
+    ]
+  },
+  "frames": [
+    {
+      "name": "root",
+      "T": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "assemblies": [
+    {
+      "name": "princeton_beam",
+      "bodies": [
+        {
+          "name": "beam",
+          "type": "ancf",
+          "element": "shear_beam",
+          "density": 2679.4,
+          "youngs_modulus": 71700000000.0,
+          "poisson_ratio": 0.31,
+          "section": {
+            "width": 0.0032024,
+            "height": 0.012377,
+            "shear_coefficients": [
+              0.59012,
+              0.83332
+            ]
+          },
+          "path": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0.508,
+              0,
+              0
+            ]
+          ],
+          "element_count": 8,
+          "damping_ratio": 0.0,
+          "clamped_root": true,
+          "attachments": [
+            {
+              "frame": "tip",
+              "node": 16
+            }
+          ],
+          "frames": [
+            {
+              "name": "tip",
+              "T": [
+                0.508,
+                0,
+                0
+              ]
+            }
+          ],
+          "geometry": []
+        }
+      ],
+      "joints": [
+        {
+          "name": "root",
+          "type": "rigid",
+          "parent": [
+            [
+              "fixed"
+            ],
+            "root"
+          ],
+          "child": [
+            [
+              "beam"
+            ],
+            "origin"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,195 @@
+{
+  "model_parameters": {
+    "version": "2.0.0",
+    "units": {
+      "angle": "radians",
+      "length": "meters",
+      "mass": "kilograms",
+      "time": "seconds"
+    },
+    "gravity": [
+      0.0,
+      0.0,
+      9.81
+    ],
+    "include_directories": [
+      "."
+    ],
+    "solvers": [
+      {
+        "type": "rnca"
+      }
+    ],
+    "integrators": [
+      {
+        "type": "ode113",
+        "time_span": 2.0,
+        "time_step": 0.01,
+        "relative_error": 1e-06,
+        "absolute_error": 1e-08
+      }
+    ]
+  },
+  "frames": [
+    {
+      "name": "clamp",
+      "T": [
+        0.0,
+        0.0,
+        -0.4
+      ]
+    }
+  ],
+  "assemblies": [
+    {
+      "name": "hose",
+      "bodies": [
+        {
+          "name": "bracket",
+          "geometry": [
+            {
+              "name": "ball",
+              "type": "mesh",
+              "filename": [
+                "seat.obj"
+              ]
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertia": {
+            "mass": 0.028,
+            "Ixx": 1e-06,
+            "Iyy": 1e-06,
+            "Izz": 1e-06,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "hose",
+          "type": "ancf",
+          "element": "cable",
+          "density": 1150.0,
+          "youngs_modulus": 5000000.0,
+          "poisson_ratio": 0.49,
+          "section": {
+            "radius": 0.006
+          },
+          "path": [
+            [
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.6,
+              0.0,
+              0.0
+            ]
+          ],
+          "element_count": 12,
+          "damping_ratio": 0.0,
+          "clamped_root": true,
+          "attachments": [
+            {
+              "frame": "tip",
+              "node": 12
+            }
+          ],
+          "frames": [
+            {
+              "name": "tip",
+              "T": [
+                0.6,
+                0.0,
+                0.0
+              ]
+            }
+          ],
+          "geometry": []
+        },
+        {
+          "name": "nozzle",
+          "geometry": [
+            {
+              "name": "cup",
+              "type": "mesh",
+              "filename": [
+                "cup.obj"
+              ]
+            }
+          ],
+          "center_of_mass": [
+            0.012,
+            0.0,
+            0.0
+          ],
+          "inertia": {
+            "mass": 0.05,
+            "Ixx": 7.5e-06,
+            "Iyy": 6e-06,
+            "Izz": 6e-06,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        }
+      ],
+      "joints": [
+        {
+          "name": "bracket",
+          "type": "rigid",
+          "parent": [
+            [
+              "fixed"
+            ],
+            "clamp"
+          ],
+          "child": [
+            [
+              "bracket"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "clamp",
+          "type": "rigid",
+          "parent": [
+            [
+              "bracket"
+            ],
+            "origin"
+          ],
+          "child": [
+            [
+              "hose"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "nozzle",
+          "type": "rigid",
+          "parent": [
+            [
+              "hose"
+            ],
+            "tip"
+          ],
+          "child": [
+            [
+              "nozzle"
+            ],
+            "origin"
+          ]
+        }
+      ]
+    }
+  ]
+}

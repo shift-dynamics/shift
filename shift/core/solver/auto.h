@@ -45,7 +45,11 @@ in its rows and the columns of the delegated variables, and
 is solved with the Schur complement of the delegated block,
 \f$Z = G_{dd} - G_{dr} W\f$, \f$W = S_r^{-1} A_{rd}\f$, factored densely.
 The trees are coupled only by forces between them; without such forces
-\f$W\f$ is zero.
+\f$W\f$ is zero. When every tree is delegated (a model without closed
+loops), the iteration matrix is the articulated-body solver's own, which
+factors the elastic coordinates of large flexible bodies by their sparse
+blocks (ArticulatedBody::FactorIterationMatrix); with closed loops the
+delegated block \f$G_{dd}\f$ is dense.
 */
 class Auto : public RNCA {
 
@@ -125,6 +129,9 @@ private:
   std::vector<double> schur_;
   std::vector<int> schur_pivots_;
   bool has_coupled_matrix_ = false;
+  /*! every generalized velocity is the tree solver's and there are no
+   * multipliers: the iteration matrix is the tree solver's own */
+  bool tree_matrix_ = false;
 
   const std::string description_ =
     "Automatic selection of the solver for each tree of the model:\n"

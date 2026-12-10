@@ -1,6 +1,7 @@
 #include "shift/core/logger/csv.h"
 
 #include <iomanip>
+#include <string>
 
 #include "shift/core/context.h"
 #include "shift/core/factory.h"
@@ -54,24 +55,23 @@ void shift::core::logger::CSV::WriteHeader() {
     int precision = (precision_ >= 0) ? precision_ : 6;
     file_ << std::setprecision(precision);
     file_ << "time" << delimiter_;
-    for(auto& joint : context_->get_active_joints()) {
-      for(size_t i = 0; i < joint->get_q_count(); i++) {
-        file_ << joint->FullyQualifiedName(joint->get_name()) << "__q_" << i
-              << delimiter_;
+    /* the coordinates of the state, in the order WriteStates writes them,
+    each named by its owner and its index there */
+    auto write = [&](bool velocities, const std::string& kind) {
+      const auto owners = context_->CoordinateOwners(velocities);
+      for(size_t i = 0; i < owners.size(); i++) {
+        if(owners[i].name.empty()) {
+          file_ << kind << "_" << i;
+        } else {
+          file_ << owners[i].name << "__" << kind << "_" << owners[i].index;
+        }
+        file_ << delimiter_;
       }
-    }
-    for(auto& joint : context_->get_active_joints()) {
-      for(size_t i = 0; i < joint->get_dq_count(); i++) {
-        file_ << joint->FullyQualifiedName(joint->get_name()) << "__dq_" << i
-              << delimiter_;
-      }
-    }
-    for(auto& joint : context_->get_active_joints()) {
-      for(size_t i = 0; i < joint->get_dq_count(); i++) {
-        file_ << joint->FullyQualifiedName(joint->get_name()) << "__ddq_" << i
-              << delimiter_;
-      }
-    }
+    };
+    write(false, "q");
+    write(true, "dq");
+    write(true, "ddq");
+
     file_ << "rms_constraint_error" << delimiter_;
     file_ << "gravitational_potential_energy" << delimiter_;
     file_ << "kinetic_energy" << delimiter_;

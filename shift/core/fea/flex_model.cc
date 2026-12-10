@@ -415,7 +415,8 @@ shift::core::fea::Bore shift::core::fea::FindBore(
   };
   const int kRays = 16;
   std::set<int> faces;
-  double distance_sum = 0.0;
+  double distance_sum = 0.0, farthest = 0.0;
+  int walls = 0, leaning = 0;
   for(int r = 0; r < kRays; r++) {
     const double angle = 2.0 * M_PI * r / kRays;
     ksl_vec3_t d;
@@ -432,25 +433,48 @@ shift::core::fea::Bore shift::core::fea::FindBore(
         hit = k;
       }
     }
+    /* a ray that hits nothing, or a face across the axis, finds the guide
+    open that way */
     if(hit == mesh.boundary.size()) {
-      throw shift::core::Exception(
-        "Sliding attachment '" + request.name +
-        "': no wall round the slide axis in one direction (an open guide, "
-        "which is not supported, or the frame is not inside a bore)");
+      continue;
     }
     if(!parallel(hit)) {
-      throw shift::core::Exception(
-        "Sliding attachment '" + request.name +
-        "': the wall round the slide axis is not parallel to it");
+      leaning++;
+      continue;
     }
     faces.insert(mesh.boundary_face[hit]);
     distance_sum += nearest;
+    farthest = std::max(farthest, nearest);
+    walls++;
+  }
+  if(walls == 0) {
+    throw shift::core::Exception(
+      "Sliding attachment '" + request.name + "': " +
+      (leaning > 0 ? std::string("the wall round the slide axis is not "
+                                 "parallel to it")
+                   : std::string("no wall round the slide axis (the frame "
+                                 "is not inside a bore or a guide)")));
   }
   Bore bore;
-  bore.radius = distance_sum / kRays;
+  bore.radius = distance_sum / walls;
+  bore.directions = walls;
+  bore.rays = kRays;
+  /* the faces' triangles parallel to the axis, within twice the farthest
+  wall of the axis (a guide's face may reach far across the body) */
   std::set<int> nodes;
   for(size_t k = 0; k < mesh.boundary.size(); k++) {
-    if(faces.count(mesh.boundary_face[k]) && parallel(k)) {
+    if(!faces.count(mesh.boundary_face[k]) || !parallel(k)) {
+      continue;
+    }
+    bool near = true;
+    for(int c = 0; c < 3 && near; c++) {
+      ksl_vec3_t r;
+      ksl_subtract_vv(&mesh.nodes[mesh.boundary[k][c]], &request.position,
+                      &r);
+      ksl_axpy_vv(-ksl_dot_vv(&r, &axis), &axis, &r);
+      near = ksl_vec3_l2norm(&r) <= 2.0 * farthest;
+    }
+    if(near) {
       nodes.insert(mesh.boundary[k].begin(), mesh.boundary[k].end());
     }
   }

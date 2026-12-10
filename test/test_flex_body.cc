@@ -29,6 +29,7 @@ chain moves in three dimensions under gravity. */
 #include "shift/core/integrator/base.h"
 #include "shift/core/joint/base.h"
 #include "shift/core/linearization.h"
+#include "shift/core/solver/articulated_body.h"
 #include "shift/core/solver/base.h"
 
 #include "ksl/matrix.h"
@@ -2161,4 +2162,86 @@ TEST(FlexFourBar, TrajectoryMatchesRigidModel) {
                                           row)));
   }
   EXPECT_GT(largest, 1e-3);
+}
+
+/* RotatingTreeModel with the body d on c instead of a node of s2: s carries
+bodies and a mass at its node slots (its elastic coordinates stay in the
+dense part of the iteration matrix) and s2 nothing (factored by its block).
+ABA and DCA: M x (MassProduct, through the node slots) is undone by M^-1;
+the iteration matrix by blocks solves as the dense one; HHT by blocks
+follows ODE113 */
+TEST(FlexBody, TreeSolversFactorByBlocks) {
+  auto tree_model = [](const std::string& solver, double time_span) {
+    std::string model = RotatingTreeModel(solver, time_span);
+    const std::string from = R"("parent": [["s2"], "tip"], "child": [["d"], "origin"])";
+    const size_t at = model.find(from);
+    EXPECT_NE(at, std::string::npos);
+    model.replace(at, from.size(),
+                  R"("parent": [["c"], "origin"], "child": [["d"], "origin"])");
+    return model;
+  };
+  auto reference =
+    FlexParticles::Load(tree_model("rnca", 0.05), "flex_blocks_reference");
+  const std::vector<double> y_reference = FlexParticles::Run(*reference);
+  for(const std::string solver : {"aba", "dca"}) {
+    SCOPED_TRACE(solver);
+    std::vector<std::vector<double>> solutions;
+    for(int sparse = 1; sparse >= 0; sparse--) {
+      auto context =
+        FlexParticles::Load(tree_model(solver, 0.05), "flex_blocks_" + solver);
+      FlexParticles::Derivatives(*context);
+      auto tree = dynamic_cast<shift::core::solver::ArticulatedBody*>(
+        (*context)["model_parameters"]["solvers"][0]
+          .get_data<shift::core::solver::Base>());
+      ASSERT_NE(tree, nullptr);
+      tree->set_sparse_iteration(sparse != 0);
+      const unsigned int dq_count = context->get_dq_count();
+      std::vector<double> y(context->get_state_count() +
+                              context->get_auxiliary_state_count(),
+                            0.0);
+      std::copy(context->get_q().begin(), context->get_q().end(), y.begin());
+      std::copy(context->get_dq(), context->get_dq() + dq_count,
+                y.begin() + context->get_q_count());
+      std::vector<double> dy(y.size(), 0.0), ddq(dq_count), la, r;
+      for(unsigned int l = 0; l < dq_count; l++) {
+        ddq[l] = std::sin(0.9 * double(l) + 0.1);
+      }
+      ASSERT_FALSE(tree->Residual(0.0, y, ddq, la, r, dy));
+      if(sparse) {
+        std::vector<double> mx, inverse;
+        tree->MassProduct(ddq, mx);
+        ASSERT_FALSE(tree->InverseMass(inverse));
+        ASSERT_EQ(tree->get_tree_dq().size(), size_t(dq_count));
+        for(unsigned int i = 0; i < dq_count; i++) {
+          double x = 0.0;
+          for(unsigned int m = 0; m < dq_count; m++) {
+            x += inverse[size_t(i) * dq_count + m] * mx[m];
+          }
+          EXPECT_NEAR(x, ddq[i], 1e-7) << i;
+        }
+      }
+      shift::core::Tangents tangents;
+      ASSERT_TRUE(context->CollectTangents(y, tangents));
+      ASSERT_FALSE(tree->FactorIterationMatrix(tangents, 0.01, 1e-4, {}, {}, {}));
+      EXPECT_EQ(tree->get_sparse_iteration_used(), sparse != 0);
+      std::vector<double> rhs(dq_count);
+      for(unsigned int l = 0; l < dq_count; l++) {
+        rhs[l] = std::cos(1.3 * double(l) + 0.5);
+      }
+      ASSERT_FALSE(tree->SolveIterationMatrix(rhs));
+      solutions.push_back(rhs);
+    }
+    for(size_t l = 0; l < solutions[0].size(); l++) {
+      EXPECT_NEAR(solutions[0][l], solutions[1][l],
+                  1e-9 * std::fmax(1.0, std::fabs(solutions[1][l])))
+        << l;
+    }
+    auto context = FlexParticles::Load(WithHHT(tree_model(solver, 0.05), 1e-9),
+                                       "flex_blocks_hht_" + solver);
+    const std::vector<double> y = FlexParticles::Run(*context);
+    ASSERT_EQ(y.size(), y_reference.size());
+    for(size_t k = 0; k < y.size(); k++) {
+      EXPECT_NEAR(y[k], y_reference[k], 2e-5) << k;
+    }
+  }
 }

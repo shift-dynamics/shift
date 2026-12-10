@@ -235,7 +235,7 @@ TEST(NodalBody, TipStiffnessIsTheCantilevers) {
   for(int elements : {1, 5, 20}) {
     TestNodalBeam beam(elements, elements);
     ASSERT_EQ(beam.get_elastic_count(), 6u);
-    std::vector<double> k = beam.get_stiffness();
+    std::vector<double> k = beam.get_stiffness().Dense();
     ASSERT_EQ(ksl_linalg_cholesky_rmo(k.data(), 6), 0);
     const double l = TestNodalBeam::kLength, ei = TestNodalBeam::kEi;
     struct Load {
@@ -272,7 +272,8 @@ TEST(NodalBody, KeptNodesHaveTheLumpedMassMatrix) {
                       [context->get_elastic_bodies()[0]];
   const int n = static_cast<int>(body->get_elastic_count());
   ASSERT_EQ(n, 6 * 20);
-  const double* mass_ee = body->get_mass_ee();
+  const std::vector<double> mass_ee_dense = body->get_mass_ee()->Dense();
+  const double* mass_ee = mass_ee_dense.data();
   const double h = TestNodalBeam::kLength / 20;
   for(int a = 0; a < n; a++) {
     const int point = 1 + a / 6, d = a % 6;

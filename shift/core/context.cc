@@ -4095,6 +4095,29 @@ int shift::core::Context::GetBodyLoadIndex(const body::Base* body) const {
   return -1;
 }
 
+std::vector<shift::core::Context::CoordinateOwner>
+shift::core::Context::CoordinateOwners(bool velocities) const {
+  std::vector<CoordinateOwner> owners(velocities ? dq_count_ : q_count_);
+  auto claim = [&owners](int first, unsigned int count,
+                         const std::string& name) {
+    for(unsigned int i = 0; i < count; i++) {
+      owners.at(size_t(first) + i) = {name, i};
+    }
+  };
+  for(auto& joint : active_joints_) {
+    claim(velocities ? joint->get_dq_index() : joint->get_q_index(),
+          velocities ? joint->get_dq_count() : joint->get_q_count(),
+          joint->FullyQualifiedName(joint->get_name()));
+  }
+  for(int b : elastic_bodies_) {
+    const body::Base* body = active_articulated_bodies_[b];
+    claim(velocities ? body->get_elastic_dq_index()
+                     : body->get_elastic_q_index(),
+          body->get_elastic_count(), body->FullyQualifiedName(body->get_name()));
+  }
+  return owners;
+}
+
 int shift::core::Context::GetFrameLoadIndex(const Frame* frame) const {
   /* a load at a node of a flexible body acts on its node slot; every other
   frame moves with its body group */
@@ -4368,6 +4391,19 @@ bool shift::core::Context::CollectTangents(const std::vector<double>& y,
                                            std::vector<int>* differenced) {
   for(auto& joint : active_joints_) {
     joint->AddTangents(y, tangents);
+  }
+  /* the elastic and damping forces of the flexible bodies */
+  for(int i : elastic_bodies_) {
+    const auto& body = active_articulated_bodies_[i];
+    const SparseSymmetric* stiffness = nullptr;
+    const SparseSymmetric* damping = nullptr;
+    if(body->ElasticTangents(y.data() + body->get_elastic_q_index(),
+                             y.data() + q_count_ +
+                               body->get_elastic_dq_index(),
+                             &stiffness, &damping)) {
+      tangents.AddElasticBlock(static_cast<int>(body->get_elastic_dq_index()),
+                               stiffness, damping);
+    }
   }
   bool complete = true;
   bool all = false;

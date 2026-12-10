@@ -1,6 +1,8 @@
 #include "shift/core/body/flex.h"
 
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <sstream>
 
 #include "ksl/matrix.h"
@@ -25,6 +27,16 @@ static void AddScaled(double s, const ksl_mat3x3_t& B, ksl_mat3x3_t* A) {
   for(int c = 0; c < 3; c++) {
     for(int r = 0; r < 3; r++) {
       A->at[c][r] += s * B.at[c][r];
+    }
+  }
+}
+
+/* A + s a b^T */
+static void AddOuter(double s, const ksl_vec3_t& a, const ksl_vec3_t& b,
+                     ksl_mat3x3_t* A) {
+  for(int c = 0; c < 3; c++) {
+    for(int r = 0; r < 3; r++) {
+      A->at[c][r] += s * a.at[r] * b.at[c];
     }
   }
 }
@@ -54,10 +66,69 @@ void shift::core::body::Flex::SetModel(
   masses_ = masses;
   rotary_inertias_ = rotary_inertias;
   shapes_ = shapes;
-  stiffness_ = stiffness;
-  damping_ = damping.empty() ? std::vector<double>(n * n, 0.0) : damping;
+  stiffness_.SetDense(elastic_count, stiffness);
+  damping_.SetDense(elastic_count,
+                    damping.empty() ? std::vector<double>(n * n, 0.0)
+                                    : damping);
   initial_eta_.assign(n, 0.0);
   initial_eta_dot_.assign(n, 0.0);
+}
+
+void shift::core::body::Flex::SetSparseModel(
+  const std::vector<ksl_vec3_t>& positions, const std::vector<double>& masses,
+  const std::vector<ksl_mat3x3_t>& rotary_inertias,
+  unsigned int elastic_count, const std::vector<std::vector<ShapeEntry>>& shapes,
+  const SparseSymmetric& stiffness, const SparseSymmetric& damping) {
+  const size_t n = elastic_count;
+  bool valid = positions.size() == masses.size() &&
+               rotary_inertias.size() == masses.size() &&
+               shapes.size() == masses.size() && stiffness.size() == n &&
+               (damping.empty() || damping.size() == n);
+  for(const std::vector<ShapeEntry>& point : shapes) {
+    for(const ShapeEntry& entry : point) {
+      valid = valid && entry.j < n;
+    }
+  }
+  if(!valid) {
+    throw shift::core::Exception(
+      "The model of flexible body '" + get_name() +
+      "' has arrays of inconsistent sizes");
+  }
+  sparse_ = true;
+  elastic_count_ = elastic_count;
+  positions_ = positions;
+  masses_ = masses;
+  rotary_inertias_ = rotary_inertias;
+  shapes_.clear();
+  sparse_shapes_ = shapes;
+  stiffness_ = stiffness;
+  if(damping.empty()) {
+    damping_ = stiffness;
+    damping_.SetZero();
+  } else {
+    damping_ = damping;
+  }
+  initial_eta_.assign(n, 0.0);
+  initial_eta_dot_.assign(n, 0.0);
+}
+
+void shift::core::body::Flex::PointMotion(
+  const double* eta, const double* eta_dot, std::vector<ksl_vec3_t>* rho,
+  std::vector<ksl_vec3_t>* rho_dot) const {
+  const size_t point_count = masses_.size();
+  rho->resize(point_count);
+  if(rho_dot) {
+    rho_dot->assign(point_count, ksl_vec3(0.0, 0.0, 0.0));
+  }
+  for(size_t p = 0; p < point_count; p++) {
+    (*rho)[p] = positions_r_[p];
+    for(const ShapeEntry& entry : sparse_shapes_r_[p]) {
+      AddScaledVector(eta[entry.j], entry.shape.lin, &(*rho)[p]);
+      if(rho_dot) {
+        AddScaledVector(eta_dot[entry.j], entry.shape.lin, &(*rho_dot)[p]);
+      }
+    }
+  }
 }
 
 void shift::core::body::Flex::SetNode(const std::string& frame_name,
@@ -70,11 +141,16 @@ void shift::core::body::Flex::SetNode(const std::string& frame_name,
 void shift::core::body::Flex::SetSlidingNode(
   const std::string& frame_name, const std::vector<unsigned int>& stations,
   double first, double spacing, const ksl_vec3_t& axis,
-  const shift::core::body::SlidingBearing& bearing) {
+  const shift::core::body::SlidingBearing& bearing, int support) {
   if(stations.empty() || (stations.size() > 1 && !(spacing > 0.0))) {
     throw shift::core::Exception("Flexible body '" + get_name() +
                                  "': sliding node '" + frame_name +
                                  "' needs stations a positive spacing apart");
+  }
+  if(bearing.has_fixed() != (support >= 0)) {
+    throw shift::core::Exception(
+      "Flexible body '" + get_name() + "': sliding node '" + frame_name +
+      "' needs a support point exactly when its bearing has a fixed part");
   }
   SlidingNode node;
   node.stations = stations;
@@ -84,6 +160,7 @@ void shift::core::body::Flex::SetSlidingNode(
   ksl_vec3_normalize(&node.axis);
   node.bearing = bearing;
   node.center = BearingCenter(bearing);
+  node.support = support;
   node_names_.push_back(frame_name);
   node_points_.push_back(stations[0]);
   node_sliding_.push_back(static_cast<int>(sliding_.size()));
@@ -130,7 +207,8 @@ std::vector<double> shift::core::body::Flex::SlidingMap(
   size_t count, double first, double spacing, const ksl_vec3_t& axis,
   double s, const shift::core::body::SlidingBearing& bearing,
   int derivative) {
-  const size_t n = 6 * count;
+  const bool fixed = bearing.has_fixed();
+  const size_t n = 6 * (count + (fixed ? 1 : 0));
   std::vector<double> map(6 * n, 0.0);
   if(count == 0) {
     return map;
@@ -159,9 +237,26 @@ std::vector<double> shift::core::body::Flex::SlidingMap(
       }
       y[i].at[c] = 1.0;
       ksl_screw_t out[3];
-      CarryShape(node, carried, node.axis, y, m, out);
+      const ksl_screw_t none = ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+      CarryShape(node, carried, node.axis, y, m, fixed ? &none : nullptr,
+                 out);
       for(int r = 0; r < 6; r++) {
         map[size_t(r) * n + 6 * i + size_t(c)] = out[k].at[r];
+      }
+    }
+  }
+  if(fixed) {
+    for(size_t j = 0; j < count; j++) {
+      y[j] = ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+      m[j] = y[j];
+    }
+    for(int c = 0; c < 6; c++) {
+      ksl_screw_t unit_support = ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+      unit_support.at[c] = 1.0;
+      ksl_screw_t out[3];
+      CarryShape(node, carried, node.axis, y, m, &unit_support, out);
+      for(int r = 0; r < 6; r++) {
+        map[size_t(r) * n + 6 * count + size_t(c)] = out[k].at[r];
       }
     }
   }
@@ -307,6 +402,19 @@ static void JetProduct(const double u[3], const double v[3], double out[3]) {
   out[2] = u[2] * v[0] + 2.0 * u[1] * v[1] + u[0] * v[2];
 }
 
+/* the weight of a bearing's fixed part against the moving parts: the ratio
+of its wall's circumference to theirs, as an averaging attachment weights
+the wall's nodes by the area round them */
+static double FixedWeight(const shift::core::body::SlidingBearing& bearing) {
+  return bearing.radius > 0.0 ? bearing.fixed_radius / bearing.radius : 1.0;
+}
+
+/* a sliding child has left its bore once less than this fraction of its
+bearing (or of the bore, if shorter) lies within the bore: the mean motion
+of the wall under it changes as 1 / l over the length l left, and its
+derivatives in s grow without bound */
+static const double kLeaving = 0.1;
+
 static void JetInverse(const double u[3], double out[3]) {
   out[0] = 1.0 / u[0];
   out[1] = -u[1] * out[0] * out[0];
@@ -337,6 +445,24 @@ shift::core::body::Flex::Carry(const SlidingNode& node, double s) {
   within the bore moves with s (its derivative is 1), one held at the
   bore's end does not (0) */
   bool contact = false;
+  double whole = 0.0;
+  for(const auto& interval : node.bearing.intervals) {
+    whole += interval[1] - interval[0];
+  }
+  if(!node.bearing.intervals.empty()) {
+    carried.reach =
+      std::min(whole, node.bearing.high - node.bearing.low);
+  }
+  const double c = 0.5 * node.bearing.radius * node.bearing.radius;
+  auto start_contact = [&]() {
+    if(!contact) {
+      contact = true;
+      for(int k = 0; k < 3; k++) {
+        carried.py[k].assign(count, 0.0);
+        carried.pm[k].assign(count, 0.0);
+      }
+    }
+  };
   for(const auto& interval : node.bearing.intervals) {
     double low = s + interval[0], high = s + interval[1];
     double low_1 = 1.0, high_1 = 1.0;
@@ -351,13 +477,8 @@ shift::core::body::Flex::Carry(const SlidingNode& node, double s) {
     if(!(high > low)) {
       continue;
     }
-    if(!contact) {
-      contact = true;
-      for(int k = 0; k < 3; k++) {
-        carried.py[k].assign(count, 0.0);
-        carried.pm[k].assign(count, 0.0);
-      }
-    }
+    start_contact();
+    carried.within += high - low;
     /* F = int Y, F' = [Y], F'' = [Y']; P = int x Y, P' = [x Y], P'' =
     [Y + x Y'] (the ends' derivatives are 0 or 1) */
     AddIntegral(node, high, 1.0, &carried.y[0], &carried.m[0]);
@@ -383,6 +504,21 @@ shift::core::body::Flex::Carry(const SlidingNode& node, double s) {
     carried.second[0] += (high * high * high - low * low * low) / 3.0;
     carried.second[1] += high * high * high_1 - low * low * low_1;
     carried.second[2] += 2.0 * (high * high_1 - low * low_1);
+    carried.ring[0] += c * (high - low);
+    carried.ring[1] += c * (high_1 - low_1);
+  }
+  /* the fixed part: a rigid section of length l_g about x_g, weighted by
+  w = r_g / r; it does not move with s */
+  if(node.bearing.has_fixed()) {
+    start_contact();
+    const double l_g = node.bearing.fixed[1] - node.bearing.fixed[0];
+    const double x_g = 0.5 * (node.bearing.fixed[0] + node.bearing.fixed[1]);
+    const double w = FixedWeight(node.bearing);
+    carried.length[0] += w * l_g;
+    carried.first[0] += w * x_g * l_g;
+    carried.second[0] += w * (x_g * x_g * l_g + l_g * l_g * l_g / 12.0);
+    carried.ring[0] += 0.5 * node.bearing.fixed_radius *
+                       node.bearing.fixed_radius * w * l_g;
   }
   carried.point = !contact;
   if(!contact) {
@@ -400,6 +536,7 @@ void shift::core::body::Flex::CarryShape(const SlidingNode& node,
                                          const ksl_vec3_t& a,
                                          const std::vector<ksl_screw_t>& y,
                                          const std::vector<ksl_screw_t>& m,
+                                         const ksl_screw_t* support,
                                          ksl_screw_t out[3]) {
   const size_t count = node.stations.size();
   ksl_screw_t F[3] = {}, P[3] = {};
@@ -427,26 +564,49 @@ void shift::core::body::Flex::CarryShape(const SlidingNode& node,
     }
     return;
   }
-  /* the scalars: 1 / l, the middle xbar = int x / l, and D = I + c l with
-  I = int x^2 - xbar int x, c = r^2 / 2 */
+  /* the rotations across the axis of the moving parts' sections, times
+  r^2 / 2; then the fixed part joins the integrals */
   const double c = 0.5 * node.bearing.radius * node.bearing.radius;
+  ksl_vec3_t ring_theta[3];
+  for(int k = 0; k < 3; k++) {
+    const double along = ksl_dot_vv(&F[k].ang, &a);
+    ksl_product_av(c, &F[k].ang, &ring_theta[k]);
+    ksl_axpy_vv(-c * along, &a, &ring_theta[k]);
+  }
+  if(support && node.bearing.has_fixed()) {
+    const double l_g = node.bearing.fixed[1] - node.bearing.fixed[0];
+    const double x_g = 0.5 * (node.bearing.fixed[0] + node.bearing.fixed[1]);
+    const double w = FixedWeight(node.bearing);
+    const double c_g =
+      0.5 * node.bearing.fixed_radius * node.bearing.fixed_radius;
+    ksl_axpy_vv(w * l_g, &support->lin, &F[0].lin);
+    ksl_axpy_vv(w * l_g, &support->ang, &F[0].ang);
+    ksl_vec3_t turned;
+    ksl_cross_vv(&support->ang, &a, &turned);
+    ksl_axpy_vv(w * x_g * l_g, &support->lin, &P[0].lin);
+    ksl_axpy_vv(w * l_g * l_g * l_g / 12.0, &turned, &P[0].lin);
+    const double along = ksl_dot_vv(&support->ang, &a);
+    ksl_axpy_vv(c_g * w * l_g, &support->ang, &ring_theta[0]);
+    ksl_axpy_vv(-c_g * w * l_g * along, &a, &ring_theta[0]);
+  }
+  /* the scalars: 1 / l, the middle xbar = int x / l, and D = I + int c
+  with I = int x^2 - xbar int x, c = r^2 / 2 */
   double inverse_l[3], middle[3], moment[3], d[3], inverse_d[3];
   JetInverse(carried.length, inverse_l);
   JetProduct(carried.first, inverse_l, middle);
   JetProduct(carried.first, middle, moment);
   for(int k = 0; k < 3; k++) {
-    d[k] = carried.second[k] - moment[k] + c * carried.length[k];
+    d[k] = carried.second[k] - moment[k] + carried.ring[k];
   }
   JetInverse(d, inverse_d);
   /* the mean translation int u / l; the rotation along the axis int
   theta_a / l, across it (a x (int x u - xbar int u) + c int theta_perp) / D
   */
-  ksl_vec3_t u[3], theta_a[3], theta_perp[3], p[3], turn[3];
+  ksl_vec3_t u[3], theta_a[3], p[3], turn[3];
   for(int k = 0; k < 3; k++) {
     u[k] = F[k].lin;
     const double along = ksl_dot_vv(&F[k].ang, &a);
     ksl_product_av(along, &a, &theta_a[k]);
-    ksl_subtract_vv(&F[k].ang, &theta_a[k], &theta_perp[k]);
     p[k] = P[k].lin;
   }
   ksl_vec3_t mean_u[3], mean_a[3], middle_u[3], across[3], theta[3];
@@ -457,7 +617,7 @@ void shift::core::body::Flex::CarryShape(const SlidingNode& node,
     ksl_vec3_t lever;
     ksl_subtract_vv(&p[k], &middle_u[k], &lever);
     ksl_cross_vv(&a, &lever, &turn[k]);
-    ksl_axpy_vv(c, &theta_perp[k], &turn[k]);
+    ksl_axpy_vv(1.0, &ring_theta[k], &turn[k]);
   }
   JetScale(turn, inverse_d, across);
   for(int k = 0; k < 3; k++) {
@@ -566,6 +726,19 @@ void shift::core::body::Flex::ResolveNodes() {
   }
 }
 
+bool shift::core::body::Flex::SameCoordinates(
+  const std::vector<ShapeEntry>& a, const std::vector<ShapeEntry>& b) {
+  if(a.size() != b.size()) {
+    return false;
+  }
+  for(size_t k = 0; k < a.size(); k++) {
+    if(a[k].j != b[k].j) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void shift::core::body::Flex::SetupElastic() {
   const size_t n = elastic_count_;
   const size_t point_count = masses_.size();
@@ -590,6 +763,19 @@ void shift::core::body::Flex::SetupElastic() {
   /* centroidal: J_o = I_c - m c~ c~ */
   ksl_mat3x3_t I_c = J_o;
   AddSkewSkew(mass, center, center, &I_c);
+  /* the sections' rotary inertias, about their centroids, in the origin's
+  axes */
+  if(has_sections_) {
+    const ksl_SE3_t* D = get_reference_frame()->get_d_wrt_origin();
+    EvaluateSections(initial_eta_.data(), nullptr, &sections_);
+    for(const Section& section : sections_) {
+      /* R I R^T */
+      ksl_mat3x3_t temp, inertia_o;
+      ksl_product_drdr(&D->R, &section.inertia, &temp);
+      ksl_product_drdrinv(&temp, &D->R, &inertia_o);
+      AddScaled(1.0, inertia_o, &I_c);
+    }
+  }
   inertia_ = ksl_inertia(mass, center, I_c.m00, I_c.m11, I_c.m22, I_c.m01,
                          I_c.m12, I_c.m02);
   center_of_mass_wrt_origin_ = center;
@@ -597,15 +783,24 @@ void shift::core::body::Flex::SetupElastic() {
   /* the model in the reference frame's coordinates */
   const ksl_SE3_t* D_or = get_reference_frame()->get_d_wrt_origin();
   positions_r_.resize(point_count);
-  shapes_r_.resize(point_count * n);
+  shapes_r_.resize(sparse_ ? 0 : point_count * n);
+  sparse_shapes_r_ = sparse_shapes_;
   std::vector<ksl_mat3x3_t> rotary_r(point_count);
   for(size_t p = 0; p < point_count; p++) {
     ksl_product_dinvv(D_or, &positions_[p], &positions_r_[p]);
-    for(size_t j = 0; j < n; j++) {
+    for(size_t j = 0; j < (sparse_ ? 0 : n); j++) {
       const ksl_screw_t& phi = shapes_[p * n + j];
       ksl_screw_t& phi_r = shapes_r_[p * n + j];
       ksl_product_drinvv(&D_or->R, &phi.lin, &phi_r.lin);
       ksl_product_drinvv(&D_or->R, &phi.ang, &phi_r.ang);
+    }
+    if(sparse_) {
+      for(size_t e = 0; e < sparse_shapes_[p].size(); e++) {
+        const ksl_screw_t& phi = sparse_shapes_[p][e].shape;
+        ksl_screw_t& phi_r = sparse_shapes_r_[p][e].shape;
+        ksl_product_drinvv(&D_or->R, &phi.lin, &phi_r.lin);
+        ksl_product_drinvv(&D_or->R, &phi.ang, &phi_r.ang);
+      }
     }
     ksl_mat3x3_t temp;
     ksl_product_drdr(&rotary_inertias_[p], &D_or->R, &temp);
@@ -615,6 +810,10 @@ void shift::core::body::Flex::SetupElastic() {
   /* the sliding nodes' splines: M_0 = M_N-1 = 0 and, between,
   M_i-1 + 4 M_i + M_i+1 = 6 (Y_i+1 - 2 Y_i + Y_i-1) / h^2, by the Thomas
   algorithm for each of the 6 n_e components */
+  if(sparse_ && !sliding_.empty()) {
+    throw shift::core::Exception("Flexible body '" + get_name() +
+                                 "' cannot have sliding nodes");
+  }
   for(SlidingNode& node : sliding_) {
     const size_t count = node.stations.size();
     for(unsigned int station : node.stations) {
@@ -623,6 +822,12 @@ void shift::core::body::Flex::SetupElastic() {
                                      "': a sliding node has no point " +
                                      std::to_string(station));
       }
+    }
+    if(node.support >= 0 && size_t(node.support) >= point_count) {
+      throw shift::core::Exception("Flexible body '" + get_name() +
+                                   "': a sliding node has no point " +
+                                   std::to_string(node.support) +
+                                   " for its fixed bearing");
     }
     node.curvature.assign(count * n, ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
     if(count < 3) {
@@ -647,12 +852,87 @@ void shift::core::body::Flex::SetupElastic() {
   invariant_1_ = {};
   invariant_4_ = ksl_vec3(0.0, 0.0, 0.0);
   invariant_5_.assign(n, ksl_vec3(0.0, 0.0, 0.0));
-  invariant_2s_.assign(n, ksl_mat3x3_t{});
-  invariant_3_.assign(n * n, ksl_mat3x3_t{});
   invariant_6_.assign(n, ksl_vec3(0.0, 0.0, 0.0));
-  invariant_7_.assign(n * n, ksl_vec3(0.0, 0.0, 0.0));
-  invariant_9_.assign(n * n, 0.0);
-  for(size_t p = 0; p < point_count; p++) {
+  /* the dense invariants (n^2 of them) only for a dense body */
+  invariant_2s_.clear();
+  invariant_3_.clear();
+  invariant_7_.clear();
+  if(!sparse_) {
+    invariant_2s_.assign(n, ksl_mat3x3_t{});
+    invariant_3_.assign(n * n, ksl_mat3x3_t{});
+    invariant_7_.assign(n * n, ksl_vec3(0.0, 0.0, 0.0));
+  }
+  if(sparse_) {
+    /* the pairs of coordinates that move a point together, or turn a
+    section together */
+    std::vector<std::vector<unsigned int>> cliques;
+    cliques.reserve(sparse_shapes_r_.size() + sections_.size());
+    for(const std::vector<ShapeEntry>& point : sparse_shapes_r_) {
+      std::vector<unsigned int> clique;
+      for(const ShapeEntry& entry : point) {
+        clique.push_back(entry.j);
+      }
+      cliques.push_back(std::move(clique));
+    }
+    for(const Section& section : sections_) {
+      std::vector<unsigned int> clique;
+      for(const auto& entry : section.influence) {
+        clique.push_back(entry.first);
+      }
+      cliques.push_back(std::move(clique));
+    }
+    invariant_9_.SetPattern((unsigned int)n, cliques);
+  } else {
+    invariant_9_.SetDense((unsigned int)n, std::vector<double>(n * n, 0.0));
+  }
+  /* consecutive points on the same coordinates (those of an element) sum
+  their blocks of T^9 before it is added to, once per run */
+  std::vector<double> block;
+  size_t run = 0;
+  auto flush = [&]() {
+    const std::vector<ShapeEntry>& entries = sparse_shapes_r_[run];
+    const size_t m = entries.size();
+    for(size_t a = 0; a < m; a++) {
+      for(size_t b = 0; b < m; b++) {
+        invariant_9_.Add(entries[a].j, entries[b].j, block[a * m + b]);
+      }
+    }
+  };
+  for(size_t p = 0; p < point_count && sparse_; p++) {
+    const double m_p = masses_[p];
+    const ksl_vec3_t& t = positions_r_[p];
+    AddScaled(1.0, rotary_r[p], &invariant_1_);
+    AddScaledVector(m_p, t, &invariant_4_);
+    const std::vector<ShapeEntry>& entries = sparse_shapes_r_[p];
+    const size_t m = entries.size();
+    if(p == 0 || !SameCoordinates(entries, sparse_shapes_r_[run])) {
+      if(p > 0) {
+        flush();
+      }
+      run = p;
+      block.assign(m * m, 0.0);
+    }
+    for(size_t b = 0; b < m; b++) {
+      const ksl_vec3_t& phi_j = entries[b].shape.lin;
+      const ksl_vec3_t& psi_j = entries[b].shape.ang;
+      AddScaledVector(m_p, phi_j, &invariant_5_[entries[b].j]);
+      ksl_vec3_t I_psi_j;
+      ksl_product_drv(&rotary_r[p], &psi_j, &I_psi_j);
+      AddScaledVector(1.0, I_psi_j, &invariant_6_[entries[b].j]);
+      for(size_t a = 0; a < m; a++) {
+        block[a * m + b] += m_p * ksl_dot_vv(&entries[a].shape.lin, &phi_j) +
+                            ksl_dot_vv(&entries[a].shape.ang, &I_psi_j);
+      }
+    }
+  }
+  if(sparse_ && point_count > 0) {
+    flush();
+  }
+  separable_ = false;
+  if(sparse_) {
+    SetupSeparable();
+  }
+  for(size_t p = 0; p < point_count && !sparse_; p++) {
     const double m_p = masses_[p];
     const ksl_vec3_t& t = positions_r_[p];
     AddScaled(1.0, rotary_r[p], &invariant_1_);
@@ -679,7 +959,7 @@ void shift::core::body::Flex::SetupElastic() {
         AddScaledVector(m_p, temp, &invariant_7_[i * n + j]);
         ksl_vec3_t I_psi_j;
         ksl_product_drv(&rotary_r[p], &psi_j, &I_psi_j);
-        invariant_9_[i * n + j] +=
+        invariant_9_.values()[i * n + j] +=
           m_p * ksl_dot_vv(&phi_i, &phi_j) + ksl_dot_vv(&psi_i, &I_psi_j);
       }
     }
@@ -687,6 +967,9 @@ void shift::core::body::Flex::SetupElastic() {
 
   mass_be_.resize(n);
   bias_e_.resize(n);
+  if(has_sections_) {
+    mass_ee_ = invariant_9_;
+  }
   std::vector<double> eta_dot(n, 0.0);
   EvaluateElastic(initial_eta_.data(), eta_dot.data(),
                   ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
@@ -699,12 +982,223 @@ void shift::core::body::Flex::SetupElastic() {
   SHIFT_DEBUG(ss.str());
 }
 
+void shift::core::body::Flex::SetupSeparable() {
+  const size_t n = elastic_count_;
+  const size_t point_count = masses_.size();
+  static constexpr double kTolerance = 1e-12;
+  separable_ = false;
+  class_of_.assign(n, -1);
+  direction_.assign(n, ksl_vec3(0.0, 0.0, 0.0));
+
+  /* each coordinate's direction (its translation at its first point, so that
+  s = 1 there) and its functions s_pj over the points it translates */
+  std::vector<std::vector<std::pair<unsigned int, double>>> profile(n);
+  for(size_t p = 0; p < point_count; p++) {
+    for(const ShapeEntry& entry : sparse_shapes_r_[p]) {
+      const ksl_vec3_t& phi = entry.shape.lin;
+      const double phi_phi = ksl_dot_vv(&phi, &phi);
+      if(phi_phi == 0.0) {
+        continue;
+      }
+      ksl_vec3_t& d = direction_[entry.j];
+      if(profile[entry.j].empty()) {
+        d = phi;
+      }
+      const double s = ksl_dot_vv(&phi, &d) / ksl_dot_vv(&d, &d);
+      ksl_vec3_t residual = phi;
+      AddScaledVector(-s, d, &residual);
+      if(ksl_dot_vv(&residual, &residual) >
+         kTolerance * kTolerance * phi_phi) {
+        return;
+      }
+      profile[entry.j].push_back({(unsigned int)p, s});
+    }
+  }
+
+  /* the classes: coordinates of the same functions, found among those of
+  the same first point and number of points */
+  auto same = [&](const std::vector<std::pair<unsigned int, double>>& a,
+                  const std::vector<std::pair<unsigned int, double>>& b) {
+    if(a.size() != b.size()) {
+      return false;
+    }
+    for(size_t k = 0; k < a.size(); k++) {
+      if(a[k].first != b[k].first ||
+         std::abs(a[k].second - b[k].second) >
+           kTolerance * (1.0 + std::abs(a[k].second))) {
+        return false;
+      }
+    }
+    return true;
+  };
+  std::vector<unsigned int> representative;
+  std::map<std::pair<unsigned int, size_t>, std::vector<int>> buckets;
+  for(size_t j = 0; j < n; j++) {
+    if(profile[j].empty()) {
+      continue;
+    }
+    std::vector<int>& bucket =
+      buckets[{profile[j][0].first, profile[j].size()}];
+    for(int c : bucket) {
+      if(same(profile[j], profile[representative[size_t(c)]])) {
+        class_of_[j] = c;
+        break;
+      }
+    }
+    if(class_of_[j] < 0) {
+      class_of_[j] = int(representative.size());
+      bucket.push_back(class_of_[j]);
+      representative.push_back((unsigned int)j);
+    }
+  }
+  const size_t class_count = representative.size();
+
+  /* each point's classes and functions, in the order of the classes */
+  std::vector<std::vector<std::pair<unsigned int, double>>> point_classes(
+    point_count);
+  for(size_t c = 0; c < class_count; c++) {
+    for(const auto& [p, s] : profile[representative[c]]) {
+      point_classes[p].push_back({(unsigned int)c, s});
+    }
+  }
+  profile.clear();
+
+  /* M_CD, c_C and T^0; consecutive points of the same classes (those of an
+  element) sum their block before it is added */
+  std::vector<std::vector<unsigned int>> cliques(point_count);
+  for(size_t p = 0; p < point_count; p++) {
+    for(const auto& entry : point_classes[p]) {
+      cliques[p].push_back(entry.first);
+    }
+  }
+  class_mass_.SetPattern((unsigned int)class_count, cliques);
+  class_moment_.assign(class_count, ksl_vec3(0.0, 0.0, 0.0));
+  second_moment_ = {};
+  std::vector<double> block;
+  size_t run = 0;
+  auto flush = [&]() {
+    const std::vector<unsigned int>& classes = cliques[run];
+    const size_t m = classes.size();
+    for(size_t a = 0; a < m; a++) {
+      for(size_t b = 0; b < m; b++) {
+        class_mass_.Add(classes[a], classes[b], block[a * m + b]);
+      }
+    }
+  };
+  for(size_t p = 0; p < point_count; p++) {
+    const double m_p = masses_[p];
+    const ksl_vec3_t& t = positions_r_[p];
+    AddOuter(m_p, t, t, &second_moment_);
+    const auto& entries = point_classes[p];
+    const size_t m = entries.size();
+    if(p == 0 || cliques[p] != cliques[run]) {
+      if(p > 0) {
+        flush();
+      }
+      run = p;
+      block.assign(m * m, 0.0);
+    }
+    for(size_t a = 0; a < m; a++) {
+      AddScaledVector(m_p * entries[a].second, t,
+                      &class_moment_[entries[a].first]);
+      for(size_t b = 0; b < m; b++) {
+        block[a * m + b] += m_p * entries[a].second * entries[b].second;
+      }
+    }
+  }
+  if(point_count > 0) {
+    flush();
+  }
+  separable_ = true;
+
+  std::stringstream ss;
+  ss << "Flexible body '" << get_name() << "': separable shapes, "
+     << class_count << " classes of coordinates, "
+     << class_mass_.columns().size() << " entries of their mass";
+  SHIFT_DEBUG(ss.str());
+}
+
+void shift::core::body::Flex::ClassSums(const double* q, bool moments,
+                                        std::vector<ksl_vec3_t>* X,
+                                        std::vector<ksl_vec3_t>* Y) const {
+  const size_t class_count = class_moment_.size();
+  X->assign(class_count, ksl_vec3(0.0, 0.0, 0.0));
+  for(size_t j = 0; j < elastic_count_; j++) {
+    if(class_of_[j] >= 0) {
+      AddScaledVector(q[j], direction_[j], &(*X)[size_t(class_of_[j])]);
+    }
+  }
+  if(moments) {
+    *Y = class_moment_;
+  } else {
+    Y->assign(class_count, ksl_vec3(0.0, 0.0, 0.0));
+  }
+  const std::vector<size_t>& start = class_mass_.row_start();
+  const std::vector<unsigned int>& columns = class_mass_.columns();
+  const std::vector<double>& values = class_mass_.values();
+  for(size_t c = 0; c < class_count; c++) {
+    ksl_vec3_t& y = (*Y)[c];
+    for(size_t k = start[c]; k < start[c + 1]; k++) {
+      AddScaledVector(values[k], (*X)[columns[k]], &y);
+    }
+  }
+}
+
 void shift::core::body::Flex::EvaluateMassBlocks(const double* eta,
                                                  ksl_mat3x3_t* J,
                                                  ksl_vec3_t* s,
                                                  ksl_vec3_t* G) const {
   const size_t n = elastic_count_;
   *J = invariant_1_;
+  if(sparse_ && separable_ && use_separable_) {
+    std::vector<ksl_vec3_t> X, Y;
+    ClassSums(eta, true, &X, &Y);
+    /* S = T^0 + sum c X^T + X Y^T, made symmetric; J = J_1 + tr(S) I - S */
+    ksl_mat3x3_t S = second_moment_;
+    for(size_t c = 0; c < X.size(); c++) {
+      AddOuter(1.0, class_moment_[c], X[c], &S);
+      AddOuter(1.0, X[c], Y[c], &S);
+    }
+    const double trace = S.m00 + S.m11 + S.m22;
+    for(int c = 0; c < 3; c++) {
+      J->at[c][c] += trace - S.at[c][c];
+      for(int r = 0; r < c; r++) {
+        const double symmetric = 0.5 * (S.at[c][r] + S.at[r][c]);
+        J->at[c][r] -= symmetric;
+        J->at[r][c] -= symmetric;
+      }
+    }
+    *s = invariant_4_;
+    for(size_t j = 0; j < n; j++) {
+      AddScaledVector(eta[j], invariant_5_[j], s);
+      G[j] = invariant_6_[j];
+      if(class_of_[j] >= 0) {
+        ksl_vec3_t temp;
+        ksl_cross_vv(&Y[size_t(class_of_[j])], &direction_[j], &temp);
+        AddScaledVector(1.0, temp, &G[j]);
+      }
+    }
+    return;
+  }
+  if(sparse_) {
+    *s = ksl_vec3(0.0, 0.0, 0.0);
+    for(size_t j = 0; j < n; j++) {
+      G[j] = invariant_6_[j];
+    }
+    std::vector<ksl_vec3_t> rho;
+    PointMotion(eta, nullptr, &rho, nullptr);
+    for(size_t p = 0; p < masses_.size(); p++) {
+      const double m_p = masses_[p];
+      AddSkewSkew(-m_p, rho[p], rho[p], J);
+      AddScaledVector(m_p, rho[p], s);
+      for(const ShapeEntry& entry : sparse_shapes_r_[p]) {
+        ksl_vec3_t temp;
+        ksl_cross_vv(&rho[p], &entry.shape.lin, &temp);
+        AddScaledVector(m_p, temp, &G[entry.j]);
+      }
+    }
+    return;
+  }
   *s = invariant_4_;
   for(size_t j = 0; j < n; j++) {
     AddScaledVector(eta[j], invariant_5_[j], s);
@@ -726,9 +1220,61 @@ void shift::core::body::Flex::EvaluateElastic(const double* eta,
   std::vector<ksl_vec3_t> G(n);
   EvaluateMassBlocks(eta, &J, &s, G.data());
 
+  /* the sections: their inertias in J, I W in G and W^T I W in M_ee, and the
+  moments m = I (gamma + w x W eta_dot) + Omega x I Omega, Omega = w + W
+  eta_dot, of their bias */
+  const ksl_vec3_t& w = v_r.ang;
+  ksl_mat3x3_t J_sections = {};
+  std::vector<ksl_vec3_t> G_sections;
+  ksl_vec3_t bias_sections = ksl_vec3(0.0, 0.0, 0.0);
+  std::vector<double> bias_e_sections;
+  if(has_sections_) {
+    EvaluateSections(eta, eta_dot, &sections_);
+    G_sections.assign(n, ksl_vec3(0.0, 0.0, 0.0));
+    bias_e_sections.assign(n, 0.0);
+    mass_ee_ = invariant_9_;
+    for(const Section& section : sections_) {
+      const ksl_mat3x3_t& I = section.inertia;
+      AddScaled(1.0, I, &J_sections);
+      ksl_vec3_t relative = ksl_vec3(0.0, 0.0, 0.0);
+      std::vector<ksl_vec3_t> I_W(section.influence.size());
+      for(size_t c = 0; c < section.influence.size(); c++) {
+        const auto& [j, W_j] = section.influence[c];
+        AddScaledVector(eta_dot[j], W_j, &relative);
+        ksl_product_drv(&I, &W_j, &I_W[c]);
+        AddScaledVector(1.0, I_W[c], &G_sections[j]);
+      }
+      for(size_t c = 0; c < section.influence.size(); c++) {
+        const unsigned int i = section.influence[c].first;
+        for(size_t d = 0; d < section.influence.size(); d++) {
+          const auto& [j, W_j] = section.influence[d];
+          mass_ee_.Add(i, j, ksl_dot_vv(&I_W[c], &W_j));
+        }
+      }
+      ksl_vec3_t Omega, I_Omega, temp, moment;
+      ksl_add_vv(&w, &relative, &Omega);
+      ksl_product_drv(&I, &Omega, &I_Omega);
+      ksl_cross_vv(&w, &relative, &temp);
+      ksl_axpy_vv(1.0, &section.gamma, &temp);
+      ksl_product_drv(&I, &temp, &moment);
+      ksl_cross_vv(&Omega, &I_Omega, &temp);
+      ksl_axpy_vv(1.0, &temp, &moment);
+      /* -m + w x I w */
+      ksl_vec3_t I_w;
+      ksl_product_drv(&I, &w, &I_w);
+      ksl_cross_vv(&w, &I_w, &temp);
+      AddScaledVector(1.0, temp, &bias_sections);
+      AddScaledVector(-1.0, moment, &bias_sections);
+      for(const auto& [j, W_j] : section.influence) {
+        bias_e_sections[j] -= ksl_dot_vv(&W_j, &moment);
+      }
+    }
+  }
+
   /* the frame-frame block in the ten-term form, with centroidal moments:
   J = I_c - (1/m) s~ s~ */
   ksl_mat3x3_t I_c = J;
+  AddScaled(1.0, J_sections, &I_c);
   AddSkewSkew(1.0 / mass_, s, s, &I_c);
   inertia_wrt_reference_.m = mass_;
   inertia_wrt_reference_.mt = s;
@@ -742,18 +1288,49 @@ void shift::core::body::Flex::EvaluateElastic(const double* eta,
   for(size_t j = 0; j < n; j++) {
     mass_be_[j].lin = invariant_5_[j];
     mass_be_[j].ang = G[j];
+    if(has_sections_) {
+      AddScaledVector(1.0, G_sections[j], &mass_be_[j].ang);
+    }
   }
 
   const ksl_vec3_t& v = v_r.lin;
-  const ksl_vec3_t& w = v_r.ang;
 
   /* s_dot = T^5 eta_dot, G eta_dot, J_dot w */
   ksl_vec3_t s_dot = ksl_vec3(0.0, 0.0, 0.0);
   ksl_vec3_t G_eta_dot = ksl_vec3(0.0, 0.0, 0.0);
   ksl_mat3x3_t J_dot = {};
+  std::vector<ksl_vec3_t> rho, rho_dot;
+  const bool by_classes = sparse_ && separable_ && use_separable_;
+  std::vector<ksl_vec3_t> X, Y, X_dot, Y_dot;
+  if(by_classes) {
+    ClassSums(eta, true, &X, &Y);
+    ClassSums(eta_dot, false, &X_dot, &Y_dot);
+    /* R = sum X_dot Y^T, J_dot = 2 tr(R) I - R - R^T */
+    ksl_mat3x3_t R = {};
+    for(size_t c = 0; c < X.size(); c++) {
+      AddOuter(1.0, X_dot[c], Y[c], &R);
+    }
+    const double trace = R.m00 + R.m11 + R.m22;
+    for(int c = 0; c < 3; c++) {
+      for(int r = 0; r < 3; r++) {
+        J_dot.at[c][r] =
+          (r == c ? 2.0 * trace : 0.0) - R.at[c][r] - R.at[r][c];
+      }
+    }
+  } else if(sparse_) {
+    PointMotion(eta, eta_dot, &rho, &rho_dot);
+    /* J_dot = -sum m (rho_dot~ rho~ + rho~ rho_dot~) */
+    for(size_t p = 0; p < masses_.size(); p++) {
+      AddSkewSkew(-masses_[p], rho_dot[p], rho[p], &J_dot);
+      AddSkewSkew(-masses_[p], rho[p], rho_dot[p], &J_dot);
+    }
+  }
   for(size_t j = 0; j < n; j++) {
     AddScaledVector(eta_dot[j], invariant_5_[j], &s_dot);
     AddScaledVector(eta_dot[j], G[j], &G_eta_dot);
+    if(sparse_) {
+      continue;
+    }
     AddScaled(eta_dot[j], invariant_2s_[j], &J_dot);
     for(size_t i = 0; i < n; i++) {
       AddScaled(eta_dot[i] * eta[j] + eta[i] * eta_dot[j],
@@ -771,7 +1348,41 @@ void shift::core::body::Flex::EvaluateElastic(const double* eta,
   ksl_add_vv(&temp, &J_dot_w, &bias_b_.ang);
   ksl_vec3_invert(&bias_b_.ang);
 
-  for(size_t k = 0; k < n; k++) {
+  if(sparse_) {
+    /* -v . (T^5_k x w), and over the points 2 w . (m phi_k x rho_dot) and
+    m (phi_k x w) . (rho x w) */
+    for(size_t k = 0; k < n; k++) {
+      ksl_cross_vv(&invariant_5_[k], &w, &temp);
+      bias_e_[k] = -ksl_dot_vv(&v, &temp);
+    }
+    /* by classes: d_k . (2 Y_dot x w + w x (Y x w)) */
+    for(size_t k = 0; k < (by_classes ? n : 0); k++) {
+      if(class_of_[k] < 0) {
+        continue;
+      }
+      const size_t c = size_t(class_of_[k]);
+      ksl_vec3_t a, b, y_w;
+      ksl_cross_vv(&Y_dot[c], &w, &a);
+      ksl_cross_vv(&Y[c], &w, &y_w);
+      ksl_cross_vv(&w, &y_w, &b);
+      bias_e_[k] += ksl_dot_vv(&direction_[k], &a) * 2.0 +
+                    ksl_dot_vv(&direction_[k], &b);
+    }
+    for(size_t p = 0; p < (by_classes ? 0 : masses_.size()); p++) {
+      const double m_p = masses_[p];
+      ksl_vec3_t rho_w;
+      ksl_cross_vv(&rho[p], &w, &rho_w);
+      for(const ShapeEntry& entry : sparse_shapes_r_[p]) {
+        const ksl_vec3_t& phi = entry.shape.lin;
+        ksl_vec3_t a, c;
+        ksl_cross_vv(&phi, &rho_dot[p], &a);
+        ksl_cross_vv(&phi, &w, &c);
+        bias_e_[entry.j] +=
+          m_p * (2.0 * ksl_dot_vv(&w, &a) + ksl_dot_vv(&c, &rho_w));
+      }
+    }
+  }
+  for(size_t k = 0; k < (sparse_ ? 0 : n); k++) {
     double b = 0.0;
     /* 2 w . sum_j T^7_kj eta_dot_j */
     ksl_vec3_t T7_eta_dot = ksl_vec3(0.0, 0.0, 0.0);
@@ -790,12 +1401,22 @@ void shift::core::body::Flex::EvaluateElastic(const double* eta,
     }
     ksl_product_drv(&dJ, &w, &temp);
     b += ksl_dot_vv(&w, &temp);
-    /* elastic and damping forces */
-    for(size_t j = 0; j < n; j++) {
-      b -= stiffness_[k * n + j] * eta[j] + damping_[k * n + j] * eta_dot[j];
-    }
     bias_e_[k] = b;
   }
+  if(has_sections_) {
+    AddScaledVector(1.0, bias_sections, &bias_b_.ang);
+    for(size_t k = 0; k < n; k++) {
+      bias_e_[k] += bias_e_sections[k];
+    }
+  }
+  AddElasticForces(eta, eta_dot, bias_e_.data());
+}
+
+void shift::core::body::Flex::AddElasticForces(const double* eta,
+                                               const double* eta_dot,
+                                               double* bias_e) const {
+  stiffness_.SubtractProduct(eta, bias_e);
+  damping_.SubtractProduct(eta_dot, bias_e);
 }
 
 double shift::core::body::Flex::KineticEnergy(const double* eta,
@@ -820,22 +1441,26 @@ double shift::core::body::Flex::KineticEnergy(const double* eta,
   for(size_t j = 0; j < n; j++) {
     two_t += 2.0 * eta_dot[j] *
              (ksl_dot_vv(&v, &invariant_5_[j]) + ksl_dot_vv(&w, &G[j]));
-    for(size_t i = 0; i < n; i++) {
-      two_t += eta_dot[i] * invariant_9_[i * n + j] * eta_dot[j];
+  }
+  two_t += invariant_9_.Product(eta_dot, eta_dot);
+  /* the sections: Omega^T I Omega, Omega = w + W eta_dot */
+  if(has_sections_) {
+    std::vector<Section> sections;
+    EvaluateSections(eta, nullptr, &sections);
+    for(const Section& section : sections) {
+      ksl_vec3_t Omega = w;
+      for(const auto& [j, W_j] : section.influence) {
+        AddScaledVector(eta_dot[j], W_j, &Omega);
+      }
+      ksl_product_drv(&section.inertia, &Omega, &temp);
+      two_t += ksl_dot_vv(&Omega, &temp);
     }
   }
   return 0.5 * two_t;
 }
 
 double shift::core::body::Flex::ElasticEnergy(const double* eta) const {
-  const size_t n = elastic_count_;
-  double e = 0.0;
-  for(size_t i = 0; i < n; i++) {
-    for(size_t j = 0; j < n; j++) {
-      e += eta[i] * stiffness_[i * n + j] * eta[j];
-    }
-  }
-  return 0.5 * e;
+  return 0.5 * stiffness_.Product(eta, eta);
 }
 
 void shift::core::body::Flex::EvaluateSlidingNode(
@@ -849,6 +1474,21 @@ void shift::core::body::Flex::EvaluateSlidingNode(
   const size_t n = elastic_count_;
   const SlidingNode& node = sliding_[size_t(node_sliding_[k])];
   const Carried carried = Carry(node, s);
+  if(carried.reach > 0.0 && carried.within < kLeaving * carried.reach) {
+    std::ostringstream message;
+    message << "Flexible body '" << get_name() << "': the child of sliding "
+            << "frame '" << node_names_[k] << "' has left its bore at s = "
+            << s << " (it bears on the bore over " << carried.within
+            << ", less than " << kLeaving << " of " << carried.reach
+            << "; the bore lies over [" << node.bearing.low << ", "
+            << node.bearing.high << "] along the axis from the frame, "
+            << "and the child over";
+    for(const auto& interval : node.bearing.intervals) {
+      message << " [" << s + interval[0] << ", " << s + interval[1] << "]";
+    }
+    message << ")";
+    throw shift::core::Exception(message.str());
+  }
   const bool rates = eta_dot != nullptr;
   const ksl_SE3_t* D_0 = node_frames_[k]->get_d_wrt_reference();
   ksl_vec3_t a;
@@ -880,7 +1520,10 @@ void shift::core::body::Flex::EvaluateSlidingNode(
       m_j[i] = node.curvature[i * n + j];
     }
     ksl_screw_t v[3];
-    CarryShape(node, carried, a, y_j, m_j, v);
+    CarryShape(node, carried, a, y_j, m_j,
+               node.support >= 0 ? &shapes_r_[size_t(node.support) * n + j]
+                                 : nullptr,
+               v);
     const ksl_screw_t& y = v[0];
     const ksl_screw_t& d = v[1];
     const ksl_screw_t& dd = v[2];
@@ -970,6 +1613,11 @@ void shift::core::body::Flex::EvaluateNode(unsigned int k, const double* eta,
                                            ksl_screw_t* gamma_k) const {
   const size_t n = elastic_count_;
   const unsigned int p = node_points_[k];
+  if(sparse_) {
+    throw shift::core::Exception("Flexible body '" + get_name() +
+                                 "' of sparse shapes gives no node "
+                                 "kinematics of its own");
+  }
   const ksl_screw_t* phi = &shapes_r_[p * n];
 
   /* the point's deformed position and rotation vector */

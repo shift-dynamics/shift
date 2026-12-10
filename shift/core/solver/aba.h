@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "shift/core/solver/articulated_body.h"
+#include "shift/core/sparse_symmetric.h"
 
 namespace shift {
 namespace core {
@@ -165,6 +166,8 @@ private:
   std::vector<double> c_;          /*!< Cholesky factors of \f$C_j\f$ */
   std::vector<char> constant_c_;   /*!< \f$C_j = M_{ee}\f$, factored once:
                                        a flexible body without node slots */
+  /*! the factors of the constant \f$C_j\f$, by their patterns */
+  std::vector<shift::core::EnvelopeCholesky> ee_factor_;
 
   const std::string description_ =
     "Articulated-body algorithm (ABA):\n"

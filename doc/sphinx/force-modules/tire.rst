@@ -9,6 +9,8 @@ the contact frame and the slip velocities of the contact point, evaluates
 the tire model chosen by ``tire_type``, and applies its force and moment to
 the wheel. Each tire model declares its own parameters, which are read from a block
 named after it: ``"fiala"``, ``"pac2002"``, ``"bekker_wong"`` or ``"iowa"``.
+``"tire_type": "ancf"`` is a tire of another kind, a deformable body of
+its own inflated on the wheel (see `ANCF`_).
 
 The wheel spins about the y axis of the wheel body's origin frame. It rolls
 on the active terrains of the model (see :ref:`model-file`, Terrain),
@@ -262,6 +264,91 @@ Its parameters, in ``"iowa"``:
 .. shift-parameters:: shift/core/force_module/tire/iowa.cc
    :function: Iowa::DeclareParameters
 
+ANCF
+----
+
+``"tire_type": "ancf"`` is a tire whose carcass is a body of the model: an
+``ancf`` body of ``"element": "layered_shell"`` (``tire_body``), usually a
+revolved profile with both beads held on the wheel body, its rim
+(``"surface": {"revolved": ...}`` and ``"clamped_edge": "x"``; see
+:ref:`flexible-bodies`, ANCF tires). The module finds no contact of a disc
+and evaluates no tire model. It inflates the carcass and presses its nodes
+on the ground:
+
+* the ``pressure`` :math:`p` acts on the mid-surface along
+  :math:`\underline{r}_x \times \underline{r}_y`, the normal out of the
+  tire, as the surface deforms (a follower load), as generalized forces of
+  the carcass's elastic coordinates. The air also presses on the rim,
+  between the beads; the two together close the air's volume, so the
+  pressure's net wrench on them is zero, and as the rim carries the
+  carcass's reference frame rigidly, neither wrench is applied;
+* each node's outer point :math:`\underline{p} = \underline{r} +
+  \frac{t}{2}\underline{r}_z`, with :math:`t` the thickness of the thickest
+  element at the node, touches the terrain under it (the plane tangent to it
+  there, the plane z = 0 without terrain): at a depth :math:`\delta` along
+  the normal :math:`\underline{n}` into the terrain, the force on the tire
+  is
+
+  .. math::
+
+     \underline{f} = -f_n \underline{n} - \mu f_n \tanh\left(
+         \frac{|\underline{v}_t|}{v_s} \right)
+         \frac{\underline{v}_t}{|\underline{v}_t|}, \qquad
+     f_n = \max(k\delta + c\dot{\delta}, 0),
+
+  with :math:`\underline{v}_t` the point's velocity across the normal and
+  ``stiffness`` :math:`k`, ``damping`` :math:`c`, ``friction`` :math:`\mu`
+  and ``slip_speed`` :math:`v_s` of ``contact``. The point is a material
+  point of the shell, linear in its coordinates, so the force reaches its
+  elastic coordinates as the virtual work of the point, and its reference
+  frame as the wrench :math:`(\underline{f}, \underline{p} \times
+  \underline{f})`;
+* with ``samples`` :math:`n` greater than 1 in ``contact``, the points are
+  those of a grid :math:`n` times as fine as the nodes' on the elements'
+  outer face, :math:`\underline{r} + \frac{t}{2}\underline{r}_z` (or
+  :math:`\underline{r} + \frac{t}{2}\underline{d}` on a bicubic carcass)
+  at their places in the elements, with :math:`t` the thickest element at
+  the point, each with :math:`k / n^2` and :math:`c / n^2`, so that the
+  stiffness per area is that of the nodes. On a bicubic carcass the points
+  lie on its smooth surface; on either, the contact patch is resolved
+  more finely than the nodes, at the cost of :math:`n^2` points per
+  element.
+
+For the implicit integrators the module gives the derivatives of its
+forces. Those of the pressure's forces in the carcass's coordinates are
+formed element by element by differences. Those of a contact point are
+exact, with the terrain taken as its tangent plane under the point: with
+:math:`\underline{u} = \underline{v}_t / |\underline{v}_t|`, :math:`s =
+|\underline{v}_t| / v_s` and :math:`P = I - \underline{n}\,
+\underline{n}^T`,
+
+.. math::
+
+   \frac{\partial \underline{f}}{\partial \underline{p}} =
+   \frac{\underline{f}}{f_n} k\, \underline{n}^T, \qquad
+   \frac{\partial \underline{f}}{\partial \underline{v}} =
+   \frac{\underline{f}}{f_n} c\, \underline{n}^T - \mu f_n \left(
+   \frac{\tanh s}{|\underline{v}_t|} (I - \underline{u}\,
+   \underline{u}^T) + \frac{1 - \tanh^2 s}{v_s} \underline{u}\,
+   \underline{u}^T \right) P
+
+while the point is in contact (:math:`f_n > 0`). The point moves with the
+elastic coordinates by its shape functions and with the reference frame as
+a point of it, so the derivatives map to the carcass's coordinates, to its
+frame (with the moment arm of the force) and between the two.
+
+The outputs are ``contact_force_x``, ``contact_force_y`` and
+``contact_force_z``, the sum of the contact forces on the tire in the fixed
+frame, and ``contact_nodes``, the number of nodes (or, with ``samples``,
+points) in contact.
+
+.. code:: javascript
+
+   {"type": "tire", "name": "tire", "tire_type": "ancf", "wheel_body": "rim",
+    "ancf": {"tire_body": "carcass", "pressure": 200000.0,
+             "contact": {"stiffness": 2.0e6, "damping": 50.0,
+                         "friction": 0.9, "slip_speed": 0.01}}}
+
 Parameters
 ----------
 
@@ -283,6 +370,16 @@ Parameters
 
 .. shift-parameters:: shift/core/force_module/tire/bekker_wong.cc
    :function: BekkerWong::DeclareParameters
+
+``ancf``:
+
+.. shift-parameters:: shift/core/force_module/tire/ancf.cc
+   :function: AncfTire::DeclareParameters
+
+its ``contact``:
+
+.. shift-parameters:: shift/core/force_module/tire/ancf.cc
+   :function: AncfContact::DeclareParameters
 
 Examples
 --------
@@ -323,5 +420,9 @@ Examples
   Jayalekshmi :cite:`kumar2019`.
   :source:`examples/terramechanics/wheel_test_bed_camber.json` tilts the
   wheel by 10 degrees, and the side force is the camber thrust.
-* Tests: :source:`test/test_tire_pac2002.cc` and
+* :source:`examples/ancf_tire/ancf_tire.json`: the HMMWV's tire as an
+  ANCF carcass on its rim, rolling onto flat ground under a quarter of the
+  vehicle (see :ref:`flexible-bodies`, ANCF tires).
+* Tests: :source:`test/test_tire_pac2002.cc`,
+  :source:`test/test_ancf_tire.cc` and
   :source:`test/terramechanics/test_terramechanics.cc`.

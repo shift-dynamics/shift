@@ -1,0 +1,187 @@
+{
+  "model_parameters": {
+    "version": "2.0.0",
+    "units": {
+      "angle": "radians",
+      "length": "meters",
+      "mass": "kilograms",
+      "time": "seconds"
+    },
+    "gravity": [
+      0.0,
+      0.0,
+      9.81
+    ],
+    "include_directories": [
+      "."
+    ],
+    "solvers": [
+      {
+        "type": "rnca"
+      }
+    ],
+    "integrators": [
+      {
+        "type": "ode113",
+        "time_span": 2.5,
+        "time_step": 0.01,
+        "relative_error": 1e-06,
+        "absolute_error": 1e-08
+      }
+    ]
+  },
+  "frames": [
+    {
+      "name": "pipe_axis",
+      "T": [
+        0.0,
+        0.0,
+        -0.3
+      ]
+    },
+    {
+      "name": "drop",
+      "T": [
+        0.0,
+        0.0,
+        -0.45
+      ]
+    }
+  ],
+  "assemblies": [
+    {
+      "name": "rope",
+      "bodies": [
+        {
+          "name": "pipe",
+          "geometry": [
+            {
+              "name": "pipe",
+              "type": "mesh",
+              "filename": [
+                "pipe.obj"
+              ]
+            }
+          ],
+          "collision_geometry": [
+            {
+              "name": "pipe",
+              "type": "cylinder",
+              "radius": 0.05,
+              "half_length": 0.3,
+              "pose": {
+                "R": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0
+                  ],
+                  [
+                    0.0,
+                    -1.0,
+                    0.0
+                  ]
+                ]
+              }
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertia": {
+            "mass": 5.0,
+            "Ixx": 0.01,
+            "Iyy": 0.15,
+            "Izz": 0.15,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "rope",
+          "type": "ancf",
+          "element": "cable",
+          "density": 1200.0,
+          "youngs_modulus": 2000000.0,
+          "poisson_ratio": 0.49,
+          "section": {
+            "radius": 0.008
+          },
+          "path": [
+            [
+              -0.8,
+              0,
+              0
+            ],
+            [
+              0.8,
+              0,
+              0
+            ]
+          ],
+          "element_count": 32,
+          "damping_ratio": 0.0,
+          "geometry": []
+        }
+      ],
+      "joints": [
+        {
+          "name": "pipe",
+          "type": "rigid",
+          "parent": [
+            [
+              "fixed"
+            ],
+            "pipe_axis"
+          ],
+          "child": [
+            [
+              "pipe"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "rope",
+          "type": "float",
+          "parent": [
+            [
+              "fixed"
+            ],
+            "drop"
+          ],
+          "child": [
+            [
+              "rope"
+            ],
+            "origin"
+          ]
+        }
+      ],
+      "force_modules": [
+        {
+          "type": "cable_contact",
+          "name": "rope_contact",
+          "body": "rope",
+          "bodies": [
+            "pipe"
+          ],
+          "terrain": true,
+          "samples": 3,
+          "stiffness": 200000.0,
+          "damping": 200.0,
+          "friction": 0.5,
+          "slip_speed": 0.01
+        }
+      ]
+    }
+  ]
+}

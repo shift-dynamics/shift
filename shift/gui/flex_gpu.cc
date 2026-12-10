@@ -67,6 +67,7 @@ struct shift::gui::FlexGpu::Mesh {
   std::unique_ptr<QRhiShaderResourceBindings> normal_bindings;
   uint32_t vertex_count = 0; /*!< a CAD's: its samples */
   uint32_t columns = 0;
+  bool direct = false; /*!< SceneMesh::flex_direct */
   bool dispatch = false; /*!< updated since deformed */
   /*! a CAD's (AddCad): the mesh it follows; its sample points are in
    * reference, their displacements in field */
@@ -181,9 +182,14 @@ int shift::gui::FlexGpu::Add(const SceneMesh& mesh, QRhiBuffer* vertices,
   flex->reference.reset(NewStorage(QRhiBuffer::Immutable,
                                    mesh.vertices.size() * sizeof(Vertex),
                                    mesh.vertices.data(), batch));
-  flex->basis.reset(NewStorage(QRhiBuffer::Immutable,
-                               mesh.flex_basis.size() * sizeof(float),
-                               mesh.flex_basis.data(), batch));
+  if(mesh.flex_basis.empty()) {
+    flex->basis.reset(
+      NewStorage(QRhiBuffer::Immutable, 4 * sizeof(float), nullptr, batch));
+  } else {
+    flex->basis.reset(NewStorage(QRhiBuffer::Immutable,
+                                 mesh.flex_basis.size() * sizeof(float),
+                                 mesh.flex_basis.data(), batch));
+  }
   flex->coefficients.reset(NewStorage(
     QRhiBuffer::Static, 2 * size_t(mesh.flex_columns) * sizeof(float),
     nullptr, batch));
@@ -251,7 +257,8 @@ int shift::gui::FlexGpu::Add(const SceneMesh& mesh, QRhiBuffer* vertices,
   /* a bound of the deformation (Update) */
   const size_t columns = mesh.flex_columns;
   const bool basis = mesh.flex_basis.size() == 3 * columns * vertex_count;
-  flex->reach.assign(columns, 0.f);
+  flex->direct = mesh.flex_direct;
+  flex->reach.assign(flex->direct ? 0 : columns, 0.f);
   for(size_t v = 0; v < vertex_count; v++) {
     const float* x = mesh.vertices[v].position;
     const ksl_vec3f_t d =
@@ -586,7 +593,8 @@ void shift::gui::FlexGpu::Update(int index, const SceneMesh& mesh,
     }
     FlexParams params{};
     params.counts[0] = flex.vertex_count;
-    params.counts[1] = flex.columns;
+    params.counts[1] = flex.direct ? 0u : flex.columns;
+    params.counts[2] = flex.direct ? 1u : 0u;
     if(k != size_t(index) && updated.stress_drawn && flex.stress_samples) {
       // a CAD's: its samples take the stress drawn on the mesh
       params.stress[0] = 1.f;
@@ -617,6 +625,15 @@ void shift::gui::FlexGpu::Update(int index, const SceneMesh& mesh,
                    ksl_vec3f_l2norm(&update.rotation) * flex.centroid_reach;
     for(size_t j = 0; j < flex.reach.size(); j++) {
       radius += std::fabs(update.coefficients[j]) * flex.reach[j];
+    }
+    if(flex.direct) {
+      /* the largest displacement of a vertex */
+      float largest = 0.f;
+      for(size_t v = 0; 3 * v + 2 < update.coefficients.size(); v++) {
+        const float* d = update.coefficients.data() + 3 * v;
+        largest = std::max(largest, d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      }
+      radius += std::sqrt(largest);
     }
     if(flex.source >= 0) {
       radius *= 1.25f;

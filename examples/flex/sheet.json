@@ -1,0 +1,130 @@
+{
+  "model_parameters": {
+    "version": "2.0.0",
+    "units": {
+      "angle": "radians",
+      "length": "meters",
+      "mass": "kilograms",
+      "time": "seconds"
+    },
+    "gravity": [
+      0.0,
+      0.0,
+      9.81
+    ],
+    "include_directories": [
+      "."
+    ],
+    "solvers": [
+      {
+        "type": "aba"
+      }
+    ],
+    "integrators": [
+      {
+        "type": "ode113",
+        "time_span": 1.0,
+        "time_step": 0.01,
+        "relative_error": 1e-06,
+        "absolute_error": 1e-08
+      }
+    ]
+  },
+  "frames": [
+    {
+      "name": "clamp",
+      "T": [
+        0.0,
+        0.0,
+        -0.4
+      ]
+    }
+  ],
+  "assemblies": [
+    {
+      "name": "sheet",
+      "bodies": [
+        {
+          "name": "bracket",
+          "geometry": [
+            {
+              "name": "ball",
+              "type": "mesh",
+              "filename": [
+                "seat.obj"
+              ]
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertia": {
+            "mass": 0.028,
+            "Ixx": 1e-06,
+            "Iyy": 1e-06,
+            "Izz": 1e-06,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "sheet",
+          "type": "ancf",
+          "element": "shell",
+          "density": 1150.0,
+          "youngs_modulus": 5000000.0,
+          "poisson_ratio": 0.45,
+          "thickness": 0.003,
+          "size": [
+            0.3,
+            0.2
+          ],
+          "element_counts": [
+            6,
+            4
+          ],
+          "clamped_edge": "x0",
+          "damping_ratio": 0.0,
+          "geometry": []
+        }
+      ],
+      "joints": [
+        {
+          "name": "bracket",
+          "type": "rigid",
+          "parent": [
+            [
+              "fixed"
+            ],
+            "clamp"
+          ],
+          "child": [
+            [
+              "bracket"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "clamp",
+          "type": "rigid",
+          "parent": [
+            [
+              "bracket"
+            ],
+            "origin"
+          ],
+          "child": [
+            [
+              "sheet"
+            ],
+            "origin"
+          ]
+        }
+      ]
+    }
+  ]
+}

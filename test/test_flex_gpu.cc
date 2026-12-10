@@ -18,12 +18,15 @@ where there is no OpenGL 4.3 device. */
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "shift/config.h"
@@ -708,4 +711,365 @@ TEST(FlexGpu, DeformsTheCadSurface) {
   }
 }
 
+/* an ANCF cable falling from horizontal, drawn as a tube whose vertices the
+CPU places (SceneMesh::flex_direct): the compute shaders draw it as
+DeformFlexMesh does, and each ring of the tube is a circle of the cable's
+radius across the cable */
+TEST(FlexGpu, DrawsTheCableTube) {
+  std::unique_ptr<QOffscreenSurface> surface;
+  std::unique_ptr<QRhi> rhi = MakeComputeRhi(surface);
+  if(!rhi) {
+    GTEST_SKIP() << "no OpenGL 4.3 device with compute shaders";
+  }
+  const std::string path = testing::TempDir() + "/flex_gpu_cable.json";
+  {
+    std::ofstream file(path);
+    file << R"({"model_parameters": {"version": "0.2",
+      "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+                "time": "seconds"},
+      "gravity": [0, 0, 9.81], "solvers": [{"type": "rnca"}],
+      "integrators": [{"type": "ode113", "time_span": 0.2,
+                       "time_step": 0.01}]},
+      "assemblies": [{"name": "test", "bodies": [{"name": "hose",
+        "type": "ancf", "density": 1150, "youngs_modulus": 5e6,
+        "section": {"radius": 0.01}, "path": [[0, 0, 0], [0.5, 0, 0]],
+        "element_count": 3, "geometry": []}],
+      "joints": [{"name": "clamp", "type": "rigid",
+                  "parent": [["fixed"], "origin"],
+                  "child": [["hose"], "origin"]}]}]})";
+  }
+  shift::gui::Simulation simulation;
+  simulation.Load(path);
+  std::remove(path.c_str());
+  ASSERT_EQ(simulation.get_flex_bodies().size(), 1u);
+  const int body = simulation.get_flex_bodies()[0];
+  EXPECT_TRUE(simulation.is_cable_body(body));
+  simulation.Run();
+  while(simulation.is_computing()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_TRUE(simulation.get_error().empty()) << simulation.get_error();
+  simulation.ShowTime(simulation.get_computed_time());
+  std::vector<shift::gui::FlexUpdate> updates;
+  simulation.TakeFlexUpdates(updates, true);
+  ASSERT_EQ(updates.size(), 1u);
+  const shift::gui::FlexUpdate& update = updates[0];
+  const shift::gui::SceneMesh& mesh =
+    simulation.get_scene().meshes[size_t(update.mesh)];
+  ASSERT_TRUE(mesh.flex_direct);
+  ASSERT_EQ(update.coefficients.size(), 3 * mesh.vertices.size());
+  std::vector<shift::gui::Vertex> expected;
+  shift::gui::DeformFlexMesh(mesh, update, expected);
+
+  /* the rings: 8 an element and the last, 16 + 1 vertices each (the last on
+  the first); each a circle of radius 0.01 across the line of the ring
+  centres */
+  const size_t rings = 3 * 8 + 1, row = 17;
+  std::vector<ksl_vec3_t> centre(rings, ksl_vec3(0.0, 0.0, 0.0));
+  for(size_t r = 0; r < rings; r++) {
+    for(size_t k = 0; k < 16; k++) {
+      const float* x = expected[r * row + k].position;
+      ksl_vec3_t p = ksl_vec3(x[0], x[1], x[2]);
+      ksl_axpy_vv(1.0 / 16.0, &p, &centre[r]);
+    }
+  }
+  for(size_t r = 0; r < rings; r++) {
+    ksl_vec3_t along;
+    ksl_subtract_vv(&centre[std::min(r + 1, rings - 1)],
+                    &centre[r == 0 ? 0 : r - 1], &along);
+    ksl_vec3_scale(&along, 1.0 / ksl_vec3_l2norm(&along));
+    /* the root ring: the clamp holds its tangent along x */
+    if(r == 0) {
+      along = ksl_vec3(1.0, 0.0, 0.0);
+    }
+    for(size_t k = 0; k < 16; k++) {
+      const float* x = expected[r * row + k].position;
+      ksl_vec3_t d = ksl_vec3(x[0], x[1], x[2]);
+      ksl_axpy_vv(-1.0, &centre[r], &d);
+      EXPECT_NEAR(ksl_vec3_l2norm(&d), 0.01, 1e-5) << r << " " << k;
+      /* across the cable, to the error of the chord between rings */
+      EXPECT_LT(std::fabs(ksl_dot_vv(&d, &along)), 0.01 * 0.02)
+        << r << " " << k;
+    }
+  }
+  /* it fell: the tip well below the root */
+  EXPECT_GT(centre[rings - 1].z, 0.05);
+
+  shift::gui::FlexGpu flex(rhi.get());
+  auto make = [&](QRhiBuffer::UsageFlags usage, size_t bytes) {
+    QRhiBuffer* buffer =
+      rhi->newBuffer(QRhiBuffer::Static, usage, quint32(bytes));
+    buffer->create();
+    return std::unique_ptr<QRhiBuffer>(buffer);
+  };
+  auto vertices = make(QRhiBuffer::VertexBuffer | QRhiBuffer::StorageBuffer,
+                       mesh.vertices.size() * sizeof(shift::gui::Vertex));
+  auto indices = make(QRhiBuffer::IndexBuffer | QRhiBuffer::StorageBuffer,
+                      mesh.indices.size() * sizeof(uint32_t));
+  QRhiReadbackResult read_vertices;
+  QRhiCommandBuffer* cb = nullptr;
+  ASSERT_EQ(rhi->beginOffscreenFrame(&cb), QRhi::FrameOpSuccess);
+  QRhiResourceUpdateBatch* batch = rhi->nextResourceUpdateBatch();
+  batch->uploadStaticBuffer(vertices.get(), mesh.vertices.data());
+  batch->uploadStaticBuffer(indices.get(), mesh.indices.data());
+  const int id = flex.Add(mesh, vertices.get(), indices.get(), batch);
+  flex.Update(id, mesh, update, batch);
+  batch = flex.Deform(cb, batch, false);
+  batch->readBackBuffer(vertices.get(), 0, vertices->size(), &read_vertices);
+  cb->resourceUpdate(batch);
+  ASSERT_EQ(rhi->endOffscreenFrame(), QRhi::FrameOpSuccess);
+  const auto drawn = Values<shift::gui::Vertex>(read_vertices);
+  ASSERT_EQ(drawn.size(), expected.size());
+  for(size_t v = 0; v < drawn.size(); v++) {
+    for(int c = 0; c < 3; c++) {
+      EXPECT_NEAR(drawn[v].position[c], expected[v].position[c], 1e-6);
+      EXPECT_NEAR(drawn[v].normal[c], expected[v].normal[c], 1e-4);
+    }
+  }
+  /* the instance's box holds the deformed tube */
+  ksl_vec3f_t box_min, box_max;
+  flex.get_bounds(id, box_min, box_max);
+  for(const auto& v : expected) {
+    for(int c = 0; c < 3; c++) {
+      EXPECT_LE(box_min.at[c], v.position[c]);
+      EXPECT_GE(box_max.at[c], v.position[c]);
+    }
+  }
+}
+
 #endif
+
+/* an ANCF shell, a sheet clamped along x = 0 sagging under gravity, is
+drawn as two faces a thickness apart about its mid-surface: subdivided four
+times along each element, its clamped edge where it was, its free edge
+fallen; the GPU deforms it as the CPU does */
+/* the layered shell is drawn as the thin shell is, its faces at +-t/2
+along its interpolated r_z: they stay a thickness apart (to its small
+transverse strain), the clamped edge does not move and the free edge falls */
+TEST(FlexGpu, DrawsTheLayeredShell) {
+  const std::string path = testing::TempDir() + "/flex_gpu_layered.json";
+  {
+    std::ofstream file(path);
+    file << R"({"model_parameters": {"version": "0.2",
+      "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+                "time": "seconds"},
+      "gravity": [0, 0, 9.81], "solvers": [{"type": "aba"}],
+      "integrators": [{"type": "ode113", "time_span": 0.03,
+                       "time_step": 0.01}]},
+      "assemblies": [{"name": "test", "bodies": [{"name": "sheet",
+        "type": "ancf", "element": "layered_shell", "density": 1000,
+        "youngs_modulus": 1e6, "poisson_ratio": 0.3, "thickness": 0.01,
+        "size": [0.2, 0.1], "element_counts": [2, 1], "clamped_edge": "x0",
+        "geometry": []}],
+      "joints": [{"name": "clamp", "type": "rigid",
+                  "parent": [["fixed"], "origin"],
+                  "child": [["sheet"], "origin"]}]}]})";
+  }
+  shift::gui::Simulation simulation;
+  simulation.Load(path);
+  std::remove(path.c_str());
+  ASSERT_EQ(simulation.get_flex_bodies().size(), 1u);
+  simulation.Run();
+  while(simulation.is_computing()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_TRUE(simulation.get_error().empty()) << simulation.get_error();
+  simulation.ShowTime(simulation.get_computed_time());
+  std::vector<shift::gui::FlexUpdate> updates;
+  simulation.TakeFlexUpdates(updates, true);
+  ASSERT_EQ(updates.size(), 1u);
+  const shift::gui::FlexUpdate& update = updates[0];
+  const shift::gui::SceneMesh& mesh =
+    simulation.get_scene().meshes[size_t(update.mesh)];
+  ASSERT_EQ(update.coefficients.size(), 3 * mesh.vertices.size());
+  std::vector<shift::gui::Vertex> expected;
+  shift::gui::DeformFlexMesh(mesh, update, expected);
+  const size_t columns = 9, rows = 5, face = columns * rows;
+  ASSERT_GT(expected.size(), 2 * face);
+  double fallen = 0.0;
+  for(size_t v = 0; v < face; v++) {
+    const float* top = expected[v].position;
+    const float* bottom = expected[face + v].position;
+    const double gap =
+      std::sqrt((top[0] - bottom[0]) * (top[0] - bottom[0]) +
+                (top[1] - bottom[1]) * (top[1] - bottom[1]) +
+                (top[2] - bottom[2]) * (top[2] - bottom[2]));
+    EXPECT_NEAR(gap, 0.01, 1e-4) << v;
+    const size_t u = v / rows;
+    if(u == 0) {
+      for(int c = 0; c < 3; c++) {
+        EXPECT_NEAR(update.coefficients[3 * v + size_t(c)], 0.f, 1e-7f) << v;
+      }
+    }
+    if(u == columns - 1) {
+      fallen = std::fmax(fallen, 0.5 * (top[2] + bottom[2]));
+    }
+  }
+  EXPECT_GT(fallen, 0.001);
+}
+
+TEST(FlexGpu, DrawsTheShell) {
+  std::unique_ptr<QOffscreenSurface> surface;
+  std::unique_ptr<QRhi> rhi = MakeComputeRhi(surface);
+  if(!rhi) {
+    GTEST_SKIP() << "no OpenGL 4.3 device with compute shaders";
+  }
+  const std::string path = testing::TempDir() + "/flex_gpu_shell.json";
+  {
+    std::ofstream file(path);
+    file << R"({"model_parameters": {"version": "0.2",
+      "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+                "time": "seconds"},
+      "gravity": [0, 0, 9.81], "solvers": [{"type": "aba"}],
+      "integrators": [{"type": "ode113", "time_span": 0.05,
+                       "time_step": 0.01}]},
+      "assemblies": [{"name": "test", "bodies": [{"name": "sheet",
+        "type": "ancf", "element": "shell", "density": 1150,
+        "youngs_modulus": 5e6, "poisson_ratio": 0.45, "thickness": 0.004,
+        "size": [0.2, 0.1], "element_counts": [2, 1], "clamped_edge": "x0",
+        "geometry": []}],
+      "joints": [{"name": "clamp", "type": "rigid",
+                  "parent": [["fixed"], "origin"],
+                  "child": [["sheet"], "origin"]}]}]})";
+  }
+  shift::gui::Simulation simulation;
+  simulation.Load(path);
+  std::remove(path.c_str());
+  ASSERT_EQ(simulation.get_flex_bodies().size(), 1u);
+  const int body = simulation.get_flex_bodies()[0];
+  EXPECT_TRUE(simulation.is_cable_body(body));
+  simulation.Run();
+  while(simulation.is_computing()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_TRUE(simulation.get_error().empty()) << simulation.get_error();
+  simulation.ShowTime(simulation.get_computed_time());
+  std::vector<shift::gui::FlexUpdate> updates;
+  simulation.TakeFlexUpdates(updates, true);
+  ASSERT_EQ(updates.size(), 1u);
+  const shift::gui::FlexUpdate& update = updates[0];
+  const shift::gui::SceneMesh& mesh =
+    simulation.get_scene().meshes[size_t(update.mesh)];
+  ASSERT_TRUE(mesh.flex_direct);
+  ASSERT_EQ(update.coefficients.size(), 3 * mesh.vertices.size());
+  std::vector<shift::gui::Vertex> expected;
+  shift::gui::DeformFlexMesh(mesh, update, expected);
+
+  /* each face: 2 * 4 + 1 columns along x of 1 * 4 + 1 rows along y */
+  const size_t columns = 9, rows = 5, face = columns * rows;
+  ASSERT_GT(expected.size(), 2 * face);
+  double fallen = 0.0;
+  for(size_t v = 0; v < face; v++) {
+    const float* top = expected[v].position;
+    const float* bottom = expected[face + v].position;
+    const double gap =
+      std::sqrt((top[0] - bottom[0]) * (top[0] - bottom[0]) +
+                (top[1] - bottom[1]) * (top[1] - bottom[1]) +
+                (top[2] - bottom[2]) * (top[2] - bottom[2]));
+    EXPECT_NEAR(gap, 0.004, 1e-6) << v;
+    const size_t u = v / rows;
+    if(u == 0) {
+      for(int c = 0; c < 3; c++) {
+        EXPECT_NEAR(update.coefficients[3 * v + size_t(c)], 0.f, 1e-7f) << v;
+      }
+    }
+    if(u == columns - 1) {
+      fallen = std::fmax(fallen, 0.5 * (top[2] + bottom[2]));
+    }
+  }
+  EXPECT_GT(fallen, 0.002);
+
+  shift::gui::FlexGpu flex(rhi.get());
+  auto make = [&](QRhiBuffer::UsageFlags usage, size_t bytes) {
+    QRhiBuffer* buffer =
+      rhi->newBuffer(QRhiBuffer::Static, usage, quint32(bytes));
+    buffer->create();
+    return std::unique_ptr<QRhiBuffer>(buffer);
+  };
+  auto vertices = make(QRhiBuffer::VertexBuffer | QRhiBuffer::StorageBuffer,
+                       mesh.vertices.size() * sizeof(shift::gui::Vertex));
+  auto indices = make(QRhiBuffer::IndexBuffer | QRhiBuffer::StorageBuffer,
+                      mesh.indices.size() * sizeof(uint32_t));
+  QRhiReadbackResult read_vertices;
+  QRhiCommandBuffer* cb = nullptr;
+  ASSERT_EQ(rhi->beginOffscreenFrame(&cb), QRhi::FrameOpSuccess);
+  QRhiResourceUpdateBatch* batch = rhi->nextResourceUpdateBatch();
+  batch->uploadStaticBuffer(vertices.get(), mesh.vertices.data());
+  batch->uploadStaticBuffer(indices.get(), mesh.indices.data());
+  const int id = flex.Add(mesh, vertices.get(), indices.get(), batch);
+  flex.Update(id, mesh, update, batch);
+  batch = flex.Deform(cb, batch, false);
+  batch->readBackBuffer(vertices.get(), 0, vertices->size(), &read_vertices);
+  cb->resourceUpdate(batch);
+  ASSERT_EQ(rhi->endOffscreenFrame(), QRhi::FrameOpSuccess);
+  const auto drawn = Values<shift::gui::Vertex>(read_vertices);
+  ASSERT_EQ(drawn.size(), expected.size());
+  for(size_t v = 0; v < drawn.size(); v++) {
+    for(int c = 0; c < 3; c++) {
+      EXPECT_NEAR(drawn[v].position[c], expected[v].position[c], 1e-6);
+      EXPECT_NEAR(drawn[v].normal[c], expected[v].normal[c], 1e-4);
+    }
+  }
+}
+
+/* a layered shell's torus at rest, drawn smooth and as its facets: its
+faces lie at a +- t/2 from the tube's centre circle; the smooth surface
+through the nodes stays on them, the facets do not */
+static double TorusDeviation(bool facets) {
+  const std::string path = testing::TempDir() + "/flex_gpu_torus.json";
+  const double rim = 0.25, a = 0.1, t = 0.01;
+  {
+    std::ofstream file(path);
+    file << std::setprecision(17)
+         << R"({"model_parameters": {"version": "0.2",
+      "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+                "time": "seconds"},
+      "gravity": [0, 0, 0], "solvers": [{"type": "aba"}],
+      "integrators": [{"type": "ode113", "time_span": 0.001,
+                       "time_step": 0.001}]},
+      "assemblies": [{"name": "test", "bodies": [{"name": "torus",
+        "type": "ancf", "element": "layered_shell", "density": 1000,
+        "youngs_modulus": 1e6, "poisson_ratio": 0.3, "thickness": )"
+         << t << R"(, "element_counts": [6, 16], "clamped_edge": "x",
+        "surface": {"revolved": {"rim_radius": )"
+         << rim << R"(, "profile": [)";
+    for(int k = 0; k < 13; k++) {
+      const double theta = -0.5 * M_PI + M_PI * k / 12;
+      file << (k ? ", " : "") << "[" << a * std::cos(theta) << ", "
+           << a * std::sin(theta) << "]";
+    }
+    file << R"(]}}, "geometry": []}],
+      "joints": [{"name": "clamp", "type": "rigid",
+                  "parent": [["fixed"], "origin"],
+                  "child": [["torus"], "origin"]}]}]})";
+  }
+  shift::gui::Simulation simulation;
+  simulation.set_shell_facets(facets);
+  simulation.Load(path);
+  std::remove(path.c_str());
+  EXPECT_EQ(simulation.get_flex_bodies().size(), 1u);
+  double largest = 0.0;
+  for(const shift::gui::SceneMesh& mesh : simulation.get_scene().meshes) {
+    if(mesh.flex_columns == 0) {
+      continue;
+    }
+    for(const shift::gui::Vertex& v : mesh.vertices) {
+      const double rho = std::hypot(v.position[0], v.position[2]);
+      const double d = std::hypot(rho - rim, double(v.position[1]));
+      largest = std::fmax(
+        largest, std::fmin(std::fabs(d - (a + 0.5 * t)),
+                           std::fabs(d - (a - 0.5 * t))));
+    }
+  }
+  return largest;
+}
+
+TEST(FlexGpu, DrawsTheLayeredShellSmooth) {
+  const double facets = TorusDeviation(true);
+  const double smooth = TorusDeviation(false);
+  /* the facets sag between the nodes, about 3 mm along the profile and
+  around, and their faces' offsets along r_z interpolated bilinearly fall
+  short; the smooth surface stays within a few tenths of a millimetre */
+  EXPECT_GT(facets, 0.005);
+  EXPECT_LT(smooth, 0.001);
+}

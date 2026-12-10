@@ -110,20 +110,6 @@ void shift::core::solver::RNCA::Initialize() {
   fl_.resize(dq_count_);
   std::fill(fl_.begin(), fl_.end(), 0);
 
-  Ml_size_ = ((dq_count_ + 1) * (dq_count_ + 2)) / 2;
-
-  Ml_.resize(Ml_size_);
-  std::fill(Ml_.begin(), Ml_.end(), 0);
-
-  Mls_.resize(Ml_size_);
-  std::fill(Mls_.begin(), Mls_.end(), 0);
-
-  Mlb_.resize(Ml_size_);
-  std::fill(Mlb_.begin(), Mlb_.end(), false);
-
-  Mlbs_.resize(Ml_size_);
-  std::fill(Mlbs_.begin(), Mlbs_.end(), false);
-
   inertia_p_.resize(context_->get_non_rigid_joint_count() + 1);
   std::fill(inertia_p_.begin(), inertia_p_.end(),
             ksl_inertia(0.0, {{0.0, 0.0, 0.0}}, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
@@ -158,7 +144,23 @@ void shift::core::solver::RNCA::Initialize() {
     }
   }
 
+  SetupCondensed();
   SetupElasticLookup();
+
+  /* the mass matrix of the variables that are not delegated, and after it
+  the work array */
+  compact_count_ = 0;
+  for(unsigned int l = 0; l < dq_count_; l++) {
+    compact_count_ += delegated_dq_[l] ? 0 : 1;
+  }
+  Ml_size_ = int(((compact_count_ + 1) * (compact_count_ + 2)) / 2);
+  delegated_index_ = Ml_size_ - 1;
+
+  Ml_.assign(Ml_size_, 0.0);
+  Mls_.assign(Ml_size_, 0.0);
+  Mlb_.assign(Ml_size_, false);
+  Mlbs_.assign(Ml_size_, false);
+  UpdateCompactIndices();
 
   context_->get_jacobian().RemoveConstraintViolations();
   /* the initial velocities of a model file seldom satisfy the velocity
@@ -314,10 +316,7 @@ shift::core::solver::RNCA::KineticEnergy(shift::core::topology::DHVA& dhva) {
 
 void shift::core::solver::RNCA::Memoize() {
   /* the permutation to order 3 changes when the Jacobian is analyzed again */
-  const auto& pv_31 = context_->get_jacobian().get_pv31();
-  for(unsigned int l = 0; l < dq_count_; l++) {
-    delegated_po3_[pv_31[l]] = delegated_dq_[l];
-  }
+  UpdateCompactIndices();
   CountOperations();
   RecordOperations();
   CountPointers();
@@ -331,10 +330,13 @@ void shift::core::solver::RNCA::RecordMassPattern() {
   mass_pattern_row_.clear();
   mass_pattern_column_.clear();
   for(unsigned int i = 0; i < dq_count_; i++) {
-    const int row_start = i * (i + 1) / 2;
+    if(delegated_po3_[i]) {
+      continue; /* no row (Storage of the mass matrix) */
+    }
+    const int row_start = row_start_po3_[i];
     for(unsigned int j = 0; j <= i; j++) {
-      if(Mlbs_[row_start + j]) {
-        mass_pattern_index_.push_back(row_start + j);
+      if(!delegated_po3_[j] && Mlbs_[row_start + compact_po3_[j]]) {
+        mass_pattern_index_.push_back(row_start + compact_po3_[j]);
         mass_pattern_row_.push_back(i);
         mass_pattern_column_.push_back(j);
       }
@@ -387,8 +389,9 @@ void shift::core::solver::RNCA::CountOperations() {
   int cm2 = 0; /*!< Counter for size of j3[], j4[] */
   int cm3 = 0; /*!< Counter for size of j5[], j6[] */
 
-  /*! n(n+1)/2 points to first entry in temp storage part of M[] */
-  start_of_work_in_M_ = (dq_count_ * (dq_count_ + 1)) / 2;
+  /*! n(n+1)/2 points to first entry in temp storage part of M[], n the
+  variables that are not delegated */
+  start_of_work_in_M_ = int((compact_count_ * (compact_count_ + 1)) / 2);
   i4_.resize(dq_count_);
   std::fill(i4_.begin(), i4_.end(), 0);
 
@@ -432,13 +435,25 @@ void shift::core::solver::RNCA::CountOperations() {
     // i points to the current variable
     // being processed.
 
+    /* a delegated variable has an empty row and column and no storage: no
+    operations, its diagonal pointer an unused entry of the work array */
+    if(delegated_po3_[i]) {
+      assert(!is_dependent_po3[i]);
+      i4_[i] = delegated_index_;
+      n2_[ni] = start_of_work_in_M_;
+      n3_[ni] = 0;
+      p3_[ni] = 0;
+      ni++;
+      continue;
+    }
+
     // Pointer to first column entry in the ith row of M, Mi0; it may be 0.
     // The ith row of M forms the current row in the L-matrix.
-    int start_of_row_i_in_M = i * (i + 1) / 2;
+    int start_of_row_i_in_M = row_start_po3_[i];
 
     // Pointer to the diagonal entry in the ith row of M, Mii.
     // Points to the pivotal element if this is an independent variable.
-    int end_of_row_i_in_M = start_of_row_i_in_M + i;
+    int end_of_row_i_in_M = start_of_row_i_in_M + compact_po3_[i];
 
     i4_[i] = end_of_row_i_in_M;
 
@@ -469,7 +484,7 @@ void shift::core::solver::RNCA::CountOperations() {
 
         // If Mik != 0, variable k is coupled to variable i--add to
         // coupled_list.
-        if(Mlb_[start_of_row_i_in_M + column_index]) {
+        if(Mlb_[start_of_row_i_in_M + compact_po3_[column_index]]) {
           coupled_list[coupled_dq_count] = column_index;
           // coupled_index_list[coupled_dq_count] = k;
           coupled_dq_count++;
@@ -516,7 +531,7 @@ void shift::core::solver::RNCA::CountOperations() {
         unprocessed_dq_count--;
 
         // Pointer to first entry in kth row of M, Mk0.
-        int start_of_row_k_in_M = k * (k + 1) / 2;
+        int start_of_row_k_in_M = row_start_po3_[k];
 
         // The mass matrix term on the diagonal is nonzero.
         // Other terms in row/column i may be nonzero when true.
@@ -527,18 +542,21 @@ void shift::core::solver::RNCA::CountOperations() {
 
           // Index over the row i entries in M, starting left of diagonal.
           for(int j = i - 1; j > -1; j--) {
-            // i2[l1] = start_of_row_i_in_M + j; Mij.
-            int i2s = start_of_row_i_in_M + j;
+          if(delegated_po3_[j]) {
+            continue;
+          }
+            // i2[l1] = start_of_row_i_in_M + compact_po3_[j]; Mij.
+            int i2s = start_of_row_i_in_M + compact_po3_[j];
 
             // if (im[i2[l1]]) If Mij != 0 then process.
             if(Mlb_[i2s]) {
-              // if (k >= j) i1[l1] = start_of_row_k_in_M + j; Mkj.
+              // if (k >= j) i1[l1] = start_of_row_k_in_M + compact_po3_[j]; Mkj.
               int i1s;
               if(k >= j) {
-                i1s = start_of_row_k_in_M + j;
+                i1s = start_of_row_k_in_M + compact_po3_[j];
               } else {
                 //  else i1[l1] = j*(j+1)/2 + k; //Mjk.
-                i1s = j * (j + 1) / 2 + k;
+                i1s = row_start_po3_[j] + compact_po3_[k];
               }
               //  im[i1[l1]] = 1; //Record assignment to Mjk or Mkj.
               Mlb_[i1s] = true;
@@ -552,14 +570,14 @@ void shift::core::solver::RNCA::CountOperations() {
           }   // end for (j = i-1; j >= 0; j--).
 
           // Process pointers for Mik -= Mii*Bik.
-          //  i1[l1] = start_of_row_i_in_M + k; //Mik.
-          int i1s = start_of_row_i_in_M + k;
+          //  i1[l1] = start_of_row_i_in_M + compact_po3_[k]; //Mik.
+          int i1s = start_of_row_i_in_M + compact_po3_[k];
 
           //  im[i1[l1]] = 1; //Record assignment to Mik.
           Mlb_[i1s] = true;
 
-          //  i2[l1] = start_of_row_i_in_M + i; Mii.
-          // int i2s = start_of_row_i_in_M + i;
+          //  i2[l1] = start_of_row_i_in_M + compact_po3_[i]; Mii.
+          // int i2s = start_of_row_i_in_M + compact_po3_[i];
 
           //  i3[l1] = k_index_in_B; //Bik.
           l1++;
@@ -568,13 +586,13 @@ void shift::core::solver::RNCA::CountOperations() {
           cl1++;
 
           // Process pointers for Mkk -= Mik*Bik.
-          //  i1[l1] = start_of_row_k_in_M + k; //Mkk.
-          i1s = start_of_row_k_in_M + k;
+          //  i1[l1] = start_of_row_k_in_M + compact_po3_[k]; //Mkk.
+          i1s = start_of_row_k_in_M + compact_po3_[k];
 
           //  im[i1[l1]] = 1; //Record assignment to Mkk.
           Mlb_[i1s] = true;
 
-          //  i2[l1] = start_of_row_i_in_M + k; //Mik.
+          //  i2[l1] = start_of_row_i_in_M + compact_po3_[k]; //Mik.
 
           //  i3[l1] = k_index_in_B; //Bik.
           l1++;
@@ -601,7 +619,7 @@ void shift::core::solver::RNCA::CountOperations() {
           k = non_coupled_list[j];
 
           // If true, a fill has coupled this variable.
-          if(Mlb_[start_of_row_i_in_M + k]) {
+          if(Mlb_[start_of_row_i_in_M + compact_po3_[k]]) {
             // Add to end of coupled list.
             coupled_list[coupled_dq_count] = k;
             coupled_dq_count++;
@@ -618,7 +636,7 @@ void shift::core::solver::RNCA::CountOperations() {
             /* Need this to counter the j++; below, because list size was
                decremented. */
             j--;
-          } // end if (im[start_of_row_i_in_M + k]).
+          } // end if (im[start_of_row_i_in_M + compact_po3_[k]]).
 
           // Move on to next variable in list.
           j++;
@@ -631,8 +649,11 @@ void shift::core::solver::RNCA::CountOperations() {
 
       Index over the row i entries in M, starting left of diagonal. */
       for(int j = i - 1; j > -1; j--) {
+          if(delegated_po3_[j]) {
+            continue;
+          }
         // Mij.
-        int pMij = start_of_row_i_in_M + j;
+        int pMij = start_of_row_i_in_M + compact_po3_[j];
 
         // If Mij != 0, some operations are required.
         if(Mlb_[pMij]) {
@@ -673,22 +694,28 @@ void shift::core::solver::RNCA::CountOperations() {
 
       // Index over the row i entries in M, starting left of the diagonal.
       for(int j = i - 1; j > -1; j--) {
+          if(delegated_po3_[j]) {
+            continue;
+          }
         // If Mij != 0 then process.
-        if(Mlb_[start_of_row_i_in_M + j]) {
+        if(Mlb_[start_of_row_i_in_M + compact_po3_[j]]) {
 
-          //  i5[l2] = start_of_row_i_in_M + j; Mij.
-          int start_of_row_j_in_M = j * (j + 1) / 2;
+          //  i5[l2] = start_of_row_i_in_M + compact_po3_[j]; Mij.
+          int start_of_row_j_in_M = row_start_po3_[j];
 
           // Index over the row i entries in M, starting at j.
           for(int k = j; k > -1; k--) {
+          if(delegated_po3_[k]) {
+            continue;
+          }
             // Save pointer to Mik, but Mik may be zero.
-            //  i8[l3] = start_of_row_i_in_M + k;
-            int i8s = start_of_row_i_in_M + k;
+            //  i8[l3] = start_of_row_i_in_M + compact_po3_[k];
+            int i8s = start_of_row_i_in_M + compact_po3_[k];
 
             //  if (im[i8[l3]]) //If Mik != 0 then process.
             if(Mlb_[i8s]) {
-              //  i6[l3] = start_of_row_j_in_M + k; Mjk.
-              int i6s = start_of_row_j_in_M + k;
+              //  i6[l3] = start_of_row_j_in_M + compact_po3_[k]; Mjk.
+              int i6s = start_of_row_j_in_M + compact_po3_[k];
               Mlb_[i6s] = true;
               //  i7[l3] = p; //Mij}.
               l3++;
@@ -717,7 +744,7 @@ void shift::core::solver::RNCA::CountOperations() {
 
           // Advance the count of l2.
           cl2++;
-        } // end if (im[start_of_row_i_in_M + j]).
+        } // end if (im[start_of_row_i_in_M + compact_po3_[j]]).
       }   // end for (j = i-1; j >=0; j--).
 
       // Save the operations count for this independent variable.
@@ -788,14 +815,17 @@ void shift::core::solver::RNCA::RecordOperations() {
   // Backward recursion for matrix factorization.
   // i points to the current variable being processed.
   for(int i = dq_count_ - 1; i > -1; i--) {
+    if(delegated_po3_[i]) {
+      continue; /* no operations (CountOperations) */
+    }
 
     // Pointer to first column entry in the ith row of M, Mi0.
     // The ith row forms the current row in the L-matrix.
-    int start_of_row_i_in_M = i * (i + 1) / 2;
+    int start_of_row_i_in_M = row_start_po3_[i];
 
     // Pointer to diagonal entry in the ith row of M, Mii.
     // Points to pivotal element if an independent variable.
-    int end_of_row_i_in_M = start_of_row_i_in_M + i;
+    int end_of_row_i_in_M = start_of_row_i_in_M + compact_po3_[i];
 
     // Process a dependent variable.
     if(is_dependent_po3[i]) {
@@ -812,7 +842,7 @@ void shift::core::solver::RNCA::RecordOperations() {
 
         // If Mik != 0, variable k is coupled to variable i--add to
         // coupled_list.
-        if(Mlb_[start_of_row_i_in_M + column_index]) {
+        if(Mlb_[start_of_row_i_in_M + compact_po3_[column_index]]) {
           coupled_list[coupled_dq_count] = column_index;
           coupled_index_list[coupled_dq_count] = k;
           coupled_dq_count++;
@@ -850,7 +880,7 @@ void shift::core::solver::RNCA::RecordOperations() {
         unprocessed_dq_count--;
 
         // Pointer to first entry in kth row of M, Mk0.
-        int start_of_row_k_in_M = k * (k + 1) / 2;
+        int start_of_row_k_in_M = row_start_po3_[k];
 
         // The mass matrix term on the diagonal is nonzero.
         // Other terms in row/column i may be nonzero when true.
@@ -860,17 +890,20 @@ void shift::core::solver::RNCA::RecordOperations() {
           // Process pointers for if (k >= j)Mkj += Mij*Bik else Mjk += Mij*Bik.
           // Index over the row i entries in M, starting left of diagonal.
           for(int j = i - 1; j > -1; j--) {
+          if(delegated_po3_[j]) {
+            continue;
+          }
             // Mij.
-            i2_[l1] = start_of_row_i_in_M + j;
+            i2_[l1] = start_of_row_i_in_M + compact_po3_[j];
             // If Mij != 0 then process.
             if(Mlb_[i2_[l1]]) {
               // Mkj.
               if(k >= j) {
-                i1_[l1] = start_of_row_k_in_M + j;
+                i1_[l1] = start_of_row_k_in_M + compact_po3_[j];
               }
               // Mjk.
               else {
-                i1_[l1] = j * (j + 1) / 2 + k;
+                i1_[l1] = row_start_po3_[j] + compact_po3_[k];
               }
 
               // Record assignment to Mjk or Mkj.
@@ -885,13 +918,13 @@ void shift::core::solver::RNCA::RecordOperations() {
           // Process pointers for Mik += Mii*Bik.
 
           // Mik.
-          i1_[l1] = start_of_row_i_in_M + k;
+          i1_[l1] = start_of_row_i_in_M + compact_po3_[k];
 
           // Record assignment to Mik.
           Mlb_[i1_[l1]] = true;
 
           // Mii.
-          i2_[l1] = start_of_row_i_in_M + i;
+          i2_[l1] = start_of_row_i_in_M + compact_po3_[i];
 
           // Bik.
           i3_[l1] = k_index_in_B;
@@ -899,13 +932,13 @@ void shift::core::solver::RNCA::RecordOperations() {
 
           // Process pointers for Mkk += Mik*Bik.
           // Mkk.
-          i1_[l1] = start_of_row_k_in_M + k;
+          i1_[l1] = start_of_row_k_in_M + compact_po3_[k];
 
           // Record assignment to Mkk.
           Mlb_[i1_[l1]] = true;
 
           // Mik.
-          i2_[l1] = start_of_row_i_in_M + k;
+          i2_[l1] = start_of_row_i_in_M + compact_po3_[k];
 
           // Bik.
           i3_[l1] = k_index_in_B;
@@ -930,7 +963,7 @@ void shift::core::solver::RNCA::RecordOperations() {
           k = non_coupled_list[j];
 
           // If true, a fill has turned variable into coupled.
-          if(Mlb_[start_of_row_i_in_M + k]) {
+          if(Mlb_[start_of_row_i_in_M + compact_po3_[k]]) {
             // Add to end of coupled list.
             coupled_list[coupled_dq_count] = k;
             coupled_dq_count++;
@@ -948,7 +981,7 @@ void shift::core::solver::RNCA::RecordOperations() {
             // decremented.
             j--;
 
-          } // end if(im[start_of_row_i_in_M + k]).
+          } // end if(im[start_of_row_i_in_M + compact_po3_[k]]).
 
           // Move on to next variable in list.
           j++;
@@ -960,8 +993,11 @@ void shift::core::solver::RNCA::RecordOperations() {
       // This block sets pointers for forward elimination/back substitution.
       // Index over the row i entries in M, starting left of diagonal.
       for(int j = i - 1; j > -1; j--) {
+          if(delegated_po3_[j]) {
+            continue;
+          }
         // Mij.
-        int pMij = start_of_row_i_in_M + j;
+        int pMij = start_of_row_i_in_M + compact_po3_[j];
 
         // If Mij != 0, some operations are required.
         if(Mlb_[pMij]) {
@@ -981,22 +1017,28 @@ void shift::core::solver::RNCA::RecordOperations() {
 
       // Index over the row i entries in M, starting left of the diagonal.
       for(int j = i - 1; j >= 0; j--) {
+          if(delegated_po3_[j]) {
+            continue;
+          }
         // If Mij != 0 then process.
-        if(Mlb_[start_of_row_i_in_M + j]) {
+        if(Mlb_[start_of_row_i_in_M + compact_po3_[j]]) {
           // Mij.
-          i5_[l2] = start_of_row_i_in_M + j;
-          int start_of_row_j_in_M = j * (j + 1) / 2;
+          i5_[l2] = start_of_row_i_in_M + compact_po3_[j];
+          int start_of_row_j_in_M = row_start_po3_[j];
 
           // Index over the row j entries in M, starting at j.
           for(int k = j; k > -1; k--) {
+          if(delegated_po3_[k]) {
+            continue;
+          }
             // Pointer to Mik, but Mik may be zero. Only store it when it is
             // processed, i8_ is sized by CountOperations for nonzero Mik only.
-            const int pMik = start_of_row_i_in_M + k;
+            const int pMik = start_of_row_i_in_M + compact_po3_[k];
             // If Mik != 0 then process.
             if(Mlb_[pMik]) {
               i8_[l3] = pMik;
               // Mjk.
-              i6_[l3] = start_of_row_j_in_M + k;
+              i6_[l3] = start_of_row_j_in_M + compact_po3_[k];
               Mlb_[i6_[l3]] = true;
 
               // Mij.
@@ -1018,7 +1060,7 @@ void shift::core::solver::RNCA::RecordOperations() {
 
           // Now done with i5[l2] so can move on to next term.
           l2++;
-        } // end if (im[start_of_row_i_in_M + j]).
+        } // end if (im[start_of_row_i_in_M + compact_po3_[j]]).
       }   // end for (j = i-1; j >=0; j--).
     }     // end if (!depend[i]).
   }       // end for (i = n-1; i >= 0; i--).
@@ -1602,8 +1644,13 @@ void shift::core::solver::RNCA::SetupRHS() {
     }
   }
 
-  /* g <- C{-T} * (g + \tilde{v}^T p - m\gamma) (carried out in PO1) */
+  /* g <- C{-T} * (g + \tilde{v}^T p - m\gamma) (carried out in PO1); a
+  condensed body's wrench, once the wrenches below it are in, takes the
+  elimination of its elastic coordinates */
   for(int j = (int)non_rigid_joint_count - 1; j > -1; j--) {
+    if(!condensed_.empty() && condensed_of_entry_[j] > -1) {
+      CondenseBody(condensed_[condensed_of_entry_[j]]);
+    }
     int i = pcl_compressed[j];
     if(i > -1) {
       g_[i].m0 += g_[j].m0;
@@ -1860,6 +1907,7 @@ void shift::core::solver::RNCA::SetupMassMatrix() {
     }
   }
 
+  AddCondensedInertias();
   SetElasticMomenta();
 
   /* use inverse permutation to save terms computed in PO1 order and
@@ -1872,10 +1920,10 @@ void shift::core::solver::RNCA::SetupMassMatrix() {
       m_3 = pv_31[j];
       // m_1 = j;
       // ks_1 = (m_1 * (m_1 + 1)) / 2;
-      ks_3 = (m_3 * (m_3 + 1)) / 2;
+      ks_3 = row_start_po3_[m_3];
 
       // k_1 = ks_1 + m_1;
-      k_3 = ks_3 + m_3;
+      k_3 = ks_3 + compact_po3_[m_3];
       if(is_rotation[j]) {
         Ml_[k_3] += ksl_dot_cs(&mh_product_[j], &dhva.h[j]);
       } else {
@@ -1886,11 +1934,24 @@ void shift::core::solver::RNCA::SetupMassMatrix() {
 
       int i = pcl_dq[j];
       while(i > -1) {
+        /* the pairs of one flexible body's elastic coordinates are its
+        elastic block, AddElasticMassTerms */
+        if(elastic_body_of_dq_[j] > -1 &&
+           elastic_body_of_dq_[i] == elastic_body_of_dq_[j]) {
+          i = pcl_dq[i];
+          continue;
+        }
+        /* the elastic coordinates of a condensed body, which the walk from
+        a body hanging at its frame passes: no row, no column */
+        if(delegated_dq_[i]) {
+          i = pcl_dq[i];
+          continue;
+        }
         int i_3 = pv_31[i];
         if(m_3 > i_3) {
-          k_3 = ks_3 + i_3;
+          k_3 = ks_3 + compact_po3_[i_3];
         } else {
-          k_3 = (i_3 * (i_3 + 1)) / 2 + pv_31[j];
+          k_3 = row_start_po3_[i_3] + compact_po3_[m_3];
         }
         if(is_rotation[i]) {
           Ml_[k_3] += ksl_dot_cs(&mh_product_[j], &dhva.h[i]);
@@ -1908,6 +1969,8 @@ void shift::core::solver::RNCA::SetupMassMatrix() {
 
 void shift::core::solver::RNCA::SetupMassMatrixAndRecordFills() {
   assert(context_);
+  /* the permutation may have changed (Jacobian::Analyze) */
+  UpdateCompactIndices();
   const auto& dhva = context_->get_dhva();
   const size_t non_rigid_joint_count = context_->get_non_rigid_joint_count();
   const auto& pcl_compressed = context_->get_pcl_compressed();
@@ -1996,6 +2059,7 @@ void shift::core::solver::RNCA::SetupMassMatrixAndRecordFills() {
     }
   }
 
+  AddCondensedInertias();
   SetElasticMomenta();
 
   /* use inverse permutation to save terms computed in PO1 order and
@@ -2008,10 +2072,10 @@ void shift::core::solver::RNCA::SetupMassMatrixAndRecordFills() {
       m_3 = pv_31[j];
       // m_1 = j;
       // ks_1 = (m_1 * (m_1 + 1)) / 2;
-      ks_3 = (m_3 * (m_3 + 1)) / 2;
+      ks_3 = row_start_po3_[m_3];
 
       // k_1 = ks_1 + m_1;
-      k_3 = ks_3 + m_3;
+      k_3 = ks_3 + compact_po3_[m_3];
       Mlb_[k_3] = true;
 
       if(is_rotation[j]) {
@@ -2024,11 +2088,24 @@ void shift::core::solver::RNCA::SetupMassMatrixAndRecordFills() {
 
       int i = pcl_dq[j];
       while(i > -1) {
+        /* the pairs of one flexible body's elastic coordinates are its
+        elastic block, AddElasticMassTerms */
+        if(elastic_body_of_dq_[j] > -1 &&
+           elastic_body_of_dq_[i] == elastic_body_of_dq_[j]) {
+          i = pcl_dq[i];
+          continue;
+        }
+        /* the elastic coordinates of a condensed body, which the walk from
+        a body hanging at its frame passes: no row, no column */
+        if(delegated_dq_[i]) {
+          i = pcl_dq[i];
+          continue;
+        }
         int i_3 = pv_31[i];
         if(m_3 > i_3) {
-          k_3 = ks_3 + i_3;
+          k_3 = ks_3 + compact_po3_[i_3];
         } else {
-          k_3 = (i_3 * (i_3 + 1)) / 2 + pv_31[j];
+          k_3 = row_start_po3_[i_3] + compact_po3_[m_3];
         }
         Mlb_[k_3] = true;
 
@@ -2221,13 +2298,19 @@ bool shift::core::solver::RNCA::Solve(const double t,
   once equations of motion verified */
   /* heap allocated, a dense dq_count^2 array overflows the stack for large
   models (e.g. 500 free bodies) */
-  std::vector<double> Ml(dq_count_ * dq_count_);
+  std::vector<double> Ml(dq_count_ * dq_count_, 0.0);
   for(unsigned int i = 0; i < dq_count_; i++) {
-    int istart = i * (i + 1) / 2;
+    if(delegated_po3_[i]) {
+      continue;
+    }
+    int istart = row_start_po3_[i];
     for(unsigned int j = 0; j < i + 1; j++) {
-      Ml[i * dq_count_ + j] = Ml_[istart + j];
+      if(delegated_po3_[j]) {
+        continue;
+      }
+      Ml[i * dq_count_ + j] = Ml_[istart + compact_po3_[j]];
       if(i != j) {
-        Ml[j * dq_count_ + i] = Ml_[istart + j];
+        Ml[j * dq_count_ + i] = Ml_[istart + compact_po3_[j]];
       }
     }
   }
@@ -2253,6 +2336,7 @@ bool shift::core::solver::RNCA::Solve(const double t,
 
   Factor();
   ForwardBackwardSubstitution();
+  SolveCondensed();
   if(SolveDelegated()) {
     return true;
   }
@@ -2647,6 +2731,7 @@ void shift::core::solver::RNCA::SetupElasticLookup() {
   entry_of_dq_.assign(dq_count_, -1);
   slot_of_entry_.assign(entry_count, -1);
   slots_of_body_.assign(elastic_bodies.size(), {});
+  elastic_pattern_.assign(elastic_bodies.size(), {});
   mhe_.clear();
   if(!has_elastic_) {
     return;
@@ -2677,6 +2762,29 @@ void shift::core::solver::RNCA::SetupElasticLookup() {
         slots_of_body_[e].push_back((int)k);
       }
     }
+    const unsigned int n = body->get_elastic_count();
+    if(n > 0 && delegated_dq_[dq_index]) {
+      continue; /* condensed, or solved by another solver: no block */
+    }
+    std::vector<bool>& pattern = elastic_pattern_[e];
+    pattern.assign(size_t(n) * n, false);
+    for(unsigned int l = 0; l < n; l++) {
+      for(unsigned int m = 0; m < n; m++) {
+        pattern[size_t(l) * n + m] = body->is_mass_ee_coupled(l, m);
+      }
+    }
+    for(int k : slots_of_body_[e]) {
+      std::vector<unsigned int> columns;
+      if(!body->NodeElasticCoordinates(slots[k].node, &columns)) {
+        pattern.assign(size_t(n) * n, true);
+        break;
+      }
+      for(unsigned int l : columns) {
+        for(unsigned int m : columns) {
+          pattern[size_t(l) * n + m] = true;
+        }
+      }
+    }
   }
   mhe_.assign(context_->get_dhva().he.size(),
               ksl_coscrew(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
@@ -2688,7 +2796,7 @@ int shift::core::solver::RNCA::MassIndex(int a, int b) const {
   const int b_3 = pv_31[b];
   const int high = a_3 > b_3 ? a_3 : b_3;
   const int low = a_3 > b_3 ? b_3 : a_3;
-  return (high * (high + 1)) / 2 + low;
+  return row_start_po3_[high] + compact_po3_[low];
 }
 
 int shift::core::solver::RNCA::EnteredNodeSlot(int c, int i) const {
@@ -2769,10 +2877,10 @@ void shift::core::solver::RNCA::AddElasticMassTerms(bool record_fills) {
       h_k^T M^c_k h_k: the diagonal, then up the chain of its coordinates */
       const auto body = bodies[elastic_bodies[e]];
       const int n = (int)body->get_elastic_count();
-      const double* mass_ee = body->get_mass_ee();
+      const SparseSymmetric& mass_ee = *body->get_mass_ee();
       const int m = elastic_mode_of_dq_[j];
       auto block = [&](int l) {
-        double value = mass_ee[l * n + m];
+        double value = mass_ee.Value(l, m);
         for(int k : slots_of_body_[e]) {
           value += ksl_dot_cs(&mhe_[slots[k].he_offset + m],
                               &dhva.he[slots[k].he_offset + l]);
@@ -2780,8 +2888,12 @@ void shift::core::solver::RNCA::AddElasticMassTerms(bool record_fills) {
         return value;
       };
       add(j, j, block(m));
+      const std::vector<bool>& pattern = elastic_pattern_[e];
       while(i > -1 && elastic_body_of_dq_[i] == e) {
-        add(i, j, block(elastic_mode_of_dq_[i]));
+        const int l = elastic_mode_of_dq_[i];
+        if(pattern[size_t(l) * n + m]) {
+          add(i, j, block(l));
+        }
         c = i;
         i = pcl_dq[i];
       }
@@ -2790,7 +2902,7 @@ void shift::core::solver::RNCA::AddElasticMassTerms(bool record_fills) {
     slot the walk entered it by */
     int slot = -1;
     while(i > -1) {
-      if(elastic_body_of_dq_[i] > -1) {
+      if(elastic_body_of_dq_[i] > -1 && !delegated_dq_[i]) {
         if(elastic_body_of_dq_[c] != elastic_body_of_dq_[i]) {
           slot = EnteredNodeSlot(c, i);
         }
@@ -2930,6 +3042,8 @@ bool shift::core::solver::RNCA::Residual(const double t,
       r[pv_13[i]] = r_po3[i];
     }
   }
+  /* the rows of the condensed bodies, and the full equations of the rest */
+  CondensedResidual(ddq, r);
 
   /* the velocity constraints, [B_di I] dq, each dependent row of B a 1 at
   its own variable and the entries of b3 at the independent variables */
@@ -3240,6 +3354,12 @@ bool shift::core::solver::RNCA::FactorIterationMatrix(
     }
   }
 
+  /* the condensed bodies: their elastic blocks factored, their couplings
+  eliminated */
+  if(FactorCondensedIteration(tangents, c, k)) {
+    return true;
+  }
+
   if(FactorIterationEntries()) {
     return true;
   }
@@ -3265,6 +3385,9 @@ bool shift::core::solver::RNCA::SolveIterationMatrix(
   const std::vector<int> cb3 = jacobian.get_cb3();
   const double* value = iteration_factors_.data();
   const double* b = value + iteration_slot_count_;
+
+  /* the elastic right-hand sides of the condensed bodies eliminated */
+  SolveCondensedBefore(rhs);
 
   /* the right-hand sides in permutation order 3: f of the rows of the
   velocities, g of the constraint rows of the dependent variables */
@@ -3331,5 +3454,514 @@ bool shift::core::solver::RNCA::SolveIterationMatrix(
       rhs[dq_count_ + m++] = la[i];
     }
   }
+  SolveCondensedAfter(rhs);
   return false;
+}
+
+void shift::core::solver::RNCA::CondensedResidual(
+  const std::vector<double>& ddq, std::vector<double>& r) {
+  if(condensed_.empty()) {
+    return;
+  }
+  const auto& mass_be = context_->get_elastic_mass_be();
+  std::vector<int> path;
+  std::vector<ksl_screw_t> screws;
+  for(Condensed& c : condensed_) {
+    /* a_b, the frame's acceleration less its quadratic part */
+    context_->GetLoadPath(c.body, path, screws);
+    double a[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    for(size_t l = 0; l < path.size(); l++) {
+      for(int i = 0; i < 6; i++) {
+        a[i] += screws[l].at[i] * ddq[path[l]];
+      }
+    }
+    /* r_e = B^T a_b + M_ee eta_ddot - r */
+    c.mass_ee->Multiply(&ddq[c.dq], c.z.data());
+    for(int m = 0; m < c.n; m++) {
+      double value = c.z[m] - c.r[m];
+      for(int i = 0; i < 6; i++) {
+        value += mass_be[c.dq + m].at[i] * a[i];
+      }
+      r[c.dq + m] = value;
+      c.z[m] = value;
+    }
+    /* the rows on the path take h_l^T B M_ee^-1 r_e */
+    c.factor.Solve(c.z.data());
+    double w[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    for(int m = 0; m < c.n; m++) {
+      for(int i = 0; i < 6; i++) {
+        w[i] += mass_be[c.dq + m].at[i] * c.z[m];
+      }
+    }
+    for(size_t l = 0; l < path.size(); l++) {
+      double value = 0.0;
+      for(int i = 0; i < 6; i++) {
+        value += screws[l].at[i] * w[i];
+      }
+      r[path[l]] += value;
+    }
+  }
+}
+
+bool shift::core::solver::RNCA::FactorCondensedIteration(
+  const Tangents& tangents, double c_scale, double k_scale) {
+  if(condensed_.empty()) {
+    return false;
+  }
+  const auto& mass_be = context_->get_elastic_mass_be();
+  for(Condensed& c : condensed_) {
+    auto in_range = [&](int dq) { return dq >= c.dq && dq < c.dq + c.n; };
+    const SparseSymmetric* m_ee = c.mass_ee;
+
+    /* S_ee = M_ee + c C + k K, in the union of the patterns */
+    std::vector<std::pair<const SparseSymmetric*, double>> parts;
+    for(const auto& block : tangents.get_elastic_blocks()) {
+      if(block.dq == c.dq) {
+        parts.push_back({block.stiffness, k_scale});
+        parts.push_back({block.damping, c_scale});
+      } else if(in_range(block.dq)) {
+        throw shift::core::Exception(
+          "RNCA: an elastic block starts inside the elastic coordinates of a "
+          "condensed body");
+      }
+    }
+    std::vector<const SparseSymmetric*> patterns = {m_ee};
+    for(const auto& part : parts) {
+      if(part.first && part.first->size() == (unsigned int)c.n) {
+        patterns.push_back(part.first);
+      }
+    }
+    SparseSymmetric& S = c.iteration;
+    bool fits = S.size() == (unsigned int)c.n;
+    for(size_t p = 0; fits && p < patterns.size(); p++) {
+      const SparseSymmetric& a = *patterns[p];
+      for(unsigned int l = 0; fits && l < a.size(); l++) {
+        for(size_t e = a.row_start()[l]; e < a.row_start()[l + 1]; e++) {
+          if(S.Find(l, a.columns()[e]) < 0) {
+            fits = false;
+            break;
+          }
+        }
+      }
+    }
+    if(!fits) {
+      S.SetUnion(patterns);
+    }
+    S.SetZero();
+    std::vector<double>& values = S.values();
+    auto add_matrix = [&](const SparseSymmetric& a, double scale) {
+      for(unsigned int l = 0; l < a.size(); l++) {
+        for(size_t e = a.row_start()[l]; e < a.row_start()[l + 1]; e++) {
+          values[S.Find(l, a.columns()[e])] += scale * a.values()[e];
+        }
+      }
+    };
+    add_matrix(*m_ee, 1.0);
+    for(const auto& part : parts) {
+      if(part.first && part.second != 0.0) {
+        add_matrix(*part.first, part.second);
+      }
+    }
+    /* entries between its coordinates given one by one */
+    auto add_entries = [&](const std::vector<Tangents::JointEntry>& entries,
+                           double scale) {
+      for(const auto& entry : entries) {
+        if(scale == 0.0 || !in_range(entry.dq_a) || !in_range(entry.dq_b)) {
+          continue;
+        }
+        const long lm = S.Find(entry.dq_a - c.dq, entry.dq_b - c.dq);
+        if(lm > -1) {
+          values[lm] += scale * entry.value;
+        }
+      }
+    };
+    add_entries(tangents.get_joint_stiffness(), k_scale);
+    add_entries(tangents.get_joint_damping(), c_scale);
+    if(!c.iteration_factor.Factor(S)) {
+      SHIFT_DEBUG("RNCA: the elastic block of the iteration matrix of a "
+                  "condensed flexible body has a zero pivot");
+      return true;
+    }
+
+    /* the couplings, the body's own first: W (rows) and V (columns), M_be
+    for the body */
+    c.couplings.clear();
+    auto coupling = [&](int load_index) -> CondensedCoupling& {
+      for(CondensedCoupling& found : c.couplings) {
+        if(found.load_index == load_index) {
+          return found;
+        }
+      }
+      CondensedCoupling added;
+      added.load_index = load_index;
+      added.w.assign(6 * size_t(c.n), 0.0);
+      added.v.assign(6 * size_t(c.n), 0.0);
+      c.couplings.push_back(std::move(added));
+      return c.couplings.back();
+    };
+    {
+      CondensedCoupling& own = coupling(c.body);
+      for(int m = 0; m < c.n; m++) {
+        for(int i = 0; i < 6; i++) {
+          own.w[size_t(m) * 6 + i] = mass_be[c.dq + m].at[i];
+          own.v[size_t(m) * 6 + i] = mass_be[c.dq + m].at[i];
+        }
+      }
+    }
+    auto add_coupling =
+      [&](const std::vector<Tangents::ElasticBodyEntry>& entries,
+          double scale, bool row) {
+        for(const auto& entry : entries) {
+          if(scale == 0.0 || !in_range(entry.dq) || entry.load_index < 0) {
+            continue;
+          }
+          CondensedCoupling& found = coupling(entry.load_index);
+          std::vector<double>& target = row ? found.w : found.v;
+          for(int i = 0; i < 6; i++) {
+            target[size_t(entry.dq - c.dq) * 6 + i] += scale * entry.values[i];
+          }
+        }
+      };
+    add_coupling(tangents.get_elastic_body_stiffness(), k_scale, true);
+    add_coupling(tangents.get_elastic_body_damping(), c_scale, true);
+    add_coupling(tangents.get_body_elastic_stiffness(), k_scale, false);
+    add_coupling(tangents.get_body_elastic_damping(), c_scale, false);
+    for(CondensedCoupling& b : c.couplings) {
+      context_->GetLoadPath(b.load_index, b.path, b.screws);
+      b.y.assign(6 * size_t(c.n), 0.0);
+      for(int i = 0; i < 6; i++) {
+        for(int m = 0; m < c.n; m++) {
+          c.column[m] = b.w[size_t(m) * 6 + i];
+        }
+        c.iteration_factor.Solve(c.column.data());
+        for(int m = 0; m < c.n; m++) {
+          b.y[size_t(m) * 6 + i] = c.column[m];
+        }
+      }
+    }
+
+    /* the velocities on the paths: -h^T V_a^T Y_b h, and for the body's own
+    pair the condensed mass matrix's -B M_ee^-1 B^T taken out */
+    for(const CondensedCoupling& a : c.couplings) {
+      for(const CondensedCoupling& b : c.couplings) {
+        double z[36];
+        for(int i = 0; i < 6; i++) {
+          for(int j = 0; j < 6; j++) {
+            double sum = 0.0;
+            for(int m = 0; m < c.n; m++) {
+              sum += a.v[size_t(m) * 6 + i] * b.y[size_t(m) * 6 + j];
+            }
+            z[i * 6 + j] = -sum;
+            if(a.load_index == c.body && b.load_index == c.body) {
+              z[i * 6 + j] -= c.s[i * 6 + j];
+            }
+          }
+        }
+        for(size_t l = 0; l < a.path.size(); l++) {
+          double row[6];
+          for(int j = 0; j < 6; j++) {
+            row[j] = 0.0;
+            for(int i = 0; i < 6; i++) {
+              row[j] += a.screws[l].at[i] * z[i * 6 + j];
+            }
+          }
+          for(size_t m = 0; m < b.path.size(); m++) {
+            double value = 0.0;
+            for(int j = 0; j < 6; j++) {
+              value += row[j] * b.screws[m].at[j];
+            }
+            AddIterationEntry(a.path[l], b.path[m], value);
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+void shift::core::solver::RNCA::SolveCondensedBefore(std::vector<double>& rhs) {
+  for(Condensed& c : condensed_) {
+    for(int m = 0; m < c.n; m++) {
+      c.z[m] = rhs[c.dq + m];
+      rhs[c.dq + m] = 0.0;
+    }
+    c.iteration_factor.Solve(c.z.data());
+    for(const CondensedCoupling& a : c.couplings) {
+      double w[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+      for(int m = 0; m < c.n; m++) {
+        for(int i = 0; i < 6; i++) {
+          w[i] += a.v[size_t(m) * 6 + i] * c.z[m];
+        }
+      }
+      for(size_t l = 0; l < a.path.size(); l++) {
+        double value = 0.0;
+        for(int i = 0; i < 6; i++) {
+          value += a.screws[l].at[i] * w[i];
+        }
+        rhs[a.path[l]] -= value;
+      }
+    }
+  }
+}
+
+void shift::core::solver::RNCA::SolveCondensedAfter(std::vector<double>& rhs) {
+  for(Condensed& c : condensed_) {
+    for(const CondensedCoupling& b : c.couplings) {
+      double t[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+      for(size_t l = 0; l < b.path.size(); l++) {
+        for(int i = 0; i < 6; i++) {
+          t[i] += b.screws[l].at[i] * rhs[b.path[l]];
+        }
+      }
+      for(int m = 0; m < c.n; m++) {
+        for(int i = 0; i < 6; i++) {
+          c.z[m] -= b.y[size_t(m) * 6 + i] * t[i];
+        }
+      }
+    }
+    for(int m = 0; m < c.n; m++) {
+      rhs[c.dq + m] = c.z[m];
+    }
+  }
+}
+
+void shift::core::solver::RNCA::UpdateCompactIndices() {
+  const auto& pv_31 = context_->get_jacobian().get_pv31();
+  delegated_po3_.assign(dq_count_, false);
+  for(unsigned int l = 0; l < dq_count_; l++) {
+    delegated_po3_[pv_31[l]] = delegated_dq_[l];
+  }
+  compact_po3_.assign(dq_count_, -1);
+  row_start_po3_.assign(dq_count_, delegated_index_);
+  int c = 0;
+  for(unsigned int i = 0; i < dq_count_; i++) {
+    if(!delegated_po3_[i]) {
+      compact_po3_[i] = c;
+      row_start_po3_[i] = (c * (c + 1)) / 2;
+      c++;
+    }
+  }
+  assert(c == (int)compact_count_);
+}
+
+void shift::core::solver::RNCA::SetupCondensed() {
+  const auto& elastic_bodies = context_->get_elastic_bodies();
+  const auto& bodies = context_->get_active_articulated_bodies();
+  const auto& slots = context_->get_node_slots();
+  const auto& pcl_compressed = context_->get_pcl_compressed();
+  const auto& has_mass = context_->get_has_mass_array();
+  const size_t entry_count = context_->get_non_rigid_joint_count();
+
+  /* the coordinates condensed by an earlier Initialize are RNCA's again */
+  for(const Condensed& c : condensed_) {
+    for(int m = 0; m < c.n; m++) {
+      delegated_dq_[c.dq + m] = false;
+    }
+  }
+  condensed_.clear();
+  condensed_dq_.assign(dq_count_, false);
+  condensed_of_entry_.assign(entry_count, -1);
+  dense_inertia_.assign(entry_count, std::array<double, 36>{});
+  has_dense_inertia_.assign(entry_count, 0);
+  dense_entries_.clear();
+
+  std::vector<char> has_child(entry_count, 0), is_slot(entry_count, 0);
+  for(size_t j = 0; j < entry_count; j++) {
+    if(pcl_compressed[j] > -1) {
+      has_child[pcl_compressed[j]] = 1;
+    }
+  }
+  for(const auto& slot : slots) {
+    is_slot[slot.index] = 1;
+  }
+  for(int i : elastic_bodies) {
+    const auto body = bodies[i];
+    const int j = body->get_va_index();
+    const int n = (int)body->get_elastic_count();
+    const int dq = body->get_elastic_dq_index();
+    if(!condense_ || n == 0 || delegated_body_[j] ||
+       !body->has_constant_mass_ee()) {
+      continue;
+    }
+    /* its elastic coordinates are in no substructure */
+    bool eligible = true;
+    for(const auto& substructure : context_->get_jacobian().get_substructures()) {
+      const int first = (int)substructure.get_dq_offset();
+      const int last = first + (int)substructure.get_dq_count();
+      if(dq < last && dq + n > first) {
+        eligible = false;
+      }
+    }
+    /* nothing with mass or children at its node slots */
+    Condensed c;
+    for(size_t k = 0; k < slots.size(); k++) {
+      if(slots[k].body != body) {
+        continue;
+      }
+      if(has_mass[slots[k].index] || has_child[slots[k].index]) {
+        eligible = false;
+      }
+      c.slots.push_back((int)k);
+    }
+    /* it hangs from no node: its frame moves with the joints above it */
+    for(int a = pcl_compressed[j]; a > -1; a = pcl_compressed[a]) {
+      if(is_slot[a]) {
+        eligible = false;
+      }
+    }
+    /* a singular M_ee is left to the general path, which reports it */
+    if(!eligible || !c.factor.Factor(*body->get_mass_ee())) {
+      continue;
+    }
+    c.body = j;
+    c.dq = dq;
+    c.n = n;
+    c.mass_ee = body->get_mass_ee();
+    c.r.assign(n, 0.0);
+    c.y.assign(n, 0.0);
+    c.y_b.assign(6 * size_t(n), 0.0);
+    c.column.assign(n, 0.0);
+    c.z.assign(n, 0.0);
+    for(int m = 0; m < n; m++) {
+      delegated_dq_[dq + m] = true;
+      condensed_dq_[dq + m] = true;
+    }
+    condensed_of_entry_[j] = (int)condensed_.size();
+    condensed_.push_back(std::move(c));
+    std::stringstream ss;
+    ss << "RNCA: flexible body '" << body->get_name() << "' condensed, "
+       << n << " elastic coordinates, envelope of M_ee "
+       << condensed_.back().factor.envelope_size() << " entries";
+    SHIFT_DEBUG(ss.str());
+  }
+}
+
+void shift::core::solver::RNCA::CondenseBody(Condensed& c) {
+  const auto& dhva = context_->get_dhva();
+  const auto& slots = context_->get_node_slots();
+  const auto& mass_be = context_->get_elastic_mass_be();
+  const auto& bias_e = context_->get_elastic_bias_e();
+  const auto& f = context_->get_joint_working_forces();
+  const int j = c.body;
+  const int n = c.n;
+
+  /* r = f_e + b_e - B^T aq_b + sum_k h_k^T g_k, y = M_ee^-1 r */
+  for(int m = 0; m < n; m++) {
+    const int l = c.dq + m;
+    double r = f[l] + bias_e[l] - ksl_dot_cs(&mass_be[l], &dhva.aq[j]);
+    for(int k : c.slots) {
+      r += ksl_dot_cs(&g_[slots[k].index], &dhva.he[slots[k].he_offset + m]);
+    }
+    c.r[m] = r;
+    c.y[m] = r;
+  }
+  c.factor.Solve(c.y.data());
+  /* Y = M_ee^-1 B^T, by column */
+  for(int col = 0; col < 6; col++) {
+    for(int m = 0; m < n; m++) {
+      c.column[m] = mass_be[c.dq + m].at[col];
+    }
+    c.factor.Solve(c.column.data());
+    for(int m = 0; m < n; m++) {
+      c.y_b[size_t(m) * 6 + col] = c.column[m];
+    }
+  }
+  /* -B Y and the wrench -B y */
+  for(int row = 0; row < 6; row++) {
+    double wrench = 0.0;
+    double s[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    for(int m = 0; m < n; m++) {
+      const double b = mass_be[c.dq + m].at[row];
+      wrench += b * c.y[m];
+      const double* y_b = &c.y_b[size_t(m) * 6];
+      for(int col = 0; col < 6; col++) {
+        s[col] += b * y_b[col];
+      }
+    }
+    g_[j].at[row] -= wrench;
+    for(int col = 0; col < 6; col++) {
+      c.s[row * 6 + col] = -s[col];
+    }
+  }
+}
+
+void shift::core::solver::RNCA::AddCondensedInertias() {
+  if(condensed_.empty()) {
+    return;
+  }
+  const auto& dhva = context_->get_dhva();
+  const auto& pcl_compressed = context_->get_pcl_compressed();
+  const auto& joint_dof_compressed = context_->get_joint_dof_compressed();
+  const auto& dq_lookup_compressed = context_->get_dq_lookup_compressed();
+  const auto& is_rotation = context_->get_is_rotation();
+
+  for(int a : dense_entries_) {
+    dense_inertia_[a].fill(0.0);
+    has_dense_inertia_[a] = 0;
+  }
+  dense_entries_.clear();
+  for(const Condensed& c : condensed_) {
+    for(int a = c.body; a > -1; a = pcl_compressed[a]) {
+      if(!has_dense_inertia_[a]) {
+        has_dense_inertia_[a] = 1;
+        dense_entries_.push_back(a);
+      }
+      for(int k = 0; k < 36; k++) {
+        dense_inertia_[a][k] += c.s[k];
+      }
+    }
+  }
+  /* (M^c + S^c) h: the products of the rest are already formed */
+  for(int a : dense_entries_) {
+    const double* S = dense_inertia_[a].data();
+    for(unsigned int d = 0; d < joint_dof_compressed[a]; d++) {
+      const int k = dq_lookup_compressed[a] + (int)d;
+      ksl_screw_t h = dhva.h[k];
+      if(!is_rotation[k]) {
+        h.m3 = 0.0;
+        h.m4 = 0.0;
+        h.m5 = 0.0;
+      }
+      for(int row = 0; row < 6; row++) {
+        double sum = 0.0;
+        for(int col = 0; col < 6; col++) {
+          sum += S[row * 6 + col] * h.at[col];
+        }
+        mh_product_[k].at[row] += sum;
+      }
+    }
+  }
+}
+
+void shift::core::solver::RNCA::SolveCondensed() {
+  if(condensed_.empty()) {
+    return;
+  }
+  const auto& dhva = context_->get_dhva();
+  const auto& pcl_compressed = context_->get_pcl_compressed();
+  const auto& joint_dof_compressed = context_->get_joint_dof_compressed();
+  const auto& dq_lookup_compressed = context_->get_dq_lookup_compressed();
+  const auto& is_rotation = context_->get_is_rotation();
+  auto& ddq = context_->get_ddq();
+  for(const Condensed& c : condensed_) {
+    /* the frame's acceleration less its quadratic part */
+    double a[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    for(int e = c.body; e > -1; e = pcl_compressed[e]) {
+      for(unsigned int d = 0; d < joint_dof_compressed[e]; d++) {
+        const int k = dq_lookup_compressed[e] + (int)d;
+        const int top = is_rotation[k] ? 6 : 3;
+        for(int r = 0; r < top; r++) {
+          a[r] += dhva.h[k].at[r] * ddq[k];
+        }
+      }
+    }
+    for(int m = 0; m < c.n; m++) {
+      const double* y_b = &c.y_b[size_t(m) * 6];
+      double value = c.y[m];
+      for(int r = 0; r < 6; r++) {
+        value -= y_b[r] * a[r];
+      }
+      ddq[c.dq + m] = value;
+    }
+  }
 }
