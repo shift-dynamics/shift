@@ -309,6 +309,11 @@ void shift::core::body::Ancf::DeclareParameters() {
                    "damps the higher modes in proportion to their "
                    "frequency (default 0)",
                    false);
+  DeclareParameter("color", &color_,
+                   "color [r, g, b] (linear, 0 to 1) the viewer draws the "
+                   "body in; default: the viewer's",
+                   false)
+    .set_row_dim(-1);
   DeclareParameter("clamped_root", &clamped_root_,
                    "whether the slope of the root node (the node nearest "
                    "the reference frame) is fixed in the reference frame; "
@@ -905,6 +910,16 @@ void shift::core::body::Ancf::BuildElastic(Frame* reference,
   }
   if(!(damping_ratio_ >= 0.0)) {
     fail("damping_ratio must not be negative");
+  }
+  if(!color_.empty()) {
+    if(color_.size() != 3) {
+      fail("color must be [r, g, b]");
+    }
+    for(double c : color_) {
+      if(!(c >= 0.0 && c <= 1.0)) {
+        fail("color must be between 0 and 1");
+      }
+    }
   }
   for(const char* key : {"inertia", "center_of_mass"}) {
     if(auto value = Find(key); value && value->is_loaded_from_file()) {

@@ -115,7 +115,8 @@ an image::
   build/shift/main/shift examples/flex/rope_over_pipe.json --image rope.png \
     --time 2 --view 55,20
 
-``pipe.obj`` draws the pipe, in the orange paint of ``pipe.mtl``.
+``pipe.obj`` draws the pipe, in the orange paint of ``pipe.mtl``; the
+rope's ``color`` draws it blue.
 
 A strip (ANCF beam)
 ===================

@@ -593,6 +593,11 @@ public:
   double get_draw_half_height() const {
     return draw_half_height_;
   }
+  /*! \brief the color [r, g, b] (linear, 0 to 1) the viewer draws the
+   * body in, empty for the viewer's own */
+  const std::vector<double>& get_color() const {
+    return color_;
+  }
   /*! \brief whether the element is the shell (12 coordinates per node) */
   bool is_shell() const {
     return shell_;
@@ -811,6 +816,7 @@ private:
   double ea_ = 0.0, ei_ = 0.0;
   double beta_ = 0.0;
   double draw_radius_ = 0.0;
+  std::vector<double> color_; /*!< drawn, linear RGB; empty: the viewer's */
   double draw_half_width_ = 0.0, draw_half_height_ = 0.0;
   /*! the undeformed strains at each element's Gauss points of the
    * elastic forces, at k kGauss + g */
