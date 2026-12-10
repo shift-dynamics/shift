@@ -215,9 +215,8 @@ large, colored by the von Mises stress. The video runs at half speed.
 
 **ANCF bodies.** Cables, hoses and belts bend far more than a small
 deformation in a moving frame can describe. Bodies of the absolute nodal
-coordinate formulation (ANCF) take any large rotation and bending. The rope
-falls across a pipe and drapes over it, in contact with friction along its
-length.
+coordinate formulation (ANCF) take any large rotation and bending, and
+make contact with friction along their length.
 
 
 Tracked vehicles
@@ -247,14 +246,12 @@ CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).
     </video>
 
 
-This 24.1 t excavator drives on two tracks of 46 links each over dry
-sand. Each track runs around a drive
-sprocket, an idler, seven track rollers and two carrier rollers, all from STEP
-files, and each idler is pushed out by a preloaded recoil spring that keeps
-its track tensioned. The sand is a deformable soil model that sinks and
-shears under the shoes, so the tracks leave ruts. A speed controller at each
-sprocket follows a schedule: the machine settles, drives forward, turns on the
-spot to the left, drives on and stops.
+This 24.1 t excavator drives on two tracks of 46 links each over dry sand.
+Each track runs around a drive sprocket, an idler, seven track rollers and
+two carrier rollers, all from STEP files, and each idler is pushed out by a
+preloaded recoil spring that keeps its track tensioned. The sand is a
+deformable soil model that sinks and shears under the shoes, so the tracks
+leave ruts.
 
 
 Granular materials on the GPU
