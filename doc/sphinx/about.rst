@@ -270,8 +270,8 @@ Bennu, in Bennu's low gravity. The first video shows a section along the
 probe's path; the second colors the rocks by their speed. The discrete
 element method computes the contacts between the rocks with Vulkan compute
 shaders on the GPU, and couples the rocks to the bodies of the model: the
-forces of the DEM particles in contact with the probe are transmitted to it.
-See :ref:`examples` for the models.
+forces of the DEM particles in contact with the probe are transmitted to the
+probe. See :ref:`examples` for the models.
 
 
 Mobility analysis and interactive positioning
