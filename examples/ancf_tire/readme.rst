@@ -29,9 +29,10 @@ iteration matrix from the tangents. Started 0.5 mm above the ground, the
 bicubic tire touches down at 8 ms and takes 399 steps over 40 ms, its load
 on the ground rising to 5.2 kN. Most of a step is spent evaluating the
 equations: the shell elements' forces and the solves of the carcass's
-condensation. The test suite only loads it
-(``Examples/Model.Loads``), and ``AncfTire.HmmwvExample`` and
-``AncfTire.HmmwvBicubicExample`` evaluate the state derivatives once.
+condensation. The test suite runs it for
+its first three output intervals, 3 ms of the free fall, and
+``AncfTire.HmmwvExample`` and ``AncfTire.HmmwvBicubicExample`` evaluate the
+state derivatives once.
 To render the carcass::
 
   build/shift/main/shift examples/ancf_tire/ancf_tire.json --image tire.png \
