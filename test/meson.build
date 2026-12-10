@@ -326,10 +326,10 @@ stress_models = [
   'excavator/excavator_drive.json',
 ]
 
-# models for the implicit integrator: with their real moduli and Kelvin-Voigt
-# damping, the explicit integrators would take steps near 1e-8 s; they are
-# only loaded (Examples/Model.Loads)
-implicit_models = [
+# models whose implicit steps are costly (each solves the condensed carcass
+# from its tangents): run for their first three output intervals, 3 ms of
+# the tire's free fall, about 20 s (bilinear) and 60 s (bicubic) here
+short_models = [
   # the HMMWV's ANCF tire, 5400 elastic coordinates (AncfTire.HmmwvExample
   # evaluates its state derivatives)
   'ancf_tire/ancf_tire.json',
@@ -346,11 +346,11 @@ foreach model_path : example_models
   args = ['--gtest_filter=Examples/Model.Simulates/' + case]
   if model in stress_models
     benchmark(model, shift_test, args: args, suite: 'examples', timeout: 0)
-  elif model in implicit_models
+  elif model in short_models
     test(
       model,
       shift_test,
-      args: ['--gtest_filter=Examples/Model.Loads/' + case],
+      args: args + ['--time-span', '0.001'],
       suite: 'examples',
       timeout: 600,
     )
