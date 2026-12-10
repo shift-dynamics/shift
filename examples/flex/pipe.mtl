@@ -1,0 +1,5 @@
+# orange paint, so that the pipe stands apart from the grey rope
+newmtl paint
+Kd 0.72 0.22 0.02
+Pm 0.0
+Pr 0.45

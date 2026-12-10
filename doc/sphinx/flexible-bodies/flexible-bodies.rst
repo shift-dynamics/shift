@@ -974,10 +974,8 @@ line.
    :alt: a rope draped over a horizontal pipe, its ends resting on the
          ground
 
-   ``examples/flex/rope_over_pipe.json``: a rubber rope, 1.2 m long with
-   a radius of 8 mm (16 cable elements), dropped across a pipe 0.35 m
-   above the ground, at 2 s. It drapes over the pipe, and its ends rest
-   on the ground. The run takes 5 s (release build).
+   ``examples/flex/rope_over_pipe.json``: a damped rubber rope in contact
+   with a pipe and the ground, with friction.
 
 Shells (ANCF)
 -------------

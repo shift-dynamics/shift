@@ -102,18 +102,19 @@ See "Cables (ANCF)" under "Flexible Bodies" in the documentation.
 A rope over a pipe (ANCF cable contact)
 ======================================
 
-``rope_over_pipe.json`` is a rubber rope, 1.2 m long with a radius of
-8 mm (sixteen cable elements on a ``float`` joint), dropped across a
-fixed pipe of radius 50 mm whose top is 0.35 m above the ground. A
-``cable_contact`` module touches the rope to the pipe's collision geometry
-(a cylinder) and to the ground, with friction. The rope drapes over the
-pipe, and its ends come to rest on the ground. The run takes about 5 s
+``rope_over_pipe.json`` is a rubber rope of cable elements on a ``float``
+joint, dropped across a fixed pipe. A ``cable_contact`` module touches the
+rope to the pipe's collision geometry (a cylinder) and to the ground, with
+friction. The rope's ``damping_ratio`` of 0.05 (Kelvin-Voigt damping of
+its strains) lets it settle as rubber does; the implicit ``hht``
+integrator keeps the damped rope fast to run. The run takes about 3 s
 (release build). To render an image::
 
   build/shift/main/shift examples/flex/rope_over_pipe.json --image rope.png \
-    --time 2 --view 60,15
+    --time 2 --view 55,20
 
-``pipe.obj`` draws the pipe.
+``pipe.obj`` draws the pipe, in the orange paint of ``pipe.mtl``; the
+rope's ``color`` draws it blue.
 
 A strip (ANCF beam)
 ===================

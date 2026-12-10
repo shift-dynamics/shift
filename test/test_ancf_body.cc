@@ -59,6 +59,7 @@ struct CableOptions {
   std::string section_up; /*!< empty: not given */
   bool attach_tip = false; /*!< the tip frame listed in attachments */
   bool poisson_ratio = true;
+  std::string color; /*!< empty: not given */
 };
 
 static std::string CableModel(const CableOptions& o) {
@@ -80,6 +81,7 @@ static std::string CableModel(const CableOptions& o) {
      << (o.poisson_ratio ? R"(, "poisson_ratio": 0.45)" : "")
      << (o.section_up.empty() ? "" : R"(, "section_up": )" + o.section_up)
      << (o.attach_tip ? R"(, "attachments": [{"frame": "tip"}])" : "")
+     << (o.color.empty() ? "" : R"(, "color": )" + o.color)
      << R"(, "section": )" << o.section
      << R"(, "path": )" << o.path << R"(, "element_count": )" << o.elements
      << R"(, "damping_ratio": )" << o.damping_ratio
@@ -829,6 +831,25 @@ TEST(AncfBody, RefusesWhatItCannotModel) {
   o = CableOptions();
   o.elements = 0;
   refused(o, "element_count");
+  o = CableOptions();
+  o.color = "[0.5, 0.5]";
+  refused(o, "color");
+  o.color = "[0.5, 1.5, 0.5]";
+  refused(o, "color");
+}
+
+/* the color the viewer draws the body in, kept as given, and none when
+not given */
+TEST(AncfBody, KeepsItsColor) {
+  CableOptions o;
+  auto context = LoadCable(o, "ancf_no_color");
+  ASSERT_NE(Cable(*context), nullptr);
+  EXPECT_TRUE(Cable(*context)->get_color().empty());
+  o.color = "[0.05, 0.1, 0.3]";
+  context = LoadCable(o, "ancf_color");
+  ASSERT_NE(Cable(*context), nullptr);
+  EXPECT_EQ(Cable(*context)->get_color(),
+            (std::vector<double>{0.05, 0.1, 0.3}));
 }
 
 /* the beam's tests: element beam, the tip frame a node */

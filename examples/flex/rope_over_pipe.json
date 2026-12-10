@@ -22,9 +22,9 @@
     ],
     "integrators": [
       {
-        "type": "ode113",
+        "type": "hht",
         "time_span": 2.5,
-        "time_step": 0.01,
+        "time_step": 0.001,
         "relative_error": 1e-06,
         "absolute_error": 1e-08
       }
@@ -128,7 +128,12 @@
             ]
           ],
           "element_count": 32,
-          "damping_ratio": 0.0,
+          "damping_ratio": 0.05,
+          "color": [
+            0.03,
+            0.09,
+            0.3
+          ],
           "geometry": []
         }
       ],

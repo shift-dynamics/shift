@@ -139,33 +139,21 @@ Automatic assembly of complex mechanisms
     </video>
 
 
-The model file is a simple list of bodies and joints. The spanning tree and
-the overlapping clusters of chord loops (*kinematic substructures*) are
-found when the model is loaded. The walker above has eight Klann legs,
-driven through gears by a single controller on its center crank shaft.
+A user describes a mechanism in an input file in JSON or YAML format as a
+simple list of bodies and joints. The spanning tree and the overlapping
+clusters of chord loops (*kinematic substructures*) are found when the model
+is loaded. The walker above has eight Klann legs, driven through gears by a
+single controller on its center crank shaft.
 
 Bricard's linkage, a single loop of six revolute joints, is a paradoxical
-mechanism: the Grübler–Kutzbach count gives it no degrees of freedom, yet
-its geometry lets it move with one. Its loop closure equations are
-redundant, so the Jacobian of the constraints is rank deficient, and the
-rank deficiency is not known before the mechanism moves. Formulations that
-append every constraint equation to the equations of motion with a Lagrange
-multiplier meet a singular system of equations and must remove redundant
-constraints by hand, or replace them with penalty forces whose stiffness
-must be tuned. Formulations that fix one set of independent coordinates
-fail where the chosen joints can no longer describe the motion: no single
-joint of Bricard's linkage can drive it through its whole range.
-
-*Shift* treats the linkage as any other loop. The run-time optimization
-factors the Jacobian by Gaussian elimination with complete pivoting, which
-finds its rank at the current configuration, keeps only the independent
-constraint equations, and partitions the coordinates into independent and
-dependent sets (generalized coordinate partitioning). As the mechanism
-moves, the norm of each substructure's *B* matrix is monitored, and when the
-partition becomes poorly conditioned a new one is chosen. The linkage passes
-through configurations that would stop a fixed partition, and redundant,
-overconstrained and singular mechanisms need no special treatment in the
-model file.
+mechanism. The standard method for computing the internal mobility of a
+mechanism, the Grübler–Kutzbach criterion, yields zero mobility for the
+linkage; yet the way its joints line up gives it one internal degree of
+freedom. *Shift* handles paradoxical mechanisms like Bricard's linkage
+automatically: at each time step it checks its choice of independent
+coordinate and switches to the best one when the current choice becomes
+poorly conditioned. Solvers that choose the split between independent and
+dependent coordinates only once, at startup, fail for this linkage.
 
 
 Exact CAD geometry from STEP files
@@ -177,25 +165,19 @@ Exact CAD geometry from STEP files
     </video>
 
 
-*Shift* reads parts and assemblies from STEP files and keeps their surfaces in the
-exact form the file gives them: planes, cylinders, cones, spheres, tori and NURBS
-surfaces (the free-form surfaces of CAD), bounded by their trimming curves. No
-triangle mesh has to be prepared. The viewer draws the parts by evaluating these
-surfaces on the graphics card, so curved faces look smooth at any distance.
+*Shift* reads parts and assemblies from STEP files and keeps their surfaces
+in the exact form the file gives them: planes, cylinders, cones, spheres,
+tori and NURBS surfaces, bounded by their trimming curves. No triangle mesh
+has to be prepared, and the viewer draws the parts by evaluating the
+surfaces on the graphics card.
 
-Contact uses the same surfaces. Between two STEP parts, or a STEP part and any of
-the other collision shapes, the points of contact, their depths and their normals are
-solved on the surfaces themselves, so the normals and curvatures are those of the part and not of the
-facets of a mesh, and the Hertz contact law uses the true curvature at each point.
-In this ratchet, a lever swings back and forth about the axis of a wheel of
-twelve saw teeth, and the drive pawl pinned to it pushes the radial face of
-a tooth on each stroke and slides back over the next tooth on the return.
-The holding pawl, pinned to the base, slides over the teeth as the wheel
-turns and catches a face as the lever returns, so that the wheel winds a
-torsion spring one tooth at a time. The rounded tips of the pawls touch the
-flat faces and the rounded tips and roots of the teeth, all found on the
-surfaces of the STEP files. Reading STEP files needs the optional STEPcode
-library.
+Contact between the teeth of the ratchet wheel and the pawls is found on
+these exact surfaces, not on the facets of a mesh. Contact is compliant:
+each contact point has its own depth and normal, and where two curved
+surfaces touch, the normal force follows the Hertz contact law with the
+true curvatures of both surfaces at the point. Damping follows from the
+materials' coefficient of restitution, and friction is regularized Coulomb
+friction. Reading STEP files needs the optional STEPcode library.
 
 
 Flexible bodies
@@ -207,16 +189,11 @@ Flexible bodies
     </video>
 
 
-**Modal bodies.** The steel connecting rod of this slider-crank is a
-flexible body made from its STEP solid when the model loads: *Shift* meshes
-it with 10-node tetrahedra, ties each bore to the revolute joint through it,
-and reduces the mesh to the static modes of its small end and its four
-lowest fixed-interface modes. The crank starts at 20 rad/s and turns
-freely; the inertia of the rod and the piston bends the rod in the plane of
-the mechanism. The viewer colors the rod by its von Mises stress, computed
-on the graphics card from the rod's modal coordinates at every frame; the
-stress peaks at the outer fibres of the shank and vanishes along its
-neutral axis.
+**Modal bodies.** The connecting rod of the slider-crank is a flexible body
+made from its STEP solid when the model loads: *Shift* meshes the solid with
+tetrahedra and reduces the mesh to a few modes (component mode synthesis).
+The viewer colors the rod by its von Mises stress, computed on the graphics
+card from the rod's modal coordinates.
 
 .. raw:: html
 
@@ -224,21 +201,11 @@ neutral axis.
     </video>
 
 
-**Nodal bodies.** The three upper arms of this delta robot are titanium
-tubes, 398 mm long, 60 mm across and 3 mm thick, and its six lower rods
-titanium tubes 950 mm long and 18 mm across: the proportions of a pick and
-place robot with a working range 1300 mm across. Each arm and each rod is
-a flexible body made from its STEP solid, reduced by Guyan reduction to the
-static modes of its two ends, tied to the motor's hub and to the elbow that
-carries the rods, or to the centres of the rod's balls, and the
-displacements of two points on its wall: twelve elastic coordinates, each
-the motion of a point of the part, 108 for the robot. Three motors follow the standard pick and place cycle, up
-25 mm, 305 mm across and down 25 mm, in 0.3 s each way with a part of
-0.8 kg, the effector reaching 3 m/s and 6 g. The arms bend by a fifth of a
-millimeter in the plane of their swing, and the rods under their own
-inertia; the viewer draws the bending 300
-times as large, colored by the von Mises stress, which is greatest at the
-hub. The video runs at half speed.
+**Nodal bodies.** The arms and rods of the delta robot are flexible bodies
+made from their STEP solids and reduced by Guyan reduction, so that their
+elastic coordinates are the motions of points of the parts. The robot runs
+a fast pick and place cycle; the viewer draws the bending many times as
+large, colored by the von Mises stress. The video runs at half speed.
 
 .. raw:: html
 
@@ -246,14 +213,10 @@ hub. The video runs at half speed.
     </video>
 
 
-**ANCF bodies.** Cables, hoses and belts bend by far more than a small
+**ANCF bodies.** Cables, hoses and belts bend far more than a small
 deformation in a moving frame can describe. Bodies of the absolute nodal
-coordinate formulation have the positions and slopes of their nodes as
-their coordinates, so their elements can take any large rotation and
-bending. This rubber rope, 1.6 m long, of 32 cable elements, falls
-across a fixed pipe; a cable contact module touches the rope to the pipe
-and the ground along its length, with friction, and the rope drapes over
-the pipe as its ends come to rest on the ground.
+coordinate formulation (ANCF) take any large rotation and bending, and
+make contact with friction along their length.
 
 
 Tracked vehicles
@@ -265,12 +228,9 @@ Tracked vehicles
     </video>
 
 
-This M1A2 Abrams model has 193 bodies. Each of its two tracks is a loop of 78
-links, each link on a revolute joint to the next, carried by seven road wheels
-on torsion bar road arms, an idler and two return rollers, and driven by a
-sprocket in contact with the link end connectors. A controller holds the speed
-of each sprocket; the 62 t tank settles on its suspension, drives away and
-turns right by slowing its right track.
+This M1A2 Abrams model has 193 bodies. Each of its two tracks is a loop of
+78 links on revolute joints, carried by road wheels on torsion bars and
+driven by a sprocket in contact with the links.
 
 The tank is based on "abrams m1a2"
 (https://sketchfab.com/3d-models/abrams-m1a2-0e98541f6f684311ac7a8abe08c9449e)
@@ -283,14 +243,12 @@ CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).
     </video>
 
 
-This 24.1 t excavator drives on two tracks of 46 links each over dry
-sand. Each track runs around a drive
-sprocket, an idler, seven track rollers and two carrier rollers, all from STEP
-files, and each idler is pushed out by a preloaded recoil spring that keeps
-its track tensioned. The sand is a deformable soil model that sinks and
-shears under the shoes, so the tracks leave ruts. A speed controller at each
-sprocket follows a schedule: the machine settles, drives forward, turns on the
-spot to the left, drives on and stops.
+This 24.1 t excavator drives on two tracks of 46 links each over dry sand.
+Each track runs around a drive sprocket, an idler, seven track rollers and
+two carrier rollers, all from STEP files, and each idler is pushed out by a
+preloaded recoil spring that keeps its track tensioned. The sand is a
+deformable soil model that sinks and shears under the shoes, so the tracks
+leave ruts.
 
 
 Granular materials on the GPU
@@ -307,18 +265,13 @@ Granular materials on the GPU
     </video>
 
 
-A probe, a cube 5 cm on a side of 200 g, strikes a bed of 93,742 rocks like
-the regolith of the asteroid Bennu at 10 cm/s, 45° from the vertical, in
-Bennu's gravity of 7e-5 m/s². The rocks, convex hulls 3 to 25 mm across,
-follow the size distribution of the rocks counted on Bennu's surface. The
-first video cuts the bed with a section plane along the probe's path; the
-second colors the rocks by their speed, translucent at rest and opaque in
-motion, so that the disturbance spreading from the probe can be seen. The
-probe loses 72 % of its kinetic energy in the bed and leaves it after about
-2 s. The discrete element method computes the contacts between the rocks
-with Vulkan compute shaders on the GPU, and couples the rocks to the bodies
-of the model, so the probe feels the force of every rock it touches. See
-:ref:`examples` for the models.
+A probe strikes a bed of 93,742 rocks like the regolith of the asteroid
+Bennu, in Bennu's low gravity. The first video shows a section along the
+probe's path; the second colors the rocks by their speed. The discrete
+element method computes the contacts between the rocks with Vulkan compute
+shaders on the GPU, and couples the rocks to the bodies of the model: the
+forces of the DEM particles in contact with the probe are transmitted to the
+probe. See :ref:`examples` for the models.
 
 
 Mobility analysis and interactive positioning

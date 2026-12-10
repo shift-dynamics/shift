@@ -2783,6 +2783,10 @@ void shift::gui::Simulation::AddCableViews() {
     SceneMesh mesh;
     mesh.deformable = true;
     mesh.flex_direct = true;
+    if(cable->get_color().size() == 3) {
+      const auto& c = cable->get_color();
+      mesh.albedo = ksl_vec3f(float(c[0]), float(c[1]), float(c[2]));
+    }
     auto add = [&](unsigned int ring, double c, double s) {
       view.vertex_ring.push_back(ring);
       view.vertex_cos.push_back(c);
@@ -3005,6 +3009,10 @@ void shift::gui::Simulation::AddShellView(
   SceneMesh mesh;
   mesh.deformable = true;
   mesh.flex_direct = true;
+  if(shell->get_color().size() == 3) {
+    const auto& c = shell->get_color();
+    mesh.albedo = ksl_vec3f(float(c[0]), float(c[1]), float(c[2]));
+  }
   /* a vertex at grid point (u, w) of a face: in the element of the lowest
   index that holds it */
   auto add = [&](unsigned int u, unsigned int w, int side) {
