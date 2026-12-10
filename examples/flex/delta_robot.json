@@ -1,0 +1,1835 @@
+{
+  "model_parameters": {
+    "version": "2.0.0",
+    "units": {
+      "angle": "radians",
+      "length": "meters",
+      "mass": "kilograms",
+      "time": "seconds"
+    },
+    "gravity": [
+      0.0,
+      0.0,
+      9.81
+    ],
+    "include_directories": [
+      ".",
+      "../abiflexx_d4_1300"
+    ],
+    "solvers": [
+      {
+        "type": "rnca"
+      }
+    ],
+    "integrators": [
+      {
+        "type": "ode113",
+        "time_span": 3.08,
+        "time_step": 0.002,
+        "relative_error": 1e-06,
+        "absolute_error": 1e-08
+      }
+    ]
+  },
+  "assemblies": [
+    {
+      "name": "delta_robot",
+      "bodies": [
+        {
+          "name": "base",
+          "geometry": [
+            {
+              "type": "mesh",
+              "filename": [
+                "abiflexx_d4_1300_base.obj",
+                "abiflexx_d4_1300_base.mtl"
+              ]
+            }
+          ],
+          "frames": [
+            {
+              "name": "motor_1",
+              "R": [
+                [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                [
+                  0.0,
+                  1.0,
+                  -0.0
+                ],
+                [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              ],
+              "T": [
+                0.0,
+                0.25,
+                0.09
+              ]
+            },
+            {
+              "name": "motor_2",
+              "R": [
+                [
+                  0.0,
+                  -0.866025404,
+                  -0.5
+                ],
+                [
+                  0.0,
+                  -0.5,
+                  0.866025404
+                ],
+                [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              ],
+              "T": [
+                -0.216506351,
+                -0.125,
+                0.09
+              ]
+            },
+            {
+              "name": "motor_3",
+              "R": [
+                [
+                  0.0,
+                  0.866025404,
+                  -0.5
+                ],
+                [
+                  0.0,
+                  -0.5,
+                  -0.866025404
+                ],
+                [
+                  -1.0,
+                  0.0,
+                  -0.0
+                ]
+              ],
+              "T": [
+                0.216506351,
+                -0.125,
+                0.09
+              ]
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.1
+          ],
+          "inertia": {
+            "mass": 40.0,
+            "Ixx": 2.0,
+            "Iyy": 2.0,
+            "Izz": 3.5,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "upper_arm_1",
+          "type": "nodal",
+          "density": 4430.0,
+          "youngs_modulus": 114000000000.0,
+          "poisson_ratio": 0.34,
+          "yield_strength": 880000000.0,
+          "fe_geometry": "arm",
+          "element_size": 0.004,
+          "damping_ratio": 0.02,
+          "retained_points": [
+            [
+              -0.043042467,
+              0.136237583,
+              0.0
+            ],
+            [
+              -0.057742467,
+              0.275467583,
+              0.0
+            ]
+          ],
+          "attachments": [
+            {
+              "frame": "hub",
+              "radius": 0.035,
+              "spider": "rbe2"
+            },
+            {
+              "frame": "elbow",
+              "radius": 0.035,
+              "spider": "rbe2"
+            }
+          ],
+          "geometry": [
+            {
+              "name": "arm",
+              "type": "cad",
+              "filename": "delta_arm.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "hub"
+            },
+            {
+              "name": "elbow",
+              "T": [
+                -0.042,
+                0.3978,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "elbow_1",
+          "geometry": [
+            {
+              "name": "elbow",
+              "type": "cad",
+              "filename": "delta_elbow.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "ball_1",
+              "T": [
+                0.0,
+                0.0,
+                0.0525
+              ]
+            },
+            {
+              "name": "ball_2",
+              "T": [
+                0.0,
+                0.0,
+                -0.0525
+              ]
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertia": {
+            "mass": 0.270551,
+            "Ixx": 0.00042064,
+            "Iyy": 0.00042064,
+            "Izz": 1.948e-05,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "hub_1",
+          "geometry": [
+            {
+              "name": "hub",
+              "type": "cad",
+              "filename": "delta_hub.step"
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0015
+          ],
+          "inertia": {
+            "mass": 0.6,
+            "Ixx": 0.0004502,
+            "Iyy": 0.0004502,
+            "Izz": 0.0003675,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "rod_1",
+          "type": "nodal",
+          "density": 4430.0,
+          "youngs_modulus": 114000000000.0,
+          "poisson_ratio": 0.34,
+          "yield_strength": 880000000.0,
+          "fe_geometry": "rod",
+          "element_size": 0.004,
+          "damping_ratio": 0.02,
+          "retained_points": [
+            [
+              0.00825,
+              0.316666667,
+              0.0
+            ],
+            [
+              0.00825,
+              0.633333333,
+              0.0
+            ]
+          ],
+          "attachments": [
+            {
+              "frame": "top",
+              "radius": 0.012,
+              "spider": "rbe2"
+            },
+            {
+              "frame": "bottom",
+              "radius": 0.012,
+              "spider": "rbe2"
+            }
+          ],
+          "geometry": [
+            {
+              "name": "rod",
+              "type": "cad",
+              "filename": "delta_rod.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "top"
+            },
+            {
+              "name": "bottom",
+              "T": [
+                0.0,
+                0.95,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "rod_2",
+          "type": "nodal",
+          "density": 4430.0,
+          "youngs_modulus": 114000000000.0,
+          "poisson_ratio": 0.34,
+          "yield_strength": 880000000.0,
+          "fe_geometry": "rod",
+          "element_size": 0.004,
+          "damping_ratio": 0.02,
+          "retained_points": [
+            [
+              0.00825,
+              0.316666667,
+              0.0
+            ],
+            [
+              0.00825,
+              0.633333333,
+              0.0
+            ]
+          ],
+          "attachments": [
+            {
+              "frame": "top",
+              "radius": 0.012,
+              "spider": "rbe2"
+            },
+            {
+              "frame": "bottom",
+              "radius": 0.012,
+              "spider": "rbe2"
+            }
+          ],
+          "geometry": [
+            {
+              "name": "rod",
+              "type": "cad",
+              "filename": "delta_rod.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "top"
+            },
+            {
+              "name": "bottom",
+              "T": [
+                0.0,
+                0.95,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "upper_arm_2",
+          "type": "nodal",
+          "density": 4430.0,
+          "youngs_modulus": 114000000000.0,
+          "poisson_ratio": 0.34,
+          "yield_strength": 880000000.0,
+          "fe_geometry": "arm",
+          "element_size": 0.004,
+          "damping_ratio": 0.02,
+          "retained_points": [
+            [
+              -0.043042467,
+              0.136237583,
+              0.0
+            ],
+            [
+              -0.057742467,
+              0.275467583,
+              0.0
+            ]
+          ],
+          "attachments": [
+            {
+              "frame": "hub",
+              "radius": 0.035,
+              "spider": "rbe2"
+            },
+            {
+              "frame": "elbow",
+              "radius": 0.035,
+              "spider": "rbe2"
+            }
+          ],
+          "geometry": [
+            {
+              "name": "arm",
+              "type": "cad",
+              "filename": "delta_arm.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "hub"
+            },
+            {
+              "name": "elbow",
+              "T": [
+                -0.042,
+                0.3978,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "elbow_2",
+          "geometry": [
+            {
+              "name": "elbow",
+              "type": "cad",
+              "filename": "delta_elbow.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "ball_1",
+              "T": [
+                0.0,
+                0.0,
+                0.0525
+              ]
+            },
+            {
+              "name": "ball_2",
+              "T": [
+                0.0,
+                0.0,
+                -0.0525
+              ]
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertia": {
+            "mass": 0.270551,
+            "Ixx": 0.00042064,
+            "Iyy": 0.00042064,
+            "Izz": 1.948e-05,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "hub_2",
+          "geometry": [
+            {
+              "name": "hub",
+              "type": "cad",
+              "filename": "delta_hub.step"
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0015
+          ],
+          "inertia": {
+            "mass": 0.6,
+            "Ixx": 0.0004502,
+            "Iyy": 0.0004502,
+            "Izz": 0.0003675,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "rod_3",
+          "type": "nodal",
+          "density": 4430.0,
+          "youngs_modulus": 114000000000.0,
+          "poisson_ratio": 0.34,
+          "yield_strength": 880000000.0,
+          "fe_geometry": "rod",
+          "element_size": 0.004,
+          "damping_ratio": 0.02,
+          "retained_points": [
+            [
+              0.00825,
+              0.316666667,
+              0.0
+            ],
+            [
+              0.00825,
+              0.633333333,
+              0.0
+            ]
+          ],
+          "attachments": [
+            {
+              "frame": "top",
+              "radius": 0.012,
+              "spider": "rbe2"
+            },
+            {
+              "frame": "bottom",
+              "radius": 0.012,
+              "spider": "rbe2"
+            }
+          ],
+          "geometry": [
+            {
+              "name": "rod",
+              "type": "cad",
+              "filename": "delta_rod.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "top"
+            },
+            {
+              "name": "bottom",
+              "T": [
+                0.0,
+                0.95,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "rod_4",
+          "type": "nodal",
+          "density": 4430.0,
+          "youngs_modulus": 114000000000.0,
+          "poisson_ratio": 0.34,
+          "yield_strength": 880000000.0,
+          "fe_geometry": "rod",
+          "element_size": 0.004,
+          "damping_ratio": 0.02,
+          "retained_points": [
+            [
+              0.00825,
+              0.316666667,
+              0.0
+            ],
+            [
+              0.00825,
+              0.633333333,
+              0.0
+            ]
+          ],
+          "attachments": [
+            {
+              "frame": "top",
+              "radius": 0.012,
+              "spider": "rbe2"
+            },
+            {
+              "frame": "bottom",
+              "radius": 0.012,
+              "spider": "rbe2"
+            }
+          ],
+          "geometry": [
+            {
+              "name": "rod",
+              "type": "cad",
+              "filename": "delta_rod.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "top"
+            },
+            {
+              "name": "bottom",
+              "T": [
+                0.0,
+                0.95,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "upper_arm_3",
+          "type": "nodal",
+          "density": 4430.0,
+          "youngs_modulus": 114000000000.0,
+          "poisson_ratio": 0.34,
+          "yield_strength": 880000000.0,
+          "fe_geometry": "arm",
+          "element_size": 0.004,
+          "damping_ratio": 0.02,
+          "retained_points": [
+            [
+              -0.043042467,
+              0.136237583,
+              0.0
+            ],
+            [
+              -0.057742467,
+              0.275467583,
+              0.0
+            ]
+          ],
+          "attachments": [
+            {
+              "frame": "hub",
+              "radius": 0.035,
+              "spider": "rbe2"
+            },
+            {
+              "frame": "elbow",
+              "radius": 0.035,
+              "spider": "rbe2"
+            }
+          ],
+          "geometry": [
+            {
+              "name": "arm",
+              "type": "cad",
+              "filename": "delta_arm.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "hub"
+            },
+            {
+              "name": "elbow",
+              "T": [
+                -0.042,
+                0.3978,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "elbow_3",
+          "geometry": [
+            {
+              "name": "elbow",
+              "type": "cad",
+              "filename": "delta_elbow.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "ball_1",
+              "T": [
+                0.0,
+                0.0,
+                0.0525
+              ]
+            },
+            {
+              "name": "ball_2",
+              "T": [
+                0.0,
+                0.0,
+                -0.0525
+              ]
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertia": {
+            "mass": 0.270551,
+            "Ixx": 0.00042064,
+            "Iyy": 0.00042064,
+            "Izz": 1.948e-05,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "hub_3",
+          "geometry": [
+            {
+              "name": "hub",
+              "type": "cad",
+              "filename": "delta_hub.step"
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0015
+          ],
+          "inertia": {
+            "mass": 0.6,
+            "Ixx": 0.0004502,
+            "Iyy": 0.0004502,
+            "Izz": 0.0003675,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        },
+        {
+          "name": "rod_5",
+          "type": "nodal",
+          "density": 4430.0,
+          "youngs_modulus": 114000000000.0,
+          "poisson_ratio": 0.34,
+          "yield_strength": 880000000.0,
+          "fe_geometry": "rod",
+          "element_size": 0.004,
+          "damping_ratio": 0.02,
+          "retained_points": [
+            [
+              0.00825,
+              0.316666667,
+              0.0
+            ],
+            [
+              0.00825,
+              0.633333333,
+              0.0
+            ]
+          ],
+          "attachments": [
+            {
+              "frame": "top",
+              "radius": 0.012,
+              "spider": "rbe2"
+            },
+            {
+              "frame": "bottom",
+              "radius": 0.012,
+              "spider": "rbe2"
+            }
+          ],
+          "geometry": [
+            {
+              "name": "rod",
+              "type": "cad",
+              "filename": "delta_rod.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "top"
+            },
+            {
+              "name": "bottom",
+              "T": [
+                0.0,
+                0.95,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "rod_6",
+          "type": "nodal",
+          "density": 4430.0,
+          "youngs_modulus": 114000000000.0,
+          "poisson_ratio": 0.34,
+          "yield_strength": 880000000.0,
+          "fe_geometry": "rod",
+          "element_size": 0.004,
+          "damping_ratio": 0.02,
+          "retained_points": [
+            [
+              0.00825,
+              0.316666667,
+              0.0
+            ],
+            [
+              0.00825,
+              0.633333333,
+              0.0
+            ]
+          ],
+          "attachments": [
+            {
+              "frame": "top",
+              "radius": 0.012,
+              "spider": "rbe2"
+            },
+            {
+              "frame": "bottom",
+              "radius": 0.012,
+              "spider": "rbe2"
+            }
+          ],
+          "geometry": [
+            {
+              "name": "rod",
+              "type": "cad",
+              "filename": "delta_rod.step"
+            }
+          ],
+          "frames": [
+            {
+              "name": "top"
+            },
+            {
+              "name": "bottom",
+              "T": [
+                0.0,
+                0.95,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "name": "effector",
+          "geometry": [
+            {
+              "type": "mesh",
+              "filename": [
+                "abiflexx_d4_1300_end_effector.obj",
+                "abiflexx_d4_1300_end_effector.mtl"
+              ]
+            }
+          ],
+          "frames": [
+            {
+              "name": "ball_1",
+              "T": [
+                0.0525,
+                0.05,
+                -0.06045543
+              ]
+            },
+            {
+              "name": "ball_2",
+              "T": [
+                -0.0525,
+                0.05,
+                -0.06045543
+              ]
+            },
+            {
+              "name": "ball_3",
+              "T": [
+                -0.06955127,
+                0.020466334,
+                -0.06045543
+              ]
+            },
+            {
+              "name": "ball_4",
+              "T": [
+                -0.01705127,
+                -0.070466334,
+                -0.06045543
+              ]
+            },
+            {
+              "name": "ball_5",
+              "T": [
+                0.01705127,
+                -0.070466334,
+                -0.06045543
+              ]
+            },
+            {
+              "name": "ball_6",
+              "T": [
+                0.06955127,
+                0.020466334,
+                -0.06045543
+              ]
+            }
+          ],
+          "center_of_mass": [
+            0.0,
+            0.0,
+            -0.05
+          ],
+          "inertia": {
+            "mass": 1.8,
+            "Ixx": 0.006,
+            "Iyy": 0.006,
+            "Izz": 0.005,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          }
+        }
+      ],
+      "joints": [
+        {
+          "name": "base_mount",
+          "type": "rigid",
+          "parent": [
+            [
+              "fixed"
+            ],
+            "origin"
+          ],
+          "child": [
+            [
+              "base"
+            ],
+            "origin"
+          ],
+          "initial_displacement": {
+            "T": [
+              0.0,
+              0.0,
+              -2.0
+            ]
+          }
+        },
+        {
+          "name": "elbow_1",
+          "type": "rigid",
+          "parent": [
+            [
+              "upper_arm_1"
+            ],
+            "elbow"
+          ],
+          "child": [
+            [
+              "elbow_1"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "motor_1",
+          "type": "revolute",
+          "parent": [
+            [
+              "base"
+            ],
+            "motor_1"
+          ],
+          "child": [
+            [
+              "hub_1"
+            ],
+            "origin"
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "initial_displacement": 0.239175443
+        },
+        {
+          "name": "clamp_1",
+          "type": "rigid",
+          "parent": [
+            [
+              "hub_1"
+            ],
+            "origin"
+          ],
+          "child": [
+            [
+              "upper_arm_1"
+            ],
+            "hub"
+          ]
+        },
+        {
+          "name": "shoulder_1",
+          "type": "spherical",
+          "parent": [
+            [
+              "elbow_1"
+            ],
+            "ball_1"
+          ],
+          "child": [
+            [
+              "rod_1"
+            ],
+            "top"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                -0.06058057,
+                -0.900031366,
+                0.431594179
+              ],
+              [
+                -0.248440941,
+                -0.405184949,
+                -0.879830811
+              ],
+              [
+                0.966750792,
+                -0.160526316,
+                -0.199058304
+              ]
+            ]
+          }
+        },
+        {
+          "name": "wrist_1",
+          "type": "spherical",
+          "parent": [
+            [
+              "rod_1"
+            ],
+            "bottom"
+          ],
+          "child": [
+            [
+              "effector"
+            ],
+            "ball_1"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                0.966750792,
+                -0.255720368,
+                0.0
+              ],
+              [
+                -0.160526316,
+                -0.6068697,
+                0.778421781
+              ],
+              [
+                -0.199058304,
+                -0.752539873,
+                -0.627741612
+              ]
+            ]
+          }
+        },
+        {
+          "name": "shoulder_2",
+          "type": "spherical",
+          "parent": [
+            [
+              "elbow_1"
+            ],
+            "ball_2"
+          ],
+          "child": [
+            [
+              "rod_2"
+            ],
+            "top"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                -0.06058057,
+                -0.900031366,
+                0.431594179
+              ],
+              [
+                -0.248440941,
+                -0.405184949,
+                -0.879830811
+              ],
+              [
+                0.966750792,
+                -0.160526316,
+                -0.199058304
+              ]
+            ]
+          }
+        },
+        {
+          "name": "wrist_2",
+          "type": "spherical",
+          "parent": [
+            [
+              "rod_2"
+            ],
+            "bottom"
+          ],
+          "child": [
+            [
+              "effector"
+            ],
+            "ball_2"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                0.966750792,
+                -0.255720368,
+                0.0
+              ],
+              [
+                -0.160526316,
+                -0.6068697,
+                0.778421781
+              ],
+              [
+                -0.199058304,
+                -0.752539873,
+                -0.627741612
+              ]
+            ]
+          }
+        },
+        {
+          "name": "elbow_2",
+          "type": "rigid",
+          "parent": [
+            [
+              "upper_arm_2"
+            ],
+            "elbow"
+          ],
+          "child": [
+            [
+              "elbow_2"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "motor_2",
+          "type": "revolute",
+          "parent": [
+            [
+              "base"
+            ],
+            "motor_2"
+          ],
+          "child": [
+            [
+              "hub_2"
+            ],
+            "origin"
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "initial_displacement": 0.019036987
+        },
+        {
+          "name": "clamp_2",
+          "type": "rigid",
+          "parent": [
+            [
+              "hub_2"
+            ],
+            "origin"
+          ],
+          "child": [
+            [
+              "upper_arm_2"
+            ],
+            "hub"
+          ]
+        },
+        {
+          "name": "shoulder_3",
+          "type": "spherical",
+          "parent": [
+            [
+              "elbow_2"
+            ],
+            "ball_1"
+          ],
+          "child": [
+            [
+              "rod_3"
+            ],
+            "top"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                0.003081236,
+                -0.877557084,
+                0.479462271
+              ],
+              [
+                0.16183566,
+                -0.472706451,
+                -0.866231972
+              ],
+              [
+                0.986812913,
+                0.080263158,
+                0.14056351
+              ]
+            ]
+          }
+        },
+        {
+          "name": "wrist_3",
+          "type": "spherical",
+          "parent": [
+            [
+              "rod_3"
+            ],
+            "bottom"
+          ],
+          "child": [
+            [
+              "effector"
+            ],
+            "ball_3"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                -0.633585649,
+                0.773672557,
+                0.0
+              ],
+              [
+                0.383637022,
+                0.31417285,
+                0.86839971
+              ],
+              [
+                0.671857024,
+                0.550205594,
+                -0.495864845
+              ]
+            ]
+          }
+        },
+        {
+          "name": "shoulder_4",
+          "type": "spherical",
+          "parent": [
+            [
+              "elbow_2"
+            ],
+            "ball_2"
+          ],
+          "child": [
+            [
+              "rod_4"
+            ],
+            "top"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                0.003081236,
+                -0.877557084,
+                0.479462271
+              ],
+              [
+                0.16183566,
+                -0.472706451,
+                -0.866231972
+              ],
+              [
+                0.986812913,
+                0.080263158,
+                0.14056351
+              ]
+            ]
+          }
+        },
+        {
+          "name": "wrist_4",
+          "type": "spherical",
+          "parent": [
+            [
+              "rod_4"
+            ],
+            "bottom"
+          ],
+          "child": [
+            [
+              "effector"
+            ],
+            "ball_4"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                -0.633585649,
+                0.773672557,
+                0.0
+              ],
+              [
+                0.383637022,
+                0.31417285,
+                0.86839971
+              ],
+              [
+                0.671857024,
+                0.550205594,
+                -0.495864845
+              ]
+            ]
+          }
+        },
+        {
+          "name": "elbow_3",
+          "type": "rigid",
+          "parent": [
+            [
+              "upper_arm_3"
+            ],
+            "elbow"
+          ],
+          "child": [
+            [
+              "elbow_3"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "motor_3",
+          "type": "revolute",
+          "parent": [
+            [
+              "base"
+            ],
+            "motor_3"
+          ],
+          "child": [
+            [
+              "hub_3"
+            ],
+            "origin"
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "initial_displacement": 0.443726435
+        },
+        {
+          "name": "clamp_3",
+          "type": "rigid",
+          "parent": [
+            [
+              "hub_3"
+            ],
+            "origin"
+          ],
+          "child": [
+            [
+              "upper_arm_3"
+            ],
+            "hub"
+          ]
+        },
+        {
+          "name": "shoulder_5",
+          "type": "spherical",
+          "parent": [
+            [
+              "elbow_3"
+            ],
+            "ball_1"
+          ],
+          "child": [
+            [
+              "rod_5"
+            ],
+            "top"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                0.048308539,
+                -0.937275662,
+                0.34522546
+              ],
+              [
+                0.101629251,
+                -0.339222875,
+                -0.935200159
+              ],
+              [
+                0.993648721,
+                0.080263158,
+                0.078867262
+              ]
+            ]
+          }
+        },
+        {
+          "name": "wrist_5",
+          "type": "spherical",
+          "parent": [
+            [
+              "rod_5"
+            ],
+            "bottom"
+          ],
+          "child": [
+            [
+              "effector"
+            ],
+            "ball_5"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                -0.399373528,
+                -0.916788299,
+                0.0
+              ],
+              [
+                -0.653928679,
+                0.284865987,
+                0.700877059
+              ],
+              [
+                -0.642555887,
+                0.279911744,
+                -0.713282096
+              ]
+            ]
+          }
+        },
+        {
+          "name": "shoulder_6",
+          "type": "spherical",
+          "parent": [
+            [
+              "elbow_3"
+            ],
+            "ball_2"
+          ],
+          "child": [
+            [
+              "rod_6"
+            ],
+            "top"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                0.048308539,
+                -0.937275662,
+                0.34522546
+              ],
+              [
+                0.101629251,
+                -0.339222875,
+                -0.935200159
+              ],
+              [
+                0.993648721,
+                0.080263158,
+                0.078867262
+              ]
+            ]
+          }
+        },
+        {
+          "name": "wrist_6",
+          "type": "spherical",
+          "parent": [
+            [
+              "rod_6"
+            ],
+            "bottom"
+          ],
+          "child": [
+            [
+              "effector"
+            ],
+            "ball_6"
+          ],
+          "initial_displacement": {
+            "R": [
+              [
+                -0.399373528,
+                -0.916788299,
+                0.0
+              ],
+              [
+                -0.653928679,
+                0.284865987,
+                0.700877059
+              ],
+              [
+                -0.642555887,
+                0.279911744,
+                -0.713282096
+              ]
+            ]
+          }
+        },
+        {
+          "name": "effector",
+          "type": "float",
+          "parent": [
+            [
+              "base"
+            ],
+            "origin"
+          ],
+          "child": [
+            [
+              "effector"
+            ],
+            "origin"
+          ],
+          "initial_displacement": {
+            "T": [
+              -0.1525,
+              0.0,
+              1.025
+            ]
+          }
+        }
+      ],
+      "sensors": [
+        {
+          "type": "joint",
+          "name": "motor_1_angle",
+          "joint": "motor_1",
+          "quantity": "position"
+        },
+        {
+          "type": "joint",
+          "name": "motor_2_angle",
+          "joint": "motor_2",
+          "quantity": "position"
+        },
+        {
+          "type": "joint",
+          "name": "motor_3_angle",
+          "joint": "motor_3",
+          "quantity": "position"
+        }
+      ],
+      "controllers": [
+        {
+          "type": "schedule",
+          "name": "path_1",
+          "interpolation": "cubic",
+          "points": [
+            0.0,
+            0.239175443,
+            0.2,
+            0.239175443,
+            0.26,
+            0.290773138,
+            0.3,
+            0.290773138,
+            0.36,
+            0.239175443,
+            0.51,
+            0.239175443,
+            0.57,
+            0.290773138,
+            0.61,
+            0.290773138,
+            0.67,
+            0.239175443,
+            0.82,
+            0.239175443,
+            0.88,
+            0.290773138,
+            0.92,
+            0.290773138,
+            0.98,
+            0.239175443,
+            1.13,
+            0.239175443,
+            1.19,
+            0.290773138,
+            1.23,
+            0.290773138,
+            1.29,
+            0.239175443,
+            1.44,
+            0.239175443,
+            1.5,
+            0.290773138,
+            1.54,
+            0.290773138,
+            1.6,
+            0.239175443,
+            1.75,
+            0.239175443,
+            1.81,
+            0.290773138,
+            1.85,
+            0.290773138,
+            1.91,
+            0.239175443,
+            2.06,
+            0.239175443,
+            2.12,
+            0.290773138,
+            2.16,
+            0.290773138,
+            2.22,
+            0.239175443,
+            2.37,
+            0.239175443,
+            2.43,
+            0.290773138,
+            2.47,
+            0.290773138,
+            2.53,
+            0.239175443,
+            2.68,
+            0.239175443,
+            3.08,
+            0.239175443
+          ],
+          "targets": [
+            "controllers/drive_1/target"
+          ]
+        },
+        {
+          "type": "pid",
+          "name": "drive_1",
+          "kp": 20000.0,
+          "ki": 0.0,
+          "kd": 120.0,
+          "target": 0.239175443,
+          "sensor": "motor_1_angle",
+          "joint": "motor_1"
+        },
+        {
+          "type": "schedule",
+          "name": "path_2",
+          "interpolation": "cubic",
+          "points": [
+            0.0,
+            0.019036987,
+            0.2,
+            0.019036987,
+            0.26,
+            0.077242899,
+            0.3,
+            0.077242899,
+            0.36,
+            0.019036987,
+            0.51,
+            0.443726435,
+            0.57,
+            0.489014066,
+            0.61,
+            0.489014066,
+            0.67,
+            0.443726435,
+            0.82,
+            0.019036987,
+            0.88,
+            0.077242899,
+            0.92,
+            0.077242899,
+            0.98,
+            0.019036987,
+            1.13,
+            0.443726435,
+            1.19,
+            0.489014066,
+            1.23,
+            0.489014066,
+            1.29,
+            0.443726435,
+            1.44,
+            0.019036987,
+            1.5,
+            0.077242899,
+            1.54,
+            0.077242899,
+            1.6,
+            0.019036987,
+            1.75,
+            0.443726435,
+            1.81,
+            0.489014066,
+            1.85,
+            0.489014066,
+            1.91,
+            0.443726435,
+            2.06,
+            0.019036987,
+            2.12,
+            0.077242899,
+            2.16,
+            0.077242899,
+            2.22,
+            0.019036987,
+            2.37,
+            0.443726435,
+            2.43,
+            0.489014066,
+            2.47,
+            0.489014066,
+            2.53,
+            0.443726435,
+            2.68,
+            0.019036987,
+            3.08,
+            0.019036987
+          ],
+          "targets": [
+            "controllers/drive_2/target"
+          ]
+        },
+        {
+          "type": "pid",
+          "name": "drive_2",
+          "kp": 20000.0,
+          "ki": 0.0,
+          "kd": 120.0,
+          "target": 0.019036987,
+          "sensor": "motor_2_angle",
+          "joint": "motor_2"
+        },
+        {
+          "type": "schedule",
+          "name": "path_3",
+          "interpolation": "cubic",
+          "points": [
+            0.0,
+            0.443726435,
+            0.2,
+            0.443726435,
+            0.26,
+            0.489014066,
+            0.3,
+            0.489014066,
+            0.36,
+            0.443726435,
+            0.51,
+            0.019036987,
+            0.57,
+            0.077242899,
+            0.61,
+            0.077242899,
+            0.67,
+            0.019036987,
+            0.82,
+            0.443726435,
+            0.88,
+            0.489014066,
+            0.92,
+            0.489014066,
+            0.98,
+            0.443726435,
+            1.13,
+            0.019036987,
+            1.19,
+            0.077242899,
+            1.23,
+            0.077242899,
+            1.29,
+            0.019036987,
+            1.44,
+            0.443726435,
+            1.5,
+            0.489014066,
+            1.54,
+            0.489014066,
+            1.6,
+            0.443726435,
+            1.75,
+            0.019036987,
+            1.81,
+            0.077242899,
+            1.85,
+            0.077242899,
+            1.91,
+            0.019036987,
+            2.06,
+            0.443726435,
+            2.12,
+            0.489014066,
+            2.16,
+            0.489014066,
+            2.22,
+            0.443726435,
+            2.37,
+            0.019036987,
+            2.43,
+            0.077242899,
+            2.47,
+            0.077242899,
+            2.53,
+            0.019036987,
+            2.68,
+            0.443726435,
+            3.08,
+            0.443726435
+          ],
+          "targets": [
+            "controllers/drive_3/target"
+          ]
+        },
+        {
+          "type": "pid",
+          "name": "drive_3",
+          "kp": 20000.0,
+          "ki": 0.0,
+          "kd": 120.0,
+          "target": 0.443726435,
+          "sensor": "motor_3_angle",
+          "joint": "motor_3"
+        }
+      ]
+    }
+  ]
+}

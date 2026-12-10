@@ -24,8 +24,8 @@
      caption: "A tracked excavator driving over soft sand, its tracks " +
               "leaving ruts in the soil"},
     {src: "_static/polo_r_wrc.webm",
-     caption: "A Volkswagen Polo R WRC on a gravel rally stage, on its own " +
-              "suspension and four wheel drive (model by " +
+     caption: "A Volkswagen Polo R WRC on Glendora Mountain Road, its " +
+              "sound synthesized from the simulation (model by " +
               "amogusstrikesback2, CC-BY-4.0)"},
     {src: "_static/asteroid_impact_section.webm",
      caption: "A probe striking a bed of 93,742 rocks like the regolith of " +
