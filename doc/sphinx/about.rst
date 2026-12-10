@@ -115,8 +115,9 @@ domain.
 The truck has 55 bodies and 70 joints and a full drivetrain: engine,
 torque converter, ten-speed transmission and limited slip differential.
 The simulation runs many times faster than real time. Kinematic
-substructuring finds the overlapping clusters of chord loops in its suspension and steering
-automatically and simplifies the equations of motion.
+substructuring finds the overlapping clusters of chord loops in its
+suspension and steering automatically and simplifies the equations of
+motion.
 
 The truck is based on "2024 Ford F-150 Raptor R"
 (https://sketchfab.com/3d-models/2024-ford-f-150-raptor-r-9fbd01c5acfb45e7a7bbdf4c8e2c4aa8)
