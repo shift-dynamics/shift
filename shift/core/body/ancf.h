@@ -847,7 +847,14 @@ private:
   /*! the elastic coordinates of each element, ascending, for
    * DifferenceElements */
   mutable std::vector<std::vector<unsigned int>> element_coordinates_;
+  /*! the elements in colors, no two of a color sharing a coordinate, so
+   * that the elements of a color add to the forces and the tangents at once
+   * (in threads) and in the same order whatever the number of threads */
+  mutable std::vector<std::vector<unsigned int>> element_colors_;
   void PrepareElementCoordinates() const;
+  /*! whether the elements are many enough to share among threads (fewer
+   * are done one after another, in their own order) */
+  bool ParallelElements() const;
   /*! \p stiffness \f$-\partial \underline{Q} / \partial
    * \underline{\eta}\f$ and \p damping \f$-\partial \underline{Q} /
    * \partial \underline{\dot{\eta}}\f$ (either nullptr: not wanted) of

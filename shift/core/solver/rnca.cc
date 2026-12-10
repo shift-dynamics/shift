@@ -3628,16 +3628,9 @@ bool shift::core::solver::RNCA::FactorCondensedIteration(
     add_coupling(tangents.get_body_elastic_damping(), c_scale, false);
     for(CondensedCoupling& b : c.couplings) {
       context_->GetLoadPath(b.load_index, b.path, b.screws);
-      b.y.assign(6 * size_t(c.n), 0.0);
-      for(int i = 0; i < 6; i++) {
-        for(int m = 0; m < c.n; m++) {
-          c.column[m] = b.w[size_t(m) * 6 + i];
-        }
-        c.iteration_factor.Solve(c.column.data());
-        for(int m = 0; m < c.n; m++) {
-          b.y[size_t(m) * 6 + i] = c.column[m];
-        }
-      }
+      /* Y_b = S_ee^-1 W_b, its six columns in one solve */
+      b.y = b.w;
+      c.iteration_factor.Solve(b.y.data(), 6);
     }
 
     /* the velocities on the paths: -h^T V_a^T Y_b h, and for the body's own
@@ -3830,8 +3823,9 @@ void shift::core::solver::RNCA::SetupCondensed() {
     condensed_.push_back(std::move(c));
     std::stringstream ss;
     ss << "RNCA: flexible body '" << body->get_name() << "' condensed, "
-       << n << " elastic coordinates, envelope of M_ee "
-       << condensed_.back().factor.envelope_size() << " entries";
+       << n << " elastic coordinates, M_ee factored in "
+       << condensed_.back().factor.supernode_count() << " supernodes, "
+       << condensed_.back().factor.factor_size() << " entries";
     SHIFT_DEBUG(ss.str());
   }
 }
@@ -3853,17 +3847,37 @@ void shift::core::solver::RNCA::CondenseBody(Condensed& c) {
       r += ksl_dot_cs(&g_[slots[k].index], &dhva.he[slots[k].he_offset + m]);
     }
     c.r[m] = r;
-    c.y[m] = r;
   }
-  c.factor.Solve(c.y.data());
-  /* Y = M_ee^-1 B^T, by column */
+  /* y and the columns of Y = M_ee^-1 B^T whose column of B^T has changed
+  since they were solved, together */
+  int changed[6], count = 0;
   for(int col = 0; col < 6; col++) {
-    for(int m = 0; m < n; m++) {
-      c.column[m] = mass_be[c.dq + m].at[col];
+    bool same = !c.b_solved.empty();
+    for(int m = 0; same && m < n; m++) {
+      same = c.b_solved[size_t(m) * 6 + col] == mass_be[c.dq + m].at[col];
     }
-    c.factor.Solve(c.column.data());
-    for(int m = 0; m < n; m++) {
-      c.y_b[size_t(m) * 6 + col] = c.column[m];
+    if(!same) {
+      changed[count++] = col;
+    }
+  }
+  const size_t width = 1 + count;
+  c.block.resize(size_t(n) * width);
+  for(int m = 0; m < n; m++) {
+    double* row = &c.block[size_t(m) * width];
+    row[0] = c.r[m];
+    for(int t = 0; t < count; t++) {
+      row[1 + t] = mass_be[c.dq + m].at[changed[t]];
+    }
+  }
+  c.factor.Solve(c.block.data(), (unsigned int)width);
+  c.b_solved.resize(6 * size_t(n));
+  for(int m = 0; m < n; m++) {
+    const double* row = &c.block[size_t(m) * width];
+    c.y[m] = row[0];
+    for(int t = 0; t < count; t++) {
+      c.y_b[size_t(m) * 6 + changed[t]] = row[1 + t];
+      c.b_solved[size_t(m) * 6 + changed[t]] =
+        mass_be[c.dq + m].at[changed[t]];
     }
   }
   /* -B Y and the wrench -B y */

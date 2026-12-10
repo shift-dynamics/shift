@@ -9,6 +9,8 @@
 #include <sstream>
 #include <utility>
 
+#include <omp.h>
+
 #include "ksl/linalg.h"
 #include "ksl/matrix.h"
 
@@ -511,10 +513,21 @@ double shift::core::body::Ancf::ElementForces(unsigned int k,
 void shift::core::body::Ancf::AddElasticForces(const double* eta,
                                                const double* eta_dot,
                                                double* bias_e) const {
-  const unsigned int elements =
-    shell_ ? shell_nx_ * shell_ny_ : get_element_count();
-  for(unsigned int k = 0; k < elements; k++) {
-    AddElementForces(k, eta, eta_dot, bias_e);
+  PrepareElementCoordinates();
+  if(!ParallelElements()) {
+    for(unsigned int k = 0; k < element_coordinates_.size(); k++) {
+      AddElementForces(k, eta, eta_dot, bias_e);
+    }
+    return;
+  }
+  /* the elements of a color touch none of the same coordinates */
+#pragma omp parallel
+  for(const std::vector<unsigned int>& color : element_colors_) {
+    const int count = static_cast<int>(color.size());
+#pragma omp for schedule(dynamic, 4)
+    for(int e = 0; e < count; e++) {
+      AddElementForces(color[e], eta, eta_dot, bias_e);
+    }
   }
 }
 
@@ -594,6 +607,32 @@ void shift::core::body::Ancf::PrepareElementCoordinates() const {
     coordinates.erase(std::unique(coordinates.begin(), coordinates.end()),
                       coordinates.end());
   }
+  /* greedy coloring: each element takes the first color that none of the
+  elements before it sharing one of its coordinates has */
+  std::vector<std::vector<unsigned int>> colors_of(get_elastic_count());
+  element_colors_.clear();
+  for(unsigned int k = 0; k < elements; k++) {
+    std::vector<bool> taken(element_colors_.size(), false);
+    for(unsigned int i : element_coordinates_[k]) {
+      for(unsigned int color : colors_of[i]) {
+        taken[color] = true;
+      }
+    }
+    const unsigned int color = static_cast<unsigned int>(
+      std::find(taken.begin(), taken.end(), false) - taken.begin());
+    if(color == element_colors_.size()) {
+      element_colors_.emplace_back();
+    }
+    element_colors_[color].push_back(k);
+    for(unsigned int i : element_coordinates_[k]) {
+      colors_of[i].push_back(color);
+    }
+  }
+}
+
+bool shift::core::body::Ancf::ParallelElements() const {
+  return element_coordinates_.size() >= 128 && omp_get_max_threads() > 1 &&
+         !omp_in_parallel();
 }
 
 void shift::core::body::Ancf::DifferenceElements(
@@ -617,11 +656,12 @@ void shift::core::body::Ancf::DifferenceElements(
   }
   /* K_ij = -(Q_i(eta + h e_j) - Q_i(eta)) / h over the coordinates i, j of
   each element, and C likewise for the rates; the work arrays are cleared
-  at the element's coordinates only */
+  at the element's coordinates only. The elements of a color write rows of
+  their own coordinates only, so they are differenced at once */
   const double root_epsilon = std::sqrt(DBL_EPSILON);
-  std::vector<double> q(eta, eta + n), q_dot(eta_dot, eta_dot + n);
-  std::vector<double> base(n, 0.0), changed(n, 0.0);
-  for(unsigned int k = 0; k < element_coordinates_.size(); k++) {
+  auto difference = [&](unsigned int k, std::vector<double>& q,
+                        std::vector<double>& q_dot, std::vector<double>& base,
+                        std::vector<double>& changed) {
     const std::vector<unsigned int>& coordinates = element_coordinates_[k];
     for(unsigned int i : coordinates) {
       base[i] = 0.0;
@@ -648,6 +688,26 @@ void shift::core::body::Ancf::DifferenceElements(
             matrix->Add(i, j, value);
           }
         }
+      }
+    }
+  };
+  if(!ParallelElements()) {
+    std::vector<double> q(eta, eta + n), q_dot(eta_dot, eta_dot + n);
+    std::vector<double> base(n, 0.0), changed(n, 0.0);
+    for(unsigned int k = 0; k < element_coordinates_.size(); k++) {
+      difference(k, q, q_dot, base, changed);
+    }
+    return;
+  }
+#pragma omp parallel
+  {
+    std::vector<double> q(eta, eta + n), q_dot(eta_dot, eta_dot + n);
+    std::vector<double> base(n, 0.0), changed(n, 0.0);
+    for(const std::vector<unsigned int>& color : element_colors_) {
+      const int count = static_cast<int>(color.size());
+#pragma omp for schedule(dynamic, 2)
+      for(int e = 0; e < count; e++) {
+        difference(color[e], q, q_dot, base, changed);
       }
     }
   }

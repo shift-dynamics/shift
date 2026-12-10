@@ -103,6 +103,10 @@ public:
   /*! \brief \f$\underline{x} \leftarrow A^{-1}\underline{x}\f$, in the
    * coordinates' own order */
   void Solve(double* x) const;
+  /*! \brief \f$X \leftarrow A^{-1}X\f$ for the \p count columns of \p x
+   * (n x count, row-major: entry (i, c) at x[i * count + c]), in one pass
+   * over the factor */
+  void Solve(double* x, unsigned int count) const;
   bool empty() const {
     return n_ == 0;
   }
@@ -123,6 +127,7 @@ private:
   std::vector<size_t> row_offset_;     /*!< where row i starts, at f_i */
   std::vector<double> values_;
   mutable std::vector<double> work_;
+  mutable std::vector<double> block_; /*!< of the solves of several columns */
 };
 
 /*!

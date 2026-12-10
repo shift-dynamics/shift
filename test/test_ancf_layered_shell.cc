@@ -22,6 +22,8 @@ a free swing. */
 #include <string>
 #include <vector>
 
+#include <omp.h>
+
 #include <gtest/gtest.h>
 
 #include "shift/core/body/ancf.h"
@@ -412,6 +414,56 @@ TEST(AncfLayeredShell, CantileverPlateFrequency) {
               2e-3 * damped[1] / damped[0]);
 }
 
+/* a shell of many elements shares them among threads, a color of elements
+at a time: the forces and the tangents are those of one thread, and the
+same, bit for bit, whatever the number of threads */
+TEST(AncfLayeredShell, ThreadsGiveTheForcesAndTangentsOfOne) {
+  LayeredOptions o;
+  o.nx = 16;
+  o.ny = 10;
+  o.damping_ratio = 0.02;
+  auto context = LoadLayered(o, "ancf_layered_threads");
+  shift::core::body::Ancf* shell = Layered(*context);
+  ASSERT_NE(shell, nullptr);
+  const std::vector<double> eta = Deformation(*shell, 1e-3);
+  const std::vector<double> eta_dot = Deformation(*shell, 0.1, 0.7);
+  const size_t n = eta.size();
+  struct Result {
+    std::vector<double> force, stiffness, damping;
+  };
+  auto evaluate = [&](int threads) {
+    const int kept = omp_get_max_threads();
+    omp_set_num_threads(threads);
+    Result result;
+    shell->EvaluateElastic(eta.data(), eta_dot.data(),
+                           ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    result.force.assign(shell->get_bias_e(), shell->get_bias_e() + n);
+    const shift::core::SparseSymmetric *k = nullptr, *c = nullptr;
+    EXPECT_TRUE(shell->ElasticTangents(eta.data(), eta_dot.data(), &k, &c));
+    result.stiffness = k->values();
+    result.damping = c->values();
+    omp_set_num_threads(kept);
+    return result;
+  };
+  const Result one = evaluate(1), three = evaluate(3), four = evaluate(4);
+  auto near = [](const std::vector<double>& a, const std::vector<double>& b) {
+    ASSERT_EQ(a.size(), b.size());
+    double scale = 0.0;
+    for(double v : a) {
+      scale = std::max(scale, std::fabs(v));
+    }
+    for(size_t i = 0; i < a.size(); i++) {
+      EXPECT_NEAR(a[i], b[i], 1e-12 * scale);
+    }
+  };
+  near(one.force, four.force);
+  near(one.stiffness, four.stiffness);
+  near(one.damping, four.damping);
+  EXPECT_EQ(three.force, four.force);
+  EXPECT_EQ(three.stiffness, four.stiffness);
+  EXPECT_EQ(three.damping, four.damping);
+}
+
 static std::string Layer(double t, double rho, const double e[3],
                          const double nu[3], const double g[3], double angle) {
   std::stringstream ss;
@@ -672,7 +724,11 @@ TEST(AncfLayeredShell, SolversAgree) {
 /* a shell of 1643 elastic coordinates, deformed and moving on its hinge:
 ABA and DCA, which factor its constant M_ee by its pattern, and RNCA, which
 condenses it, give the same state derivatives, and the body stores its
-matrices by their patterns, not densely */
+matrices by their patterns, not densely. RNCA factors M_ee in another order
+(by supernodes) than ABA and DCA (by its envelope): the condensed equations,
+M_bb - B M_ee^-1 B^T, cancel nearly all of the shell's rigid mass and raise
+rounding of 1e-16 in the solutions of M_ee to about 1e-8 of the
+derivatives, so RNCA is held to 1e-6 and DCA, with ABA's factor, to 1e-8 */
 TEST(AncfLayeredShell, LargeShellSolversAgree) {
   LayeredOptions o;
   o.joint = "revolute";
@@ -683,8 +739,9 @@ TEST(AncfLayeredShell, LargeShellSolversAgree) {
   o.b = 1.0;
   o.tip0 = "[2.4, 0.0, 0.0]";
   o.tip1 = "[2.4, 1.0, 0.0]";
+  const char* solvers[] = {"aba", "dca", "rnca"};
   std::vector<std::vector<double>> derivatives;
-  for(const std::string solver : {"aba", "dca", "rnca"}) {
+  for(const std::string solver : solvers) {
     o.solver = solver;
     auto context = LoadLayered(o, "layered_large_" + solver);
     shift::core::body::Ancf* shell = Layered(*context);
@@ -721,9 +778,10 @@ TEST(AncfLayeredShell, LargeShellSolversAgree) {
     const double reference = derivatives[0][k];
     largest = std::fmax(largest, std::fabs(reference));
     for(size_t s = 1; s < derivatives.size(); s++) {
+      const double tolerance = solvers[s] == std::string("rnca") ? 1e-6 : 1e-8;
       EXPECT_NEAR(derivatives[s][k], reference,
-                  1e-8 * std::fmax(1.0, std::fabs(reference)))
-        << s << " " << k;
+                  tolerance * std::fmax(1.0, std::fabs(reference)))
+        << solvers[s] << " " << k;
     }
   }
   EXPECT_GT(largest, 1.0);
