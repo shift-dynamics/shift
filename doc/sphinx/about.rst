@@ -139,33 +139,21 @@ Automatic assembly of complex mechanisms
     </video>
 
 
-The model file is a simple list of bodies and joints. The spanning tree and
-the overlapping clusters of chord loops (*kinematic substructures*) are
-found when the model is loaded. The walker above has eight Klann legs,
-driven through gears by a single controller on its center crank shaft.
+A user describes a mechanism in an input file in JSON or YAML format as a
+simple list of bodies and joints. The spanning tree and the overlapping
+clusters of chord loops (*kinematic substructures*) are found when the model
+is loaded. The walker above has eight Klann legs, driven through gears by a
+single controller on its center crank shaft.
 
 Bricard's linkage, a single loop of six revolute joints, is a paradoxical
-mechanism: the Grübler–Kutzbach count gives it no degrees of freedom, yet
-its geometry lets it move with one. Its loop closure equations are
-redundant, so the Jacobian of the constraints is rank deficient, and the
-rank deficiency is not known before the mechanism moves. Formulations that
-append every constraint equation to the equations of motion with a Lagrange
-multiplier meet a singular system of equations and must remove redundant
-constraints by hand, or replace them with penalty forces whose stiffness
-must be tuned. Formulations that fix one set of independent coordinates
-fail where the chosen joints can no longer describe the motion: no single
-joint of Bricard's linkage can drive it through its whole range.
-
-*Shift* treats the linkage as any other loop. The run-time optimization
-factors the Jacobian by Gaussian elimination with complete pivoting, which
-finds its rank at the current configuration, keeps only the independent
-constraint equations, and partitions the coordinates into independent and
-dependent sets (generalized coordinate partitioning). As the mechanism
-moves, the norm of each substructure's *B* matrix is monitored, and when the
-partition becomes poorly conditioned a new one is chosen. The linkage passes
-through configurations that would stop a fixed partition, and redundant,
-overconstrained and singular mechanisms need no special treatment in the
-model file.
+mechanism. The standard method for computing the internal mobility of a
+mechanism, the Grübler–Kutzbach criterion, yields zero mobility for the
+linkage; yet the way its joints line up gives it one internal degree of
+freedom. *Shift* handles paradoxical mechanisms like Bricard's linkage
+automatically: at each time step it checks its choice of independent
+coordinate and switches to the best one when the current choice becomes
+poorly conditioned. Solvers that choose the split between independent and
+dependent coordinates only once, at startup, fail for the linkage.
 
 
 Exact CAD geometry from STEP files
