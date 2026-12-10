@@ -17,19 +17,19 @@ Refer to *Shift's* website at <https://shift-dynamics.github.io/shift/> for addi
 Install the dependencies with your distribution's package manager. On Arch Linux:
 
 ```bash
-sudo pacman -S --needed base-devel meson ninja cmake pkgconf git-lfs jsoncpp yaml-cpp assimp graphviz hdf5 cblas lapacke qhull libtiff eigen qt6-base qt6-shadertools ffmpeg openexr vulkan-headers vulkan-icd-loader shaderc gtest
+sudo pacman -S --needed base-devel meson ninja cmake pkgconf git-lfs jsoncpp yaml-cpp assimp graphviz hdf5 cblas lapacke suitesparse qhull libtiff eigen qt6-base qt6-shadertools ffmpeg openexr vulkan-headers vulkan-icd-loader shaderc gtest
 ```
 
 On Debian 13 or Ubuntu 25.04 and newer (older releases lack the Qt 6.7 and FFmpeg 7.1 that the viewer needs):
 
 ```bash
-sudo apt install build-essential meson ninja-build cmake pkg-config git-lfs libjsoncpp-dev libyaml-cpp-dev libassimp-dev libgraphviz-dev libhdf5-dev libblas-dev liblapacke-dev libqhull-dev libtiff-dev libeigen3-dev qt6-base-dev qt6-base-private-dev qt6-shader-baker libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libopenexr-dev libvulkan-dev glslc libgtest-dev
+sudo apt install build-essential meson ninja-build cmake pkg-config git-lfs libjsoncpp-dev libyaml-cpp-dev libassimp-dev libgraphviz-dev libhdf5-dev libblas-dev liblapacke-dev libsuitesparse-dev libqhull-dev libtiff-dev libeigen3-dev qt6-base-dev qt6-base-private-dev qt6-shader-baker libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libopenexr-dev libvulkan-dev glslc libgtest-dev
 ```
 
 On Fedora (or, with EPEL, a distribution based on Red Hat Enterprise Linux):
 
 ```bash
-sudo dnf install gcc-c++ meson ninja-build cmake pkgconf git-lfs jsoncpp-devel yaml-cpp-devel assimp-devel graphviz-devel hdf5-devel blas-devel lapack-devel qhull-devel libtiff-devel eigen3-devel qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtshadertools-devel ffmpeg-free-devel openexr-devel vulkan-headers vulkan-loader-devel glslc gtest-devel
+sudo dnf install gcc-c++ meson ninja-build cmake pkgconf git-lfs jsoncpp-devel yaml-cpp-devel assimp-devel graphviz-devel hdf5-devel blas-devel lapack-devel suitesparse-devel qhull-devel libtiff-devel eigen3-devel qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtshadertools-devel ffmpeg-free-devel openexr-devel vulkan-headers vulkan-loader-devel glslc gtest-devel
 ```
 
 Then clone and build:
@@ -49,7 +49,7 @@ STEPcode, which reads STEP CAD files, is not packaged by these distributions; me
 Install the dependencies with [Homebrew](https://brew.sh), and set up the build with the native file `machine/macos-homebrew.ini`, which gives meson the paths of Homebrew's keg-only LAPACK and OpenMP (see the [installation guide](https://shift-dynamics.github.io/shift/installation.html#macos)):
 
 ```bash
-brew install meson ninja cmake pkgconf git-lfs jsoncpp yaml-cpp assimp graphviz hdf5 lapack qhull libtiff libomp eigen qtbase qtshadertools ffmpeg openexr vulkan-headers vulkan-loader molten-vk shaderc googletest
+brew install meson ninja cmake pkgconf git-lfs jsoncpp yaml-cpp assimp graphviz hdf5 lapack suite-sparse qhull libtiff libomp eigen qtbase qtshadertools ffmpeg openexr vulkan-headers vulkan-loader molten-vk shaderc googletest
 git clone https://github.com/shift-dynamics/shift.git
 cd shift
 git lfs install && git lfs pull

@@ -3628,16 +3628,9 @@ bool shift::core::solver::RNCA::FactorCondensedIteration(
     add_coupling(tangents.get_body_elastic_damping(), c_scale, false);
     for(CondensedCoupling& b : c.couplings) {
       context_->GetLoadPath(b.load_index, b.path, b.screws);
-      b.y.assign(6 * size_t(c.n), 0.0);
-      for(int i = 0; i < 6; i++) {
-        for(int m = 0; m < c.n; m++) {
-          c.column[m] = b.w[size_t(m) * 6 + i];
-        }
-        c.iteration_factor.Solve(c.column.data());
-        for(int m = 0; m < c.n; m++) {
-          b.y[size_t(m) * 6 + i] = c.column[m];
-        }
-      }
+      /* Y_b = S_ee^-1 W_b, its six columns in one solve */
+      b.y = b.w;
+      c.iteration_factor.Solve(b.y.data(), 6);
     }
 
     /* the velocities on the paths: -h^T V_a^T Y_b h, and for the body's own
@@ -3830,8 +3823,9 @@ void shift::core::solver::RNCA::SetupCondensed() {
     condensed_.push_back(std::move(c));
     std::stringstream ss;
     ss << "RNCA: flexible body '" << body->get_name() << "' condensed, "
-       << n << " elastic coordinates, envelope of M_ee "
-       << condensed_.back().factor.envelope_size() << " entries";
+       << n << " elastic coordinates, M_ee factored in "
+       << condensed_.back().factor.supernode_count() << " supernodes, "
+       << condensed_.back().factor.factor_size() << " entries";
     SHIFT_DEBUG(ss.str());
   }
 }

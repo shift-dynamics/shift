@@ -36,8 +36,10 @@ yaml-cpp                  reading model files in YAML
 assimp                    loading meshes (OBJ, glTF, ...)
 graphviz (libgvc)         drawing the body and frame graphs
 hdf5 (C++)                the HDF5 logger
-cblas                     dense linear algebra
+cblas                     dense linear algebra (OpenBLAS, if installed,
+                          is used instead, for speed)
 LAPACKE                   eigenvalues of ``shift-cli --linearize``
+AMD (SuiteSparse)         the order of the sparse factors of flexible bodies
 qhull                     convex hulls for collision geometry
 libtiff                   terrain elevation maps
 OpenMP, threads
@@ -110,6 +112,10 @@ option               default   purpose
                                compute (see below)
 ``dlss``             auto      upscale the viewer's ray traced view with
                                NVIDIA DLSS (see below)
+``openblas``         auto      dense linear algebra with OpenBLAS, several
+                               times faster than the reference BLAS for
+                               the flexible bodies; without it, the
+                               reference ``cblas`` and ``lapacke``
 ``log_level``        -1        5 trace, 4 debug, 3 info, 2 warning, 1 error;
                                -1 is 4 in debug builds and 3 otherwise
 ``cpu``              x86-64    passed to ``-march``; ``native`` optimizes for
@@ -134,8 +140,8 @@ Arch Linux:
 .. code:: bash
 
    sudo pacman -S --needed base-devel meson ninja cmake pkgconf git-lfs \
-     jsoncpp yaml-cpp assimp graphviz hdf5 cblas lapacke qhull libtiff \
-     eigen qt6-base qt6-shadertools ffmpeg openexr \
+     jsoncpp yaml-cpp assimp graphviz hdf5 cblas lapacke suitesparse qhull \
+     libtiff eigen qt6-base qt6-shadertools ffmpeg openexr \
      vulkan-headers vulkan-icd-loader shaderc gtest
 
 Debian and Ubuntu (Debian 13 or Ubuntu 25.04 and newer: the viewer needs Qt
@@ -146,8 +152,8 @@ leaves out the viewer):
 
    sudo apt install build-essential meson ninja-build cmake pkg-config git-lfs \
      libjsoncpp-dev libyaml-cpp-dev libassimp-dev libgraphviz-dev libhdf5-dev \
-     libblas-dev liblapacke-dev libqhull-dev libtiff-dev libeigen3-dev \
-     qt6-base-dev qt6-base-private-dev qt6-shader-baker \
+     libblas-dev liblapacke-dev libsuitesparse-dev libqhull-dev libtiff-dev \
+     libeigen3-dev qt6-base-dev qt6-base-private-dev qt6-shader-baker \
      libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libopenexr-dev \
      libvulkan-dev glslc libgtest-dev
 
@@ -158,9 +164,9 @@ whose Qt may be older than the viewer needs):
 
    sudo dnf install gcc-c++ meson ninja-build cmake pkgconf git-lfs \
      jsoncpp-devel yaml-cpp-devel assimp-devel graphviz-devel hdf5-devel \
-     blas-devel lapack-devel qhull-devel libtiff-devel eigen3-devel \
-     qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtshadertools-devel \
-     ffmpeg-free-devel openexr-devel \
+     blas-devel lapack-devel suitesparse-devel qhull-devel libtiff-devel \
+     eigen3-devel qt6-qtbase-devel qt6-qtbase-private-devel \
+     qt6-qtshadertools-devel ffmpeg-free-devel openexr-devel \
      vulkan-headers vulkan-loader-devel glslc gtest-devel
 
 GCC brings OpenMP. STEPcode is not packaged by these distributions: meson
@@ -200,8 +206,8 @@ Then the build tools and the libraries:
 .. code:: bash
 
    brew install meson ninja cmake pkgconf git-lfs \
-     jsoncpp yaml-cpp assimp graphviz hdf5 lapack qhull libtiff libomp \
-     eigen qtbase qtshadertools ffmpeg openexr \
+     jsoncpp yaml-cpp assimp graphviz hdf5 lapack suite-sparse qhull libtiff \
+     libomp eigen qtbase qtshadertools ffmpeg openexr \
      vulkan-headers vulkan-loader molten-vk shaderc googletest
 
 ``vulkan-tools`` adds ``vulkaninfo``, which lists the GPU as Vulkan sees it,

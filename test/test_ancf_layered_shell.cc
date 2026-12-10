@@ -724,7 +724,11 @@ TEST(AncfLayeredShell, SolversAgree) {
 /* a shell of 1643 elastic coordinates, deformed and moving on its hinge:
 ABA and DCA, which factor its constant M_ee by its pattern, and RNCA, which
 condenses it, give the same state derivatives, and the body stores its
-matrices by their patterns, not densely */
+matrices by their patterns, not densely. RNCA factors M_ee in another order
+(by supernodes) than ABA and DCA (by its envelope): the condensed equations,
+M_bb - B M_ee^-1 B^T, cancel nearly all of the shell's rigid mass and raise
+rounding of 1e-16 in the solutions of M_ee to about 1e-8 of the
+derivatives, so RNCA is held to 1e-6 and DCA, with ABA's factor, to 1e-8 */
 TEST(AncfLayeredShell, LargeShellSolversAgree) {
   LayeredOptions o;
   o.joint = "revolute";
@@ -735,8 +739,9 @@ TEST(AncfLayeredShell, LargeShellSolversAgree) {
   o.b = 1.0;
   o.tip0 = "[2.4, 0.0, 0.0]";
   o.tip1 = "[2.4, 1.0, 0.0]";
+  const char* solvers[] = {"aba", "dca", "rnca"};
   std::vector<std::vector<double>> derivatives;
-  for(const std::string solver : {"aba", "dca", "rnca"}) {
+  for(const std::string solver : solvers) {
     o.solver = solver;
     auto context = LoadLayered(o, "layered_large_" + solver);
     shift::core::body::Ancf* shell = Layered(*context);
@@ -773,9 +778,10 @@ TEST(AncfLayeredShell, LargeShellSolversAgree) {
     const double reference = derivatives[0][k];
     largest = std::fmax(largest, std::fabs(reference));
     for(size_t s = 1; s < derivatives.size(); s++) {
+      const double tolerance = solvers[s] == std::string("rnca") ? 1e-6 : 1e-8;
       EXPECT_NEAR(derivatives[s][k], reference,
-                  1e-8 * std::fmax(1.0, std::fabs(reference)))
-        << s << " " << k;
+                  tolerance * std::fmax(1.0, std::fabs(reference)))
+        << solvers[s] << " " << k;
     }
   }
   EXPECT_GT(largest, 1.0);

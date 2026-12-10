@@ -14,6 +14,7 @@
 #include "shift/core/topology.h"
 #include "shift/core/solver/base.h"
 #include "shift/core/sparse_symmetric.h"
+#include "shift/core/supernodal.h"
 #include "shift/core/substructure.h"
 
 namespace shift {
@@ -309,7 +310,7 @@ private:
     int n = 0;              /*!< elastic coordinates */
     std::vector<int> slots; /*!< its (empty) node slots */
     const shift::core::SparseSymmetric* mass_ee = nullptr; /*!< the body's */
-    shift::core::EnvelopeCholesky factor; /*!< of M_ee */
+    shift::core::SupernodalCholesky factor; /*!< of M_ee */
     std::vector<double> r;                /*!< r */
     std::vector<double> y;                /*!< M_ee^-1 r */
     std::vector<double> y_b;              /*!< M_ee^-1 B^T, n x 6 */
@@ -323,7 +324,7 @@ private:
     /*! the iteration matrix: S_ee, its factor, the couplings (the body's
      * own first) and the work of a solve */
     shift::core::SparseSymmetric iteration;
-    shift::core::EnvelopeLU iteration_factor;
+    shift::core::SupernodalLU iteration_factor;
     std::vector<CondensedCoupling> couplings;
     std::vector<double> z;
   };
@@ -350,7 +351,8 @@ private:
   \f$S_{ee} = M_{ee} + c\,C_{ee} + k\,K_{ee}\f$ of the body (the
   tangents of Tangents::AddElasticBlock, and of AddJointStiffness between
   its coordinates), which need be neither symmetric nor positive definite,
-  is factored by its envelope (EnvelopeLU), and its couplings with the
+  is factored by supernodes (SupernodalLU, M_ee by SupernodalCholesky),
+  and its couplings with the
   bodies, the rows \f$W_b\f$ and
   columns \f$V_b\f$ (M_be for the body itself, and the tangents of
   Tangents::AddElasticBodyStiffness and its kin), are eliminated: the
