@@ -153,7 +153,7 @@ freedom. *Shift* handles paradoxical mechanisms like Bricard's linkage
 automatically: at each time step it checks its choice of independent
 coordinate and switches to the best one when the current choice becomes
 poorly conditioned. Solvers that choose the split between independent and
-dependent coordinates only once, at startup, fail for the linkage.
+dependent coordinates only once, at startup, fail for this linkage.
 
 
 Exact CAD geometry from STEP files
