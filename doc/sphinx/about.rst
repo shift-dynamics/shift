@@ -135,6 +135,11 @@ Automatic assembly of complex mechanisms
 
 .. raw:: html
 
+    <video src="_static/strandbeest.webm" width="640" controls>
+    </video>
+
+.. raw:: html
+
     <video src="_static/bricard.webm" width="640" controls>
     </video>
 
@@ -142,8 +147,9 @@ Automatic assembly of complex mechanisms
 A user describes a mechanism in an input file in JSON or YAML format as a
 simple list of bodies and joints. The spanning tree and the overlapping
 clusters of chord loops (*kinematic substructures*) are found when the model
-is loaded. The walker above has eight Klann legs, driven through gears by a
-single controller on its center crank shaft.
+is loaded. The Klann walker has eight legs, driven through gears by a single
+controller on its center crank shaft; the Strandbeest walks along a beach on
+twelve Jansen legs, driven by one crankshaft.
 
 Bricard's linkage, a single loop of six revolute joints, is a paradoxical
 mechanism. The standard method for computing the internal mobility of a
