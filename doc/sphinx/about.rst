@@ -189,16 +189,11 @@ Flexible bodies
     </video>
 
 
-**Modal bodies.** The steel connecting rod of this slider-crank is a
-flexible body made from its STEP solid when the model loads: *Shift* meshes
-it with 10-node tetrahedra, ties each bore to the revolute joint through it,
-and reduces the mesh to the static modes of its small end and its four
-lowest fixed-interface modes. The crank starts at 20 rad/s and turns
-freely; the inertia of the rod and the piston bends the rod in the plane of
-the mechanism. The viewer colors the rod by its von Mises stress, computed
-on the graphics card from the rod's modal coordinates at every frame; the
-stress peaks at the outer fibres of the shank and vanishes along its
-neutral axis.
+**Modal bodies.** The connecting rod of the slider-crank is a flexible body
+made from its STEP solid when the model loads: *Shift* meshes the solid with
+tetrahedra and reduces the mesh to a few modes (component mode synthesis).
+The viewer colors the rod by its von Mises stress, computed on the graphics
+card from the rod's modal coordinates.
 
 .. raw:: html
 
@@ -206,21 +201,11 @@ neutral axis.
     </video>
 
 
-**Nodal bodies.** The three upper arms of this delta robot are titanium
-tubes, 398 mm long, 60 mm across and 3 mm thick, and its six lower rods
-titanium tubes 950 mm long and 18 mm across: the proportions of a pick and
-place robot with a working range 1300 mm across. Each arm and each rod is
-a flexible body made from its STEP solid, reduced by Guyan reduction to the
-static modes of its two ends, tied to the motor's hub and to the elbow that
-carries the rods, or to the centres of the rod's balls, and the
-displacements of two points on its wall: twelve elastic coordinates, each
-the motion of a point of the part, 108 for the robot. Three motors follow the standard pick and place cycle, up
-25 mm, 305 mm across and down 25 mm, in 0.3 s each way with a part of
-0.8 kg, the effector reaching 3 m/s and 6 g. The arms bend by a fifth of a
-millimeter in the plane of their swing, and the rods under their own
-inertia; the viewer draws the bending 300
-times as large, colored by the von Mises stress, which is greatest at the
-hub. The video runs at half speed.
+**Nodal bodies.** The arms and rods of the delta robot are flexible bodies
+made from their STEP solids and reduced by Guyan reduction, so that their
+elastic coordinates are the motions of points of the parts. The robot runs
+a fast pick and place cycle; the viewer draws the bending many times as
+large, colored by the von Mises stress. The video runs at half speed.
 
 .. raw:: html
 
@@ -228,14 +213,11 @@ hub. The video runs at half speed.
     </video>
 
 
-**ANCF bodies.** Cables, hoses and belts bend by far more than a small
+**ANCF bodies.** Cables, hoses and belts bend far more than a small
 deformation in a moving frame can describe. Bodies of the absolute nodal
-coordinate formulation have the positions and slopes of their nodes as
-their coordinates, so their elements can take any large rotation and
-bending. This rubber rope, 1.6 m long, of 32 cable elements, falls
-across a fixed pipe; a cable contact module touches the rope to the pipe
-and the ground along its length, with friction, and the rope drapes over
-the pipe as its ends come to rest on the ground.
+coordinate formulation (ANCF) take any large rotation and bending. The rope
+falls across a pipe and drapes over it, in contact with friction along its
+length.
 
 
 Tracked vehicles
