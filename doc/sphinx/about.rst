@@ -165,25 +165,19 @@ Exact CAD geometry from STEP files
     </video>
 
 
-*Shift* reads parts and assemblies from STEP files and keeps their surfaces in the
-exact form the file gives them: planes, cylinders, cones, spheres, tori and NURBS
-surfaces (the free-form surfaces of CAD), bounded by their trimming curves. No
-triangle mesh has to be prepared. The viewer draws the parts by evaluating these
-surfaces on the graphics card, so curved faces look smooth at any distance.
+*Shift* reads parts and assemblies from STEP files and keeps their surfaces
+in the exact form the file gives them: planes, cylinders, cones, spheres,
+tori and NURBS surfaces, bounded by their trimming curves. No triangle mesh
+has to be prepared, and the viewer draws the parts by evaluating the
+surfaces on the graphics card.
 
-Contact uses the same surfaces. Between two STEP parts, or a STEP part and any of
-the other collision shapes, the points of contact, their depths and their normals are
-solved on the surfaces themselves, so the normals and curvatures are those of the part and not of the
-facets of a mesh, and the Hertz contact law uses the true curvature at each point.
-In this ratchet, a lever swings back and forth about the axis of a wheel of
-twelve saw teeth, and the drive pawl pinned to it pushes the radial face of
-a tooth on each stroke and slides back over the next tooth on the return.
-The holding pawl, pinned to the base, slides over the teeth as the wheel
-turns and catches a face as the lever returns, so that the wheel winds a
-torsion spring one tooth at a time. The rounded tips of the pawls touch the
-flat faces and the rounded tips and roots of the teeth, all found on the
-surfaces of the STEP files. Reading STEP files needs the optional STEPcode
-library.
+Contact between the teeth of the ratchet wheel and the pawls is found on
+these exact surfaces, not on the facets of a mesh. Contact is compliant:
+each contact point has its own depth and normal, and where two curved
+surfaces touch, the normal force follows the Hertz contact law with the
+true curvatures of both surfaces at the point. Damping follows from the
+materials' coefficient of restitution, and friction is regularized Coulomb
+friction. Reading STEP files needs the optional STEPcode library.
 
 
 Flexible bodies
