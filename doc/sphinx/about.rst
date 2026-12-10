@@ -228,12 +228,9 @@ Tracked vehicles
     </video>
 
 
-This M1A2 Abrams model has 193 bodies. Each of its two tracks is a loop of 78
-links, each link on a revolute joint to the next, carried by seven road wheels
-on torsion bar road arms, an idler and two return rollers, and driven by a
-sprocket in contact with the link end connectors. A controller holds the speed
-of each sprocket; the 62 t tank settles on its suspension, drives away and
-turns right by slowing its right track.
+This M1A2 Abrams model has 193 bodies. Each of its two tracks is a loop of
+78 links on revolute joints, carried by road wheels on torsion bars and
+driven by a sprocket in contact with the links.
 
 The tank is based on "abrams m1a2"
 (https://sketchfab.com/3d-models/abrams-m1a2-0e98541f6f684311ac7a8abe08c9449e)
@@ -268,18 +265,13 @@ Granular materials on the GPU
     </video>
 
 
-A probe, a cube 5 cm on a side of 200 g, strikes a bed of 93,742 rocks like
-the regolith of the asteroid Bennu at 10 cm/s, 45° from the vertical, in
-Bennu's gravity of 7e-5 m/s². The rocks, convex hulls 3 to 25 mm across,
-follow the size distribution of the rocks counted on Bennu's surface. The
-first video cuts the bed with a section plane along the probe's path; the
-second colors the rocks by their speed, translucent at rest and opaque in
-motion, so that the disturbance spreading from the probe can be seen. The
-probe loses 72 % of its kinetic energy in the bed and leaves it after about
-2 s. The discrete element method computes the contacts between the rocks
-with Vulkan compute shaders on the GPU, and couples the rocks to the bodies
-of the model, so the probe feels the force of every rock it touches. See
-:ref:`examples` for the models.
+A probe strikes a bed of 93,742 rocks like the regolith of the asteroid
+Bennu, in Bennu's low gravity. The first video shows a section along the
+probe's path; the second colors the rocks by their speed. The discrete
+element method computes the contacts between the rocks with Vulkan compute
+shaders on the GPU, and couples the rocks to the bodies of the model, so the
+probe feels the force of every rock it touches. See :ref:`examples` for the
+models.
 
 
 Mobility analysis and interactive positioning
