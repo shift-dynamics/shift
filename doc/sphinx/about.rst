@@ -108,11 +108,14 @@ brake calipers; the suspension, steering and driveline are added.
     </video>
 
 
-This Ford F-150 Raptor R model has 55 bodies and 70 joints and a full
-drivetrain: engine, torque converter, ten-speed transmission and limited
-slip differential. It runs 5x faster than real time. Kinematic
-substructuring finds the overlapping clusters of chord loops in its
-suspension and steering automatically and simplifies the equations of
+A Ford F-150 Raptor R climbs the slickrock of Lion's Back near Moab, Utah,
+on terrain built from USGS 3D Elevation Program lidar (1 m elevation model)
+and USDA National Agriculture Imagery Program aerial images, both public
+domain.
+The truck has 55 bodies and 70 joints and a full drivetrain: engine,
+torque converter, ten-speed transmission and limited slip differential.
+Kinematic substructuring finds the overlapping clusters of chord loops in
+its suspension and steering automatically and simplifies the equations of
 motion.
 
 The truck is based on "2024 Ford F-150 Raptor R"

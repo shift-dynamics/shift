@@ -5,8 +5,8 @@
 (function () {
   var clips = [
     {src: "_static/raptor.webm",
-     caption: "Ford F-150 Raptor R on rolling ground, 5x faster than real " +
-              "time (model by VTX, CC-BY-NC-SA-4.0)"},
+     caption: "A Ford F-150 Raptor R climbing the slickrock of Lion's Back " +
+              "near Moab, Utah (model by VTX, CC-BY-NC-SA-4.0)"},
     {src: "_static/klann_walker.webm",
      caption: "A walker on eight Klann legs, driven by one controller"},
     {src: "_static/strandbeest.webm",
