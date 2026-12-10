@@ -69,16 +69,35 @@
     videos[1 - current].load();
   }
 
+  /* the clip after the next one goes into the element that has just ended
+   * only once it has faded out: while it fades, it must keep the last frame
+   * of its own clip, not show the first frame of a later one */
+  function LoadNextWhenHidden(video) {
+    var loaded = false;
+    function Load() {
+      if (loaded) {
+        return;
+      }
+      loaded = true;
+      video.removeEventListener("transitionend", Load);
+      LoadNext();
+    }
+    video.addEventListener("transitionend", Load);
+    /* in case the fade ends without the event (a hidden tab, no transition) */
+    window.setTimeout(Load, 1000);
+  }
+
   function Advance() {
     var next = videos[1 - current];
+    var ended = videos[current];
     index = (index + 1) % clips.length;
     next.currentTime = 0;
     next.play();
     next.classList.add("playing");
-    videos[current].classList.remove("playing");
+    ended.classList.remove("playing");
     current = 1 - current;
     Show(index);
-    LoadNext();
+    LoadNextWhenHidden(ended);
   }
 
   videos.forEach(function (video) {
