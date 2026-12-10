@@ -114,8 +114,8 @@ and USDA National Agriculture Imagery Program aerial images, both public
 domain.
 The truck has 55 bodies and 70 joints and a full drivetrain: engine,
 torque converter, ten-speed transmission and limited slip differential.
-It runs many times faster than real time. Kinematic substructuring finds
-the overlapping clusters of chord loops in its suspension and steering
+The simulation runs many times faster than real time. Kinematic
+substructuring finds the overlapping clusters of chord loops in its suspension and steering
 automatically and simplifies the equations of motion.
 
 The truck is based on "2024 Ford F-150 Raptor R"
