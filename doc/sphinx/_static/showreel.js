@@ -8,6 +8,10 @@
      caption: "A Ford F-150 Raptor R climbing the slickrock of Lion's Back " +
               "near Moab, Utah; the simulation runs many times faster than " +
               "real time (model by VTX, CC-BY-NC-SA-4.0)"},
+    {src: "_static/polo_r_wrc.webm",
+     caption: "A Volkswagen Polo R WRC on Glendora Mountain Road, its " +
+              "sound synthesized from the simulation (model by " +
+              "amogusstrikesback2, CC-BY-4.0)"},
     {src: "_static/klann_walker.webm",
      caption: "A walker on eight Klann legs, driven by one controller"},
     {src: "_static/strandbeest.webm",
@@ -15,22 +19,29 @@
               "driven by one crankshaft"},
     {src: "_static/bricard.webm",
      caption: "Bricard's mechanism, a paradoxical linkage"},
-    {src: "_static/track_frame.webm",
-     caption: "A track frame in contact on the exact surfaces of its STEP " +
-              "parts"},
+    {src: "_static/ratchet.webm",
+     caption: "A ratchet whose pawls and teeth make contact on the exact " +
+              "surfaces of their STEP parts"},
+    {src: "_static/slider_crank_flexible_rod.webm",
+     caption: "A slider-crank whose connecting rod is a flexible body " +
+              "made from its STEP solid, colored by its stress"},
+    {src: "_static/delta_robot.webm",
+     caption: "A delta robot with flexible arms and rods, the bending " +
+              "drawn magnified, at half speed"},
+    {src: "_static/rope_over_pipe.webm",
+     caption: "A damped rubber rope of ANCF cable elements draped over " +
+              "a pipe"},
     {src: "_static/m1a2.webm",
      caption: "An M1A2 tank on two tracks of 78 links (model by " +
               "coderslava402, CC-BY-4.0)"},
     {src: "_static/excavator_drive.webm",
      caption: "A tracked excavator driving over soft sand, its tracks " +
               "leaving ruts in the soil"},
-    {src: "_static/polo_r_wrc.webm",
-     caption: "A Volkswagen Polo R WRC on Glendora Mountain Road, its " +
-              "sound synthesized from the simulation (model by " +
-              "amogusstrikesback2, CC-BY-4.0)"},
     {src: "_static/asteroid_impact_section.webm",
      caption: "A probe striking a bed of 93,742 rocks like the regolith of " +
-              "the asteroid Bennu, in section, simulated on the GPU"}
+              "the asteroid Bennu, in section, simulated on the GPU"},
+    {src: "_static/asteroid_impact_speed.webm",
+     caption: "The same impact, the rocks colored by their speed"}
   ];
 
   var figure = document.querySelector(".showreel");
