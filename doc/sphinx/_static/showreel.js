@@ -5,8 +5,9 @@
 (function () {
   var clips = [
     {src: "_static/raptor.webm",
-     caption: "Ford F-150 Raptor R on rolling ground, 5x faster than real " +
-              "time (model by VTX, CC-BY-NC-SA-4.0)"},
+     caption: "A Ford F-150 Raptor R climbing the slickrock of Lion's Back " +
+              "near Moab, Utah; the simulation runs many times faster than " +
+              "real time (model by VTX, CC-BY-NC-SA-4.0)"},
     {src: "_static/klann_walker.webm",
      caption: "A walker on eight Klann legs, driven by one controller"},
     {src: "_static/strandbeest.webm",
@@ -24,8 +25,8 @@
      caption: "A tracked excavator driving over soft sand, its tracks " +
               "leaving ruts in the soil"},
     {src: "_static/polo_r_wrc.webm",
-     caption: "A Volkswagen Polo R WRC on a gravel rally stage, on its own " +
-              "suspension and four wheel drive (model by " +
+     caption: "A Volkswagen Polo R WRC on Glendora Mountain Road, its " +
+              "sound synthesized from the simulation (model by " +
               "amogusstrikesback2, CC-BY-4.0)"},
     {src: "_static/asteroid_impact_section.webm",
      caption: "A probe striking a bed of 93,742 rocks like the regolith of " +

@@ -36,6 +36,36 @@ image::
 ``scripts/make_flex_step.py`` writes the STEP files of the rod, the crank
 and the slider (in millimeters).
 
+Delta robot
+===========
+
+``delta_robot.json`` is a delta robot picking and placing, the base and
+effector the meshes of ``examples/abiflexx_d4_1300``. Its three upper arms
+are titanium tubes, 398 mm long, 60 mm across and 3 mm thick, each clamped
+in a hub on its motor, and its six lower rods titanium tubes 950 mm long,
+18 mm across and 1.5 mm thick. All nine are flexible bodies of type
+``nodal``: each mesh is reduced by Guyan reduction to the static modes of
+the tube's ends, tied rigidly to the hub and to the elbow (a rigid bar
+carrying the balls of two lower rods), or to the centres of the rod's
+balls, and the displacements of two points on the tube's wall. A PID
+controller at each motor follows a schedule of its arm's angle, from the
+robot's inverse kinematics at the waypoints of the standard pick and place
+cycle (up 25 mm, 305 mm across, down 25 mm), four times over, in 0.3 s
+each way with a part of 0.8 kg.
+
+The first run meshes the arms (about 70,000 tetrahedra each) and the rods
+(about 48,000) in about six minutes, and keeps them beside the model
+(``delta_robot.delta_robot__*.fe.h5``, 100 to 140 MB each); the cycle then
+takes about five minutes. To render the video, at half speed::
+
+  build/shift/main/shift examples/flex/delta_robot.json \
+    --video delta60.webm --fps 60 --time 3.08 --view 50,25 \
+    --frame=0,0,-1.5,0.5 --stresses --mesh-surface --deformation-scale 300
+  ffmpeg -i delta60.webm -vf setpts=2*PTS -r 30 delta_robot.webm
+
+``scripts/make_delta_robot.py`` writes the STEP files of the arm and the
+elbow, and the model.
+
 Joints on flexible bodies
 =========================
 

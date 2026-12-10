@@ -166,6 +166,13 @@ Mechanisms
      - a slider-crank whose steel connecting rod is a flexible body
        (``modal``) made from its STEP solid; its bending drawn 300 times
        as large
+   * - .. image:: ../images/examples/delta_robot.jpg
+          :width: 220px
+          :alt: delta_robot
+     - :source:`examples/flex/delta_robot.json`
+     - a delta robot picking and placing, its three titanium upper arms
+       and six lower rods nodal flexible bodies that bend as the effector
+       accelerates
    * - .. image:: ../images/examples/bricard.jpg
           :width: 220px
           :alt: bricard
@@ -268,6 +275,13 @@ Geometry and terrain
        five track rollers and a carrier roller, on a float joint and held up
        only by the track on soft, damped ground, so the sprocket drives it
        along (a benchmark)
+   * - .. image:: ../images/examples/ratchet.jpg
+          :width: 220px
+          :alt: ratchet
+     - `mechanisms: ratchet/ratchet.json <https://github.com/shift-dynamics/mechanisms/blob/master/ratchet/ratchet.json>`__
+     - a ratchet that winds a torsion spring one tooth at a time, its pawls
+       in contact with the wheel on the exact surfaces of the STEP parts (see
+       its `readme <https://github.com/shift-dynamics/mechanisms/blob/master/ratchet/readme.rst>`__)
    * - .. image:: ../images/examples/dem_grain_shapes.jpg
           :width: 220px
           :alt: dem_grain_shapes
