@@ -41,10 +41,7 @@
      caption: "A probe striking a bed of 93,742 rocks like the regolith of " +
               "the asteroid Bennu, in section, simulated on the GPU"},
     {src: "_static/asteroid_impact_speed.webm",
-     caption: "The same impact, the rocks colored by their speed"},
-    {src: "_static/brake.webm",
-     caption: "A bicycle brake caliper positioned interactively in the " +
-              "viewer"}
+     caption: "The same impact, the rocks colored by their speed"}
   ];
 
   var figure = document.querySelector(".showreel");
