@@ -556,6 +556,11 @@ bool shift::core::controller::InteriorPoint::Solve(const Problem& p,
   int acceptable = 0; //!< iterations in a row within acceptable_tolerance
   std::vector<double> xt, ut, st, nt, lt, ct;
   bool converged = false;
+  /* the feasible iterate of least error, returned if the iterations run out:
+  near the error that the derivatives' differences allow, the steps can stray
+  from the motion again and not come back */
+  std::vector<double> best_x, best_u, best_c, best_costs;
+  double best_error = INFINITY, best_violation = INFINITY;
   for(iterations_ = 0; iterations_ < max_iterations; ++iterations_) {
     Linearize(p);
     error_ = Error(0.0);
@@ -579,6 +584,14 @@ bool shift::core::controller::InteriorPoint::Solve(const Problem& p,
     if(!(violation_ <= constraint_tolerance &&
          error_ <= acceptable_tolerance)) {
       acceptable = 0;
+    }
+    if(violation_ <= constraint_tolerance && error_ < best_error) {
+      best_x = x_;
+      best_u = u_;
+      best_c = c_;
+      best_costs = costs_;
+      best_error = error_;
+      best_violation = violation_;
     }
     /* the barrier, lowered while its problem is solved well enough */
     while(mu_ > 0.1 * tolerance && Error(mu_) <= kBarrierError * mu_) {
@@ -730,6 +743,14 @@ bool shift::core::controller::InteriorPoint::Solve(const Problem& p,
       const double z = z_[i] + alpha_z * dz_[i];
       z_[i] = std::clamp(z, mu_ / (kSigma * s_[i]), kSigma * mu_ / s_[i]);
     }
+  }
+  if(!converged && !best_x.empty()) {
+    x_.swap(best_x);
+    u_.swap(best_u);
+    c_.swap(best_c);
+    costs_.swap(best_costs);
+    error_ = best_error;
+    violation_ = best_violation;
   }
   cost_ = 0.0;
   for(const double l : costs_) {

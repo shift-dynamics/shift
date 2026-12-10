@@ -48,8 +48,25 @@ assimp_dep = dependency('assimp')
 gvc_dep = dependency('libgvc')
 cgraph_dep = dependency('libcgraph')
 hdf5_dep = dependency('hdf5', language: 'cpp')
-cblas_dep = dependency('cblas')
-lapacke_dep = dependency('lapacke') # eigenvalues of linearized models
+# dense linear algebra: OpenBLAS when it is installed with its CBLAS and
+# LAPACKE, else the reference cblas and lapacke
+openblas_dep = dependency('openblas', required: get_option('openblas'))
+if openblas_dep.found() and \
+   cpp.has_header_symbol('cblas.h', 'cblas_dgemm',
+                         dependencies: openblas_dep) and \
+   cpp.has_header_symbol('lapacke.h', 'LAPACKE_dpotrf',
+                         dependencies: openblas_dep) and \
+   cpp.has_function('LAPACKE_dgeev', dependencies: openblas_dep)
+  cblas_dep = openblas_dep
+  lapacke_dep = openblas_dep
+else
+  if get_option('openblas').enabled()
+    error('OpenBLAS was found without its CBLAS and LAPACKE')
+  endif
+  cblas_dep = dependency('cblas')
+  lapacke_dep = dependency('lapacke') # eigenvalues of linearized models
+endif
+amd_dep = dependency('AMD') # SuiteSparse's ordering for the supernodal factors
 threads_dep = dependency('threads')
 openmp_dep = dependency('openmp')
 qhull_dep = dependency('qhull_r')

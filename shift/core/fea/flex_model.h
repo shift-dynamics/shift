@@ -106,6 +106,13 @@ struct Bore {
   double low = 0.0;
   double high = 0.0;
   double radius = 0.0;
+  /*! the directions (of rays) in which a wall was found: all of them for a
+   * closed bore, fewer for an open guide (a slot or a rail) */
+  int directions = 0;
+  int rays = 0;
+  bool is_open() const {
+    return directions < rays;
+  }
 };
 
 /*!
@@ -114,9 +121,12 @@ rays cast from the position at right angles to the axis in 16 directions
 round it hit the mesh's boundary; the faces first hit (boundary_face) seed
 the wall, which is their triangles whose normals are at right angles to the
 axis (the cosine of the angle between them below 0.25, as the flat
-triangles on a curved wall lean a little). Throws shift::core::Exception, naming the frame, if a ray
-hits nothing (the wall does not go all the way round: an open guide, which
-is not supported) or a wall not parallel to the axis.
+triangles on a curved wall lean a little), within twice the farthest hit of
+the axis. A ray that hits nothing, or first hits a face across the axis,
+finds the wall open in its direction: an open guide (a slot or a rail),
+whose radius is the mean distance of the walls hit. Throws
+shift::core::Exception, naming the frame, if no ray hits a wall parallel to
+the axis.
 */
 Bore FindBore(const TetMesh& mesh, const AttachmentRequest& request);
 

@@ -44,6 +44,11 @@ void main() {
                        reference[8u * v + 2u]);
   vec3 x = x0 + params.translation.xyz +
            cross(params.rotation.xyz, x0 - params.center.xyz);
+  if(params.counts.z == 1u) {
+    // the displacement of the vertex itself (SceneMesh::flex_direct)
+    x += vec3(coefficients[3u * v], coefficients[3u * v + 1u],
+              coefficients[3u * v + 2u]);
+  }
   uint columns = params.counts.y;
   uint base = 3u * v * columns;
   for(uint j = 0u; j < columns; j++) {

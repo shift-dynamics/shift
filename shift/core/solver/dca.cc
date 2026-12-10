@@ -105,25 +105,24 @@ void shift::core::solver::DCA::Setup() {
     }
     if(node.body > -1 && elastic_count_[node.body] > 0) {
       const size_t size = 6 + elastic_count_[node.body];
-      node.mass.assign(size * size, 0.0);
-      node.zeta.assign(size, 0.0);
       /* when nothing hangs at its node slots (no mass, no children), M_ee
-      alone is factored, and only once */
-      bool empty = true;
+      alone is factored, by its pattern, and only once */
+      bool empty = elastic_body_[node.body]->has_constant_mass_ee();
       for(int k : node.slots) {
         empty = empty && !context_->get_has_mass_array()[k] &&
                 children_[k].empty();
       }
-      if(empty) {
+      node.ee_factor.clear();
+      if(empty &&
+         node.ee_factor.Factor(*elastic_body_[node.body]->get_mass_ee())) {
         const int n = elastic_count_[node.body];
-        const double* mass_ee = elastic_body_[node.body]->get_mass_ee();
-        node.ee_factor.assign(mass_ee, mass_ee + n * n);
-        if(CholeskyFactor(n, node.ee_factor.data())) {
-          node.y_e.assign(6 * n, 0.0);
-          node.x_e.assign(n, 0.0);
-        } else {
-          node.ee_factor.clear(); // AssembleFlexible reports it
-        }
+        node.y_e.assign(6 * size_t(n), 0.0);
+        node.x_e.assign(n, 0.0);
+      } else {
+        /* the frame and the elastic coordinates together, dense; a
+        singular M_ee is reported by AssembleFlexible */
+        node.mass.assign(size * size, 0.0);
+        node.zeta.assign(size, 0.0);
       }
     }
   }
@@ -547,7 +546,7 @@ bool shift::core::solver::DCA::AssembleFlexibleFrame(Node& node) {
       slot_load.at[r] += z_[k].at[r];
     }
   }
-  CholeskySolve(n, node.ee_factor.data(), x);
+  node.ee_factor.Solve(x);
   double t[64];
   std::vector<double> big;
   double* column = t;
@@ -559,7 +558,7 @@ bool shift::core::solver::DCA::AssembleFlexibleFrame(Node& node) {
     for(int m = 0; m < n; m++) {
       column[m] = mass_be[e + m].at[c];
     }
-    CholeskySolve(n, node.ee_factor.data(), column);
+    node.ee_factor.Solve(column);
     for(int m = 0; m < n; m++) {
       y[m * 6 + c] = column[m];
     }
@@ -627,14 +626,15 @@ bool shift::core::solver::DCA::AssembleFlexible(Node& node) {
     }
     zeta[r] = z_[j].at[r];
   }
-  const double* mass_ee = elastic_body_[j]->get_mass_ee();
+  const SparseSymmetric& mass_ee = *elastic_body_[j]->get_mass_ee();
   for(int m = 0; m < n; m++) {
     for(int r = 0; r < 6; r++) {
       M[r * size + 6 + m] = mass_be[e + m].at[r];
       M[(6 + m) * size + r] = mass_be[e + m].at[r];
     }
-    for(int l = 0; l < n; l++) {
-      M[(6 + m) * size + 6 + l] = mass_ee[m * n + l];
+    for(size_t k = mass_ee.row_start()[m]; k < mass_ee.row_start()[m + 1];
+        k++) {
+      M[(6 + m) * size + 6 + mass_ee.columns()[k]] = mass_ee.values()[k];
     }
     zeta[6 + m] =
       f[e + m] + bias_e[e + m] - ksl_dot_cs(&mass_be[e + m], &dhva.aq[j]);

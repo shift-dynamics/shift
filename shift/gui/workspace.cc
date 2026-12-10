@@ -411,6 +411,9 @@ void shift::gui::Workspace::InitializeMenus() {
   flex_mesh_edges_action_ = flex_option(flex_mesh_edge_bodies_);
   flex_constrained_nodes_action_ = flex_option(flex_constrained_node_bodies_);
   flex_stresses_action_ = flex_option(flex_stress_bodies_);
+  shell_facets_action_ = toggle(false);
+  connect(shell_facets_action_, &QAction::toggled, this,
+          [this](bool on) { simulation_.set_shell_facets(on); });
 
   QMenu* help_menu = menuBar()->addMenu("&Help");
   QAction* about = help_menu->addAction("&About");
@@ -2212,6 +2215,9 @@ void shift::gui::Workspace::SaveImage(const ImageRequest& request) {
   if(request.flex_mesh_edges) {
     flex_mesh_edges_action_->setChecked(true);
   }
+  if(request.shell_facets) {
+    shell_facets_action_->setChecked(true);
+  }
   if(request.flex_constrained_nodes) {
     flex_constrained_nodes_action_->setChecked(true);
   }
@@ -3532,6 +3538,10 @@ void shift::gui::Workspace::SettingsDialog() {
   flex_toggle(flex_stresses_action_, "Stresses",
               "draw the stress on flexible bodies, on the surface drawn (the "
               "CAD solid's or the mesh's), as set under Stress");
+  flex_toggle(shell_facets_action_, "Shell facets",
+              "draw layered ANCF shells as their elements are, bilinear "
+              "between the nodes; unchecked, as a smooth surface through the "
+              "nodes");
   QFormLayout* stress = add_group(flex_page, "Stress");
   auto* quantity = new QComboBox;
   for(const StressQuantity& known : StressQuantities()) {
@@ -5054,7 +5064,7 @@ void shift::gui::Workspace::SelectTreeItem() {
     const auto flex_bodies = simulation_.get_flex_bodies();
     const bool flex = std::find(flex_bodies.begin(), flex_bodies.end(),
                                 index) != flex_bodies.end();
-    body_panel_.modes->setVisible(flex);
+    body_panel_.modes->setVisible(flex && !simulation_.is_cable_body(index));
     body_panel_.mesh_surface->setVisible(flex);
     body_panel_.mesh_edges->setVisible(flex);
     body_panel_.constrained_nodes->setVisible(flex);

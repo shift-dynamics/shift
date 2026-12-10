@@ -9,7 +9,10 @@ the lands found from the rod's surface; the rod moves with the mean motion
 of the wall under its lands: its velocity and quadratic acceleration match
 differences of its pose and velocity along a motion of every coordinate;
 the energy is kept while a land slides out past the bore's end; and RNCA,
-ABA and DCA give the same accelerations. */
+ABA and DCA give the same accelerations. The same hold for an open guide (a
+slot in a block) and for a tube whose gland, a narrower bore at its end,
+carries the rod as a fixed bearing; and a rod that slides out of the bore is
+reported. */
 
 #include <array>
 #include <cmath>
@@ -27,6 +30,7 @@ ABA and DCA give the same accelerations. */
 #include "shift/config.h"
 #include "shift/core/body/flex.h"
 #include "shift/core/context.h"
+#include "shift/core/exception.h"
 #include "shift/core/integrator/base.h"
 #include "shift/core/solver/base.h"
 
@@ -39,12 +43,12 @@ the groove and ends */
 static const double kLands[2][2] = {{-0.012, -0.004}, {0.004, 0.012}};
 static const double kLand = 0.0095, kGroove = 0.008;
 
-/* the tube's triangles, each with its own three vertices, normals out */
-static void WriteTube(const std::string& path) {
+/* a part's triangles, each with its own three vertices, normals out */
+struct Triangles {
   std::string vertices, faces;
   int count = 0;
-  auto add = [&](std::array<double, 3> a, std::array<double, 3> b,
-                 std::array<double, 3> c, std::array<double, 3> out) {
+  void Add(std::array<double, 3> a, std::array<double, 3> b,
+           std::array<double, 3> c, std::array<double, 3> out) {
     const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
     const double v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
     const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
@@ -60,32 +64,87 @@ static void WriteTube(const std::string& path) {
              std::to_string(count + 2) + " " + std::to_string(count + 3) +
              "\n";
     count += 3;
-  };
-  auto quad = [&](std::array<double, 3> a, std::array<double, 3> b,
-                  std::array<double, 3> c, std::array<double, 3> d,
-                  std::array<double, 3> out) {
-    add(a, b, c, out);
-    add(a, c, d, out);
-  };
+  }
+  void Quad(std::array<double, 3> a, std::array<double, 3> b,
+            std::array<double, 3> c, std::array<double, 3> d,
+            std::array<double, 3> out) {
+    Add(a, b, c, out);
+    Add(a, c, d, out);
+  }
+  void Write(const std::string& path) const {
+    std::ofstream file(path);
+    file << vertices << faces;
+  }
+};
+
+/* the gland of the stepped tube: its bore narrows to kGland over the last
+kGlandLength */
+static const double kGland = 0.007, kGlandLength = 0.015;
+
+/* the tube, its bore of radius kInner, or with stepped its gland at the
+end */
+static void WriteTube(const std::string& path, bool stepped = false) {
+  Triangles t;
   auto at = [](double r, int i, double z) {
     const double a = 2.0 * M_PI * i / kSides;
     return std::array<double, 3>{r * std::cos(a), r * std::sin(a), z};
   };
+  const double step = stepped ? kLength - kGlandLength : kLength;
+  const double end = stepped ? kGland : kInner;
   for(int i = 0; i < kSides; i++) {
     const double a = 2.0 * M_PI * (i + 0.5) / kSides;
     const std::array<double, 3> radial = {std::cos(a), std::sin(a), 0.0};
     const std::array<double, 3> inward = {-radial[0], -radial[1], 0.0};
-    quad(at(kInner, i, kLength), at(kOuter, i, kLength),
-         at(kOuter, i + 1, kLength), at(kInner, i + 1, kLength), {0, 0, 1});
-    quad(at(kInner, i, 0), at(kOuter, i, 0), at(kOuter, i + 1, 0),
-         at(kInner, i + 1, 0), {0, 0, -1});
-    quad(at(kOuter, i, 0), at(kOuter, i + 1, 0), at(kOuter, i + 1, kLength),
-         at(kOuter, i, kLength), radial);
-    quad(at(kInner, i, 0), at(kInner, i + 1, 0), at(kInner, i + 1, kLength),
-         at(kInner, i, kLength), inward);
+    t.Quad(at(end, i, kLength), at(kOuter, i, kLength),
+           at(kOuter, i + 1, kLength), at(end, i + 1, kLength), {0, 0, 1});
+    t.Quad(at(kInner, i, 0), at(kOuter, i, 0), at(kOuter, i + 1, 0),
+           at(kInner, i + 1, 0), {0, 0, -1});
+    t.Quad(at(kOuter, i, 0), at(kOuter, i + 1, 0), at(kOuter, i + 1, kLength),
+           at(kOuter, i, kLength), radial);
+    t.Quad(at(kInner, i, 0), at(kInner, i + 1, 0), at(kInner, i + 1, step),
+           at(kInner, i, step), inward);
+    if(stepped) {
+      t.Quad(at(kGland, i, step), at(kInner, i, step),
+             at(kInner, i + 1, step), at(kGland, i + 1, step), {0, 0, -1});
+      t.Quad(at(kGland, i, step), at(kGland, i + 1, step),
+             at(kGland, i + 1, kLength), at(kGland, i, kLength), inward);
+    }
   }
-  std::ofstream file(path);
-  file << vertices << faces;
+  t.Write(path);
+}
+
+/* an open guide: a block 40 mm wide, 30 mm high and kLength long with a
+slot 20 mm square along z, open at y = 0.01 */
+static void WriteSlot(const std::string& path) {
+  Triangles t;
+  /* the section, counterclockwise, split where the slot's floor meets the
+  sides so that the caps' triangles share their edges */
+  const std::vector<std::array<double, 2>> section = {
+    {-0.02, -0.02}, {0.02, -0.02}, {0.02, -0.01},  {0.02, 0.01},
+    {0.01, 0.01},   {0.01, -0.01}, {-0.01, -0.01}, {-0.01, 0.01},
+    {-0.02, 0.01},  {-0.02, -0.01}};
+  const size_t n = section.size();
+  for(size_t i = 0; i < n; i++) {
+    const auto& a = section[i];
+    const auto& b = section[(i + 1) % n];
+    /* the outward normal of a counterclockwise edge */
+    const std::array<double, 3> out = {b[1] - a[1], a[0] - b[0], 0.0};
+    t.Quad({a[0], a[1], 0.0}, {b[0], b[1], 0.0}, {b[0], b[1], kLength},
+           {a[0], a[1], kLength}, out);
+  }
+  /* the caps: the floor's fan from the first corner, and the two posts */
+  const std::vector<std::array<int, 3>> cap = {
+    {0, 1, 2}, {0, 2, 5}, {0, 5, 6}, {0, 6, 9}, {9, 6, 7},
+    {9, 7, 8}, {5, 2, 3}, {5, 3, 4}};
+  for(const auto& c : cap) {
+    for(double z : {0.0, kLength}) {
+      const std::array<double, 3> out = {0.0, 0.0, z > 0.0 ? 1.0 : -1.0};
+      t.Add({section[size_t(c[0])][0], section[size_t(c[0])][1], z},
+            {section[size_t(c[1])][0], section[size_t(c[1])][1], z},
+            {section[size_t(c[2])][0], section[size_t(c[2])][1], z}, out);
+    }
+  }
+  t.Write(path);
 }
 
 /* the rod: rings along z from (z, r) and its two end caps */
@@ -121,8 +180,20 @@ static void WriteRod(const std::string& path) {
   }
 }
 
+/* the variations of the model: the barrel's part and its frames, the
+slider's start, and the sliding frame's attachment entry */
+struct Variant {
+  std::string part = "tube"; /*!< tube, gland or slot */
+  double displacement = 0.037;
+  double velocity = 1.0;
+  std::string base = "[0.0165, 0, 0.006]";
+  std::string slide = "[0, 0, 0.01]";
+  std::string attachment;
+};
+
 static std::string Model(const std::string& solver, const std::string& obj,
-                         const std::string& rod, const std::string& cache) {
+                         const std::string& rod, const std::string& cache,
+                         const Variant& variant = {}) {
   return R"({"model_parameters": {"version": "0.2",
     "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
               "time": "seconds"},
@@ -135,11 +206,16 @@ static std::string Model(const std::string& solver, const std::string& obj,
       {"name": "barrel", "type": "modal", "mode_count": 2,
        "density": 7850, "youngs_modulus": 2.1e11, "poisson_ratio": 0.3,
        "fe_geometry": "solid", "element_size": 0.01,
-       "attachments": [{"frame": "base", "radius": 0.004}],
+       "attachments": [{"frame": "base", "radius": 0.004})" +
+         (variant.attachment.empty() ? std::string()
+                                     : ", " + variant.attachment) +
+         R"(],
        "fe_cache": ")" +
          cache + R"(",
-       "frames": [{"name": "base", "T": [0.0165, 0, 0.006]},
-                  {"name": "slide", "T": [0, 0, 0.01]}],
+       "frames": [{"name": "base", "T": )" +
+         variant.base + R"(},
+                  {"name": "slide", "T": )" +
+         variant.slide + R"(}],
        "geometry": [{"name": "solid", "type": "mesh",
                      "filename": [")" +
          obj + R"("]}]},
@@ -154,22 +230,31 @@ static std::string Model(const std::string& solver, const std::string& obj,
        "initial_velocity": 2.0,
        "parent": [["fixed"], "origin"], "child": [["barrel"], "base"]},
       {"name": "slider", "type": "prismatic", "axis": [0, 0, 1],
-       "initial_displacement": 0.037, "initial_velocity": 1.0,
+       "initial_displacement": )" +
+         std::to_string(variant.displacement) + R"(, "initial_velocity": )" +
+         std::to_string(variant.velocity) + R"(,
        "parent": [["barrel"], "slide"], "child": [["rod"], "origin"]}]}]})";
 }
 
 /* the model loaded with \p solver; the tube's analysis is kept in a cache
 that the first load writes and the others read */
-static std::unique_ptr<shift::core::Context> Load(const std::string& solver) {
+static std::unique_ptr<shift::core::Context>
+Load(const std::string& solver, const Variant& variant = {}) {
   const std::string dir = testing::TempDir();
-  const std::string obj = dir + "/sliding_tube.obj";
+  const std::string part = variant.part;
+  const std::string obj = dir + "/sliding_" + part + ".obj";
   const std::string rod = dir + "/sliding_rod.obj";
-  WriteTube(obj);
+  if(part == "slot") {
+    WriteSlot(obj);
+  } else {
+    WriteTube(obj, part == "gland");
+  }
   WriteRod(rod);
-  const std::string path = dir + "/sliding_" + solver + ".json";
+  const std::string path = dir + "/sliding_" + part + "_" + solver + ".json";
   {
     std::ofstream file(path);
-    file << Model(solver, obj, rod, dir + "/sliding_tube.fe.h5");
+    file << Model(solver, obj, rod, dir + "/sliding_" + part + ".fe.h5",
+                  variant);
   }
   auto context = std::make_unique<shift::core::Context>();
   try {
@@ -272,25 +357,23 @@ TEST(FlexSliding, StationsAlongTheBore) {
   auto cached = dynamic_cast<shift::core::body::Flex*>(Body(*again, "barrel"));
   EXPECT_TRUE(cached->from_cache());
   EXPECT_EQ(cached->get_static_count(), barrel->get_static_count());
-  EXPECT_EQ(cached->get_stiffness(), barrel->get_stiffness());
+  EXPECT_EQ(cached->get_stiffness().Dense(), barrel->get_stiffness().Dense());
 }
 
 /* undeformed, the rod is at s along the axis from the slide frame; deformed
 and moving, its velocity and quadratic acceleration are the derivatives of
 its pose and velocity */
+static void ExpectKinematicsMatchDifferences(shift::core::Context& model);
+
 TEST(FlexSliding, KinematicsMatchDifferences) {
   auto context = Load("rnca");
   auto rod = Body(*context, "rod");
   ASSERT_NE(rod, nullptr);
   const int frame = rod->get_reference_frame()->get_index();
-  const int va = rod->get_va_index();
-
-  std::vector<double> q0, dq;
-  State(*context, &q0, &dq);
   {
     std::vector<double> q(context->get_q().begin(),
                           context->get_q().begin() + context->get_q_count());
-    std::vector<double> rest(dq.size(), 0.0);
+    std::vector<double> rest(context->get_dq_count(), 0.0);
     context->UpdateDHVA(q.data(), rest.data());
     /* the hinge at 0: the slide frame at (0, 0, 0.01) less the base's
     offset, plus s = 0.037 along z */
@@ -299,6 +382,19 @@ TEST(FlexSliding, KinematicsMatchDifferences) {
     EXPECT_NEAR(d.t.y, 0.0, 1e-12);
     EXPECT_NEAR(d.t.z, 0.01 - 0.006 + 0.037, 1e-12);
   }
+  ExpectKinematicsMatchDifferences(*context);
+}
+
+/* deformed and moving, the rod's velocity and quadratic acceleration are
+the derivatives of its pose and velocity */
+static void ExpectKinematicsMatchDifferences(shift::core::Context& model) {
+  shift::core::Context* context = &model;
+  auto rod = Body(*context, "rod");
+  ASSERT_NE(rod, nullptr);
+  const int frame = rod->get_reference_frame()->get_index();
+  const int va = rod->get_va_index();
+  std::vector<double> q0, dq;
+  State(*context, &q0, &dq);
 
   auto pose_at = [&](double t, ksl_screw_t* v, ksl_screw_t* aq) {
     std::vector<double> q(q0.size());
@@ -355,7 +451,7 @@ TEST(FlexSliding, EnergyIsKept) {
     std::copy(state.begin(), state.end(), y.begin());
     std::vector<double> dy(y.size(), 0.0);
     EXPECT_FALSE(solver->Solve(0.0, y, dy));
-    const auto& k = barrel->get_stiffness();
+    const auto& k = barrel->get_stiffness().Dense();
     double elastic = 0.0;
     for(unsigned int i = 0; i < n; i++) {
       for(unsigned int j = 0; j < n; j++) {
@@ -381,10 +477,10 @@ TEST(FlexSliding, EnergyIsKept) {
 }
 
 /* at a deformed, moving state, ABA and DCA give RNCA's accelerations */
-TEST(FlexSliding, SolversAgree) {
+static void ExpectSolversAgree(const Variant& variant) {
   std::vector<std::vector<double>> results;
   for(const std::string name : {"rnca", "aba", "dca"}) {
-    auto context = Load(name);
+    auto context = Load(name, variant);
     std::vector<double> q, dq;
     State(*context, &q, &dq);
     std::vector<double> y(context->get_state_count() +
@@ -411,8 +507,134 @@ TEST(FlexSliding, SolversAgree) {
         << (s == 1 ? "aba" : "dca") << " " << i;
     }
   }
-  std::remove((testing::TempDir() + "/sliding_tube.fe.h5").c_str());
-  std::remove((testing::TempDir() + "/sliding_tube.obj").c_str());
+}
+
+static void RemoveFiles(const std::string& part) {
+  std::remove((testing::TempDir() + "/sliding_" + part + ".fe.h5").c_str());
+  std::remove((testing::TempDir() + "/sliding_" + part + ".obj").c_str());
+}
+
+TEST(FlexSliding, SolversAgree) {
+  ExpectSolversAgree({});
+  RemoveFiles("tube");
+}
+
+/* the child of a sliding frame in an open guide: a slot in a block, open
+on one side, its floor and walls the guide. The rays from the frame find
+walls in 13 of their 16 directions (the three toward the open side hit
+nothing); the guide's radius is the mean distance of those walls, and the
+rod, its lands not on a wall at that distance, bears over the guide's
+diameter. Its kinematics match differences, and the solvers agree. */
+TEST(FlexSliding, OpenGuide) {
+  Variant slot;
+  slot.part = "slot";
+  slot.base = "[0.015, -0.015, 0.006]";
+  /* off the slot's middle, so that no ray runs into a corner */
+  slot.slide = "[0.0007, -0.0013, 0.01]";
+  slot.displacement = 0.02;
+  std::remove((testing::TempDir() + "/sliding_slot.fe.h5").c_str());
+  auto context = Load("rnca", slot);
+  auto block = dynamic_cast<shift::core::body::Flex*>(Body(*context, "barrel"));
+  ASSERT_NE(block, nullptr);
+  int sliding = 0;
+  for(unsigned int k = 0; k < block->get_node_count(); k++) {
+    if(const auto* bearing = block->get_sliding_bearing(k)) {
+      sliding++;
+      /* between the nearest wall (10 mm less the offset) and the corners */
+      EXPECT_GT(bearing->radius, 0.0095);
+      EXPECT_LT(bearing->radius, 0.0142);
+      ASSERT_EQ(bearing->intervals.size(), 1u);
+      EXPECT_NEAR(bearing->intervals[0][0], -bearing->radius, 1e-12);
+      EXPECT_NEAR(bearing->intervals[0][1], bearing->radius, 1e-12);
+      EXPECT_NEAR(bearing->low, -0.01, 1e-7);
+      EXPECT_NEAR(bearing->high, kLength - 0.01, 1e-7);
+      EXPECT_FALSE(bearing->has_fixed());
+    }
+  }
+  EXPECT_EQ(sliding, 1);
+  ExpectKinematicsMatchDifferences(*context);
+  ExpectSolversAgree(slot);
+  RemoveFiles("slot");
+}
+
+/* a fixed bearing: the tube's bore narrows to a gland over its last
+15 mm, and the gland, fixed in the tube, carries the rod too, as a
+cylinder's gland carries its rod while the piston slides in the barrel.
+The gland is one more attachment, its six static modes beside the
+stations'; the rod moves with the mean of the wall under its lands and of
+the gland's. Its kinematics match differences, and the solvers agree. */
+TEST(FlexSliding, GlandIsAFixedBearing) {
+  Variant gland;
+  gland.part = "gland";
+  gland.displacement = 0.015;
+  gland.attachment = R"({"frame": "slide", "fixed_bearing": [)" +
+                     std::to_string(kLength - kGlandLength - 0.01) + ", " +
+                     std::to_string(kLength - 0.01) + "]}";
+  std::remove((testing::TempDir() + "/sliding_gland.fe.h5").c_str());
+  auto context = Load("rnca", gland);
+  auto barrel = dynamic_cast<shift::core::body::Flex*>(Body(*context, "barrel"));
+  ASSERT_NE(barrel, nullptr);
+  int sliding = 0;
+  for(unsigned int k = 0; k < barrel->get_node_count(); k++) {
+    if(const auto* bearing = barrel->get_sliding_bearing(k)) {
+      sliding++;
+      /* the wide bore ends at the step; the gland's wall is the narrow
+      one */
+      EXPECT_NEAR(bearing->low, -0.01, 1e-7);
+      EXPECT_NEAR(bearing->high, kLength - kGlandLength - 0.01, 1e-7);
+      ASSERT_TRUE(bearing->has_fixed());
+      EXPECT_NEAR(bearing->fixed[0], kLength - kGlandLength - 0.01, 1e-12);
+      EXPECT_NEAR(bearing->fixed[1], kLength - 0.01, 1e-12);
+      EXPECT_GT(bearing->fixed_radius, 0.95 * kGland);
+      EXPECT_LT(bearing->fixed_radius, kGland);
+      ASSERT_EQ(bearing->intervals.size(), 2u);
+    }
+  }
+  EXPECT_EQ(sliding, 1);
+  /* the stations' attachments, then the gland's */
+  const auto& info = barrel->get_attachment_info();
+  ASSERT_GE(info.size(), 3u);
+  EXPECT_EQ(info.back().frame, "slide");
+  EXPECT_EQ(info.back().station, -1);
+  EXPECT_NE(info.back().user.find("fixed bearing"), std::string::npos);
+  EXPECT_EQ(info[info.size() - 2].station,
+            info[info.size() - 2].station_count - 1);
+  EXPECT_EQ(barrel->get_static_count(), 6u * (info.size() - 1));
+  ExpectKinematicsMatchDifferences(*context);
+  ExpectSolversAgree(gland);
+
+  /* read again from the cache, the same */
+  auto again = Load("rnca", gland);
+  auto cached = dynamic_cast<shift::core::body::Flex*>(Body(*again, "barrel"));
+  EXPECT_TRUE(cached->from_cache());
+  EXPECT_EQ(cached->get_stiffness().Dense(), barrel->get_stiffness().Dense());
+  for(unsigned int k = 0; k < cached->get_node_count(); k++) {
+    if(const auto* bearing = cached->get_sliding_bearing(k)) {
+      EXPECT_TRUE(bearing->has_fixed());
+    }
+  }
+  RemoveFiles("gland");
+}
+
+/* a rod driven out past the bore's end: once less than a tenth of its
+lands lies within the bore, the simulation stops with a message that
+names the body and the frame, rather than stepping on with ever smaller
+steps */
+TEST(FlexSliding, ReportsAChildLeavingItsBore) {
+  Variant out;
+  out.displacement = 0.05;
+  out.velocity = 10.0;
+  auto context = Load("rnca", out);
+  std::string message;
+  try {
+    context->Simulate();
+  } catch(const shift::core::Exception& exception) {
+    message = exception.what();
+  }
+  EXPECT_NE(message.find("'barrel'"), std::string::npos) << message;
+  EXPECT_NE(message.find("'slide' has left its bore"), std::string::npos)
+    << message;
+  RemoveFiles("tube");
   std::remove((testing::TempDir() + "/sliding_rod.obj").c_str());
 }
 
@@ -602,6 +824,153 @@ TEST(FlexSliding, BearingCarriesTheMeanMotion) {
                     1e-6 * size_2)
           << s << " " << r;
       }
+    }
+  }
+}
+
+/* a bearing with a fixed part (Flex::CarryShape): stations and the fixed
+part's support moving rigidly carry the child rigidly; for any motion, the
+child's is the least-squares mean of the moving parts' sections and the
+fixed part's, weighted by their circumference; and its derivatives in s are
+those of its motion, the fixed part not moving with s */
+TEST(FlexSliding, FixedBearingJoinsTheMean) {
+  const size_t count = 6;
+  const double first = 0.01, spacing = 0.02, radius = 0.008;
+  const ksl_vec3_t axis = ksl_vec3(0.0, 0.0, 1.0);
+  shift::core::body::SlidingBearing bearing;
+  bearing.intervals = {{-0.012, -0.004}, {0.003, 0.015}};
+  bearing.radius = radius;
+  bearing.low = first - 0.5 * spacing;
+  bearing.high = first + (double(count) - 0.5) * spacing;
+  bearing.fixed = {{0.115, 0.13}};
+  bearing.fixed_radius = 0.005;
+  const double l_g = bearing.fixed[1] - bearing.fixed[0];
+  const double x_g = 0.5 * (bearing.fixed[0] + bearing.fixed[1]);
+  const double w = bearing.fixed_radius / radius;
+  const size_t n = 6 * (count + 1);
+  std::vector<double> motion(n);
+  for(size_t k = 0; k < motion.size(); k++) {
+    motion[k] = std::sin(1.0 + 0.9 * double(k));
+  }
+  auto apply = [&](const std::vector<double>& map,
+                   const std::vector<double>& u, size_t columns) {
+    std::array<double, 6> out = {};
+    for(size_t r = 0; r < 6; r++) {
+      for(size_t k = 0; k < columns; k++) {
+        out[r] += map[r * columns + k] * u[k];
+      }
+    }
+    return out;
+  };
+  const double center = shift::core::body::Flex::BearingCenter(bearing);
+  for(double s : {0.043, 0.0057, 0.0}) {
+    const std::vector<double> map = shift::core::body::Flex::SlidingMap(
+      count, first, spacing, axis, s, bearing);
+    ASSERT_EQ(map.size(), 6 * n);
+    /* rigid: u_i = t + w x (x_i a), theta_i = w, the support at x_g */
+    const double t[3] = {0.3, -0.2, 0.5}, wr[3] = {0.7, -0.4, 0.25};
+    std::vector<double> rigid(n);
+    for(size_t i = 0; i <= count; i++) {
+      const double x = i < count ? first + spacing * double(i) : x_g;
+      rigid[6 * i + 0] = t[0] + wr[1] * x;
+      rigid[6 * i + 1] = t[1] - wr[0] * x;
+      rigid[6 * i + 2] = t[2];
+      for(int c = 0; c < 3; c++) {
+        rigid[6 * i + 3 + size_t(c)] = wr[c];
+      }
+    }
+    const double x_c = s + center;
+    const std::array<double, 6> carried = apply(map, rigid, n);
+    const double expected[6] = {t[0] + wr[1] * x_c, t[1] - wr[0] * x_c, t[2],
+                                wr[0], wr[1], wr[2]};
+    for(int r = 0; r < 6; r++) {
+      EXPECT_NEAR(carried[size_t(r)], expected[r], 1e-12) << s << " " << r;
+    }
+    /* the least-squares mean: the moving parts by Simpson's rule on the
+    spline without the fixed part, then the fixed part's section */
+    const std::vector<double> stations(motion.begin(),
+                                       motion.begin() + long(6 * count));
+    const double* g = motion.data() + 6 * count;
+    double l = 0.0, first_moment = 0.0, second_moment = 0.0;
+    double u[3] = {}, xu[3] = {}, ring[3] = {}, th_a = 0.0, ring_l = 0.0;
+    for(const auto& interval : bearing.intervals) {
+      const double low = std::max(s + interval[0], bearing.low);
+      const double high = std::min(s + interval[1], bearing.high);
+      if(!(high > low)) {
+        continue;
+      }
+      const int panels = 2000;
+      const double step = (high - low) / panels;
+      for(int p = 0; p <= panels; p++) {
+        const double x = low + step * p;
+        const double weight =
+          step / 3.0 * (p == 0 || p == panels ? 1.0 : p % 2 ? 4.0 : 2.0);
+        const std::array<double, 6> at =
+          apply(shift::core::body::Flex::SlidingMap(count, first, spacing,
+                                                    axis, x),
+                stations, 6 * count);
+        for(int c = 0; c < 3; c++) {
+          u[c] += weight * at[size_t(c)];
+          xu[c] += weight * x * at[size_t(c)];
+        }
+        ring[0] += weight * 0.5 * radius * radius * at[3];
+        ring[1] += weight * 0.5 * radius * radius * at[4];
+        th_a += weight * at[5];
+      }
+      l += high - low;
+      ring_l += 0.5 * radius * radius * (high - low);
+      first_moment += 0.5 * (high * high - low * low);
+      second_moment += (high * high * high - low * low * low) / 3.0;
+    }
+    /* the fixed section: u(x) = u_g + theta_g x a (x - x_g) */
+    const double c_g = 0.5 * bearing.fixed_radius * bearing.fixed_radius;
+    const double turned[3] = {g[4], -g[3], 0.0};
+    for(int c = 0; c < 3; c++) {
+      u[c] += w * l_g * g[c];
+      xu[c] += w * (x_g * l_g * g[c] + l_g * l_g * l_g / 12.0 * turned[c]);
+    }
+    ring[0] += c_g * w * l_g * g[3];
+    ring[1] += c_g * w * l_g * g[4];
+    th_a += w * l_g * g[5];
+    l += w * l_g;
+    ring_l += c_g * w * l_g;
+    first_moment += w * x_g * l_g;
+    second_moment += w * (x_g * x_g * l_g + l_g * l_g * l_g / 12.0);
+    const double middle = first_moment / l;
+    const double d = second_moment - first_moment * middle + ring_l;
+    const double rotation[3] = {(-(xu[1] - middle * u[1]) + ring[0]) / d,
+                                ((xu[0] - middle * u[0]) + ring[1]) / d,
+                                th_a / l};
+    const double translation[3] = {
+      u[0] / l + (x_c - middle) * rotation[1],
+      u[1] / l - (x_c - middle) * rotation[0], u[2] / l};
+    const std::array<double, 6> mean = apply(map, motion, n);
+    for(int c = 0; c < 3; c++) {
+      EXPECT_NEAR(mean[size_t(c)], translation[c], 1e-9) << s << " " << c;
+      EXPECT_NEAR(mean[3 + size_t(c)], rotation[c], 1e-7) << s << " " << c;
+    }
+    /* the derivatives */
+    const double ds = 2e-6;
+    auto at = [&](double x, int derivative) {
+      return apply(shift::core::body::Flex::SlidingMap(
+                     count, first, spacing, axis, x, bearing, derivative),
+                   motion, n);
+    };
+    const std::array<double, 6> d1 = at(s, 1), d2 = at(s, 2);
+    const std::array<double, 6> plus = at(s + ds, 0), minus = at(s - ds, 0);
+    const std::array<double, 6> plus_1 = at(s + ds, 1),
+                                minus_1 = at(s - ds, 1);
+    double size_1 = 1.0, size_2 = 1.0;
+    for(int r = 0; r < 6; r++) {
+      size_1 = std::max(size_1, std::abs(d1[size_t(r)]));
+      size_2 = std::max(size_2, std::abs(d2[size_t(r)]));
+    }
+    for(size_t r = 0; r < 6; r++) {
+      EXPECT_NEAR(d1[r], (plus[r] - minus[r]) / (2.0 * ds), 1e-6 * size_1)
+        << s << " " << r;
+      EXPECT_NEAR(d2[r], (plus_1[r] - minus_1[r]) / (2.0 * ds),
+                  1e-6 * size_2)
+        << s << " " << r;
     }
   }
 }

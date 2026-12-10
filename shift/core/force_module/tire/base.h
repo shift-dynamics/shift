@@ -7,6 +7,7 @@
 
 #include "shift/core/force_module/base.h"
 #include "shift/core/force_module/soil.h"
+#include "shift/core/force_module/tire/ancf.h"
 #include "shift/core/force_module/tire/bekker_wong.h"
 #include "shift/core/force_module/tire/fiala.h"
 #include "shift/core/force_module/tire/iowa.h"
@@ -39,6 +40,10 @@ original implementation.
 
 Each tire model declares its own parameters, read from the block of its name:
 "fiala" (Fiala), "pac2002" (Pac2002), "bekker_wong" (BekkerWong) or "iowa" (Iowa).
+
+tire_type "ancf" (AncfTire) is a tire of its own body: an ancf layered shell
+(tire_body) on the wheel body, its rim, inflated and in contact with the
+terrain node by node; it applies no wheel force of a tire model.
 \code
 {"type": "tire", "name": "left_front", "tire_type": "fiala",
  "wheel_body": "left_front_wheel", "fiala": {"unloaded_radius": 0.3}}
@@ -52,6 +57,10 @@ Each tire model declares its own parameters, read from the block of its name:
 {"type": "tire", "name": "left_front", "tire_type": "iowa",
  "wheel_body": "left_front_wheel",
  "iowa": {"friction_coefficient": 0.8, "aligning_coefficient": 0.03}}
+{"type": "tire", "name": "tire", "tire_type": "ancf", "wheel_body": "rim",
+ "ancf": {"tire_body": "carcass", "pressure": 200000.0,
+          "contact": {"stiffness": 2.0e6, "damping": 13.0,
+                      "friction": 0.9, "slip_speed": 0.01}}}
 \endcode
 */
 class Base : public force_module::Base {
@@ -78,7 +87,7 @@ public:
     return contact_;
   }
 
-  /*! \brief the tire model; set by Load */
+  /*! \brief the tire model; set by Load, nullptr for ancf */
   const Model* get_model() const {
     return model_;
   }
@@ -93,6 +102,11 @@ public:
   /*! \brief force and moment on the wheel in the contact frame */
   const ksl_coscrew_t& get_force_w() const {
     return force_w_;
+  }
+
+  /*! \brief the ANCF tire (tire_type ancf) */
+  const AncfTire& get_ancf() const {
+    return ancf_;
   }
 
   void DeclareParameters() override;
@@ -115,8 +129,10 @@ public:
    * shear_torque (BekkerWong::get_shear_torque), camber
    * (BekkerWong::get_camber) and side_force (\f$f_y\f$), of the last force
    * evaluation; Iowa: deflection, slip, slip_angle, normal_force,
-   * longitudinal_force, lateral_force and aligning_moment; the other tire
-   * models have no outputs */
+   * longitudinal_force, lateral_force and aligning_moment; ancf:
+   * contact_force_x, contact_force_y, contact_force_z (the sum of the
+   * contact forces on the tire, in the fixed frame) and contact_nodes; the
+   * other tire models have no outputs */
   /*! \brief the names of the outputs, in the order of outputs_ */
   std::vector<std::string> OutputNames() const;
   void UpdateOutputs(double t, const double* y) override;
@@ -154,7 +170,9 @@ private:
   Pac2002 pac2002_;
   BekkerWong bekker_wong_;
   Iowa iowa_;
-  Model* model_ = nullptr; //!< the one of them that tire_type selects
+  AncfTire ancf_;
+  Model* model_ = nullptr; //!< the one of them that tire_type selects, or
+                           //!< nullptr for ancf
 
   shift::core::body::Base* wheel_body_ = nullptr;
   shift::core::Frame* wheel_origin_ = nullptr;

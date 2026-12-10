@@ -3,6 +3,7 @@
 
 #include <array>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ksl/SE3.h"
@@ -13,6 +14,7 @@
 #include "shift/core/body/base.h"
 #include "shift/core/parameter/array.h"
 #include "shift/core/parameter/list.h"
+#include "shift/core/sparse_symmetric.h"
 
 namespace shift {
 namespace core {
@@ -39,6 +41,7 @@ public:
   std::vector<int> faces;
   double radius = 0.0;
   double bearing_length = 0.0;
+  std::vector<double> fixed_bearing;
 
 protected:
   virtual void DeclareParameters() override;
@@ -62,12 +65,21 @@ struct AttachmentInfo {
  * intervals [a, b] of offsets along the axis from the child's frame
  * (none: at its frame alone), the radius of the bore, and its ends, along
  * the axis from the sliding frame, beyond which the child bears on
- * nothing */
+ * nothing. A second support may carry the child at a place fixed in the
+ * body (the gland of a hydraulic cylinder's barrel, through which the rod
+ * slides): fixed, [a, b] along the axis from the sliding frame (none if b
+ * is not above a), on a wall of fixed_radius, moving with an attachment of
+ * its own (Flex::SetSlidingNode). */
 struct SlidingBearing {
   std::vector<std::array<double, 2>> intervals;
   double radius = 0.0;
   double low = -1e300;
   double high = 1e300;
+  std::array<double, 2> fixed = {{0.0, 0.0}};
+  double fixed_radius = 0.0;
+  bool has_fixed() const {
+    return fixed[1] > fixed[0];
+  }
 };
 
 /*!
@@ -170,6 +182,77 @@ b_{e,k} &= 2\underline{\omega}^T\sum_j \underline{T}_{kj}^7\dot{\eta}_j -
 \tilde{\dot{\underline{s}}}\underline{v}\f$ cancel in the angular row, and
 \f$\sum_{ij}\underline{T}_{ij}^7\dot{\eta}_i\dot{\eta}_j = 0\f$).
 
+\par Sections
+A subclass may add rigid sections whose orientation is not linear in
+\f$\underline{\eta}\f$ (EvaluateSections; body::Ancf's beam, whose cross
+sections turn with the beam axis): section p, with the rotary inertia
+\f$\bar{I}_p\f$ (in r's axes, about its centroid, which is one of the
+points), turns relative to r at \f$W_p\dot{\underline{\eta}}\f$, and its
+angular acceleration relative to r is \f$W_p\ddot{\underline{\eta}} +
+\underline{\gamma}_p\f$. With \f$\underline{\Omega}_p =
+\underline{\omega} + W_p\dot{\underline{\eta}}\f$ and the moment
+\f$\underline{m}_p = \bar{I}_p(\underline{\gamma}_p + \underline{\omega}
+\times W_p\dot{\underline{\eta}}) + \underline{\Omega}_p \times
+\bar{I}_p\underline{\Omega}_p\f$, it adds \f$\bar{I}_p\f$ to J,
+\f$\bar{I}_p W_p\f$ to G and \f$W_p^T\bar{I}_p W_p\f$ to \f$M_{ee}\f$, and
+\f$-\underline{m}_p + \underline{\omega} \times
+\bar{I}_p\underline{\omega}\f$ to the angular part of \f$\mathbf{b}\f$
+(the solvers form \f$-\underline{\omega} \times
+\bar{I}_p\underline{\omega}\f$ from J) and \f$-W_p^T\underline{m}_p\f$ to
+\f$\underline{b}_e\f$. \f$M_{ee}\f$ then changes with the configuration
+(has_constant_mass_ee).
+
+\par Sparse shapes
+A subclass whose points each move with a few of the elastic coordinates
+(body::Ancf, whose points move with the nodes of their element) gives the
+shapes by point (SetSparseModel). The blocks are then summed over the
+points at each evaluation rather than from the invariants, whose terms in
+\f$\underline{\eta}\f$ are \f$n_e^2\f$: with \f$\underline{\rho}_p\f$ and
+\f$\dot{\underline{\rho}}_p\f$ the point's deformed position and its
+rate in r, \f$J = \sum_p(\bar{I}_p - m_p\tilde{\underline{\rho}}_p^2)\f$,
+\f$\underline{s} = \sum_p m_p\underline{\rho}_p\f$,
+\f$\underline{G}_j = \sum_p(m_p\tilde{\underline{\rho}}_p
+\underline{\phi}_{pj} + \bar{I}_p\underline{\psi}_{pj})\f$, and in
+\f$b_{e,k}\f$, \f$\sum_j\underline{T}^7_{kj}\dot{\eta}_j = \sum_p
+m_p\underline{\phi}_{pk} \times \dot{\underline{\rho}}_p\f$ and
+\f$\frac{1}{2}\underline{\omega}^T(\partial J/\partial\eta_k)
+\underline{\omega} = \sum_p m_p(\underline{\phi}_{pk} \times
+\underline{\omega}) \cdot (\underline{\rho}_p \times
+\underline{\omega})\f$, the same quantities at a cost proportional to the
+entries of the shapes. Such a body gives its own node kinematics
+(EvaluateNode) and has no sliding nodes.
+
+\par Separable shapes
+The shapes of an ANCF element translate its points by scalar shape functions
+of fixed directions: \f$\underline{\phi}_{pj} = s_{pj}\underline{d}_j\f$.
+When every coordinate's translations are so (SetupSeparable finds out), the
+coordinates whose functions \f$s_{pj}\f$ agree over the points (the three
+components of a nodal vector) form a class \f$C\f$, and the sums over the
+points close in terms of the classes' vectors \f$\underline{X}_C =
+\sum_{j \in C}\eta_j\underline{d}_j\f$ and \f$\underline{Y}_C =
+\underline{c}_C + \sum_D M_{CD}\underline{X}_D\f$, with the constants
+\f$M_{CD} = \sum_p m_p s_{pC} s_{pD}\f$ (the elements' scalar mass
+matrix), \f$\underline{c}_C = \sum_p m_p s_{pC}\underline{t}_p\f$ and
+\f$T^0 = \sum_p m_p\underline{t}_p\underline{t}_p^T\f$. Since
+\f$\tilde{\underline{a}}\tilde{\underline{b}} = \underline{b}
+\underline{a}^T - (\underline{a} \cdot \underline{b})I\f$,
+
+\f[ S = \sum_p m_p\underline{\rho}_p\underline{\rho}_p^T = T^0 +
+\sum_C(\underline{c}_C\underline{X}_C^T + \underline{X}_C
+\underline{Y}_C^T), \qquad J = \sum_p\bar{I}_p + \mathrm{tr}(S)I - S,
+\qquad \underline{G}_j = \sum_p\bar{I}_p\underline{\psi}_{pj} +
+\underline{Y}_C \times \underline{d}_j, \f]
+
+and with \f$\dot{\underline{X}}_C\f$ and \f$\dot{\underline{Y}}_C =
+\sum_D M_{CD}\dot{\underline{X}}_D\f$ of \f$\dot{\underline{\eta}}\f$,
+\f$R = \sum_C\dot{\underline{X}}_C\underline{Y}_C^T\f$, \f$\dot{J} =
+2\,\mathrm{tr}(R)I - R - R^T\f$ and the sums of \f$b_{e,j}\f$ above are
+\f$\underline{d}_j \cdot (2\dot{\underline{Y}}_C \times
+\underline{\omega} + \underline{\omega} \times (\underline{Y}_C \times
+\underline{\omega}))\f$: a cost proportional to the entries of
+\f$M_{CD}\f$, a matrix of the nodal vectors, rather than to the points
+times their entries.
+
 The nodes are the frames of the body that move with a point, set by SetNode;
 a node frame is carried rigidly by its point.
 */
@@ -197,6 +280,34 @@ public:
                 const std::vector<double>& stiffness,
                 const std::vector<double>& damping);
 
+  /*! \brief with sparse shapes, the pairs of coordinates that share a
+   * point or a section; otherwise every pair */
+  bool is_mass_ee_coupled(unsigned int i, unsigned int j) const override {
+    return invariant_9_.Find(i, j) >= 0;
+  }
+
+  /*! \brief an entry of a point's sparse shapes: its screw for elastic
+   * coordinate j */
+  struct ShapeEntry {
+    unsigned int j = 0;
+    ksl_screw_t shape = {};
+  };
+  /*! \brief whether \p a and \p b are on the same coordinates, in the same
+   * order */
+  static bool SameCoordinates(const std::vector<ShapeEntry>& a,
+                              const std::vector<ShapeEntry>& b);
+  /*! \brief set the model as SetModel, with the shapes by point: the
+   * entries of point p's shapes that are not zero, each coordinate at most
+   * once (see Sparse shapes), and \p stiffness and \p damping by their
+   * patterns (damping may be empty) */
+  void SetSparseModel(const std::vector<ksl_vec3_t>& positions,
+                      const std::vector<double>& masses,
+                      const std::vector<ksl_mat3x3_t>& rotary_inertias,
+                      unsigned int elastic_count,
+                      const std::vector<std::vector<ShapeEntry>>& shapes,
+                      const SparseSymmetric& stiffness,
+                      const SparseSymmetric& damping);
+
   /*! \brief make the frame named \p frame_name a node, carried by \p point */
   void SetNode(const std::string& frame_name, unsigned int point);
 
@@ -208,12 +319,14 @@ public:
    * cubic spline, continued linearly beyond the first and the last (so that
    * the interpolation has continuous first and second derivatives). The
    * child moves with the mean of the interpolated shapes over the part of
-   * its \p bearing within the bore (SlidingCarry), at the middle of its
-   * bearing (BearingCenter). */
+   * its \p bearing within the bore (Carry), at the middle of its
+   * bearing (BearingCenter). A bearing with a fixed part needs the \p
+   * support, the point of the attachment of that part's wall. */
   void SetSlidingNode(const std::string& frame_name,
                       const std::vector<unsigned int>& stations, double first,
                       double spacing, const ksl_vec3_t& axis,
-                      const SlidingBearing& bearing = {});
+                      const SlidingBearing& bearing = {},
+                      int support = -1);
   bool is_sliding_node(unsigned int k) const override {
     return k < node_sliding_.size() && node_sliding_[k] >= 0;
   }
@@ -341,12 +454,22 @@ public:
     return fe_geometry_;
   }
   /*! \brief the points' undeformed positions and the shape matrix
-   * (SetModel), in the origin's coordinates */
+   * (SetModel, empty for SetSparseModel), in the origin's coordinates */
   const std::vector<ksl_vec3_t>& get_positions() const {
     return positions_;
   }
   const std::vector<ksl_screw_t>& get_shapes() const {
     return shapes_;
+  }
+  /*! \brief whether to sum the blocks by classes when the shapes are
+   * separable (see Separable shapes; the default), or always over the
+   * points */
+  void set_separable_sums(bool use) {
+    use_separable_ = use;
+  }
+  /*! \brief whether the blocks are summed by classes */
+  bool get_separable_sums() const {
+    return separable_ && use_separable_;
   }
   void SetupElastic() override;
   void EvaluateElastic(const double* eta, const double* eta_dot,
@@ -357,8 +480,11 @@ public:
   const ksl_coscrew_t* get_mass_be() const override {
     return mass_be_.data();
   }
-  const double* get_mass_ee() const override {
-    return invariant_9_.data();
+  const SparseSymmetric* get_mass_ee() const override {
+    return has_sections_ ? &mass_ee_ : &invariant_9_;
+  }
+  bool has_constant_mass_ee() const override {
+    return !has_sections_;
   }
   ksl_coscrew_t get_bias_b() const override {
     return bias_b_;
@@ -373,17 +499,29 @@ public:
   /*! \brief the kinetic energy of the body for the velocity \p v_r of its
    * reference frame (in its coordinates) and the elastic state, from the
    * mass matrix above; and the elastic potential energy
-   * \f$\frac{1}{2}\underline{\eta}^T K^{\eta}\underline{\eta}\f$ */
+   * \f$\frac{1}{2}\underline{\eta}^T K^{\eta}\underline{\eta}\f$ (a
+   * body with forces of its own, body::Ancf, gives its own) */
   double KineticEnergy(const double* eta, const double* eta_dot,
                        const ksl_screw_t& v_r) const;
-  double ElasticEnergy(const double* eta) const;
+  virtual double ElasticEnergy(const double* eta) const;
+  /*! \brief the stiffness and damping matrices, which are the tangents of
+   * the linear elastic forces (see body::Base::ElasticTangents) */
+  virtual bool ElasticTangents(const double* eta, const double* eta_dot,
+                               const SparseSymmetric** stiffness,
+                               const SparseSymmetric** damping) const override {
+    (void)eta;
+    (void)eta_dot;
+    *stiffness = stiffness_.empty() ? nullptr : &stiffness_;
+    *damping = damping_.empty() ? nullptr : &damping_;
+    return true;
+  }
 
-  /*! \brief \f$K^{\eta}\f$ and \f$C^{\eta}\f$, \f$n_e^2\f$ each,
-   * row-major */
-  const std::vector<double>& get_stiffness() const {
+  /*! \brief \f$K^{\eta}\f$ and \f$C^{\eta}\f$ (by their patterns; the
+   * dense matrices of SetModel with every pair) */
+  const SparseSymmetric& get_stiffness() const {
     return stiffness_;
   }
-  const std::vector<double>& get_damping() const {
+  const SparseSymmetric& get_damping() const {
     return damping_;
   }
 
@@ -428,6 +566,31 @@ protected:
   bool from_cache_ = false;
   std::vector<double> computed_shapes_;
 
+  /*! add the elastic and damping forces of the elastic coordinates to
+   * \p bias_e (n_e): \f$-K^{\eta}\underline{\eta} -
+   * C^{\eta}\dot{\underline{\eta}}\f$, or a body's own nonlinear forces
+   * (body::Ancf) */
+  virtual void AddElasticForces(const double* eta, const double* eta_dot,
+                                double* bias_e) const;
+
+  /*! a rigid section of the body (see Sections above), in r's
+   * coordinates: its rotary inertia, the columns of W_p that are not zero
+   * (elastic coordinate, column), and gamma_p */
+  struct Section {
+    ksl_mat3x3_t inertia = {};
+    std::vector<std::pair<unsigned int, ksl_vec3_t>> influence;
+    ksl_vec3_t gamma = {{0.0, 0.0, 0.0}};
+  };
+  /*! the sections for \p eta and, with \p eta_dot (else gamma is zero),
+   * their quadratic terms; none unless has_sections_ */
+  virtual void EvaluateSections(const double* /* eta */,
+                                const double* /* eta_dot */,
+                                std::vector<Section>* sections) const {
+    sections->clear();
+  }
+  /*! set by a subclass that has sections, before SetupElastic */
+  bool has_sections_ = false;
+
   /*! the rotational block J of the mass matrix about r's origin, the first
    * moment s, and the columns G_j, for \p eta */
   void EvaluateMassBlocks(const double* eta, ksl_mat3x3_t* J, ksl_vec3_t* s,
@@ -440,8 +603,8 @@ protected:
   std::vector<double> masses_;
   std::vector<ksl_mat3x3_t> rotary_inertias_;
   std::vector<ksl_screw_t> shapes_;
-  std::vector<double> stiffness_;
-  std::vector<double> damping_;
+  SparseSymmetric stiffness_;
+  SparseSymmetric damping_;
 
   std::vector<std::string> node_names_;
   std::vector<unsigned int> node_points_;
@@ -459,6 +622,8 @@ protected:
     /*! BearingCenter of the bearing */
     double center = 0.0;
     std::vector<ksl_screw_t> curvature;
+    /*! the point of the bearing's fixed part, or -1 */
+    int support = -1;
   };
   /*! the weights of the spline at s: the value is c0 Y_i + c1 Y_i1 + e0 M_i
    * + e1 M_i1, its derivative d0 Y_i + d1 Y_i1 + f0 M_i + f1 M_i1, its
@@ -491,7 +656,10 @@ protected:
    * Otherwise, over the parts of the bearing within the bore, it is the
    * integral \f$F = \int Y\,dx\f$, and with py, pm the moment \f$P = \int
    * x Y\,dx\f$; length, first and second the integrals of 1, x and
-   * \f$x^2\f$ (CarryShape) */
+   * \f$x^2\f$, ring that of \f$r^2/2\f$ (CarryShape), each with the
+   * bearing's fixed part; within the length of the moving parts within
+   * the bore, and reach the shorter of their whole length and the bore's
+   * (zero with no intervals) */
   struct Carried {
     bool point = true;
     std::vector<double> y[3];
@@ -501,7 +669,10 @@ protected:
     double length[3] = {0.0, 0.0, 0.0};
     double first[3] = {0.0, 0.0, 0.0};
     double second[3] = {0.0, 0.0, 0.0};
+    double ring[3] = {0.0, 0.0, 0.0};
     double x_c = 0.0;
+    double within = 0.0;
+    double reach = 0.0;
   };
   static Carried Carry(const SlidingNode& node, double s);
   /*! the motion that carries the child, and its first and second
@@ -517,12 +688,22 @@ protected:
    * \f$(\underline{a} \times \int (x - \bar{x}) \underline{u}\,dx +
    * \frac{r^2}{2} \int \underline{\theta}_\perp dx) / (I + \frac{r^2}{2}
    * l)\f$; at the child's point, \f$\underline{u}_c = \bar{u} + (x_c -
-   * \bar{x})\,\underline{\theta} \times \underline{a}\f$. */
+   * \bar{x})\,\underline{\theta} \times \underline{a}\f$. The
+   * bearing's fixed part, its wall a section of length \f$l_g\f$ about
+   * \f$x_g\f$ moving rigidly with its attachment's \p support shape
+   * \f$(\underline{u}_g, \underline{\theta}_g)\f$ (null without one),
+   * joins the integrals, weighted by its wall's circumference, \f$w =
+   * r_g / r\f$: \f$w l_g\f$ to the length, \f$w l_g
+   * \underline{u}_g\f$ to \f$\int \underline{u}\,dx\f$, \f$w (x_g l_g
+   * \underline{u}_g + \frac{l_g^3}{12} \underline{\theta}_g \times
+   * \underline{a})\f$ to \f$\int x \underline{u}\,dx\f$, and its own
+   * \f$\frac{r_g^2}{2} w l_g \underline{\theta}_{g\perp}\f$ to the
+   * rotation across the axis; it does not move with s. */
   static void CarryShape(const SlidingNode& node, const Carried& carried,
                          const ksl_vec3_t& a,
                          const std::vector<ksl_screw_t>& y,
                          const std::vector<ksl_screw_t>& m,
-                         ksl_screw_t out[3]);
+                         const ksl_screw_t* support, ksl_screw_t out[3]);
 
 public:
   /*! \brief the second derivatives M_i of the natural cubic spline through
@@ -534,8 +715,9 @@ public:
    * first and \p spacing apart along the unit vector \p axis, carries a
    * child at \p s with \p bearing: the \p derivative-th derivative in s
    * (0, 1 or 2) of the child's motion (translation, then rotation) per
-   * unit motion of each station, 6 x 6 count, row-major (CarryShape).
-   * Linear beyond the ends, as EvaluateSlidingNode. */
+   * unit motion of each station, 6 x 6 count, row-major (CarryShape); with
+   * a fixed part of the bearing, 6 x 6 (count + 1), the last six columns
+   * those of its support. Linear beyond the ends, as EvaluateSlidingNode. */
   static std::vector<double> SlidingMap(size_t count, double first,
                                         double spacing, const ksl_vec3_t& axis,
                                         double s,
@@ -546,6 +728,17 @@ public:
   static double BearingCenter(const SlidingBearing& bearing);
 
 private:
+  /*! the sparse shapes (SetSparseModel), in the origin's and in r's
+   * coordinates; then invariant_1_ is the sum of the rotary inertias and
+   * invariant_6_ that of I psi */
+  bool sparse_ = false;
+  std::vector<std::vector<ShapeEntry>> sparse_shapes_, sparse_shapes_r_;
+  /*! the points' deformed positions and their rates in r, for eta and
+   * eta_dot (sparse) */
+  void PointMotion(const double* eta, const double* eta_dot,
+                   std::vector<ksl_vec3_t>* rho,
+                   std::vector<ksl_vec3_t>* rho_dot) const;
+
   /*! for each node, its index in sliding_, or -1 */
   std::vector<int> node_sliding_;
   std::vector<SlidingNode> sliding_;
@@ -564,9 +757,28 @@ private:
   std::vector<ksl_mat3x3_t> invariant_3_;   /*!< n_e^2, T^3_ij at i n_e + j */
   std::vector<ksl_vec3_t> invariant_6_;     /*!< n_e */
   std::vector<ksl_vec3_t> invariant_7_;     /*!< n_e^2, T^7_ij at i n_e + j */
-  std::vector<double> invariant_9_;         /*!< n_e^2 */
+  /*! T^9 = M_ee without the sections, on the pairs of coordinates that move
+   * a point or turn a section together (every pair without sparse shapes) */
+  SparseSymmetric invariant_9_;
+
+  /*! the separable form of the sparse shapes (see Separable shapes), if
+   * SetupSeparable finds it: the class of each coordinate (-1 for one that
+   * translates no point) and its direction d_j, M_CD, c_C and T^0 */
+  void SetupSeparable();
+  /*! \brief X_C of \p q and Y_C = M X (plus c_C with \p moments) */
+  void ClassSums(const double* q, bool moments, std::vector<ksl_vec3_t>* X,
+                 std::vector<ksl_vec3_t>* Y) const;
+  bool separable_ = false;
+  bool use_separable_ = true;
+  std::vector<int> class_of_;
+  std::vector<ksl_vec3_t> direction_;
+  SparseSymmetric class_mass_;
+  std::vector<ksl_vec3_t> class_moment_;
+  ksl_mat3x3_t second_moment_ = {};
 
   /* the last evaluation */
+  std::vector<Section> sections_;
+  SparseSymmetric mass_ee_; /*!< with the sections */
   ksl_inertia_t inertia_wrt_reference_ = {};
   std::vector<ksl_coscrew_t> mass_be_;
   ksl_coscrew_t bias_b_ = {};

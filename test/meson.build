@@ -35,6 +35,15 @@ test_sources = [
   'test_elastic_coordinates.cc',
   'test_flex_body.cc',
   'test_nodal_body.cc',
+  'test_ancf_body.cc',
+  'test_beam_benchmarks.cc',
+  'test_ancf_shell.cc',
+  'test_ancf_layered_shell.cc',
+  'test_ancf_bicubic_shell.cc',
+  'test_ancf_implicit.cc',
+  'test_ancf_tire.cc',
+  'test_cable_contact.cc',
+  'test_sparse_symmetric.cc',
   'test_fea_mesh.cc',
   'test_fea_reduction.cc',
   'test_flex_step.cc',
@@ -317,6 +326,17 @@ stress_models = [
   'excavator/excavator_drive.json',
 ]
 
+# models whose implicit steps are costly (each solves the condensed carcass
+# from its tangents): run for their first three output intervals, 3 ms of
+# the tire's free fall, about 20 s (bilinear) and 60 s (bicubic) here
+short_models = [
+  # the HMMWV's ANCF tire, 5400 elastic coordinates (AncfTire.HmmwvExample
+  # evaluates its state derivatives)
+  'ancf_tire/ancf_tire.json',
+  # the same tire bicubic, 6930 (AncfTire.HmmwvBicubicExample)
+  'ancf_tire/ancf_tire_bicubic.json',
+]
+
 foreach model_path : example_models
   model = model_path.replace(shift_examples_dir + '/', '')
   case = model
@@ -326,6 +346,14 @@ foreach model_path : example_models
   args = ['--gtest_filter=Examples/Model.Simulates/' + case]
   if model in stress_models
     benchmark(model, shift_test, args: args, suite: 'examples', timeout: 0)
+  elif model in short_models
+    test(
+      model,
+      shift_test,
+      args: args + ['--time-span', '0.001'],
+      suite: 'examples',
+      timeout: 600,
+    )
   else
     test(
       model,

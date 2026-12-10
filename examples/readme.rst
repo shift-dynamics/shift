@@ -10,7 +10,7 @@ Run a model from the top of the repository with the command line program, or ope
   build/shift/main/shift-cli examples/pendulum/pendulum.json
   build/shift/main/shift examples/pendulum/pendulum.json
 
-Every model is also a test: ``meson test -C build`` loads and simulates each one, except for a few large models that are kept as benchmarks (``meson test -C build --benchmark``).
+Every model is also a test: ``meson test -C build`` loads and simulates each one, except for a few large models that are kept as benchmarks (``meson test -C build --benchmark``) and models that wait for an implicit integrator, which it only loads.
 
 Mechanisms and robots
 ---------------------
@@ -30,6 +30,7 @@ Vehicles and machines
 ---------------------
 
 * `Vehicle chassis and tires <vehicle>`_
+* `HMMWV tire of ANCF shell elements <ancf_tire>`_
 * `Hydraulic excavator <excavator>`_
 * `Wheels on soft soil <terramechanics>`_
 

@@ -43,6 +43,12 @@ public:
   double get_radius() const {
     return radius_;
   }
+  /*! \brief set the radius of a sphere made in code, not loaded from a
+   * model (force_module::CableContact's points) */
+  void set_radius(double radius) {
+    radius_ = radius;
+    bounding_radius_ = radius;
+  }
 
   /*! \brief absolute position of the sphere center, valid after UpdatePose */
   const ksl_vec3_t& get_center() const {

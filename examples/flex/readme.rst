@@ -78,3 +78,84 @@ inside its shank; and a steel tube, mounted by a frame in its wall, with a
 plunger sliding in its bore (a prismatic joint, tied by a sliding
 attachment). View > Flexible bodies: constrained nodes shows the nodes of
 each attachment. See "Flexible Bodies" in the documentation.
+
+A hose (ANCF cable)
+===================
+
+``hose.json`` is a rubber hose, 0.6 m long with a radius of 6 mm
+(``"type": "ancf"``, twelve cable elements), clamped level in a bracket
+0.4 m above the ground, with a 50 g nozzle welded to its free end
+(``"attachments"`` ties the nozzle's frame to the last node). Released, it
+falls under its weight, swings under the bracket and curls past it,
+bending far beyond the small deformations of a ``modal`` or ``nodal``
+body. It is undamped: Kelvin–Voigt damping (``damping_ratio``) overdamps
+the cable's highest modes and slows the explicit integrator by a factor
+of about 75. The viewer draws the hose as a tube; View > Flexible bodies
+draws the ends of its elements and its root and tip nodes. To render an
+image::
+
+  build/shift/main/shift examples/flex/hose.json --image hose.png \
+    --time 0.25 --view 90,10 --mesh-edges --constrained-nodes --no-floor
+
+See "Cables (ANCF)" under "Flexible Bodies" in the documentation.
+
+A rope over a pipe (ANCF cable contact)
+======================================
+
+``rope_over_pipe.json`` is a rubber rope, 1.2 m long with a radius of
+8 mm (sixteen cable elements on a ``float`` joint), dropped across a
+fixed pipe of radius 50 mm whose top is 0.35 m above the ground. A
+``cable_contact`` module touches the rope to the pipe's collision geometry
+(a cylinder) and to the ground, with friction. The rope drapes over the
+pipe, and its ends come to rest on the ground. The run takes about 5 s
+(release build). To render an image::
+
+  build/shift/main/shift examples/flex/rope_over_pipe.json --image rope.png \
+    --time 2 --view 60,15
+
+``pipe.obj`` draws the pipe.
+
+A strip (ANCF beam)
+===================
+
+``strip.json`` is a rubber strip, 0.5 m long, 30 mm wide and 3 mm thick
+(``"type": "ancf"`` with ``"element": "beam"``, ten elements), clamped
+level in a bracket 0.4 m above the ground, with a 20 g weight hung from a
+frame 30 mm to the side of its free end. Released, it falls under its
+weight, and the weight, off its line, twists it as it swings. Its
+``section_up`` lies along the strip's width (``y``), so that the strip
+sags and swings toward its thin direction without turning onto its
+director, where the section's orientation is not defined. The viewer
+draws the strip with its rectangular section turned with it. To render an
+image::
+
+  build/shift/main/shift examples/flex/strip.json --image strip.png \
+    --time 0.3 --view 60,20 --mesh-edges --constrained-nodes --no-floor
+
+See "Beams (ANCF)" under "Flexible Bodies" in the documentation.
+
+A sheet (ANCF shell)
+====================
+
+``sheet.json`` is a rubber sheet, 0.3 m by 0.2 m and 3 mm thick
+(``"type": "ancf"`` with ``"element": "shell"``, six by four elements),
+clamped level along its edge at ``x = 0`` in a bracket 0.4 m above the
+ground (``"clamped_edge": "x0"``). Released, it falls under its weight and
+curls under itself. It uses the ``aba`` solver, which factors the
+sheet's constant mass matrix once and runs it about twice as fast as
+``rnca``. The viewer draws the sheet's two faces with its
+thickness between them. To render an image::
+
+  build/shift/main/shift examples/flex/sheet.json --image sheet.png \
+    --time 0.4 --view 60,25 --mesh-edges --constrained-nodes --no-floor
+
+See "Shells (ANCF)" under "Flexible Bodies" in the documentation.
+
+Beam benchmarks (shear-deformable ANCF beam)
+============================================
+
+``benchmarks/`` holds the four beam benchmarks of Bauchau et al. (2016) with
+the shear-deformable beam (``"element": "shear_beam"``): the Princeton beam,
+the four-bar mechanism, the lateral buckling of a thin beam and the rotating
+shaft. See ``benchmarks/readme.rst`` for the results against the paper.
+

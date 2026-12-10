@@ -58,6 +58,15 @@ void shift::core::body::FlexAttachment::DeclareParameters() {
                    "child's frame (default: where the child's geometry lies "
                    "on the bore, else the bore's diameter)",
                    false);
+  DeclareParameter("fixed_bearing", &fixed_bearing,
+                   "for the parent frame of a prismatic joint whose child "
+                   "slides along a bore of the body: [from, to] along the "
+                   "slide axis from the frame, a part of the body that also "
+                   "carries the child at a place fixed in the body (the "
+                   "gland of a hydraulic cylinder's barrel, through which "
+                   "the rod slides), tied as an attachment of its own",
+                   false)
+    .set_row_dim(-1);
 }
 
 void shift::core::body::Flex::DeclareFiniteElementParameters() {
@@ -525,6 +534,7 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
   std::vector<shift::core::fea::AttachmentRequest> requests;
   std::vector<shift::core::fea::AttachmentRequest> slides;
   std::vector<double> bearing_lengths;
+  std::vector<std::array<double, 2>> fixed_bearings;
   std::vector<size_t> sliding_frames;
   std::vector<size_t> request_frames; /*!< the frame of each request */
   for(size_t f = 0; f < frames.size(); f++) {
@@ -543,6 +553,17 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
       auto entry = overrides.find(slide.name);
       bearing_lengths.push_back(
         entry != overrides.end() ? entry->second->bearing_length : 0.0);
+      std::array<double, 2> fixed = {{0.0, 0.0}};
+      if(entry != overrides.end() && !entry->second->fixed_bearing.empty()) {
+        const std::vector<double>& given = entry->second->fixed_bearing;
+        if(given.size() != 2 || !(given[1] > given[0])) {
+          throw shift::core::Exception(
+            "Flexible body '" + get_name() + "': the fixed_bearing of "
+            "frame '" + slide.name + "' takes [from, to], to above from");
+        }
+        fixed = {{given[0], given[1]}};
+      }
+      fixed_bearings.push_back(fixed);
       slides.push_back(slide);
       sliding_frames.push_back(f);
       continue;
@@ -705,7 +726,12 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
                 << shift::core::fea::Fnv1a(child_triangles[i].data(),
                                            child_triangles[i].size() *
                                              sizeof(child_triangles[i][0]))
-                << std::dec << "\n";
+                << std::dec;
+    if(fixed_bearings[i][1] > fixed_bearings[i][0]) {
+      fingerprint << " fixed " << fixed_bearings[i][0] << " "
+                  << fixed_bearings[i][1];
+    }
+    fingerprint << "\n";
   }
 
   /* the cache file: fe_cache, or <model>.<body>.fe.h5, beside the model */
@@ -786,6 +812,8 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
     }
     cache.sliding_stations.clear();
     cache.sliding_radii.clear();
+    cache.sliding_supports.clear();
+    cache.sliding_support_radii.clear();
     std::unique_ptr<shift::core::fea::HeldCompliance> held;
     for(size_t i = 0; i < slides.size(); i++) {
       const auto& slide = slides[i];
@@ -840,7 +868,12 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
       cache.sliding_stations.push_back(count);
       cache.sliding_radii.push_back(bore.radius);
       ties << " '" << slide.name << "' sliding along " << count
-           << " stations " << spacing << " apart of a bore of radius "
+           << " stations " << spacing << " apart of "
+           << (bore.is_open() ? "an open guide (walls in " +
+                                  std::to_string(bore.directions) + " of " +
+                                  std::to_string(bore.rays) +
+                                  " directions round the axis) of radius "
+                              : std::string("a bore of radius "))
            << bore.radius << " (" << bore.nodes.size()
            << " nodes), its child bearing on it over";
       for(const auto& interval : bearing.intervals) {
@@ -848,7 +881,55 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
       }
       ties << " from its frame (from " << source
            << "); the compliance at the child within " << error
-           << " of the full model's;";
+           << " of the full model's";
+      /* the fixed part of the bearing: the wall round the axis at its
+      middle, its nodes within [from, to], one attachment */
+      const std::array<double, 2>& fixed = fixed_bearings[i];
+      if(fixed[1] > fixed[0]) {
+        ksl_vec3_t axis = slide.axis;
+        ksl_vec3_normalize(&axis);
+        shift::core::fea::AttachmentRequest at = slide;
+        ksl_axpy_vv(0.5 * (fixed[0] + fixed[1]), &axis, &at.position);
+        const shift::core::fea::Bore wall =
+          shift::core::fea::FindBore(mesh, at);
+        shift::core::fea::Attachment support;
+        support.position = at.position;
+        const double tolerance = 1e-3 * (fixed[1] - fixed[0]);
+        const std::set<int> sliding(bore.nodes.begin(), bore.nodes.end());
+        for(int node : wall.nodes) {
+          ksl_vec3_t r;
+          ksl_subtract_vv(&mesh.nodes[size_t(node)], &slide.position, &r);
+          const double x = ksl_dot_vv(&r, &axis);
+          if(x < fixed[0] - tolerance || x > fixed[1] + tolerance) {
+            continue;
+          }
+          if(sliding.count(node)) {
+            throw shift::core::Exception(
+              "Flexible body '" + get_name() + "': the fixed_bearing of "
+              "frame '" + slide.name + "' lies on the wall its child slides "
+              "along (it must be another wall, as a gland's)");
+          }
+          support.nodes.push_back(node);
+        }
+        if(support.nodes.size() < 3) {
+          throw shift::core::Exception(
+            "Flexible body '" + get_name() + "': the fixed_bearing of "
+            "frame '" + slide.name + "' finds " +
+            std::to_string(support.nodes.size()) +
+            " nodes of a wall round the axis within it (3 or more)");
+        }
+        attachments.push_back(support);
+        owners.push_back(slide.name);
+        cache.sliding_supports.push_back(1);
+        cache.sliding_support_radii.push_back(wall.radius);
+        ties << ", and over [" << fixed[0] << ", " << fixed[1]
+             << "] on a fixed wall of radius " << wall.radius << " ("
+             << support.nodes.size() << " nodes)";
+      } else {
+        cache.sliding_supports.push_back(0);
+        cache.sliding_support_radii.push_back(0.0);
+      }
+      ties << ";";
     }
     /* a node in two attachments: name the frames */
     std::map<int, size_t> owner;
@@ -960,9 +1041,22 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
   for(int count : cache.sliding_stations) {
     station_count += size_t(std::max(count, 0));
   }
+  if(cache.sliding_supports.empty() && cache.sliding_support_radii.empty()) {
+    cache.sliding_supports.assign(slides.size(), 0);
+    cache.sliding_support_radii.assign(slides.size(), 0.0);
+  }
+  for(size_t i = 0; i < cache.sliding_supports.size(); i++) {
+    station_count += cache.sliding_supports[i] ? 1 : 0;
+    if(i < slides.size() && (cache.sliding_supports[i] != 0) !=
+                              (fixed_bearings[i][1] > fixed_bearings[i][0])) {
+      station_count = size_t(-1);
+    }
+  }
   if(reduction.attachment_points.size() != requests.size() + station_count ||
      cache.sliding_stations.size() != slides.size() ||
-     cache.sliding_radii.size() != slides.size()) {
+     cache.sliding_radii.size() != slides.size() ||
+     cache.sliding_supports.size() != slides.size() ||
+     cache.sliding_support_radii.size() != slides.size()) {
     throw shift::core::Exception("Flexible body '" + get_name() +
                                  "': its cache does not match its frames");
   }
@@ -1000,8 +1094,15 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
       bearing.low = first - 0.5 * spacing;
       bearing.high = first + (double(count) - 0.5) * spacing;
     }
+    int support = -1;
+    if(cache.sliding_supports[i]) {
+      support = int(reduction.attachment_points[next++]);
+      bearing.fixed = fixed_bearings[i];
+      bearing.fixed_radius = cache.sliding_support_radii[i];
+    }
     SetSlidingNode(frames[sliding_frames[i]].frame->get_name(), stations,
-                   first, spacing, frames[sliding_frames[i]].axis, bearing);
+                   first, spacing, frames[sliding_frames[i]].axis, bearing,
+                   support);
   }
   const size_t n = reduction.elastic_count;
   if(!initial_elastic_coordinates_.empty() ||
@@ -1043,6 +1144,12 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
       info.user = frames[sliding_frames[i]].user;
       info.station = j;
       info.station_count = count;
+      attachment_info_.push_back(info);
+    }
+    if(cache.sliding_supports[i]) {
+      AttachmentInfo info;
+      info.frame = slides[i].name;
+      info.user = frames[sliding_frames[i]].user + ", its fixed bearing";
       attachment_info_.push_back(info);
     }
   }

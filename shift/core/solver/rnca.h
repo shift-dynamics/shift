@@ -2,15 +2,19 @@
 #define SHIFT_SOLVER_RNCA_H_
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "shift/core/array2d.h"
 #include "shift/core/topology.h"
 #include "shift/core/solver/base.h"
+#include "shift/core/sparse_symmetric.h"
+#include "shift/core/supernodal.h"
 #include "shift/core/substructure.h"
 
 namespace shift {
@@ -50,6 +54,17 @@ public:
   virtual double
   GravitationalPotentialEnergy(shift::core::topology::DHVA& dhva) override;
   virtual double KineticEnergy(shift::core::topology::DHVA& dhva) override;
+
+  /*! \brief whether Initialize condenses the flexible bodies that allow it
+   * (see Condensed flexible bodies); true by default. For comparing with
+   * the general path; takes effect at the next Initialize */
+  void set_condense(bool condense) {
+    condense_ = condense;
+  }
+  /*! \brief the number of flexible bodies condensed */
+  size_t get_condensed_count() const {
+    return condensed_.size();
+  }
 
   /*! memoize equations of motion in array of source and destination pointers */
   void Memoize();
@@ -117,8 +132,12 @@ public:
    * without variables delegated to another solver; solver::Auto supports
    * those */
   virtual bool supports_implicit() const override {
-    return std::find(delegated_dq_.begin(), delegated_dq_.end(), true) ==
-           delegated_dq_.end();
+    for(size_t l = 0; l < delegated_dq_.size(); l++) {
+      if(delegated_dq_[l] && !(l < condensed_dq_.size() && condensed_dq_[l])) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /*! \brief the number of dependent coordinates of the current partition */
@@ -252,6 +271,136 @@ private:
    * of the generalized velocities \p a and \p b (permutation order 1) */
   int MassIndex(int a, int b) const;
 
+  /*! \name Condensed flexible bodies
+  A flexible body b whose M_ee is constant, whose elastic coordinates are
+  in no kinematic loop, at whose node slots nothing with mass or children
+  hangs, and which hangs from no node of another body, is condensed: its
+  elastic coordinates leave the mass matrix (they are delegated, with empty
+  rows and columns and no storage), and, as in solver::ABA, its elastic
+  equations \f$B^T\mathbf{a}_b + M_{ee}\ddot{\underline{\eta}} =
+  \underline{r} + B^T\mathbf{a}^q_b\f$, \f$B = M_{be}\f$ and
+  \f$\underline{r} = \underline{f}_e + \underline{b}_e -
+  B^T\mathbf{a}^q_b + \sum_k \mathbf{h}_k^T\mathbf{g}_k\f$ (the loads at
+  its empty node slots), are eliminated from its wrench balance. With
+  \f$\underline{y} = M_{ee}^{-1}\underline{r}\f$ and \f$Y =
+  M_{ee}^{-1}B^T\f$ (its M_ee factored once by its envelope), its frame
+  carries the inertia \f$M_{bb} - B Y\f$, the dense part \f$-B Y\f$ added
+  to the accumulated inertias of b and the bodies above it, and the wrench
+  \f$-B\underline{y}\f$; after the solve, \f$\ddot{\underline{\eta}} =
+  \underline{y} - Y\sum_l \mathbf{h}_l\ddot{q}_l\f$ over the generalized
+  velocities from the root to b. In fixed coordinates, referred to the
+  fixed origin, as the rest. A model without such bodies runs exactly as
+  before. */
+  ///@{
+  /*! the coupling of a condensed body's elastic coordinates with the
+   * motion of a body in its iteration matrix (see Implicit integration of
+   * condensed bodies): the rows \f$W_b\f$ (n x 6) of the elastic
+   * coordinates against the body's twist, the columns \f$V_b\f$ (n x 6) of
+   * its wrench against them, \f$Y_b = S_{ee}^{-1} W_b\f$, and the
+   * velocities on its path with their influence screws */
+  struct CondensedCoupling {
+    int load_index = -1;
+    std::vector<double> w, v, y;
+    std::vector<int> path;
+    std::vector<ksl_screw_t> screws;
+  };
+  struct Condensed {
+    int body = -1;          /*!< compressed entry */
+    int dq = -1;            /*!< first elastic velocity */
+    int n = 0;              /*!< elastic coordinates */
+    std::vector<int> slots; /*!< its (empty) node slots */
+    const shift::core::SparseSymmetric* mass_ee = nullptr; /*!< the body's */
+    shift::core::SupernodalCholesky factor; /*!< of M_ee */
+    std::vector<double> r;                /*!< r */
+    std::vector<double> y;                /*!< M_ee^-1 r */
+    std::vector<double> y_b;              /*!< M_ee^-1 B^T, n x 6 */
+    /*! the columns of B^T that y_b holds the solutions of, n x 6: a column
+     * that has not changed since (the translations', which are constant) is
+     * not solved again */
+    std::vector<double> b_solved;
+    std::vector<double> block;  /*!< the solve's columns, n x (1 + changed) */
+    std::vector<double> column; /*!< work, n */
+    std::array<double, 36> s = {};        /*!< -B M_ee^-1 B^T, row-major */
+    /*! the iteration matrix: S_ee, its factor, the couplings (the body's
+     * own first) and the work of a solve */
+    shift::core::SparseSymmetric iteration;
+    shift::core::SupernodalLU iteration_factor;
+    std::vector<CondensedCoupling> couplings;
+    std::vector<double> z;
+  };
+  /*! \brief find the bodies to condense and delegate their elastic
+   * coordinates; before SetupElasticLookup */
+  void SetupCondensed();
+  /*! \brief y, Y and -B Y of condensed body \p c, and -B y added to its
+   * wrench, when the wrenches below it are accumulated */
+  void CondenseBody(Condensed& c);
+  /*! \brief add the dense inertias -B Y, accumulated to the root, to the
+   * products of the accumulated inertias and the influence screws */
+  void AddCondensedInertias();
+  /*! \brief the elastic accelerations of the condensed bodies, after the
+   * solve */
+  void SolveCondensed();
+  /*! \name Implicit integration of condensed bodies
+  The residual (Residual) of a condensed body's elastic equations is
+  \f$\underline{r}_e = B^T\mathbf{a}_b + M_{ee}\ddot{\underline{\eta}} -
+  \underline{r}\f$, \f$\mathbf{a}_b = \sum_l \mathbf{h}_l\ddot{q}_l\f$
+  over the path of the body; the rows of the other velocities, set up with
+  the body condensed, take \f$\mathbf{h}_l^T B M_{ee}^{-1}
+  \underline{r}_e\f$ (l on that path), which makes them the full equations.
+  In the iteration matrix (FactorIterationMatrix) the elastic block
+  \f$S_{ee} = M_{ee} + c\,C_{ee} + k\,K_{ee}\f$ of the body (the
+  tangents of Tangents::AddElasticBlock, and of AddJointStiffness between
+  its coordinates), which need be neither symmetric nor positive definite,
+  is factored by supernodes (SupernodalLU, M_ee by SupernodalCholesky),
+  and its couplings with the
+  bodies, the rows \f$W_b\f$ and
+  columns \f$V_b\f$ (M_be for the body itself, and the tangents of
+  Tangents::AddElasticBodyStiffness and its kin), are eliminated: the
+  velocities on the paths of bodies a and b take \f$-\mathbf{h}_l^T
+  V_a^T S_{ee}^{-1} W_b \mathbf{h}_k\f$, and those of the body itself, in
+  place of the condensed mass matrix, \f$\mathbf{h}_l^T B M_{ee}^{-1}
+  B^T\mathbf{h}_k\f$. A solve (SolveIterationMatrix) eliminates the elastic
+  right-hand side first and finds the elastic coordinates after. */
+  ///@{
+  void CondensedResidual(const std::vector<double>& ddq,
+                         std::vector<double>& r);
+  /*! returns true at a zero pivot of an S_ee */
+  bool FactorCondensedIteration(const Tangents& tangents, double c, double k);
+  void SolveCondensedBefore(std::vector<double>& rhs);
+  void SolveCondensedAfter(std::vector<double>& rhs);
+  /*! per generalized velocity: whether it is an elastic coordinate of a
+   * condensed body */
+  std::vector<bool> condensed_dq_;
+  ///@}
+  bool condense_ = true;
+  std::vector<Condensed> condensed_;
+  /*! per compressed entry: its index in condensed_, or -1 */
+  std::vector<int> condensed_of_entry_;
+  /*! per compressed entry: the dense inertias accumulated from the
+   * condensed bodies below it, and the entries that have them */
+  std::vector<std::array<double, 36>> dense_inertia_;
+  std::vector<char> has_dense_inertia_;
+  std::vector<int> dense_entries_;
+  ///@}
+
+  /*! \name Storage of the mass matrix
+  Ml_ holds the lower triangle of the variables that are not delegated
+  (compact_count_ of them), in permutation order 3 with the delegated ones
+  left out: entry (i, j), j <= i, at row_start_po3_[i] + compact_po3_[j].
+  Without delegated variables, row_start_po3_[i] = i (i + 1) / 2 and
+  compact_po3_[i] = i. */
+  ///@{
+  /*! \brief delegated_po3_, compact_po3_ and row_start_po3_ for the current
+   * permutation; whenever the Jacobian has been analyzed */
+  void UpdateCompactIndices();
+  unsigned int compact_count_ = 0;
+  std::vector<int> compact_po3_;
+  std::vector<int> row_start_po3_;
+  /*! an entry of the work array no operation uses: the diagonal pointer of
+   * a delegated variable */
+  int delegated_index_ = 0;
+  ///@}
+
   bool has_elastic_ = false;
   /*! per generalized velocity: the index in Context::get_elastic_bodies() of
    * the body whose elastic coordinate it is, or -1; and that coordinate's
@@ -264,6 +413,13 @@ private:
   std::vector<int> slot_of_entry_;
   /*! per flexible body: its node slots */
   std::vector<std::vector<int>> slots_of_body_;
+  /*! for each flexible body, whether entry (l, m) of its elastic block can
+   * be other than zero (row-major, n_e x n_e): coupled in its M_ee
+   * (body::Base::is_mass_ee_coupled) or both moving a node that a body
+   * hangs from (body::Base::NodeElasticCoordinates). Only these entries
+   * are marked, so that the block of a body of many coordinates that each
+   * couple with a few (an ANCF shell's) is factored sparsely */
+  std::vector<std::vector<bool>> elastic_pattern_;
   /*! \f$M^c_k \mathbf{h}_{km}\f$, laid out as topology::DHVA::he */
   std::vector<ksl_coscrew_t> mhe_;
   ///@}

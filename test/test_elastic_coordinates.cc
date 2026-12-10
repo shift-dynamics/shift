@@ -84,9 +84,11 @@ public:
     }
     v_r_ = v_r;
     bias_b_ = ksl_coscrew(eta[0], -eta[1], 0.4, 0.2, eta_dot[2], -0.7);
+    std::vector<double> mass_ee(9);
     for(int k = 0; k < 9; k++) {
-      mass_ee_[k] = (k % 4 == 0) ? 1.0 : 0.0;
+      mass_ee[k] = (k % 4 == 0) ? 1.0 : 0.0;
     }
+    mass_ee_.SetDense(3, mass_ee);
   }
   ksl_inertia_t get_inertia_wrt_reference() override {
     return ksl_inertia(2.0 + eta_[0], ksl_vec3(0.0, 0.0, 0.0), 0.3, 0.4,
@@ -95,8 +97,8 @@ public:
   const ksl_coscrew_t* get_mass_be() const override {
     return mass_be_;
   }
-  const double* get_mass_ee() const override {
-    return mass_ee_;
+  const shift::core::SparseSymmetric* get_mass_ee() const override {
+    return &mass_ee_;
   }
   ksl_coscrew_t get_bias_b() const override {
     return bias_b_;
@@ -120,7 +122,7 @@ public:
   ksl_screw_t v_r_ = {};
 
   ksl_coscrew_t mass_be_[3] = {};
-  double mass_ee_[9] = {};
+  shift::core::SparseSymmetric mass_ee_;
   ksl_coscrew_t bias_b_ = {};
   double bias_e_[3] = {};
 

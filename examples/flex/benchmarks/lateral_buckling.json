@@ -1,0 +1,398 @@
+{
+  "model_parameters": {
+    "version": "2.0.0",
+    "units": {
+      "angle": "radians",
+      "length": "meters",
+      "mass": "kilograms",
+      "time": "seconds"
+    },
+    "gravity": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "solvers": [
+      {
+        "type": "rnca"
+      }
+    ],
+    "integrators": [
+      {
+        "type": "hht",
+        "time_span": 0.5,
+        "time_step": 0.001,
+        "relative_error": 0.0001,
+        "absolute_error": 1e-06
+      }
+    ]
+  },
+  "frames": [
+    {
+      "name": "clamp",
+      "T": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "crank_hinge",
+      "T": [
+        0.95,
+        0.0001,
+        0.25
+      ]
+    }
+  ],
+  "assemblies": [
+    {
+      "name": "lateral_buckling",
+      "bodies": [
+        {
+          "name": "beam",
+          "type": "ancf",
+          "element": "shear_beam",
+          "density": 2680.0,
+          "youngs_modulus": 73000000000.0,
+          "poisson_ratio": 0.3,
+          "section": {
+            "width": 0.01,
+            "height": 0.1,
+            "shear_coefficients": [
+              0.17897,
+              0.83342
+            ]
+          },
+          "path": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              1,
+              0,
+              0
+            ]
+          ],
+          "element_count": 8,
+          "damping_ratio": 0.0,
+          "clamped_root": true,
+          "attachments": [
+            {
+              "frame": "middle",
+              "node": 8
+            },
+            {
+              "frame": "tip",
+              "node": 16
+            }
+          ],
+          "frames": [
+            {
+              "name": "middle",
+              "T": [
+                0.5,
+                0,
+                0
+              ]
+            },
+            {
+              "name": "tip",
+              "T": [
+                1.0,
+                0.0001,
+                0
+              ]
+            }
+          ],
+          "geometry": []
+        },
+        {
+          "name": "crank",
+          "type": "ancf",
+          "element": "shear_beam",
+          "density": 2680.0,
+          "youngs_modulus": 73000000000.0,
+          "poisson_ratio": 0.3,
+          "section": {
+            "radius": 0.024,
+            "shear_coefficients": [
+              0.85067,
+              0.85067
+            ]
+          },
+          "path": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0.05,
+              0,
+              0
+            ]
+          ],
+          "element_count": 1,
+          "damping_ratio": 0.0,
+          "clamped_root": true,
+          "attachments": [
+            {
+              "frame": "end",
+              "node": 2
+            }
+          ],
+          "frames": [
+            {
+              "name": "end",
+              "T": [
+                0.05,
+                0,
+                0
+              ]
+            }
+          ],
+          "geometry": []
+        },
+        {
+          "name": "link",
+          "type": "ancf",
+          "element": "shear_beam",
+          "density": 2679.0,
+          "youngs_modulus": 73000000000.0,
+          "poisson_ratio": 0.3,
+          "section": {
+            "radius": 0.012,
+            "shear_coefficients": [
+              0.85107,
+              0.85107
+            ]
+          },
+          "path": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              -0.25
+            ]
+          ],
+          "element_count": 2,
+          "damping_ratio": 0.0,
+          "clamped_root": true,
+          "attachments": [
+            {
+              "frame": "end",
+              "node": 4
+            }
+          ],
+          "frames": [
+            {
+              "name": "end",
+              "T": [
+                0,
+                0,
+                -0.25
+              ]
+            }
+          ],
+          "geometry": []
+        }
+      ],
+      "joints": [
+        {
+          "name": "clamp",
+          "type": "rigid",
+          "parent": [
+            [
+              "fixed"
+            ],
+            "clamp"
+          ],
+          "child": [
+            [
+              "beam"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "crank",
+          "type": "revolute",
+          "axis": [
+            0,
+            1,
+            0
+          ],
+          "parent": [
+            [
+              "fixed"
+            ],
+            "crank_hinge"
+          ],
+          "child": [
+            [
+              "crank"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "crank_pin",
+          "type": "revolute",
+          "axis": [
+            0,
+            1,
+            0
+          ],
+          "parent": [
+            [
+              "crank"
+            ],
+            "end"
+          ],
+          "child": [
+            [
+              "link"
+            ],
+            "origin"
+          ]
+        },
+        {
+          "name": "ball",
+          "type": "spherical",
+          "parent": [
+            [
+              "link"
+            ],
+            "end"
+          ],
+          "child": [
+            [
+              "beam"
+            ],
+            "tip"
+          ]
+        }
+      ],
+      "sensors": [
+        {
+          "type": "joint",
+          "name": "crank_angle",
+          "joint": "crank",
+          "quantity": "position"
+        }
+      ],
+      "controllers": [
+        {
+          "type": "pid",
+          "name": "crank_drive",
+          "kp": 100000000.0,
+          "ki": 1000000000.0,
+          "kd": 1000.0,
+          "sensor": "crank_angle",
+          "joint": "crank"
+        },
+        {
+          "type": "schedule",
+          "name": "crank",
+          "interpolation": "cubic",
+          "points": [
+            0.0,
+            0.0,
+            0.01,
+            0.00484224084873713,
+            0.02,
+            0.01933910936990743,
+            0.03,
+            0.04340122754838026,
+            0.04,
+            0.07688024442411871,
+            0.05,
+            0.11956975072518114,
+            0.06,
+            0.1712065514495203,
+            0.07,
+            0.23147228854969168,
+            0.08,
+            0.29999540371608163,
+            0.09,
+            0.3763534291574415,
+            0.1,
+            0.460075592255305,
+            0.11,
+            0.5506457180337297,
+            0.12,
+            0.6475054115496683,
+            0.13,
+            0.7500575005834784,
+            0.14,
+            0.857669717404237,
+            0.15,
+            0.9696785969105503,
+            0.16,
+            1.08539356711353,
+            0.17,
+            1.2041012067427423,
+            0.18,
+            1.3250696437255771,
+            0.19,
+            1.4475530674219481,
+            0.2,
+            1.5707963267948963,
+            0.21,
+            1.6940395861678443,
+            0.22,
+            1.816523009864216,
+            0.23,
+            1.937491446847051,
+            0.24,
+            2.056199086476264,
+            0.25,
+            2.1719140566792428,
+            0.26,
+            2.283922936185556,
+            0.27,
+            2.3915351530063145,
+            0.28,
+            2.4940872420401248,
+            0.29,
+            2.590946935556063,
+            0.3,
+            2.681517061334488,
+            0.31,
+            2.7652392244323516,
+            0.32,
+            2.8415972498737117,
+            0.33,
+            2.9101203650401013,
+            0.34,
+            2.970386102140273,
+            0.35,
+            3.022022902864612,
+            0.36,
+            3.064712409165675,
+            0.37,
+            3.0981914260414127,
+            0.38,
+            3.1222535442198858,
+            0.39,
+            3.136750412741056,
+            0.4,
+            3.141592653589793,
+            1.0,
+            3.141592653589793
+          ],
+          "targets": [
+            "controllers/crank_drive/target"
+          ]
+        }
+      ]
+    }
+  ]
+}
