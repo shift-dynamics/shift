@@ -3853,17 +3853,37 @@ void shift::core::solver::RNCA::CondenseBody(Condensed& c) {
       r += ksl_dot_cs(&g_[slots[k].index], &dhva.he[slots[k].he_offset + m]);
     }
     c.r[m] = r;
-    c.y[m] = r;
   }
-  c.factor.Solve(c.y.data());
-  /* Y = M_ee^-1 B^T, by column */
+  /* y and the columns of Y = M_ee^-1 B^T whose column of B^T has changed
+  since they were solved, together */
+  int changed[6], count = 0;
   for(int col = 0; col < 6; col++) {
-    for(int m = 0; m < n; m++) {
-      c.column[m] = mass_be[c.dq + m].at[col];
+    bool same = !c.b_solved.empty();
+    for(int m = 0; same && m < n; m++) {
+      same = c.b_solved[size_t(m) * 6 + col] == mass_be[c.dq + m].at[col];
     }
-    c.factor.Solve(c.column.data());
-    for(int m = 0; m < n; m++) {
-      c.y_b[size_t(m) * 6 + col] = c.column[m];
+    if(!same) {
+      changed[count++] = col;
+    }
+  }
+  const size_t width = 1 + count;
+  c.block.resize(size_t(n) * width);
+  for(int m = 0; m < n; m++) {
+    double* row = &c.block[size_t(m) * width];
+    row[0] = c.r[m];
+    for(int t = 0; t < count; t++) {
+      row[1 + t] = mass_be[c.dq + m].at[changed[t]];
+    }
+  }
+  c.factor.Solve(c.block.data(), (unsigned int)width);
+  c.b_solved.resize(6 * size_t(n));
+  for(int m = 0; m < n; m++) {
+    const double* row = &c.block[size_t(m) * width];
+    c.y[m] = row[0];
+    for(int t = 0; t < count; t++) {
+      c.y_b[size_t(m) * 6 + changed[t]] = row[1 + t];
+      c.b_solved[size_t(m) * 6 + changed[t]] =
+        mass_be[c.dq + m].at[changed[t]];
     }
   }
   /* -B Y and the wrench -B y */

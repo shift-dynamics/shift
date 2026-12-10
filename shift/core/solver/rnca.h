@@ -313,7 +313,12 @@ private:
     std::vector<double> r;                /*!< r */
     std::vector<double> y;                /*!< M_ee^-1 r */
     std::vector<double> y_b;              /*!< M_ee^-1 B^T, n x 6 */
-    std::vector<double> column;           /*!< work, n */
+    /*! the columns of B^T that y_b holds the solutions of, n x 6: a column
+     * that has not changed since (the translations', which are constant) is
+     * not solved again */
+    std::vector<double> b_solved;
+    std::vector<double> block;  /*!< the solve's columns, n x (1 + changed) */
+    std::vector<double> column; /*!< work, n */
     std::array<double, 36> s = {};        /*!< -B M_ee^-1 B^T, row-major */
     /*! the iteration matrix: S_ee, its factor, the couplings (the body's
      * own first) and the work of a solve */

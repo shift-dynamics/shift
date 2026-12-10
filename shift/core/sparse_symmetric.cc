@@ -389,6 +389,56 @@ void shift::core::EnvelopeCholesky::Solve(double* x) const {
   }
 }
 
+void shift::core::EnvelopeCholesky::Solve(double* x, unsigned int count) const {
+  if(count == 1) {
+    Solve(x);
+    return;
+  }
+  const unsigned int n = n_;
+  const size_t width = count;
+  block_.resize(size_t(n) * width);
+  double* y = block_.data();
+  const double* v = values_.data();
+  for(unsigned int i = 0; i < n; i++) {
+    std::copy_n(x + size_t(order_[i]) * width, width, y + size_t(i) * width);
+  }
+  /* L Y = B, then L^T X = Y, each entry of the factor read once for all
+  the columns */
+  for(unsigned int i = 0; i < n; i++) {
+    const size_t base = row_offset_[i] - first_[i];
+    double* yi = y + size_t(i) * width;
+    for(unsigned int k = first_[i]; k < i; k++) {
+      const double l = v[base + k];
+      const double* yk = y + size_t(k) * width;
+      for(size_t c = 0; c < width; c++) {
+        yi[c] -= l * yk[c];
+      }
+    }
+    const double d = v[base + i];
+    for(size_t c = 0; c < width; c++) {
+      yi[c] /= d;
+    }
+  }
+  for(unsigned int i = n; i-- > 0;) {
+    const size_t base = row_offset_[i] - first_[i];
+    double* yi = y + size_t(i) * width;
+    const double d = v[base + i];
+    for(size_t c = 0; c < width; c++) {
+      yi[c] /= d;
+    }
+    for(unsigned int k = first_[i]; k < i; k++) {
+      const double l = v[base + k];
+      double* yk = y + size_t(k) * width;
+      for(size_t c = 0; c < width; c++) {
+        yk[c] -= l * yi[c];
+      }
+    }
+  }
+  for(unsigned int i = 0; i < n; i++) {
+    std::copy_n(y + size_t(i) * width, width, x + size_t(order_[i]) * width);
+  }
+}
+
 bool shift::core::EnvelopeLU::Factor(const SparseSymmetric& a) {
   const unsigned int n = a.size();
   n_ = n;

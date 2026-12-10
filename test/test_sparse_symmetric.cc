@@ -120,6 +120,34 @@ TEST(EnvelopeCholesky, SolvesAGridNumberedAtRandom) {
   }
 }
 
+/* the solve of several columns in one pass gives each column's own solve */
+TEST(EnvelopeCholesky, SolvesSeveralColumnsInOnePass) {
+  const shift::core::SparseSymmetric a = GridMatrix(20, 6, 61);
+  const unsigned int n = a.size();
+  shift::core::EnvelopeCholesky factor;
+  ASSERT_TRUE(factor.Factor(a));
+  constexpr unsigned int count = 4;
+  std::vector<double> block(size_t(n) * count);
+  for(unsigned int i = 0; i < n; i++) {
+    for(unsigned int c = 0; c < count; c++) {
+      block[size_t(i) * count + c] = std::sin(0.3 * double(i) + double(c));
+    }
+  }
+  std::vector<double> columns = block;
+  factor.Solve(block.data(), count);
+  for(unsigned int c = 0; c < count; c++) {
+    std::vector<double> x(n);
+    for(unsigned int i = 0; i < n; i++) {
+      x[i] = columns[size_t(i) * count + c];
+    }
+    factor.Solve(x.data());
+    for(unsigned int i = 0; i < n; i++) {
+      EXPECT_NEAR(block[size_t(i) * count + c], x[i],
+                  1e-13 * (1.0 + std::fabs(x[i])));
+    }
+  }
+}
+
 TEST(EnvelopeCholesky, OrderIsAPermutation) {
   const shift::core::SparseSymmetric a = GridMatrix(9, 4, 5);
   std::vector<unsigned int> order =

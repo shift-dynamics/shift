@@ -22,6 +22,8 @@ a free swing. */
 #include <string>
 #include <vector>
 
+#include <omp.h>
+
 #include <gtest/gtest.h>
 
 #include "shift/core/body/ancf.h"
@@ -410,6 +412,56 @@ TEST(AncfLayeredShell, CantileverPlateFrequency) {
   EXPECT_NEAR(zeta[0], 0.02, 1e-4);
   EXPECT_NEAR(zeta[1], 0.02 * damped[1] / damped[0],
               2e-3 * damped[1] / damped[0]);
+}
+
+/* a shell of many elements shares them among threads, a color of elements
+at a time: the forces and the tangents are those of one thread, and the
+same, bit for bit, whatever the number of threads */
+TEST(AncfLayeredShell, ThreadsGiveTheForcesAndTangentsOfOne) {
+  LayeredOptions o;
+  o.nx = 16;
+  o.ny = 10;
+  o.damping_ratio = 0.02;
+  auto context = LoadLayered(o, "ancf_layered_threads");
+  shift::core::body::Ancf* shell = Layered(*context);
+  ASSERT_NE(shell, nullptr);
+  const std::vector<double> eta = Deformation(*shell, 1e-3);
+  const std::vector<double> eta_dot = Deformation(*shell, 0.1, 0.7);
+  const size_t n = eta.size();
+  struct Result {
+    std::vector<double> force, stiffness, damping;
+  };
+  auto evaluate = [&](int threads) {
+    const int kept = omp_get_max_threads();
+    omp_set_num_threads(threads);
+    Result result;
+    shell->EvaluateElastic(eta.data(), eta_dot.data(),
+                           ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    result.force.assign(shell->get_bias_e(), shell->get_bias_e() + n);
+    const shift::core::SparseSymmetric *k = nullptr, *c = nullptr;
+    EXPECT_TRUE(shell->ElasticTangents(eta.data(), eta_dot.data(), &k, &c));
+    result.stiffness = k->values();
+    result.damping = c->values();
+    omp_set_num_threads(kept);
+    return result;
+  };
+  const Result one = evaluate(1), three = evaluate(3), four = evaluate(4);
+  auto near = [](const std::vector<double>& a, const std::vector<double>& b) {
+    ASSERT_EQ(a.size(), b.size());
+    double scale = 0.0;
+    for(double v : a) {
+      scale = std::max(scale, std::fabs(v));
+    }
+    for(size_t i = 0; i < a.size(); i++) {
+      EXPECT_NEAR(a[i], b[i], 1e-12 * scale);
+    }
+  };
+  near(one.force, four.force);
+  near(one.stiffness, four.stiffness);
+  near(one.damping, four.damping);
+  EXPECT_EQ(three.force, four.force);
+  EXPECT_EQ(three.stiffness, four.stiffness);
+  EXPECT_EQ(three.damping, four.damping);
 }
 
 static std::string Layer(double t, double rho, const double e[3],
