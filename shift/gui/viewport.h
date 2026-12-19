@@ -747,6 +747,13 @@ private:
   void ReleaseAll();
 
   void UploadScene(QRhiResourceUpdateBatch* batch);
+  /*! \brief the stars' uniforms for a frame of view_projection; the
+   * stars over the ray traced image (DrawStars) where ray_traced */
+  QRhiResourceUpdateBatch* UploadStars(QRhiResourceUpdateBatch* batch,
+                                       const QMatrix4x4& view_projection,
+                                       const QSize& size, bool ray_traced);
+  /*! \brief draws the stars of the environment in the pass begun */
+  void DrawStars(QRhiCommandBuffer* cb, bool ray_traced);
   void UploadEnvironment(QRhiResourceUpdateBatch* batch);
   /*! \brief the water's waves at the time shown, when they change */
   void UploadWaves(QRhiResourceUpdateBatch* batch);
@@ -1049,6 +1056,16 @@ private:
   std::unique_ptr<QRhiGraphicsPipeline> grain_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> sky_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> floor_pipeline_;
+  // the stars of the environment (stars.vert): their directions and light,
+  // per instance; the uniforms; the bindings of the raster passes and of
+  // the ray traced image of each parity, with its positions as the mask of
+  // the sky
+  std::unique_ptr<QRhiBuffer> stars_buffer_;
+  int star_count_ = 0;
+  std::unique_ptr<QRhiBuffer> stars_ubo_;
+  std::unique_ptr<QRhiShaderResourceBindings> stars_bindings_;
+  std::unique_ptr<QRhiShaderResourceBindings> rt_stars_bindings_[2];
+  std::unique_ptr<QRhiGraphicsPipeline> stars_pipeline_;
 
   // coordinate frames drawn as arrows (set_frame_axes)
   std::vector<FrameAxes> frame_axes_;

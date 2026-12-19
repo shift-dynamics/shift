@@ -8,6 +8,15 @@
     "integrators": [{"type": "ode113", "time_span": 28800, "time_step": 30,
                      "hmax": 30}]
   },
+  "environment": {
+    "sky": {"type": "gradient", "zenith_color": [0, 0, 0],
+            "horizon_color": [0, 0, 0], "ground_color": [0, 0, 0]},
+    "sun": {"azimuth": 135, "elevation": 20, "intensity": 3},
+    "stars": {"epoch": "2026-12-18",
+              "observer": {"center": "Sun", "frame": "ECLIPJ2000",
+                           "position": [1.1, 0, 0], "units": "au"},
+              "magnitude_limit": 8}
+  },
   "assemblies": [{"name": "cloud",
     "bodies": [{"name": "anchor", "center_of_mass": [0, 0, 0],
                 "inertia": {"mass": 1, "Ixx": 0.001, "Iyy": 0.001,

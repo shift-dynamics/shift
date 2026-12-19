@@ -1485,6 +1485,31 @@ MakeEnvironment(const shift::core::environment::Environment* model) {
     e.wave_direction = float(water->get_wave_direction() * M_PI / 180.0);
     e.wind_speed = float(water->get_wind_speed());
   }
+  const auto* stars = model->get_stars();
+  if(stars && !stars->get_path().empty()) {
+    try {
+      const std::vector<shift::core::environment::ApparentStar> seen =
+        shift::core::environment::SeeStars(
+          *stars, shift::core::environment::ReadStarCatalog(stars->get_path()));
+      // a star of magnitude 0 at brightness 1: a little brighter than the
+      // display's white at the peak of its spot (see Stars)
+      const double brightness = 4.0 * stars->get_brightness();
+      e.stars.reserve(seen.size());
+      for(const auto& star : seen) {
+        const float light =
+          float(brightness * std::pow(10.0, -0.4 * double(star.magnitude)));
+        e.stars.push_back(
+          {star.direction, ksl_vec3f(star.color.x * light, star.color.y * light,
+                                     star.color.z * light)});
+      }
+      SHIFT_INFO("environment: stars: " + std::to_string(e.stars.size()) +
+                 " stars up to magnitude " +
+                 std::to_string(stars->get_magnitude_limit()));
+    } catch(const shift::core::Exception& error) {
+      SHIFT_WARNING(std::string(error.what()) +
+                    "; the sky is drawn without stars");
+    }
+  }
   return e;
 }
 

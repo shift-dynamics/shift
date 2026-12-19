@@ -2,6 +2,7 @@
 #include "shift/core/tangents.h"
 #include "shift/core/body/node_kinematics.h"
 #include "shift/core/terrain/basic.h"
+#include "shift/config.h"
 #include "shift/core/utility.h"
 
 #include <assert.h>
@@ -1397,6 +1398,31 @@ void shift::core::Context::LoadEnvironment() {
       if(sky.get_path().empty()) {
         SHIFT_WARNING("environment: sky: file " + sky.get_filename() +
                       " not found; drawn as a gradient sky");
+      }
+    }
+  }
+  if(environment::Stars* stars = environment->get_stars()) {
+    // the stars only change the look: the sky is drawn without them if the
+    // catalog is missing
+    if(!stars->get_catalog().empty()) {
+      stars->set_path(FindFile(stars->get_catalog(), stars->get_source()));
+      if(stars->get_path().empty()) {
+        SHIFT_WARNING("environment: stars: catalog " + stars->get_catalog() +
+                      " not found; the sky is drawn without stars");
+      }
+    } else {
+      // the catalog the build downloaded (assets/stars), or installed
+      stars->set_path("");
+      for(const char* path : {SHIFT_STAR_CATALOG,
+                              SHIFT_INSTALLED_STAR_CATALOG}) {
+        if(path[0] != '\0' && shift::core::utility::FileExists(path)) {
+          stars->set_path(path);
+          break;
+        }
+      }
+      if(stars->get_path().empty()) {
+        SHIFT_WARNING("environment: stars: the build has no star catalog "
+                      "(meson option stars); the sky is drawn without stars");
       }
     }
   }

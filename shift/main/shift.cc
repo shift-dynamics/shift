@@ -39,8 +39,16 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
         return false;
       }
     }
-  } else if(parser.isSet("start") || parser.isSet("settle")) {
-    error = "--start and --settle need --video";
+    if(parser.isSet("speed")) {
+      request.speed = parser.value("speed").toDouble(&ok);
+      if(!ok || !(request.speed > 0.0)) {
+        error = "--speed takes a factor greater than 0";
+        return false;
+      }
+    }
+  } else if(parser.isSet("start") || parser.isSet("settle") ||
+            parser.isSet("speed")) {
+    error = "--start, --settle and --speed need --video";
     return false;
   }
   // an image's too: the exposure of the motion blur is a share of a frame
@@ -196,6 +204,10 @@ int main(int argc, char* argv[]) {
      "with --video: frames per second (default 30); with --image, those of "
      "the camera whose exposure --motion-blur takes",
      "n"},
+    {"speed",
+     "with --video: simulated seconds per second of video, as the "
+     "playback's Speed (default 1)",
+     "factor"},
     {"settle",
      "with --video and --samples: ray trace the first frame this many times "
      "before recording, as if the view had been still that long",

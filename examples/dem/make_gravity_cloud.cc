@@ -6,7 +6,9 @@ a fraction of the rate of a circular orbit at its edge, sqrt(g m / r^3), plus
 a small random velocity. The gravity sums every pair, faster than the tree
 for a few thousand rocks or fewer. The shapes are shift's
 (shift::core::dem::RockPointsOfAspect, Template::OfHull); the same seed
-always writes the same files. */
+always writes the same files. The sky is black, with the stars of the HYG
+database (the catalog the build downloads, meson option stars) seen from
+1.1 au from the Sun. */
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +29,7 @@ static const double kPi = 3.14159265358979323846;
 static const double kGravitationalConstant = 6.674e-11;
 
 /* the sizes, by the diameter of the sphere of a rock's volume (m), and
-their numbers of rocks */
+their numbers in every 100 rocks */
 static const int kSizes = 4;
 static const double kDiameters[kSizes] = {5.0, 7.0, 9.0, 11.0};
 static const int kCounts[kSizes] = {50, 28, 15, 7};
@@ -40,6 +42,7 @@ static const float kJitter = 0.15f;
 
 struct Options {
   std::string output;
+  int rocks = 100;
   uint32_t seed = 1;
   int prototypes = 8;
   double density = 2000.0;
@@ -98,6 +101,15 @@ static void WriteModel(const std::string& path, const Options& o,
     << Number(o.time) << R"(, "time_step": )" << Number(o.output_step)
     << R"(,
                      "hmax": )" << Number(o.output_step) << R"(}]
+  },
+  "environment": {
+    "sky": {"type": "gradient", "zenith_color": [0, 0, 0],
+            "horizon_color": [0, 0, 0], "ground_color": [0, 0, 0]},
+    "sun": {"azimuth": 135, "elevation": 20, "intensity": 3},
+    "stars": {"epoch": "2026-12-18",
+              "observer": {"center": "Sun", "frame": "ECLIPJ2000",
+                           "position": [1.1, 0, 0], "units": "au"},
+              "magnitude_limit": 8}
   },
   "assemblies": [{"name": "cloud",
     "bodies": [{"name": "anchor", "center_of_mass": [0, 0, 0],
@@ -178,7 +190,14 @@ static void Write(const Options& o) {
   std::vector<uint32_t> shapes;
   double mass = 0.0;
   for(int s = kSizes - 1; s >= 0; s--) {
-    for(int k = 0; k < kCounts[s]; k++) {
+    // the numbers of the sizes in proportion, the smallest taking the rest
+    int count = s > 0 ? (o.rocks * kCounts[s] + 50) / 100 : o.rocks;
+    if(s == 0) {
+      for(int t = 1; t < kSizes; t++) {
+        count -= (o.rocks * kCounts[t] + 50) / 100;
+      }
+    }
+    for(int k = 0; k < count; k++) {
       const uint32_t p = static_cast<uint32_t>(generator() % o.prototypes);
       shapes.push_back(static_cast<uint32_t>(s * o.prototypes) + p);
       mass += rocks[shapes.back()].mass;
@@ -189,6 +208,18 @@ static void Write(const Options& o) {
   const double radius = std::cbrt(3.0 * mass / (4.0 * kPi * o.density * o.fill));
   shift::core::dem::State state;
   std::vector<double> bounds;
+  /* the rocks placed so far, by the cell of a grid of cells as wide as the
+  largest bounding sphere's diameter, to look only at those near a place */
+  double largest = 0.0;
+  for(const auto& rock : rocks) {
+    largest = std::max(largest, double(rock.hull.BoundingRadius()));
+  }
+  const double cell = 2.0 * largest;
+  const int cells = std::max(1, int(std::ceil(2.0 * radius / cell)));
+  std::vector<std::vector<uint32_t>> grid(size_t(cells) * cells * cells);
+  auto cell_of = [&](double x) {
+    return std::clamp(int(std::floor((x + radius) / cell)), 0, cells - 1);
+  };
   for(uint32_t s : shapes) {
     const double r = rocks[s].hull.BoundingRadius();
     std::array<double, 3> x;
@@ -204,18 +235,34 @@ static void Write(const Options& o) {
         continue;
       }
       bool apart = true;
-      for(size_t g = 0; g < state.size() && apart; g++) {
-        double d2 = 0.0;
-        for(int k = 0; k < 3; k++) {
-          const double d = x[k] - state.position[g][k];
-          d2 += d * d;
+      const int c[3] = {cell_of(x[0]), cell_of(x[1]), cell_of(x[2])};
+      for(int i = std::max(c[0] - 1, 0); i <= std::min(c[0] + 1, cells - 1);
+          i++) {
+        for(int j = std::max(c[1] - 1, 0);
+            j <= std::min(c[1] + 1, cells - 1); j++) {
+          for(int l = std::max(c[2] - 1, 0);
+              l <= std::min(c[2] + 1, cells - 1) && apart; l++) {
+            for(uint32_t g : grid[(size_t(i) * cells + j) * cells + l]) {
+              double d2 = 0.0;
+              for(int k = 0; k < 3; k++) {
+                const double d = x[k] - state.position[g][k];
+                d2 += d * d;
+              }
+              if(d2 <= (r + bounds[g]) * (r + bounds[g])) {
+                apart = false;
+                break;
+              }
+            }
+          }
         }
-        apart = d2 > (r + bounds[g]) * (r + bounds[g]);
       }
       if(apart) {
         break;
       }
     }
+    grid[(size_t(cell_of(x[0])) * cells + cell_of(x[1])) * cells +
+         cell_of(x[2])]
+      .push_back(uint32_t(state.size()));
     state.AddGrain(s, x);
     bounds.push_back(r);
     double q[4], size = 0.0;
@@ -275,6 +322,10 @@ int main(int argc, char** argv) {
     {{"help", {"-h", "--help"}, "show this help message and exit", 0},
      {"output", {"-o", "--output"},
       "directory to write the model to (made if missing); required", 1},
+     {"rocks", {"--rocks"},
+      "number of rocks (100), of the 4 sizes in the numbers 50, 28, 15 and 7 "
+      "of every 100",
+      1},
      {"seed", {"--seed"}, "seed of the shapes and the placement (1)", 1},
      {"prototypes", {"--prototypes"},
       "number of shapes of rock, each at all 4 sizes (8)", 1},
@@ -316,6 +367,7 @@ int main(int argc, char** argv) {
   Options o;
   try {
     o.output = args["output"].as<std::string>();
+    o.rocks = args["rocks"].as<int>(o.rocks);
     o.seed = args["seed"].as<uint32_t>(o.seed);
     o.prototypes = args["prototypes"].as<int>(o.prototypes);
     o.density = args["density"].as<double>(o.density);

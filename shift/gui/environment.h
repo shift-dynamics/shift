@@ -52,6 +52,14 @@ struct SceneEnvironment {
   float wavelength = 5.f;     /*!< m, of the longest waves */
   float wave_direction = 0.f; /*!< rad, azimuth of travel */
   float wind_speed = 0.f;     /*!< m/s, 10 m above the water */
+
+  /*! a star of the sky (core::environment::Stars): its direction (a unit
+   * vector) and its light, linear RGB at the peak of its spot */
+  struct Star {
+    ksl_vec3f_t direction;
+    ksl_vec3f_t light;
+  };
+  std::vector<Star> stars;
 };
 
 /*!

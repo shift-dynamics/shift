@@ -188,6 +188,16 @@ shift::core::environment::Environment::get_water() const {
   return Given(const_cast<Environment&>(*this), "water") ? &water_ : nullptr;
 }
 
+const shift::core::environment::Stars*
+shift::core::environment::Environment::get_stars() const {
+  return Given(const_cast<Environment&>(*this), "stars") ? &stars_ : nullptr;
+}
+
+shift::core::environment::Stars*
+shift::core::environment::Environment::get_stars() {
+  return Given(*this, "stars") ? &stars_ : nullptr;
+}
+
 void shift::core::environment::Environment::DeclareParameters() {
   DeclareParameter("sky", &sky_, "the sky (see environment::Sky); optional",
                    false);
@@ -199,6 +209,10 @@ void shift::core::environment::Environment::DeclareParameters() {
                    "a body of water, level with waves (see "
                    "environment::Water); optional",
                    false);
+  DeclareParameter("stars", &stars_,
+                   "the stars, as seen from an observer in the galaxy (see "
+                   "environment::Stars); optional",
+                   false);
 }
 
 void shift::core::environment::Environment::Check() const {
@@ -206,4 +220,7 @@ void shift::core::environment::Environment::Check() const {
   sun_.Check();
   fog_.Check();
   water_.Check();
+  if(get_stars()) {
+    stars_.Check();
+  }
 }

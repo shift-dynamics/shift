@@ -54,6 +54,16 @@ static constexpr float kGrainSolidOpacity = 0.5f;
 
 // uniform and storage buffer layouts, keep in sync with the shaders
 
+/*! the stars' uniforms (stars.vert) */
+struct StarUniforms {
+  float view_projection[16];
+  float viewport[4]; // width, height (pixels), exposure (stops), tone curve
+  float params[4];   // sigma (pixels) of a faint star; 1: ray traced
+};
+
+/*! sigma of the spot of a faint star (pixels) */
+static constexpr float kStarSigma = 0.7f;
+
 struct FrameUniforms {
   float view_projection[16];
   float inverse_view_projection[16];
@@ -2496,6 +2506,14 @@ void shift::gui::Viewport::ReleaseAll() {
   environment_specular_.reset();
   blit_pipeline_.reset();
   blit_bindings_.reset();
+  stars_pipeline_.reset();
+  stars_bindings_.reset();
+  for(auto& bindings : rt_stars_bindings_) {
+    bindings.reset();
+  }
+  stars_ubo_.reset();
+  stars_buffer_.reset();
+  star_count_ = 0;
   sampler_.reset();
   linear_clamp_sampler_.reset();
   svgf_taa_pipeline_.reset();
@@ -2609,6 +2627,10 @@ void shift::gui::Viewport::CreateDeviceResources() {
                                    QRhiBuffer::UniformBuffer,
                                    sizeof(FrameUniforms)));
   frame_ubo_->create();
+  stars_ubo_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic,
+                                   QRhiBuffer::UniformBuffer,
+                                   sizeof(StarUniforms)));
+  stars_ubo_->create();
   material_ubo_.reset(rhi_->newBuffer(
     QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, material_stride_));
   material_ubo_->create();
@@ -3222,6 +3244,39 @@ void shift::gui::Viewport::CreatePipelines() {
                                     raster_bindings_.get(), false));
   CreatePipeline(sky_pipeline_.get());
 
+  // the stars, added to the sky; in the raster passes the mask is not read
+  stars_bindings_.reset(rhi_->newShaderResourceBindings());
+  stars_bindings_->setBindings(
+    {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment,
+                                              stars_ubo_.get()),
+     QRhiShaderResourceBinding::sampledTexture(
+       1, QRhiShaderResourceBinding::FragmentStage, environment_brdf_.get(),
+       sampler_.get())});
+  stars_bindings_->create();
+  stars_pipeline_.reset(make_pipeline("stars.vert.qsb", "stars.frag.qsb",
+                                      stars_bindings_.get(), false));
+  {
+    QRhiGraphicsPipeline::TargetBlend add;
+    add.enable = true;
+    add.srcColor = QRhiGraphicsPipeline::One;
+    add.dstColor = QRhiGraphicsPipeline::One;
+    add.srcAlpha = QRhiGraphicsPipeline::Zero;
+    add.dstAlpha = QRhiGraphicsPipeline::One;
+    stars_pipeline_->setTargetBlends({add});
+    QRhiVertexInputLayout star_layout;
+    star_layout.setBindings({QRhiVertexInputBinding(
+      8 * sizeof(float), QRhiVertexInputBinding::PerInstance)});
+    star_layout.setAttributes(
+      {QRhiVertexInputAttribute(0, 0, QRhiVertexInputAttribute::Float4, 0),
+       QRhiVertexInputAttribute(0, 1, QRhiVertexInputAttribute::Float4,
+                                4 * sizeof(float))});
+    stars_pipeline_->setVertexInputLayout(star_layout);
+  }
+  CreatePipeline(stars_pipeline_.get(), [this]() {
+    qWarning("Cannot create the pipeline of the stars; they are not drawn");
+    stars_pipeline_.reset();
+  });
+
   floor_pipeline_.reset(make_pipeline("floor.vert.qsb", "floor.frag.qsb",
                                       raster_bindings_.get(), true));
   CreatePipeline(floor_pipeline_.get());
@@ -3641,6 +3696,17 @@ void shift::gui::Viewport::CreatePipelines() {
   blit_bindings_->setBindings({QRhiShaderResourceBinding::sampledTexture(
     0, QRhiShaderResourceBinding::FragmentStage, shown, linear_clamp_sampler_.get())});
   blit_bindings_->create();
+  // the stars over the ray traced image, where the ray tracer saw the sky
+  for(int p = 0; p < 2; p++) {
+    rt_stars_bindings_[p].reset(rhi_->newShaderResourceBindings());
+    rt_stars_bindings_[p]->setBindings(
+      {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment,
+                                                stars_ubo_.get()),
+       QRhiShaderResourceBinding::sampledTexture(
+         1, QRhiShaderResourceBinding::FragmentStage, rt_position_[p].get(),
+         sampler_.get())});
+    rt_stars_bindings_[p]->create();
+  }
   // scaled up to the window where the output is smaller (set_output_scale)
   blit_pipeline_.reset(make_pipeline("fullscreen.vert.qsb",
                                      "upscale.frag.qsb", blit_bindings_.get(),
@@ -3699,8 +3765,70 @@ void shift::gui::Viewport::UploadEnvironment(QRhiResourceUpdateBatch* batch) {
   upload(environment_specular_.get(), tables.specular);
   upload(environment_irradiance_.get(), tables.irradiance);
   upload(environment_brdf_.get(), tables.brdf);
+  // the stars: direction and light of each, per instance
+  star_count_ = int(environment_.stars.size());
+  stars_buffer_.reset();
+  if(star_count_ > 0) {
+    std::vector<float> stars;
+    stars.reserve(size_t(star_count_) * 8);
+    for(const SceneEnvironment::Star& star : environment_.stars) {
+      const float values[8] = {star.direction.x, star.direction.y,
+                               star.direction.z, 0.f,
+                               star.light.x,     star.light.y,
+                               star.light.z,     0.f};
+      stars.insert(stars.end(), values, values + 8);
+    }
+    stars_buffer_.reset(rhi_->newBuffer(
+      QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
+      quint32(stars.size() * sizeof(float))));
+    if(stars_buffer_->create()) {
+      batch->uploadStaticBuffer(stars_buffer_.get(), stars.data());
+    } else {
+      stars_buffer_.reset();
+      star_count_ = 0;
+    }
+  }
   environment_dirty_ = false;
   rt_frame_ = 0;
+}
+
+QRhiResourceUpdateBatch*
+shift::gui::Viewport::UploadStars(QRhiResourceUpdateBatch* batch,
+                                  const QMatrix4x4& view_projection,
+                                  const QSize& size, bool ray_traced) {
+  if(star_count_ == 0 || !stars_pipeline_) {
+    return batch;
+  }
+  if(!batch) {
+    batch = rhi_->nextResourceUpdateBatch();
+  }
+  StarUniforms u{};
+  CopyMatrix(view_projection, u.view_projection);
+  u.viewport[0] = float(std::max(size.width(), 1));
+  u.viewport[1] = float(std::max(size.height(), 1));
+  u.viewport[2] = exposure_;
+  u.viewport[3] = ToneCurveValue(tone_curve_);
+  u.params[0] = kStarSigma;
+  u.params[1] = ray_traced ? 1.f : 0.f;
+  batch->updateDynamicBuffer(stars_ubo_.get(), 0, sizeof(u), &u);
+  return batch;
+}
+
+void shift::gui::Viewport::DrawStars(QRhiCommandBuffer* cb, bool ray_traced) {
+  if(star_count_ == 0 || !stars_pipeline_ || !stars_buffer_) {
+    return;
+  }
+  QRhiShaderResourceBindings* bindings =
+    ray_traced ? rt_stars_bindings_[1 - rt_parity_].get()
+               : stars_bindings_.get();
+  if(!bindings) {
+    return;
+  }
+  cb->setGraphicsPipeline(stars_pipeline_.get());
+  cb->setShaderResources(bindings);
+  const QRhiCommandBuffer::VertexInput input(stars_buffer_.get(), 0);
+  cb->setVertexInput(0, 1, &input);
+  cb->draw(6, quint32(star_count_));
 }
 
 void shift::gui::Viewport::SunUniforms(bool lights_on, float direction[4],
@@ -5456,6 +5584,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     RenderFluidDepth(cb, batch, view_projection, aspect);
 
   batch = UploadOverlay(batch);
+  batch = UploadStars(batch, view_projection, size, false);
   cb->beginPass(get_render_target(), QColor(0, 0, 0), {1.0f, 0}, batch);
   const QRhiViewport viewport(0, 0, float(size.width()), float(size.height()));
   const QRhiCommandBuffer::DynamicOffset zero_offset(1, 0);
@@ -5464,6 +5593,8 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
   cb->setViewport(viewport);
   cb->setShaderResources(raster_bindings_.get(), 1, &zero_offset);
   cb->draw(6);
+  // the stars over the sky, under the surfaces drawn next
+  DrawStars(cb, false);
 
   // one instanced draw per mesh, either those that hide what is behind
   // them or those that let light through (Scene::meshes opacity below 1);
@@ -6577,6 +6708,7 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
 
   batch = UploadFrameAxes(batch, view_projection, true);
   batch = UploadOverlay(batch);
+  batch = UploadStars(batch, view_projection, target_size, true);
   cb->beginPass(get_render_target(), QColor(0, 0, 0), {1.0f, 0}, batch);
   const QRhiViewport viewport(0, 0, float(target_size.width()),
                               float(target_size.height()));
@@ -6584,6 +6716,8 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
   cb->setViewport(viewport);
   cb->setShaderResources(blit_bindings_.get());
   cb->draw(6);
+  // the stars, after the denoiser, where the ray tracer saw the sky
+  DrawStars(cb, true);
   DrawFrameAxes(cb, viewport);
   DrawOverlay(cb, viewport);
   cb->endPass();

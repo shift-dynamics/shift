@@ -123,6 +123,8 @@ public:
     bool video = false;
     double start = 0.0;        /*!< the time of a video's first frame */
     int frame_rate = 30;       /*!< a video's frames per second */
+    double speed = 1.0;        /*!< a video's simulated seconds per second
+                                * of video, as the playback's Speed */
     int settle = 0;            /*!< ray traced frames of the first frame's
                                 * pose before a video's first frame, as if
                                 * the view had been still that long */

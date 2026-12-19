@@ -2357,7 +2357,7 @@ bool shift::gui::Workspace::AdvanceImage() {
 bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
   const ImageRequest& request = image_request_;
   const QSize size = request.size;
-  viewport_->set_motion_blur_frame(request.frame_rate, 1.0);
+  viewport_->set_motion_blur_frame(request.frame_rate, request.speed);
   std::vector<uint8_t> rgba;
   // the view as it would be had it been still this long before playing
   if(request.settle > 0 && !viewport_->RenderOffscreen(request.settle, rgba)) {
@@ -2367,8 +2367,8 @@ bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
   const QFileInfo file(request.filename);
   const bool images = file.suffix().compare("png", Qt::CaseInsensitive) == 0;
   const QString stem = file.path() + "/" + file.completeBaseName();
-  const int frames = VideoTrimmer::FrameCount(request.start, request.time, 1.0,
-                                              request.frame_rate);
+  const int frames = VideoTrimmer::FrameCount(
+    request.start, request.time, request.speed, request.frame_rate);
   VideoEncoder encoder;
   const bool sound = !images && !request.no_audio &&
                      !simulation_.get_sound_tracks().empty();
@@ -2386,7 +2386,7 @@ bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
     qint64 rendering = 0;
     for(int i = 0; i < frames; i++) {
       const double time = VideoTrimmer::FrameTime(
-        i, request.start, request.time, 1.0, request.frame_rate);
+        i, request.start, request.time, request.speed, request.frame_rate);
       simulation_.ShowTime(time);
       viewport_->UpdatePoses();
       const qint64 before = clock.nsecsElapsed();
@@ -2423,7 +2423,8 @@ bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
     }
     if(sound && frames > 0) {
       WriteVideoSound(encoder, frames - 1, request.frame_rate, last_time,
-                      last_time + 1.0 / request.frame_rate, last, last);
+                      last_time + request.speed / request.frame_rate, last,
+                      last);
     }
     if(!images) {
       encoder.Close();
