@@ -1,0 +1,43 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// Tree 6: the groups that walk the tree: the nodes of at most kWalkGroup
+// grains whose parent has more (or the root), and the leaves whose parent
+// has more, listed in any order (an integer atomic: each group's walk does
+// not depend on the others), their number the walk's workgroups (args)
+
+#include "gravity_common.glsl"
+
+layout(std430, binding = 0) readonly buffer Children { uvec4 children[]; };
+layout(std430, binding = 1) readonly buffer Parents { uint parents[]; };
+layout(std430, binding = 2) buffer Args { uint args[]; }; // count, 1, 1
+layout(std430, binding = 3) writeonly buffer Groups { uint groups[]; };
+
+uint SizeOf(uint node) {
+  const uvec4 c = children[node];
+  return c.w - c.z + 1u;
+}
+
+void main() {
+  const uint k = gl_GlobalInvocationID.x;
+  const uint n1 = grains - 1u;
+  if(k >= n1 + grains) {
+    return;
+  }
+  const uint parent = parents[k];
+  const bool big_parent = parent == kNone || SizeOf(parent) > kWalkGroup;
+  bool group;
+  uint code;
+  if(k < n1) {
+    group = SizeOf(k) <= kWalkGroup && big_parent;
+    code = k;
+  } else {
+    group = big_parent;
+    code = kLeaf | (k - n1);
+  }
+  if(group) {
+    groups[atomicAdd(args[0], 1u)] = code;
+  }
+}

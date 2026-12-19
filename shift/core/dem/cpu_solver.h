@@ -39,6 +39,7 @@ private:
   void HullTriangleForces(uint32_t s, float dt, float force[3],
                           float torque[3]);
   void Grains(float dt);
+  void SelfGravity(float dt);
   /* a step of the non-smooth method */
   void NscStep(float dt);
 
@@ -63,6 +64,9 @@ private:
 
   /* the grains */
   std::vector<std::array<float, 4>> velocity_, omega_, quaternion_;
+  /* the grains' accelerations of gravity, and the steps it has taken */
+  std::vector<std::array<float, 4>> gravity_acceleration_;
+  uint64_t gravity_steps_ = 0;
   /* the spheres: anchor (w: grain), offset (w: radius), arm (w: material),
   velocity (w: grain mass), angular velocity, and where they were at the
   last search */

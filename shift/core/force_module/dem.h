@@ -389,6 +389,11 @@ private:
   double nsc_relaxation_ = 0.0;
   double recovery_speed_ = 0.01;
   double min_bounce_speed_ = 0.15;
+  bool self_gravity_ = false;
+  double gravitational_constant_ = 6.674e-11;
+  double softening_ = 0.0;
+  double opening_angle_ = 0.5;
+  int gravity_interval_ = 1;
   double nsc_step_ = 0.0; //!< the NSC step, from Load
   parameter::Array<DemMaterial> materials_parameter_;
   parameter::Array<DemMaterialPair> pairs_parameter_;

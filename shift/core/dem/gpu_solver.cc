@@ -5,6 +5,7 @@
 #include <string>
 
 #include "shift/config.h"
+#include "shift/core/dem/gravity.h"
 #include "shift/core/exception.h"
 #include "shift/core/log.h"
 
@@ -39,6 +40,7 @@ static const uint32_t kForces[] =
 static const uint32_t kGrains[] =
 #include "shift/core/dem/dem_grains.comp.inc"
   ;
+
 static const uint32_t kTriangles[] =
 #include "shift/core/dem/dem_triangles.comp.inc"
   ;
@@ -301,6 +303,10 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
     std::make_unique<gpu::Kernel>(device, kForces, sizeof(kForces), 29, c);
   grains_kernel_ =
     std::make_unique<gpu::Kernel>(device, kGrains, sizeof(kGrains), 11, c);
+  if(settings_.self_gravity.enabled) {
+    gravity_ = std::make_unique<GpuGravity>(device, settings_.self_gravity,
+                                            grains_, l.cell);
+  }
   triangles_kernel_ = std::make_unique<gpu::Kernel>(device, kTriangles,
                                                     sizeof(kTriangles), 7, c);
   triangle_count_kernel_ = std::make_unique<gpu::Kernel>(
@@ -526,6 +532,19 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
                      flags_.get()},
                     p, size, groups);
   commands.Dispatch(*flags_kernel_, {flags_.get()}, p, size, 1);
+  if(gravity_) {
+    /* the grains' gravity, at the positions of the start of the step, every
+    interval-th step; their sphere velocities are already set, so the kick
+    acts with the forces of the step */
+    if(gravity_steps_ % std::max<uint32_t>(1, settings_.self_gravity.interval) ==
+       0) {
+      gravity_->RecordAccelerations(commands, *grain_anchor_, *grain_offset_,
+                                    *template_mass_, *flags_);
+    }
+    gravity_steps_++;
+    gravity_->RecordKick(commands, dt, *grain_anchor_, *template_mass_,
+                         *grain_velocity_, *flags_);
+  }
   if(nsc_) {
     RecordNsc(p);
     return;
@@ -771,6 +790,11 @@ void shift::core::dem::GpuSolver::CheckFlags(const uint32_t* flags) {
       " contacts within the margin (NSC), more than the room for them (" +
       std::to_string(capacity_) +
       ", half the room of the neighbor lists and 1 per sphere)");
+  }
+  if((flags[1] & 32u) != 0u) {
+    throw shift::core::Exception(
+      "DEM: the walk of the tree of the grains' gravity needs more room "
+      "than it has (" + std::to_string(kGravityStackRoom) + " nodes)");
   }
   if((flags[1] & 4u) != 0u) {
     throw shift::core::Exception(

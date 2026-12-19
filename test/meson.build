@@ -110,6 +110,7 @@ test_sources = [
   'terramechanics/test_sph_terrain.cc',
   'dem/test_dem.cc',
   'dem/test_dem_model.cc',
+  'dem/test_dem_gravity.cc',
 ]
 # the compute shader of the GPU tests, as a C initializer of SPIR-V words
 if gpu_found
@@ -225,6 +226,10 @@ benchmark('cad_contact_speed', shift_test,
 # the speed of the GPU DEM solver (test/dem/test_dem.cc)
 benchmark('dem_speed', shift_test,
           args: ['--gtest_filter=DemSpeed.Gpu'], timeout: 0)
+
+# the speed of the grains' gravity on the GPU (test/dem/test_dem_gravity.cc)
+benchmark('dem_gravity', shift_test,
+          args: ['--gtest_filter=DemSpeed.GravityTree'], timeout: 0)
 
 # smooth against non-smooth contact on the CPU (test/dem/test_dem.cc)
 benchmark('dem_nsc', shift_test,

@@ -345,8 +345,49 @@ inline bool SplitsMasses(const Nsc& nsc) {
  * neighbors found (40 bytes each), which grows as they need */
 const uint32_t kMaxNeighbors = 8192;
 
+/*!
+@brief opt-in gravity between the grains (n-body), for clouds and rubble
+piles in space
+
+Every gravity step (each interval-th step, from the first), each grain i
+takes the acceleration
+
+\f[
+\underline{a}_i = g \sum_{j \ne i}
+\frac{m_j\, \underline{d}_{ij}}{(d_{ij}^2 + \epsilon^2)^{3/2}},
+\qquad \underline{d}_{ij} = \underline{x}_j - \underline{x}_i
+\f]
+
+of the gravitational constant g, the masses m_j of the other grains (frozen
+grains attract too) and their centers of mass \f$\underline{x}_j\f$, with
+the softening length \f$\epsilon\f$ (Plummer), which each grain not frozen
+keeps until the next: each step, before the grains move, its velocity gains
+h times it. Each grain is a point mass at its center of mass, exact for
+uniform spheres apart.
+
+With opening 0 every pair is summed, O(N^2), each grain the others in index
+order (on the GPU, all pairs in tiles of shared memory, after Nyland,
+Harris and Prins, GPU Gems 3, 2007). Otherwise a Barnes-Hut tree of the
+grains, with quadrupoles, of opening angle \f$\theta\f$ = opening, O(N
+log N): see SelfGravityAccelerations (gravity.h). Both are summed in a
+fixed order without atomics of floats, so GPU runs repeat bit for bit, and
+the CPU solver does the same arithmetic.
+*/
+struct SelfGravity {
+  bool enabled = false;
+  float constant = 6.674e-11f; //!< g, m^3/(kg s^2)
+  float softening = 0.0f;      //!< \f$\epsilon\f$, m
+  /*! \f$\theta\f$ of the tree, 0.3 to 1: the error of the force grows
+   * as \f$\theta^4\f$ with the quadrupoles; 0 to sum every pair */
+  float opening = 0.5f;
+  /*! the steps between evaluations of the gravity, which changes far more
+   * slowly than the contacts */
+  uint32_t interval = 1;
+};
+
 struct Settings {
   ContactMethod method = ContactMethod::kSmc;
+  SelfGravity self_gravity; //!< off unless enabled
   Nsc nsc; //!< for ContactMethod::kNsc
   std::array<float, 3> gravity = {0.0f, 0.0f, 9.81f}; //!< m/s^2, z down
   /*! the distance within which spheres are listed as neighbors (m); 0 for

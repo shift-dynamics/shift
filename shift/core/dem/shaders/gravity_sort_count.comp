@@ -1,0 +1,32 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// Radix sort, a pass's counts: of each workgroup's 128 keys, the number of
+// each 4-bit digit at shift, into counts[digit * blocks + workgroup], to be
+// scanned into the start of each workgroup's keys of each digit
+
+#include "gravity_common.glsl"
+
+layout(std430, binding = 0) readonly buffer Keys { uvec2 keys[]; };
+layout(std430, binding = 1) writeonly buffer Counts { uint counts[]; };
+
+shared uint histogram[16];
+
+void main() {
+  const uint g = gl_GlobalInvocationID.x;
+  const uint local = gl_LocalInvocationID.x;
+  if(local < 16u) {
+    histogram[local] = 0u;
+  }
+  barrier();
+  if(g < grains) {
+    const uvec2 key = keys[g];
+    atomicAdd(histogram[((shift < 32u ? key.x : key.y) >> (shift % 32u)) & 15u], 1u);
+  }
+  barrier();
+  if(local < 16u) {
+    counts[local * blocks + gl_WorkGroupID.x] = histogram[local];
+  }
+}

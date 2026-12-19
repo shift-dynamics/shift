@@ -1,0 +1,78 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// Tree 5: the nodes from the leaves up: from each leaf, up to the root, the
+// second of a node's children to arrive (counted by an integer atomic)
+// combines them, the left then the right, as SelfGravityAccelerations does,
+// so that the node is the same whichever arrives last
+
+#include "gravity_common.glsl"
+
+layout(std430, binding = 0) readonly buffer Leaves { vec4 leaves[]; };
+layout(std430, binding = 1) readonly buffer Children { uvec4 children[]; };
+layout(std430, binding = 2) readonly buffer Parents { uint parents[]; };
+layout(std430, binding = 3) coherent buffer Arrivals { uint arrivals[]; };
+layout(std430, binding = 4) coherent buffer NodeCenter { vec4 node_center[]; }; // c, M
+layout(std430, binding = 5) coherent buffer NodeQuadrupole { vec4 node_quadrupole[]; }; // 2 per node; open^2 in [2i+1].z
+layout(std430, binding = 6) coherent buffer NodeLow { vec4 node_low[]; };
+layout(std430, binding = 7) coherent buffer NodeHigh { vec4 node_high[]; };
+
+void Load(uint c, out vec4 center, out vec4 q0, out vec2 q1, out vec3 low,
+          out vec3 high) {
+  if((c & kLeaf) != 0u) {
+    center = leaves[c & ~kLeaf];
+    q0 = vec4(0.0);
+    q1 = vec2(0.0);
+    low = center.xyz;
+    high = center.xyz;
+  } else {
+    center = node_center[c];
+    q0 = node_quadrupole[2u * c];
+    q1 = node_quadrupole[2u * c + 1u].xy;
+    low = node_low[c].xyz;
+    high = node_high[c].xyz;
+  }
+}
+
+void main() {
+  const uint t = gl_GlobalInvocationID.x;
+  if(t >= grains || grains < 2u) {
+    return;
+  }
+  uint node = parents[grains - 1u + t];
+  while(node != kNone) {
+    memoryBarrierBuffer();
+    if(atomicAdd(arrivals[node], 1u) == 0u) {
+      return; // the other child combines them
+    }
+    memoryBarrierBuffer();
+    const uvec2 c = children[node].xy;
+    vec4 ca, cb, qa0, qb0;
+    vec2 qa1, qb1;
+    vec3 la, ha, lb, hb;
+    Load(c.x, ca, qa0, qa1, la, ha);
+    Load(c.y, cb, qb0, qb1, lb, hb);
+    const float m = ca.w + cb.w;
+    const vec3 center = m > 0.0 ? (1.0 / m) * (ca.w * ca.xyz + cb.w * cb.xyz)
+                                : 0.5 * (ca.xyz + cb.xyz);
+    vec4 sa0, sb0;
+    vec2 sa1, sb1;
+    QuadrupoleOf(ca.w, ca.xyz - center, sa0, sa1);
+    QuadrupoleOf(cb.w, cb.xyz - center, sb0, sb1);
+    const vec4 q0 = (qa0 + sa0) + (qb0 + sb0);
+    const vec2 q1 = (qa1 + sa1) + (qb1 + sb1);
+    const vec3 low = min(la, lb), high = max(ha, hb);
+    const vec3 extent = high - low;
+    const float l = max(max(extent.x, extent.y), extent.z);
+    const vec3 offset = center - 0.5 * (low + high);
+    const float open = l / opening + sqrt(dot(offset, offset));
+    node_center[node] = vec4(center, m);
+    node_quadrupole[2u * node] = q0;
+    node_quadrupole[2u * node + 1u] = vec4(q1, open * open, 0.0);
+    node_low[node] = vec4(low, 0.0);
+    node_high[node] = vec4(high, 0.0);
+    node = parents[node];
+  }
+}

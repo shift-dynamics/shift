@@ -257,6 +257,29 @@ void shift::core::force_module::Dem::DeclareParameters() {
                    "NSC: collisions slower than this do not bounce (m/s); "
                    "default 0.15",
                    false);
+  DeclareParameter("self_gravity", &self_gravity_,
+                   "gravity between the grains, each a point mass at its "
+                   "center of mass, by a Barnes-Hut tree (opening_angle) or "
+                   "over all pairs; default false",
+                   false);
+  DeclareParameter("opening_angle", &opening_angle_,
+                   "with self_gravity: the opening angle of the Barnes-Hut "
+                   "tree, 0.3 to 1, larger for speed, smaller for "
+                   "accuracy; 0 sums every pair, exact but O(N^2); default "
+                   "0.5",
+                   false);
+  DeclareParameter("gravity_interval", &gravity_interval_,
+                   "with self_gravity: the substeps between evaluations of "
+                   "the gravity, which each substep applies; default 1",
+                   false);
+  DeclareParameter("gravitational_constant", &gravitational_constant_,
+                   "with self_gravity: the gravitational constant "
+                   "(m^3/(kg s^2)); default 6.674e-11",
+                   false);
+  DeclareParameter("softening", &softening_,
+                   "with self_gravity: the softening length (m), "
+                   "1/(r^2 + softening^2) for 1/r^2; default 0",
+                   false);
   DeclareParameter("save", &save_,
                    "file to write the grains to (CSV), relative to the "
                    "model's directory, for a fill of another model",
@@ -539,6 +562,12 @@ void shift::core::force_module::Dem::Load() {
       prefix + "step_fraction and max_speed must be positive, step not "
                "negative");
   }
+  if(!(gravitational_constant_ > 0.0) || !(softening_ >= 0.0) ||
+     !(opening_angle_ >= 0.0) || gravity_interval_ < 1) {
+    throw shift::core::Exception(
+      prefix + "gravitational_constant must be positive, softening and "
+               "opening_angle not negative, gravity_interval at least 1");
+  }
   if(device_ != "gpu" && device_ != "cpu") {
     throw shift::core::Exception(prefix + "device is \"gpu\" or \"cpu\", not \"" +
                                  device_ + "\"");
@@ -713,6 +742,11 @@ void shift::core::force_module::Dem::Start() {
   const ksl_vec3_t* g = context_->get_model_parameters().get_gravity();
   settings_.gravity = {static_cast<float>(g->x), static_cast<float>(g->y),
                        static_cast<float>(g->z)};
+  settings_.self_gravity.enabled = self_gravity_;
+  settings_.self_gravity.constant = static_cast<float>(gravitational_constant_);
+  settings_.self_gravity.softening = static_cast<float>(softening_);
+  settings_.self_gravity.opening = static_cast<float>(opening_angle_);
+  settings_.self_gravity.interval = static_cast<uint32_t>(gravity_interval_);
   BodyTriangles();
   /* the bodies' mass, for the non-smooth method */
   for(size_t b = 0; b < bodies_.size(); b++) {

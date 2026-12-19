@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "shift/core/dem/dem.h"
+#include "shift/core/dem/gpu_gravity.h"
 #include "shift/core/gpu/device.h"
 #include "shift/core/gpu/scan.h"
 #include "shift/core/gpu/segment_sum.h"
@@ -138,6 +139,10 @@ private:
   std::vector<float> sums_;
   std::unique_ptr<gpu::Scan> triangle_scan_;
   std::unique_ptr<gpu::SegmentSum> impulse_sum_;
+  /* the grains' gravity, with self gravity only, and the steps it has
+  taken */
+  std::unique_ptr<GpuGravity> gravity_;
+  uint64_t gravity_steps_ = 0;
   std::unique_ptr<gpu::Kernel> spheres_kernel_, count_kernel_, scatter_,
     cell_sort_, neighbor_count_kernel_, neighbors_, neighbor_copy_kernel_,
     flags_kernel_, forces_, grains_kernel_, triangles_kernel_,

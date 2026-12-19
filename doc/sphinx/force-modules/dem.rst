@@ -262,6 +262,67 @@ grains take ``"contact_method": "smc"`` only.
 
    "frozen": [{"min": [-0.15, -0.25, -0.01], "max": [0.15, 0.25, 0.0]}]
 
+.. _dem_self_gravity:
+
+Gravity between the grains
+--------------------------
+
+``"self_gravity": true`` adds the gravity of the grains on each other, for
+clouds of rocks and rubble piles in space, where the model's ``gravity`` is
+usually zero. It is off unless asked for. Each step, before the grains
+move, grain :math:`i` gains the velocity
+
+.. math::
+
+   \Delta\underline{v}_i = h \sum_{j \ne i}
+   \frac{g\, m_j\, \underline{d}_{ij}}{\left(d_{ij}^2 + \epsilon^2\right)^{3/2}},
+   \qquad \underline{d}_{ij} = \underline{x}_j - \underline{x}_i,
+
+of the substep :math:`h`, the ``gravitational_constant`` :math:`g`
+(6.674e-11 m³/(kg s²) unless given), the mass :math:`m_j` and center of mass
+:math:`\underline{x}_j` of every other grain, and the ``softening`` length
+:math:`\epsilon` (0 unless given) :cite:`aarseth2003`. Each grain is a
+point mass at its center of mass, which is exact for uniform spheres that
+do not overlap: contact keeps the centers apart, so the softening, which
+bounds the force as two centers meet, is rarely needed. Frozen grains
+attract the others and do not move.
+
+By default the sum is taken over a Barnes-Hut tree :cite:`barnes1986`, in
+:math:`N \log N` time, so that clouds of a million grains are practical.
+The grains are sorted along a Morton curve and built into a binary radix
+tree :cite:`karras2012`. Each node keeps the mass, center of mass,
+quadrupole and bounding box of its grains. A node far enough from a grain
+acts as its monopole and quadrupole; a near one is opened, down to groups
+of 16 grains, which are summed pair by pair. ``opening_angle``
+:math:`\theta` (0.5 unless given) sets what is far: the node's center of
+mass is farther than :math:`l/\theta + \delta` from the grains, of the
+longest side :math:`l` of its box and the distance :math:`\delta` of the
+center of mass from the box's center. The error of the force falls about
+as :math:`\theta^4`: on a Plummer sphere of 6000 grains its root mean
+square is 1.8e-3 at 1, 2.1e-4 at 0.5 and 2.6e-5 at 0.3. On the GPU, the grains of
+each node of at most 64 walk the tree together, judging each node against
+their common box, 64 nodes at a time :cite:`bedorf2012`. On an RTX 5060 Ti
+an evaluation takes 7.6 ms for 10⁵ grains and 87 ms for 10⁶ at an opening
+angle of 0.5, and 4.3 and 52 ms at 0.7; every pair of 10⁵ grains takes
+39 ms. ``"opening_angle": 0`` sums
+every pair instead, exactly, in :math:`N^2` time :cite:`nyland2007`. Up to
+about 5000 grains it is the faster of the two: building the tree has a
+cost of its own, about 0.2 ms an evaluation however few the grains.
+
+Gravity changes far more slowly than the contacts, so ``gravity_interval``
+:math:`k` (1 unless given) evaluates it every :math:`k` substeps and
+applies the same accelerations in between. The sums are in a fixed order
+without atomic additions of floats, so a run on the GPU gives the same
+result every time, and the CPU solver does the same arithmetic. The tree's
+forces between two grains are not exactly equal and opposite, so momentum
+is kept to the error of the tree.
+
+:source:`examples/dem/gravity_cloud/gravity_cloud.json` is a cloud of 100
+convex hull rocks, 5 to 11 m across, turning slowly in space, that falls
+together into a spinning rubble pile over about three hours. The program
+``build-release/examples/dem/dem-gravity-cloud`` writes it, its rocks and
+its grains, from a seed; ``--help`` lists the cloud's options.
+
 Settling and filling
 --------------------
 

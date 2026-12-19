@@ -175,6 +175,7 @@ subdir('shift')
 
 # programs that write example models
 subdir('examples/asteroid')
+subdir('examples/dem')
 
 if get_option('tests').allowed()
   subdir('test')

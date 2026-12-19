@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 
+#include "shift/core/dem/gravity.h"
 #include "shift/core/exception.h"
 
 /* the arithmetic of the shaders (dem_common.glsl), on floats */
@@ -1346,6 +1347,26 @@ void shift::core::dem::CpuSolver::Grains(float dt) {
   }
 }
 
+/*! \brief the grains' velocities after a step of dt of their gravity
+(Settings::self_gravity), as GpuGravity: the accelerations at the positions
+of the start of the step, evaluated every interval-th step */
+void shift::core::dem::CpuSolver::SelfGravity(float dt) {
+  const Layout& l = layout_;
+  const uint32_t interval = std::max<uint32_t>(1, settings_.self_gravity.interval);
+  if(gravity_steps_ % interval == 0) {
+    SelfGravityAccelerations(settings_.self_gravity, l.cell, l.anchor,
+                             l.offset, l.template_mass, gravity_acceleration_);
+  }
+  gravity_steps_++;
+  for(size_t g = 0; g < l.anchor.size(); g++) {
+    if(l.template_mass[l.anchor[g][3]][0] < 0.0f) {
+      continue; // frozen
+    }
+    velocity_[g] =
+      A(V(velocity_[g]) + dt * V(gravity_acceleration_[g]), 0.0f);
+  }
+}
+
 void shift::core::dem::CpuSolver::Step(float dt) {
   if(settings_.method == ContactMethod::kNsc) {
     NscStep(dt);
@@ -1364,6 +1385,9 @@ void shift::core::dem::CpuSolver::Step(float dt) {
     search_ = false;
   }
   Forces(dt);
+  if(settings_.self_gravity.enabled) {
+    SelfGravity(dt);
+  }
   Grains(dt);
   statistics_.steps++;
   time_ += dt;
@@ -1583,6 +1607,9 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
       SearchTriangles();
     }
     search_ = false;
+  }
+  if(settings_.self_gravity.enabled) {
+    SelfGravity(h);
   }
   /* the velocities without contacts: gravity and the gyroscopic term */
   const Vec3 gravity = {settings_.gravity[0], settings_.gravity[1],

@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// Tree 4: each leaf, the grain at sorted position t: its center of mass
+// from the least cell and its mass (frozen grains attract as their
+// absolute mass)
+
+#include "gravity_common.glsl"
+
+layout(std430, binding = 0) readonly buffer Values { uint values[]; };
+layout(std430, binding = 1) readonly buffer GrainAnchor { ivec4 grain_anchor[]; };
+layout(std430, binding = 2) readonly buffer GrainOffset { vec4 grain_offset[]; };
+layout(std430, binding = 3) readonly buffer TemplateMass { vec4 template_mass[]; };
+layout(std430, binding = 4) readonly buffer Bounds { int bounds[]; };
+layout(std430, binding = 5) writeonly buffer Leaves { vec4 leaves[]; };
+
+void main() {
+  const uint t = gl_GlobalInvocationID.x;
+  if(t >= grains) {
+    return;
+  }
+  const uint g = values[t];
+  const ivec4 a = grain_anchor[g];
+  const ivec3 least = ivec3(bounds[0], bounds[1], bounds[2]);
+  leaves[t] = vec4(vec3(a.xyz - least) * cell + grain_offset[g].xyz,
+                   abs(template_mass[a.w].x));
+}
