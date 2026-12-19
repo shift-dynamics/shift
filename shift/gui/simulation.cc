@@ -439,11 +439,12 @@ static void AddTriangles(
   }
 }
 
-/* the colors of the shapes of grains, in turn: sand, granite, clay, moss,
-slate, ochre */
-static const float kGrainColors[][3] = {
-  {0.62f, 0.52f, 0.38f}, {0.48f, 0.48f, 0.50f}, {0.55f, 0.33f, 0.24f},
-  {0.36f, 0.42f, 0.28f}, {0.30f, 0.34f, 0.40f}, {0.70f, 0.50f, 0.20f}};
+/* the tints of the rock texture of the shapes of grains, in turn, so that
+neighboring shapes differ as stones of one bed do: pale, buff, gray, tan,
+dark gray, brown */
+static const float kGrainTints[][3] = {
+  {0.85f, 0.84f, 0.82f}, {0.80f, 0.74f, 0.64f}, {0.62f, 0.62f, 0.63f},
+  {0.74f, 0.68f, 0.58f}, {0.48f, 0.47f, 0.46f}, {0.64f, 0.56f, 0.47f}};
 
 /* the pose of a grain: its principal axes at its center of mass */
 static ksl_SE3f_t GrainPose(const double position[3],
@@ -1948,7 +1949,7 @@ void shift::gui::Simulation::LoadModel(
   grain_records_ = 0;
   for(auto module : context_->get_active_force_modules()) {
     if(auto dem = dynamic_cast<shift::core::force_module::Dem*>(module)) {
-      AddDemView(*dem);
+      AddDemView(*dem, textures);
     }
   }
   shown_lights_.assign(light_sources_.size(), 0.f);
@@ -3679,7 +3680,8 @@ hull's own triangles or a file's), flat shaded; the grains are instances of them
 shape (Scene::instances are contiguous by mesh), and their poses follow the
 bodies' and the grains of the views before
 */
-void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem) {
+void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem,
+                                        TextureLoader& textures) {
   DemView view;
   view.dem = &dem;
   view.first = bodies_.size() + size_t(scene_.grain_count);
@@ -3704,9 +3706,19 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem) {
         AddSphere(sphere.center, sphere.radius, segments, segments / 2, mesh);
       }
     }
-    const float* color = kGrainColors[t % std::size(kGrainColors)];
-    mesh.albedo = ksl_vec3f(color[0], color[1], color[2]);
-    mesh.roughness = 0.8f;
+    /* a photograph of rock (Poly Haven's Rock Boulder Dry, CC0) projected
+    along the grain's axes, about one tile across the grain */
+    const float* tint = kGrainTints[t % std::size(kGrainTints)];
+    mesh.albedo = ksl_vec3f(tint[0], tint[1], tint[2]);
+    mesh.roughness = 0.9f;
+    mesh.base_color_layer = textures.Load("qrc:/textures/rock.jpg");
+    mesh.normal_layer = textures.Load("qrc:/textures/rock_normal.jpg");
+    mesh.triplanar = true;
+    float size = 0.f;
+    for(int k = 0; k < 3; k++) {
+      size = std::max(size, mesh.bounds_max.at[k] - mesh.bounds_min.at[k]);
+    }
+    mesh.texture_scale = size > 0.f ? size : 1.f;
     meshes[t] = static_cast<int>(scene_.meshes.size());
     scene_.meshes.push_back(std::move(mesh));
   }

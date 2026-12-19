@@ -342,8 +342,10 @@ Viewing the grains
 ------------------
 
 The viewer (``build-release/shift/main/shift``) draws the grains while the
-model runs and when you play it back: each shape of grain in its own color,
-its spheres as they are, or its hull or ``mesh``, flat shaded. At each output time it records every grain's
+model runs and when you play it back: its spheres as they are, or its hull
+or ``mesh``, flat shaded, covered with a photograph of rock projected along
+the grain's axes, about one tile across the grain, each shape of grain in its
+own tint of the rock (pale, buff, gray, tan, dark gray, brown, in turn). At each output time it records every grain's
 position, orientation and velocities, 64 bytes a grain, so 10 000 grains over
 1 000 output times take 640 MB; lengthen ``time_step`` for long runs of many
 grains. Playback interpolates the grains between output times. **Run**

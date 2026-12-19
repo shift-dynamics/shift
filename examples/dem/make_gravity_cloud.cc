@@ -1,9 +1,12 @@
 /* dem-gravity-cloud: writes a model of a cloud of rocks in space that falls
 together under its own gravity (the dem force module's self_gravity) into a
 spinning rubble pile: convex hull rocks of four sizes, in the numbers of a
-power law, placed apart at random in a sphere and turning with it about z at
-a fraction of the rate of a circular orbit at its edge, sqrt(g m / r^3), plus
-a small random velocity. The gravity sums every pair, faster than the tree
+power law, scattered in clumps within clumps (a box fractal, as the clumpy
+starts of N-body models of star clusters; or spread evenly over a sphere,
+--distribution sphere), the cloud turning about z at a fraction of the rate
+of a circular orbit at its edge, sqrt(g m / r^3), and each clump drifting
+at a small random velocity of its own; a tenth of the rocks float alone
+between and beyond the clumps, ever fewer farther out (--scattered). The gravity sums every pair, faster than the tree
 for a few thousand rocks or fewer. The shapes are shift's
 (shift::core::dem::RockPointsOfAspect, Template::OfHull); the same seed
 always writes the same files. The sky is black, with the stars of the HYG
@@ -19,6 +22,7 @@ database (the catalog the build downloads, meson option stars) seen from
 #include <iostream>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "argagg/argagg.hpp"
@@ -50,10 +54,14 @@ struct Options {
   double poisson_ratio = 0.3;
   double restitution = 0.5;
   double friction = 0.5;
-  double fill = 0.025;     // of the cloud's volume, by the rocks
+  double fill = 0.0; // of the cloud's volume, by the rocks; 0: 0.003 for a
+                     // fractal, 0.025 for a sphere
   double spin = 0.6;       // of the rate of a circular orbit at the edge
   double dispersion = 0.1; // random speed, of the circular speed at the edge
-  double time = 28800.0;
+  std::string distribution = "fractal"; // or "sphere"
+  double fractal_dimension = 2.0;
+  double scattered = 0.1; // of a fractal's rocks, alone, outside the clumps
+  double time = 0.0; // 0: 1.6 free-fall times
   double output_step = 30.0;
   std::string device = "gpu";
 };
@@ -149,7 +157,92 @@ static void WriteModel(const std::string& path, const Options& o,
   }
 }
 
-static void Write(const Options& o) {
+/* points of a box fractal of dimension (Goodwin and Whitworth, "The
+dynamical evolution of fractal star clusters", A&A 413, 929, 2004), the
+clumpy start of a cloud: the cube [-1, 1]^3 split into 8 cubes, each of
+which goes on to be split with probability 2^(dimension - 3), generation
+after generation, until at least count cubes are left; the points at their
+centers, moved at random by a quarter of their size, in random order; those
+outside the unit sphere thinned out with distance r from its center, kept
+with probability exp(-((r - 1) / 0.25)^2), so that the cloud has no edge. 3 fills the cube evenly; the lower
+the dimension, the more the points gather into clumps within clumps (2:
+filaments and sheets, 1.6: a few dense knots). Each cube's velocity is its
+parent's plus a random part in proportion to its size, so that each clump
+drifts as one, each component of unit rms over all the points. */
+static void FractalCloud(double dimension, size_t count, std::mt19937& generator,
+                         std::vector<std::array<double, 3>>& points,
+                         std::vector<std::array<double, 3>>& velocities) {
+  std::normal_distribution<double> normal(0.0, 1.0);
+  std::uniform_real_distribution<double> unit(0.0, 1.0);
+  struct Cube {
+    std::array<double, 3> x, v;
+  };
+  std::vector<Cube> parents{{{0.0, 0.0, 0.0},
+                             {normal(generator), normal(generator),
+                              normal(generator)}}};
+  const double mature = std::pow(2.0, dimension - 3.0);
+  double half = 1.0; // of the parents' side
+  std::vector<Cube> children;
+  for(int generation = 0; generation < 24; generation++) {
+    children.clear();
+    const double h = 0.5 * half;
+    for(const Cube& parent : parents) {
+      for(int octant = 0; octant < 8; octant++) {
+        Cube child = parent;
+        for(int k = 0; k < 3; k++) {
+          child.x[k] += ((octant >> k) & 1 ? h : -h);
+          child.v[k] += h * normal(generator);
+        }
+        if(unit(generator) < mature) {
+          children.push_back(child);
+        }
+      }
+    }
+    if(children.empty()) {
+      continue; // none grew up: the parents split again
+    }
+    half = h;
+    parents.swap(children);
+    size_t inside = 0;
+    for(const Cube& c : parents) {
+      inside += c.x[0] * c.x[0] + c.x[1] * c.x[1] + c.x[2] * c.x[2] <= 1.0;
+    }
+    if(inside >= count) {
+      break;
+    }
+  }
+  std::vector<Cube> kept;
+  for(Cube c : parents) {
+    for(int k = 0; k < 3; k++) {
+      c.x[k] += 0.25 * half * normal(generator);
+    }
+    const double r =
+      std::sqrt(c.x[0] * c.x[0] + c.x[1] * c.x[1] + c.x[2] * c.x[2]);
+    const double fade = (r - 1.0) / 0.25;
+    if(r <= 1.0 || unit(generator) < std::exp(-fade * fade)) {
+      kept.push_back(c);
+    }
+  }
+  std::shuffle(kept.begin(), kept.end(), generator);
+  double mean_square = 0.0;
+  for(const Cube& c : kept) {
+    mean_square += (c.v[0] * c.v[0] + c.v[1] * c.v[1] + c.v[2] * c.v[2]) /
+                   (3.0 * double(kept.size()));
+  }
+  const double scale = 1.0 / std::sqrt(std::max(mean_square, 1e-300));
+  points.clear();
+  velocities.clear();
+  for(const Cube& c : kept) {
+    points.push_back(c.x);
+    velocities.push_back(
+      {scale * c.v[0], scale * c.v[1], scale * c.v[2]});
+  }
+}
+
+static void Write(Options o) {
+  if(o.fill <= 0.0) {
+    o.fill = o.distribution == "fractal" ? 0.003 : 0.025;
+  }
   namespace fs = std::filesystem;
   fs::create_directories(fs::path(o.output) / "rocks");
   std::mt19937 generator(o.seed);
@@ -203,68 +296,134 @@ static void Write(const Options& o) {
       mass += rocks[shapes.back()].mass;
     }
   }
-  /* the cloud: a sphere of fill solid, the rocks placed in it at random,
-  their bounding spheres apart, turned at random */
+  /* the cloud: within a sphere of fill solid. Spread over it evenly, or
+  in the clumps of a box fractal (FractalCloud), at the place of a point of
+  the fractal or as near it as there is room; their bounding spheres apart,
+  turned at random */
   const double radius = std::cbrt(3.0 * mass / (4.0 * kPi * o.density * o.fill));
+  const bool fractal = o.distribution == "fractal";
+  std::vector<std::array<double, 3>> points, point_velocities;
+  if(fractal) {
+    FractalCloud(o.fractal_dimension, 4 * shapes.size(), generator, points,
+                 point_velocities);
+    if(points.size() < shapes.size()) {
+      throw shift::core::Exception("dem-gravity-cloud: too few points of "
+                                   "the fractal");
+    }
+  } else if(o.distribution != "sphere") {
+    throw shift::core::Exception("dem-gravity-cloud: --distribution is "
+                                 "fractal or sphere, not " + o.distribution);
+  }
+  if(!(o.scattered >= 0.0 && o.scattered <= 1.0)) {
+    throw shift::core::Exception("dem-gravity-cloud: --scattered is from 0 "
+                                 "to 1");
+  }
+  if(!(o.fractal_dimension > 0.0 && o.fractal_dimension <= 3.0)) {
+    throw shift::core::Exception("dem-gravity-cloud: --fractal-dimension is "
+                                 "from 0 to 3");
+  }
   shift::core::dem::State state;
   std::vector<double> bounds;
+  std::vector<std::array<double, 3>> random_velocity;
   /* the rocks placed so far, by the cell of a grid of cells as wide as the
-  largest bounding sphere's diameter, to look only at those near a place */
+  largest bounding sphere's diameter, to look only at those near a place;
+  the cells kept by their indices, only those holding rocks */
   double largest = 0.0;
   for(const auto& rock : rocks) {
     largest = std::max(largest, double(rock.hull.BoundingRadius()));
   }
   const double cell = 2.0 * largest;
-  const int cells = std::max(1, int(std::ceil(2.0 * radius / cell)));
-  std::vector<std::vector<uint32_t>> grid(size_t(cells) * cells * cells);
-  auto cell_of = [&](double x) {
-    return std::clamp(int(std::floor((x + radius) / cell)), 0, cells - 1);
+  std::unordered_map<uint64_t, std::vector<uint32_t>> grid;
+  auto key = [](int64_t i, int64_t j, int64_t l) {
+    const int64_t offset = int64_t(1) << 20; // cells from the center
+    return uint64_t(i + offset) << 42 | uint64_t(j + offset) << 21 |
+           uint64_t(l + offset);
   };
-  for(uint32_t s : shapes) {
+  auto cell_of = [&](double x) { return int64_t(std::floor(x / cell)); };
+  auto apart_at = [&](const std::array<double, 3>& x, double r) {
+    const int64_t c[3] = {cell_of(x[0]), cell_of(x[1]), cell_of(x[2])};
+    for(int64_t i = c[0] - 1; i <= c[0] + 1; i++) {
+      for(int64_t j = c[1] - 1; j <= c[1] + 1; j++) {
+        for(int64_t l = c[2] - 1; l <= c[2] + 1; l++) {
+          const auto found = grid.find(key(i, j, l));
+          if(found == grid.end()) {
+            continue;
+          }
+          for(uint32_t g : found->second) {
+            double d2 = 0.0;
+            for(int k = 0; k < 3; k++) {
+              const double d = x[k] - state.position[g][k];
+              d2 += d * d;
+            }
+            if(d2 <= (r + bounds[g]) * (r + bounds[g])) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+    return true;
+  };
+  std::uniform_real_distribution<double> unit(0.0, 1.0);
+  for(size_t n = 0; n < shapes.size(); n++) {
+    const uint32_t s = shapes[n];
     const double r = rocks[s].hull.BoundingRadius();
+    // a fractal's rock that floats alone, between and beyond the clumps
+    const bool alone = fractal && unit(generator) < o.scattered;
     std::array<double, 3> x;
     for(int tries = 0;; tries++) {
       if(tries > 1000000) {
         throw shift::core::Exception(
           "dem-gravity-cloud: no room for the rocks; lower --fill");
       }
-      for(int k = 0; k < 3; k++) {
-        x[k] = (radius - r) * uniform(generator);
-      }
-      if(x[0] * x[0] + x[1] * x[1] + x[2] * x[2] > (radius - r) * (radius - r)) {
-        continue;
-      }
-      bool apart = true;
-      const int c[3] = {cell_of(x[0]), cell_of(x[1]), cell_of(x[2])};
-      for(int i = std::max(c[0] - 1, 0); i <= std::min(c[0] + 1, cells - 1);
-          i++) {
-        for(int j = std::max(c[1] - 1, 0);
-            j <= std::min(c[1] + 1, cells - 1); j++) {
-          for(int l = std::max(c[2] - 1, 0);
-              l <= std::min(c[2] + 1, cells - 1) && apart; l++) {
-            for(uint32_t g : grid[(size_t(i) * cells + j) * cells + l]) {
-              double d2 = 0.0;
-              for(int k = 0; k < 3; k++) {
-                const double d = x[k] - state.position[g][k];
-                d2 += d * d;
-              }
-              if(d2 <= (r + bounds[g]) * (r + bounds[g])) {
-                apart = false;
-                break;
-              }
-            }
-          }
+      if(fractal && !alone) {
+        // the point, then places about it ever farther out: a crowded
+        // clump grows
+        const auto& point = points[n];
+        const double spread = 0.5 * r * std::sqrt(double(tries));
+        for(int k = 0; k < 3; k++) {
+          x[k] = radius * point[k] + spread * normal(generator);
+        }
+      } else if(alone) {
+        // at a distance of the density of Plummer's sphere of scale 0.6 of
+        // the radius, rho ~ (1 + d^2 / a^2)^(-5/2): densest at the center,
+        // thinning out smoothly, without an edge (as far as 4 radii)
+        const double a = 0.6 * radius;
+        const double m = std::max(unit(generator), 1e-12);
+        const double d = a / std::sqrt(std::pow(m, -2.0 / 3.0) - 1.0);
+        if(d > 4.0 * radius) {
+          continue;
+        }
+        double size = 0.0;
+        for(int k = 0; k < 3; k++) {
+          x[k] = normal(generator);
+          size += x[k] * x[k];
+        }
+        size = std::sqrt(size);
+        for(int k = 0; k < 3; k++) {
+          x[k] *= d / size;
+        }
+      } else {
+        for(int k = 0; k < 3; k++) {
+          x[k] = (radius - r) * uniform(generator);
+        }
+        if(x[0] * x[0] + x[1] * x[1] + x[2] * x[2] >
+           (radius - r) * (radius - r)) {
+          continue;
         }
       }
-      if(apart) {
+      if(apart_at(x, r)) {
         break;
       }
     }
-    grid[(size_t(cell_of(x[0])) * cells + cell_of(x[1])) * cells +
-         cell_of(x[2])]
-      .push_back(uint32_t(state.size()));
+    grid[key(cell_of(x[0]), cell_of(x[1]), cell_of(x[2]))].push_back(
+      uint32_t(state.size()));
     state.AddGrain(s, x);
     bounds.push_back(r);
+    random_velocity.push_back(fractal && !alone ? point_velocities[n]
+                                      : std::array<double, 3>{
+                                          normal(generator), normal(generator),
+                                          normal(generator)});
     double q[4], size = 0.0;
     for(int k = 0; k < 4; k++) {
       q[k] = normal(generator);
@@ -276,19 +435,26 @@ static void Write(const Options& o) {
       static_cast<float>(q[2] / size), static_cast<float>(q[3] / size)};
   }
   /* turning about z (z down: x toward y), at spin of the orbital rate, and
-  a random velocity; the center of mass at the origin, at rest */
+  a random velocity of rms dispersion of the circular speed at the edge,
+  each component; the center of mass at the origin, at rest */
   const double rate = std::sqrt(kGravitationalConstant * mass /
                                 (radius * radius * radius));
   const double omega = o.spin * rate;
-  const double noise = o.dispersion * rate * radius / std::sqrt(3.0);
+  double mean_square = 0.0;
+  for(const auto& v : random_velocity) {
+    mean_square += (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) /
+                   (3.0 * double(random_velocity.size()));
+  }
+  const double noise = o.dispersion * rate * radius / std::sqrt(3.0) /
+                       std::sqrt(std::max(mean_square, 1e-300));
   double center[3] = {0.0, 0.0, 0.0}, momentum[3] = {0.0, 0.0, 0.0};
   std::vector<std::array<double, 3>> velocity(state.size());
   for(size_t g = 0; g < state.size(); g++) {
     const double m = rocks[state.template_index[g]].mass;
     const auto& x = state.position[g];
-    velocity[g] = {-omega * x[1] + noise * normal(generator),
-                   omega * x[0] + noise * normal(generator),
-                   noise * normal(generator)};
+    velocity[g] = {-omega * x[1] + noise * random_velocity[g][0],
+                   omega * x[0] + noise * random_velocity[g][1],
+                   noise * random_velocity[g][2]};
     for(int k = 0; k < 3; k++) {
       center[k] += m * x[k] / mass;
       momentum[k] += m * velocity[g][k] / mass;
@@ -307,14 +473,20 @@ static void Write(const Options& o) {
   const double packed = std::cbrt(3.0 * mass / (4.0 * kPi * o.density));
   const double escape =
     std::sqrt(2.0 * kGravitationalConstant * mass / packed);
+  const double free_fall =
+    kPi / 2.0 *
+    std::sqrt(radius * radius * radius / (2.0 * kGravitationalConstant * mass));
+  if(o.time <= 0.0) {
+    // the collapse and some of the settling after it, in whole output steps
+    o.time = std::ceil(1.6 * free_fall / o.output_step) * o.output_step;
+  }
   WriteModel((fs::path(o.output) / "gravity_cloud.json").string(), o, names,
              rocks, 2.0 * escape, state.size());
   std::printf("%zu rocks of %.4g kg in a cloud of radius %.4g m; orbital "
               "rate %.4g rad/s, spin %.4g rad/s, escape speed %.4g m/s, "
-              "free-fall time %.4g s\n",
+              "free-fall time %.4g s; model time %.6g s\n",
               state.size(), mass, radius, rate, omega, escape,
-              kPi / 2.0 * std::sqrt(radius * radius * radius /
-                                    (2.0 * kGravitationalConstant * mass)));
+              free_fall, o.time);
 }
 
 int main(int argc, char** argv) {
@@ -335,8 +507,9 @@ int main(int argc, char** argv) {
      {"restitution", {"--restitution"}, "restitution of the rocks (0.5)", 1},
      {"friction", {"--friction"}, "friction of the rocks (0.5)", 1},
      {"fill", {"--fill"},
-      "fraction of the cloud's volume the rocks fill (0.025); their "
-      "bounding spheres take about 8 times as much",
+      "fraction of the cloud's volume the rocks fill (0.003 for a fractal, "
+      "0.025 for a sphere); their bounding spheres take about 8 times as "
+      "much",
       1},
      {"spin", {"--spin"},
       "the cloud's rate of turning, of the rate of a circular orbit at its "
@@ -345,7 +518,21 @@ int main(int argc, char** argv) {
      {"dispersion", {"--dispersion"},
       "random speed of the rocks, of the circular speed at the edge (0.1)",
       1},
-     {"time", {"--time"}, "time of the model (28800 s)", 1},
+     {"distribution", {"--distribution"},
+      "fractal: the rocks in clumps within clumps, a box fractal (Goodwin "
+      "and Whitworth 2004) within the cloud's sphere; sphere: spread over it "
+      "evenly (fractal)",
+      1},
+     {"fractal_dimension", {"--fractal-dimension"},
+      "dimension of the fractal, 1.6 (a few dense clumps) to 3 (even) (2)",
+      1},
+     {"scattered", {"--scattered"},
+      "with fractal: the share of the rocks floating alone, spread evenly "
+      "over the sphere outside the clumps, each at a random velocity of its "
+      "own (0.1)",
+      1},
+     {"time", {"--time"},
+      "time of the model (1.6 times the free-fall time of the cloud)", 1},
      {"output_step", {"--output-step"},
       "the model's output step (30 s)", 1},
      {"device", {"--device"}, "gpu or cpu (gpu)", 1}}};
@@ -377,6 +564,10 @@ int main(int argc, char** argv) {
     o.fill = args["fill"].as<double>(o.fill);
     o.spin = args["spin"].as<double>(o.spin);
     o.dispersion = args["dispersion"].as<double>(o.dispersion);
+    o.distribution = args["distribution"].as<std::string>(o.distribution);
+    o.fractal_dimension =
+      args["fractal_dimension"].as<double>(o.fractal_dimension);
+    o.scattered = args["scattered"].as<double>(o.scattered);
     o.time = args["time"].as<double>(o.time);
     o.output_step = args["output_step"].as<double>(o.output_step);
     o.device = args["device"].as<std::string>(o.device);

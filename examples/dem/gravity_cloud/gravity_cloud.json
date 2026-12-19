@@ -5,7 +5,7 @@
               "time": "seconds"},
     "gravity": [0.0, 0.0, 0.0],
     "solvers": [{"type": "rnca"}],
-    "integrators": [{"type": "ode113", "time_span": 28800, "time_step": 30,
+    "integrators": [{"type": "ode113", "time_span": 43410, "time_step": 30,
                      "hmax": 30}]
   },
   "environment": {

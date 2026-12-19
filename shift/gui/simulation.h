@@ -440,7 +440,8 @@ private:
   static_assert(sizeof(GrainRecord) == 64, "64 bytes a grain");
 
   /*! \brief the meshes and instances of the grains of a DEM */
-  void AddDemView(shift::core::force_module::Dem& dem);
+  void AddDemView(shift::core::force_module::Dem& dem,
+                  TextureLoader& textures);
   /*! \brief the grains' poses (in poses_) from their states */
   void ShowGrains(const DemView& view, const shift::core::dem::State& state);
   /*! \brief the grains shown at knot points i0 and i1 and the fraction p
