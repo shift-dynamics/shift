@@ -18,6 +18,9 @@ file of particles saved by another model of the same rocks. */
 #include "shift/core/exception.h"
 #include "shift/core/force_module/dem.h"
 
+namespace shift {
+namespace examples {
+
 static const double kPi = 3.14159265358979323846;
 
 static void Report(const std::string& model, const std::string& particles_file,
@@ -129,6 +132,9 @@ static void Report(const std::string& model, const std::string& particles_file,
   }
 }
 
+} // namespace examples
+} // namespace shift
+
 int main(int argc, char** argv) {
   argagg::parser parser{
     {{"help", {"-h", "--help"}, "show this help message and exit", 0},
@@ -155,9 +161,10 @@ int main(int argc, char** argv) {
   }
   try {
     const double side = std::sqrt(args["fraction"].as<double>(1.0));
-    Report(args.as<std::string>(0), args["particles"].as<std::string>(""),
-           0.25 * side, 0.15 * side, args["cell"].as<double>(0.02),
-           args["layer"].as<double>(0.01));
+    shift::examples::Report(
+      args.as<std::string>(0),
+      args["particles"].as<std::string>(""), 0.25 * side, 0.15 * side,
+      args["cell"].as<double>(0.02), args["layer"].as<double>(0.01));
   } catch(const std::exception& e) {
     std::cerr << "asteroid-report: " << e.what() << std::endl;
     return EXIT_FAILURE;

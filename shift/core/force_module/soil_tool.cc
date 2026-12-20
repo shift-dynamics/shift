@@ -10,6 +10,10 @@
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 bool shift::core::force_module::SoilTool::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
     "soil_tool", shift::core::force_module::SoilTool::Create);
@@ -222,3 +226,7 @@ void shift::core::force_module::SoilTool::UpdateOutputs(double,
                                                         const double* y) {
   Evaluate(y, nullptr, false);
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

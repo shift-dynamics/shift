@@ -26,6 +26,9 @@ kept per pair of geometries in a ContactPair.
 #include "shift/core/collision_geometry/analytic_contact.h"
 #include "shift/core/collision_geometry/sphere.h"
 
+namespace shift {
+namespace core {
+namespace collision_geometry {
 
 static constexpr double kEps = 1.0e-10;
 static constexpr int kMaxIterations = 50;
@@ -319,7 +322,6 @@ static bool Gjk(shift::core::collision_geometry::ContactPair& p) {
   return false;
 }
 
-
 /*! contact data of a pair from a contact computed with the pair's geometry
  * first_is_a ? a : b as the first shape */
 static void Assign(shift::core::collision_geometry::ContactPair& pair,
@@ -508,7 +510,7 @@ static bool IsRound(const shift::core::collision_geometry::Base* g) {
   return std::min({axes.x, axes.y, axes.z}) > 0.0;
 }
 
-bool shift::core::collision_geometry::TestContact(ContactPair& pair) {
+bool TestContact(ContactPair& pair) {
   pair.manifold.clear();
   pair.point_laws = false;
   auto cad_a = dynamic_cast<const Cad*>(pair.a);
@@ -547,3 +549,7 @@ bool shift::core::collision_geometry::TestContact(ContactPair& pair) {
   ComputeManifold(pair);
   return pair.collision;
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

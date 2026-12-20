@@ -12,6 +12,8 @@
 #include <cmath>
 #include <cstdio>
 
+namespace shift::main {
+
 /*! \brief parse the command line options of the viewer into request;
  * returns false, with a message in error, if one is invalid */
 static bool ParseImageRequest(const QCommandLineParser& parser,
@@ -180,6 +182,8 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
   }
   return true;
 }
+
+} // namespace shift::main
 
 int main(int argc, char* argv[]) {
   shift::core::gpu::ConfigureDriverEnvironment(); // before any Vulkan call
@@ -372,7 +376,8 @@ int main(int argc, char* argv[]) {
       error = parser.isSet("video") ? "--video needs a model file"
                                     : "--image needs a model file";
     }
-    if(!error.isEmpty() || !ParseImageRequest(parser, request, error)) {
+    if(!error.isEmpty() ||
+       !shift::main::ParseImageRequest(parser, request, error)) {
       std::fprintf(stderr, "shift: %s\n", error.toLocal8Bit().constData());
       return 1;
     }

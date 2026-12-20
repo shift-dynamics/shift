@@ -14,6 +14,11 @@ license notice in pac2002.h */
 
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+namespace tire {
+
 /* ---------------------------------------------------------------------------
 .tir property file
 --------------------------------------------------------------------------- */
@@ -716,3 +721,8 @@ void shift::core::force_module::tire::Pac2002::Evaluate(
   force_w->ang.y = -My;
   force_w->ang.z = -Mz;
 }
+
+} // namespace tire
+} // namespace force_module
+} // namespace core
+} // namespace shift

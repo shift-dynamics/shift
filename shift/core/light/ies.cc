@@ -10,6 +10,10 @@
 #include "shift/core/exception.h"
 #include "shift/core/utility.h"
 
+namespace shift {
+namespace core {
+namespace light {
+
 bool shift::core::light::IES::registered_ =
   shift::core::Factory<shift::core::light::Base>::get()->RegisterModule(
     "ies", shift::core::light::IES::Create);
@@ -191,3 +195,7 @@ double shift::core::light::IES::Distribution(double vertical,
   const double c1 = (1.0 - t) * at(i + 1, j) + t * at(i + 1, j + 1);
   return ((1.0 - s) * c0 + s * c1) / peak_;
 }
+
+} // namespace light
+} // namespace core
+} // namespace shift

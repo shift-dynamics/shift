@@ -15,6 +15,10 @@ namespace nglib {
 #include <nglib.h>
 }
 
+namespace shift {
+namespace core {
+namespace fea {
+
 double shift::core::fea::TetMesh::Volume() const {
   double volume = 0.0;
   for(const std::array<int, 10>& t : tets) {
@@ -78,9 +82,9 @@ static double TriangleDistance(const ksl_vec3_t& p, const ksl_vec3_t& a,
   return at(vb * denominator, vc * denominator);
 }
 
-bool shift::core::fea::InsideSurface(const ClosedSurface& surface,
-                                     const ksl_vec3_t& point,
-                                     double* distance) {
+bool InsideSurface(const ClosedSurface& surface,
+                   const ksl_vec3_t& point,
+                   double* distance) {
   /* the solid angle of each triangle seen from the point (Van Oosterom and
   Strackee, IEEE Transactions on Biomedical Engineering 30(2), 1983) */
   double angle = 0.0;
@@ -121,7 +125,7 @@ static std::mutex& NetgenMutex() {
   return netgen_mutex;
 }
 
-shift::core::fea::ClosedSurface shift::core::fea::WeldSurface(
+shift::core::fea::ClosedSurface WeldSurface(
   const std::vector<ksl_vec3_t>& corners,
   const std::vector<std::array<int, 3>>& triangles, double tolerance) {
   /* the corners in cells of the tolerance; each matched against the points
@@ -191,7 +195,7 @@ static ksl_vec3_t TriangleNormal(const shift::core::fea::ClosedSurface& s,
   return n;
 }
 
-shift::core::fea::ClosedSurface shift::core::fea::RemeshSurface(
+shift::core::fea::ClosedSurface RemeshSurface(
   const ClosedSurface& surface, double element_size,
   double minimum_element_size, double feature_angle) {
   if(surface.triangles.empty() || element_size <= 0.0) {
@@ -374,7 +378,7 @@ shift::core::fea::ClosedSurface shift::core::fea::RemeshSurface(
   return compact;
 }
 
-shift::core::fea::TetMesh shift::core::fea::MeshVolume(
+shift::core::fea::TetMesh MeshVolume(
   const ClosedSurface& surface, double element_size,
   double minimum_element_size, const std::vector<ksl_vec3_t>& interior) {
   if(surface.triangles.empty() ||
@@ -572,3 +576,7 @@ shift::core::fea::TetMesh shift::core::fea::MeshVolume(
   }
   return tet_mesh;
 }
+
+} // namespace fea
+} // namespace core
+} // namespace shift

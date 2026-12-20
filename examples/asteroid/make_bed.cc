@@ -22,6 +22,9 @@ PlaceParticles); the same seed always writes the same files. */
 #include "shift/core/exception.h"
 #include "ksl/quaternion.h"
 
+namespace shift {
+namespace examples {
+
 static const double kPi = 3.14159265358979323846;
 
 /* the size bins, 1 mm wide from 3 to 25 mm, by the diameter of the sphere
@@ -523,6 +526,9 @@ static void Write(const Options& o) {
     shift::core::dem::StableStep(rocks, materials, std::max(0.1, fall)));
 }
 
+} // namespace examples
+} // namespace shift
+
 int main(int argc, char** argv) {
   argagg::parser parser{
     {{"help", {"-h", "--help"}, "show this help message and exit", 0},
@@ -589,7 +595,7 @@ int main(int argc, char** argv) {
               << parser;
     return args["help"] ? EXIT_SUCCESS : EXIT_FAILURE;
   }
-  Options o;
+  shift::examples::Options o;
   try {
     o.output = args["output"].as<std::string>();
     o.seed = args["seed"].as<uint32_t>(o.seed);
@@ -619,7 +625,7 @@ int main(int argc, char** argv) {
         "fraction must be in (0, 1], prototypes at least 1, column_fraction "
         "in (0, 0.5)");
     }
-    Write(o);
+    shift::examples::Write(o);
   } catch(const std::exception& e) {
     std::cerr << "asteroid-bed: " << e.what() << std::endl;
     return EXIT_FAILURE;

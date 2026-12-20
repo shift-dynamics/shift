@@ -9,6 +9,10 @@
 #include "shift/core/exception.h"
 #include "shift/core/fea/solid_mesh.h"
 
+namespace shift {
+namespace core {
+namespace fea {
+
 /* a point of the solid in the body's origin coordinates */
 static ksl_vec3_t ToOrigin(const shift::core::fea::PlacedSolid& solid,
                            const shift::core::cad::Vec3& p) {
@@ -35,7 +39,7 @@ static ksl_vec3_t FromOrigin(const shift::core::fea::PlacedSolid& solid,
   return ksl_vec3(q[0], q[1], q[2]);
 }
 
-shift::core::fea::TetMesh shift::core::fea::MeshPlacedSolid(
+shift::core::fea::TetMesh MeshPlacedSolid(
   const PlacedSolid& solid, double element_size, double minimum_element_size,
   const std::vector<ksl_vec3_t>& interior) {
   if(!solid.model || solid.placed.body < 0) {
@@ -98,7 +102,7 @@ static double Concavity(const shift::core::fea::TetMesh& mesh, int face,
   return sum;
 }
 
-shift::core::fea::Attachment shift::core::fea::ChooseAttachment(
+shift::core::fea::Attachment ChooseAttachment(
   const TetMesh& mesh, const PlacedSolid* placed,
   const AttachmentRequest& request, double element_size,
   std::vector<int>* faces_used) {
@@ -206,7 +210,7 @@ shift::core::fea::Attachment shift::core::fea::ChooseAttachment(
   return PatchAttachment(mesh, request, element_size);
 }
 
-shift::core::fea::Attachment shift::core::fea::PatchAttachment(
+shift::core::fea::Attachment PatchAttachment(
   const TetMesh& mesh, const AttachmentRequest& request,
   double element_size) {
   Attachment attachment;
@@ -241,7 +245,7 @@ shift::core::fea::Attachment shift::core::fea::PatchAttachment(
   return attachment;
 }
 
-std::vector<int> shift::core::fea::BearingNodes(
+std::vector<int> BearingNodes(
   const TetMesh& mesh, const AttachmentRequest& request) {
   const bool revolute = request.joint == AttachmentRequest::Joint::kRevolute;
   ksl_vec3_t axis = request.axis;
@@ -339,7 +343,7 @@ std::vector<int> shift::core::fea::BearingNodes(
   return {};
 }
 
-std::vector<int> shift::core::fea::NearestNodes(
+std::vector<int> NearestNodes(
   const TetMesh& mesh, const std::vector<ksl_vec3_t>& positions) {
   std::vector<int> nodes;
   for(const ksl_vec3_t& p : positions) {
@@ -386,7 +390,7 @@ static double RayTriangle(const ksl_vec3_t& o, const ksl_vec3_t& d,
   return ksl_dot_vv(&e2, &q) * inverse;
 }
 
-shift::core::fea::Bore shift::core::fea::FindBore(
+shift::core::fea::Bore FindBore(
   const TetMesh& mesh, const AttachmentRequest& request) {
   ksl_vec3_t axis = request.axis;
   ksl_vec3_normalize(&axis);
@@ -491,7 +495,7 @@ shift::core::fea::Bore shift::core::fea::FindBore(
   return bore;
 }
 
-std::vector<std::array<double, 2>> shift::core::fea::BearingIntervals(
+std::vector<std::array<double, 2>> BearingIntervals(
   const std::vector<ksl_vec3_t>& points,
   const std::vector<std::array<int, 3>>& triangles, const ksl_vec3_t& origin,
   const ksl_vec3_t& axis, double radius) {
@@ -534,3 +538,7 @@ std::vector<std::array<double, 2>> shift::core::fea::BearingIntervals(
   }
   return joined;
 }
+
+} // namespace fea
+} // namespace core
+} // namespace shift

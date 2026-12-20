@@ -8,6 +8,10 @@
 #include "ksl/matrix.h"
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace environment {
+
 static const double kDegree = M_PI / 180.0;
 static const double kAstronomicalUnit = 1.495978707e11;            // m
 static const double kParsec = kAstronomicalUnit * 648000.0 / M_PI; // m
@@ -15,7 +19,7 @@ static const double kLightYear = 9.4607304725808e15;               // m
 // stars closer to the observer than this (pc) are left out (Stars)
 static const double kNearest = 0.01;
 
-void shift::core::environment::Observer::DeclareParameters() {
+void Observer::DeclareParameters() {
   DeclareParameter("center", &center_,
                    "\"Sun\" (default), \"SSB\" or \"Earth\", or a star of "
                    "the catalog by its proper name (\"Sirius\") or Hipparcos "
@@ -54,7 +58,7 @@ static double UnitLength(const std::string& units) {
   return 0.0;
 }
 
-void shift::core::environment::Observer::Check() const {
+void Observer::Check() const {
   const std::string prefix = "environment: stars: observer: ";
   if(UnitLength(units_) == 0.0) {
     throw shift::core::Exception(prefix + "units must be \"m\", \"km\", "
@@ -64,7 +68,7 @@ void shift::core::environment::Observer::Check() const {
   FrameToIcrs(frame_);
 }
 
-void shift::core::environment::Stars::DeclareParameters() {
+void Stars::DeclareParameters() {
   DeclareParameter("catalog", &catalog_,
                    "the stars: a table of the HYG database or of AT-HYG, "
                    "next to the model or in an include directory; defaults "
@@ -88,7 +92,7 @@ void shift::core::environment::Stars::DeclareParameters() {
                    "factor of the light of the stars, defaults to 1", false);
 }
 
-void shift::core::environment::Stars::Check() const {
+void Stars::Check() const {
   const std::string prefix = "environment: stars: ";
   JulianEpoch(epoch_);
   observer_.Check();
@@ -120,7 +124,7 @@ static void SplitCsv(const std::string& line, std::vector<std::string>& out) {
 }
 
 std::vector<shift::core::environment::CatalogStar>
-shift::core::environment::ReadStarCatalog(const std::string& path) {
+ReadStarCatalog(const std::string& path) {
   const std::string prefix = "star catalog " + path + ": ";
   std::ifstream file(path);
   if(!file) {
@@ -208,7 +212,7 @@ static double JulianDay(int year, int month, int day) {
          std::floor(30.6001 * (month + 1)) + day + b - 1524.5;
 }
 
-double shift::core::environment::JulianEpoch(const std::string& text) {
+double JulianEpoch(const std::string& text) {
   const std::string error =
     "environment: stars: epoch \"" + text +
     "\" is not a date \"2026-12-18\", a date and time \"2026-12-18T06:30:00\" "
@@ -244,7 +248,7 @@ double shift::core::environment::JulianEpoch(const std::string& text) {
   return 2000.0 + (jd - 2451545.0) / 365.25;
 }
 
-ksl_mat3x3_t shift::core::environment::FrameToIcrs(const std::string& frame) {
+ksl_mat3x3_t FrameToIcrs(const std::string& frame) {
   if(frame == "ICRS") {
     return ksl_mat3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
   }
@@ -269,7 +273,7 @@ ksl_mat3x3_t shift::core::environment::FrameToIcrs(const std::string& frame) {
                                frame + "\"");
 }
 
-ksl_vec3f_t shift::core::environment::StarColor(double color_index) {
+ksl_vec3f_t StarColor(double color_index) {
   const double bv = std::clamp(color_index, -0.4, 2.0);
   double t = 4600.0 * (1.0 / (0.92 * bv + 1.7) + 1.0 / (0.92 * bv + 0.62));
   t = std::clamp(t, 1667.0, 25000.0);
@@ -309,7 +313,7 @@ static uint32_t HipparcosNumber(const std::string& center) {
 }
 
 std::vector<shift::core::environment::ApparentStar>
-shift::core::environment::SeeStars(const Stars& stars,
+SeeStars(const Stars& stars,
                                    const std::vector<CatalogStar>& catalog) {
   const Observer& observer = stars.get_observer();
   const double years = JulianEpoch(stars.get_epoch()) - 2000.0;
@@ -389,3 +393,7 @@ shift::core::environment::SeeStars(const Stars& stars,
                    });
   return seen;
 }
+
+} // namespace environment
+} // namespace core
+} // namespace shift

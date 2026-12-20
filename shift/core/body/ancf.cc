@@ -19,6 +19,10 @@
 #include "shift/core/frame.h"
 #include "shift/core/log.h"
 
+namespace shift {
+namespace core {
+namespace body {
+
 bool shift::core::body::Ancf::registered_ =
   shift::core::Factory<shift::core::body::Base>::get()->RegisterModule(
     "ancf", shift::core::body::Ancf::Create);
@@ -2297,3 +2301,7 @@ void shift::core::body::Ancf::EvaluateBeamNode(unsigned int k,
     gamma_k->ang = alpha;
   }
 }
+
+} // namespace body
+} // namespace core
+} // namespace shift

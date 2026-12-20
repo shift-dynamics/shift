@@ -5,7 +5,11 @@
 #include <map>
 #include <utility>
 
-bool shift::core::geometry::IsClosedSurface(
+namespace shift {
+namespace core {
+namespace geometry {
+
+bool IsClosedSurface(
   const std::vector<ksl_vec3_t>& vertices,
   const std::vector<unsigned int>& faces) {
   if(faces.empty() || faces.size() % 3 != 0) {
@@ -43,8 +47,8 @@ bool shift::core::geometry::IsClosedSurface(
   return true;
 }
 
-int shift::core::geometry::CloseHoles(std::vector<ksl_vec3_t>& vertices,
-                                      std::vector<unsigned int>& faces) {
+int CloseHoles(std::vector<ksl_vec3_t>& vertices,
+               std::vector<unsigned int>& faces) {
   if(faces.size() % 3 != 0) {
     return -1;
   }
@@ -137,7 +141,7 @@ static void Subexpressions(double w0, double w1, double w2, double& f1,
   g2 = f2 + w2 * (f1 + w2);
 }
 
-bool shift::core::geometry::ComputeMassProperties(
+bool ComputeMassProperties(
   const std::vector<ksl_vec3_t>& vertices,
   const std::vector<unsigned int>& faces, MassProperties& properties) {
   /* integrals of 1, x, y, z, x^2, y^2, z^2, xy, yz, zx over the solid */
@@ -201,3 +205,7 @@ bool shift::core::geometry::ComputeMassProperties(
   properties.Izx = -(integral[9] - volume * cz * cx);
   return true;
 }
+
+} // namespace geometry
+} // namespace core
+} // namespace shift

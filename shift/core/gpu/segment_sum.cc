@@ -5,6 +5,10 @@
 #include "shift/config.h"
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace gpu {
+
 #if SHIFT_HAVE_GPU
 static const uint32_t kSegmentSum[] =
 #include "shift/core/gpu/segment_sum.comp.inc"
@@ -76,3 +80,7 @@ void shift::core::gpu::SegmentSum::Record(Commands& commands,
     input = output;
   }
 }
+
+} // namespace gpu
+} // namespace core
+} // namespace shift

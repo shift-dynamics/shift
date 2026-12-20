@@ -174,10 +174,6 @@ static AncfVector<T> ShearSectionRate(const AncfVector<T>& r_2,
   return ShearScale(0.5, omega);
 }
 
-} // namespace body
-} // namespace core
-} // namespace shift
-
 /* Gauss points on [0, 1]: two for Simo's energy, three for the mass (which
 integrate S^T S, of degree four, exactly); and the three Lobatto points (the
 nodes) of the section's deformation */
@@ -755,3 +751,7 @@ void shift::core::body::Ancf::EvaluateShearNode(unsigned int k,
     gamma_k->ang = alpha;
   }
 }
+
+} // namespace body
+} // namespace core
+} // namespace shift

@@ -35,6 +35,8 @@
 #include <map>
 #include <vector>
 
+namespace shift {
+namespace gui {
 
 static constexpr int kRtMaxFrames = 1024; //!< accumulated samples per pixel
 static constexpr int kAtrousIterations = 5;  //!< steps 1, 2, 4, 8, 16
@@ -702,7 +704,7 @@ struct RtUniforms {
   float section[4]; // as in FrameUniforms
 };
 
-struct shift::gui::RtInstance {
+struct RtInstance {
   float body_to_world[16];
   float world_to_body[16];
   float box_min[4];
@@ -789,8 +791,6 @@ static float Halton(uint32_t index, uint32_t base) {
   }
   return r;
 }
-
-
 
 /*! Vulkan instance shared by all viewports, created on first use */
 static QVulkanInstance* GetVulkanInstance() {
@@ -989,7 +989,6 @@ static void TransformBox(const ksl_SE3f_t& pose, const ksl_vec3f_t& box_min,
   }
   out_min[3] = out_max[3] = 0.f;
 }
-
 
 /*! the lights of a scene in the given body poses; returns their number */
 static int FillLights(const shift::gui::Scene& scene,
@@ -7292,3 +7291,6 @@ bool shift::gui::Viewport::Pick(const QPointF& pixel, ksl_vec3f_t& point) {
   ksl_axpy_vvf(t_best, &direction, &point);
   return true;
 }
+
+} // namespace gui
+} // namespace shift

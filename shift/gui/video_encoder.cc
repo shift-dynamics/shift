@@ -14,6 +14,9 @@ extern "C" {
 #include <stdexcept>
 #include <string>
 
+namespace shift {
+namespace gui {
+
 /* FFmpeg's message for an error code */
 static std::string ErrorString(int error) {
   char text[AV_ERROR_MAX_STRING_SIZE] = {};
@@ -470,3 +473,6 @@ void shift::gui::VideoEncoder::Release() {
   }
   stream_ = nullptr;
 }
+
+} // namespace gui
+} // namespace shift

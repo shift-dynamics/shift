@@ -9,6 +9,10 @@
 #include "shift/core/exception.h"
 #include "shift/core/log.h"
 
+namespace shift {
+namespace core {
+namespace dem {
+
 #if SHIFT_HAVE_GPU
 static const uint32_t kSpheres[] =
 #include "shift/core/dem/dem_spheres.comp.inc"
@@ -935,3 +939,7 @@ void shift::core::dem::GpuSolver::GetImpulses(
     }
   }
 }
+
+} // namespace dem
+} // namespace core
+} // namespace shift

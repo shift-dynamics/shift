@@ -23,6 +23,10 @@
 #include <assert.h>
 #include <iostream>
 
+namespace shift {
+namespace core {
+namespace body {
+
 bool shift::core::body::Modules::is_initialized() {
   if(!shift::core::body::Fixed::is_registered()) {
     return false;
@@ -368,3 +372,7 @@ void shift::core::body::Base::CheckUniqueNames() {
   CheckObjectNames(geometry_.get_data(), "Geometry");
   CheckObjectNames(collision_geometry_.get_data(), "Collision geometry");
 }
+
+} // namespace body
+} // namespace core
+} // namespace shift

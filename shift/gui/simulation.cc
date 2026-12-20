@@ -48,6 +48,8 @@
 #include <set>
 #include <thread>
 
+namespace shift {
+namespace gui {
 
 static double WallTime() {
   return std::chrono::duration<double>(
@@ -348,7 +350,6 @@ MakeSceneMesh(const shift::gui::MeshData& data,
   }
   return mesh;
 }
-
 
 /* a KSL single precision vector of a double precision one */
 static ksl_vec3f_t ToVec3f(const ksl_vec3_t& v) {
@@ -4299,3 +4300,6 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
   }
   ShowTime(shown_time_);
 }
+
+} // namespace gui
+} // namespace shift

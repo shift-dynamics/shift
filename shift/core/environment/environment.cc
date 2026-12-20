@@ -4,6 +4,10 @@
 
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace environment {
+
 static const double kDegree = M_PI / 180.0;
 
 /* whether the model file gives key of list */
@@ -224,3 +228,7 @@ void shift::core::environment::Environment::Check() const {
     stars_.Check();
   }
 }
+
+} // namespace environment
+} // namespace core
+} // namespace shift

@@ -8,6 +8,10 @@
 
 #include <tiffio.h>
 
+namespace shift {
+namespace core {
+namespace terrain {
+
 /* an IEEE 754 half precision (16 bit) float */
 static double HalfToDouble(uint16_t h) {
   const int exponent = (h >> 10) & 0x1f;
@@ -296,8 +300,8 @@ bool shift::core::terrain::TiffReader::Blocks(
   return true;
 }
 
-bool shift::core::terrain::ReadTiff(const std::string& path, TiffImage& image,
-                                    std::string& error) {
+bool ReadTiff(const std::string& path, TiffImage& image,
+              std::string& error) {
   image = TiffImage();
   TiffReader reader;
   if(!reader.Open(path, error)) {
@@ -325,3 +329,7 @@ bool shift::core::terrain::ReadTiff(const std::string& path, TiffImage& image,
   image.bits = reader.get_bits();
   return true;
 }
+
+} // namespace terrain
+} // namespace core
+} // namespace shift

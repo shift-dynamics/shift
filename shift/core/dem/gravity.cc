@@ -12,6 +12,10 @@
 #include "shift/core/dem/dem.h"
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace dem {
+
 /* the arithmetic of gravity_common.glsl, on floats, in its order */
 
 struct GravityVec {
@@ -150,7 +154,7 @@ static void Children(const std::vector<uint64_t>& keys, int i,
   children[3] = uint32_t(std::max(i, j));
 }
 
-void shift::core::dem::SelfGravityAccelerations(
+void SelfGravityAccelerations(
   const SelfGravity& settings, float cell,
   const std::vector<std::array<int32_t, 4>>& anchor,
   const std::vector<std::array<float, 4>>& offset,
@@ -391,3 +395,7 @@ void shift::core::dem::SelfGravityAccelerations(
     }
   }
 }
+
+} // namespace dem
+} // namespace core
+} // namespace shift

@@ -9,6 +9,10 @@
 #include "shift/core/dem/gravity.h"
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace dem {
+
 /* the arithmetic of the shaders (dem_common.glsl), on floats */
 struct Vec3 {
   float x, y, z;
@@ -2233,3 +2237,7 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
   statistics_.steps++;
   time_ += h;
 }
+
+} // namespace dem
+} // namespace core
+} // namespace shift

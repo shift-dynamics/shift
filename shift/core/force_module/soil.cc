@@ -5,6 +5,10 @@
 
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 double shift::core::force_module::SoilProperties::Pressure(double b,
                                                            double z) const {
   if(!(z > 0.0)) {
@@ -88,8 +92,8 @@ static const SoilRow kSoils[] = {
   {"tri1_lunar_simulant", 0.404, 6.60, 139.00, 0.36, 43.33, 0.0103},
 };
 
-bool shift::core::force_module::LookupSoil(const std::string& name,
-                                           SoilProperties& soil) {
+bool LookupSoil(const std::string& name,
+                SoilProperties& soil) {
   for(const auto& row : kSoils) {
     if(name == row.name) {
       soil = SoilProperties();
@@ -107,7 +111,7 @@ bool shift::core::force_module::LookupSoil(const std::string& name,
   return false;
 }
 
-std::vector<std::string> shift::core::force_module::SoilNames() {
+std::vector<std::string> SoilNames() {
   std::vector<std::string> names;
   for(const auto& row : kSoils) {
     names.push_back(row.name);
@@ -309,3 +313,7 @@ void shift::core::force_module::Soil::Check(const SoilProperties& soil,
                                           "passive_coefficient");
   }
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

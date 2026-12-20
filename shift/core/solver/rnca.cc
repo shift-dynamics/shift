@@ -22,7 +22,13 @@
 #else
 #include <cblas.h>
 #endif
+#endif
 
+namespace shift {
+namespace core {
+namespace solver {
+
+#ifdef SHIFT_VERIFY_EQUATIONS_
 /*!
 @brief compares a computed array against a recovered array using a per-entry
 scale equal to the sum of absolute values of the terms that formed that entry,
@@ -200,7 +206,6 @@ inline void PrintVector(const std::string& label, const std::vector<unsigned int
   ss << "\n";
 }
 
-
 inline void PrintVector(const std::string& label, const std::vector<bool>& v,
                         std::stringstream& ss) {
   ss << "  " << label << ": ";
@@ -245,7 +250,6 @@ inline void PrintVector(const std::string& label,
   }
   ss << "\n";
 }
-
 
 void shift::core::solver::RNCA::PrintStates(std::stringstream& ss) {
   double t;
@@ -3979,3 +3983,7 @@ void shift::core::solver::RNCA::SolveCondensed() {
     }
   }
 }
+
+} // namespace solver
+} // namespace core
+} // namespace shift

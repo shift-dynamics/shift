@@ -29,6 +29,9 @@ database (the catalog the build downloads, meson option stars) seen from
 #include "shift/core/dem/dem.h"
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace examples {
+
 static const double kPi = 3.14159265358979323846;
 static const double kGravitationalConstant = 6.674e-11;
 
@@ -489,6 +492,9 @@ static void Write(Options o) {
               free_fall, o.time);
 }
 
+} // namespace examples
+} // namespace shift
+
 int main(int argc, char** argv) {
   argagg::parser parser{
     {{"help", {"-h", "--help"}, "show this help message and exit", 0},
@@ -551,7 +557,7 @@ int main(int argc, char** argv) {
               << parser;
     return args["help"] ? EXIT_SUCCESS : EXIT_FAILURE;
   }
-  Options o;
+  shift::examples::Options o;
   try {
     o.output = args["output"].as<std::string>();
     o.rocks = args["rocks"].as<int>(o.rocks);
@@ -571,7 +577,7 @@ int main(int argc, char** argv) {
     o.time = args["time"].as<double>(o.time);
     o.output_step = args["output_step"].as<double>(o.output_step);
     o.device = args["device"].as<std::string>(o.device);
-    Write(o);
+    shift::examples::Write(o);
   } catch(const std::exception& e) {
     std::cerr << e.what() << std::endl;
     return EXIT_FAILURE;

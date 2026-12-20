@@ -11,6 +11,10 @@
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 bool shift::core::force_module::Track::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
     "track", shift::core::force_module::Track::Create);
@@ -238,3 +242,7 @@ void shift::core::force_module::Track::CheckUniqueNames() {
   }
   CheckNames(names, "Track span");
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

@@ -19,6 +19,9 @@
 #include "shift/core/frame.h"
 #include "shift/gui/simulation.h"
 
+namespace shift {
+namespace gui {
+
 /* the role of a list row: kind 0 an elastic coordinate, 1 a mode computed */
 static constexpr int kKindRole = Qt::UserRole;
 static constexpr int kIndexRole = Qt::UserRole + 1;
@@ -184,3 +187,6 @@ void shift::gui::ModeWindow::done(int result) {
   redraw_();
   QDialog::done(result);
 }
+
+} // namespace gui
+} // namespace shift

@@ -6,6 +6,10 @@
 #include "shift/core/dem/gravity.h"
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace dem {
+
 #if SHIFT_HAVE_GPU
 static const uint32_t kDirect[] =
 #include "shift/core/dem/gravity_direct.comp.inc"
@@ -67,7 +71,7 @@ static std::unique_ptr<shift::core::gpu::Buffer> GravityBytes(
                                                     std::max<size_t>(16, n));
 }
 
-shift::core::dem::GpuGravity::GpuGravity(gpu::Device& device,
+GpuGravity::GpuGravity(gpu::Device& device,
                                          const SelfGravity& settings,
                                          uint32_t particles, float cell)
   : settings_(settings), particles_(particles), cell_(cell),
@@ -118,9 +122,9 @@ shift::core::dem::GpuGravity::GpuGravity(gpu::Device& device,
 #endif
 }
 
-shift::core::dem::GpuGravity::~GpuGravity() {}
+GpuGravity::~GpuGravity() {}
 
-void shift::core::dem::GpuGravity::RecordAccelerations(
+void GpuGravity::RecordAccelerations(
   gpu::Commands& commands, const gpu::Buffer& anchor,
   const gpu::Buffer& offset, const gpu::Buffer& mass,
   const gpu::Buffer& flags) {
@@ -197,7 +201,7 @@ void shift::core::dem::GpuGravity::RecordAccelerations(
 #endif
 }
 
-void shift::core::dem::GpuGravity::RecordKick(gpu::Commands& commands,
+void GpuGravity::RecordKick(gpu::Commands& commands,
                                               float dt,
                                               const gpu::Buffer& anchor,
                                               const gpu::Buffer& mass,
@@ -215,3 +219,7 @@ void shift::core::dem::GpuGravity::RecordKick(gpu::Commands& commands,
                     &c, sizeof(c), GravityGroups(particles_));
 #endif
 }
+
+} // namespace dem
+} // namespace core
+} // namespace shift

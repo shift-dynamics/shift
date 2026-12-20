@@ -21,6 +21,10 @@
 #include "shift/core/log.h"
 #include "shift/core/model_parameters.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 /* the vertices and triangles of the meshes of a file, read by assimp (the
 vertices of all its meshes, welded where they coincide) */
 static void ReadTriangles(const std::string& path,
@@ -971,3 +975,7 @@ shift::core::dem::Statistics
 shift::core::force_module::Dem::GetStatistics() const {
   return solver_ ? solver_->GetStatistics() : shift::core::dem::Statistics();
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

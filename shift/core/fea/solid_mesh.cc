@@ -7,6 +7,10 @@
 #include "shift/core/cad/evaluate.h"
 #include "shift/core/cad/triangulate.h"
 
+namespace shift {
+namespace core {
+namespace fea {
+
 /* the Jacobian determinant of a 10-node tetrahedron at (xi, eta, zeta) */
 static double Tet10Determinant(const shift::core::fea::TetMesh& mesh,
                                const std::array<int, 10>& t, double xi,
@@ -43,8 +47,8 @@ static double Tet10Determinant(const shift::core::fea::TetMesh& mesh,
          J[0][2] * (J[1][0] * J[2][1] - J[1][1] * J[2][0]);
 }
 
-double shift::core::fea::Tet10JacobianRatio(const TetMesh& mesh,
-                                            size_t element) {
+double Tet10JacobianRatio(const TetMesh& mesh,
+                          size_t element) {
   const std::array<int, 10>& t = mesh.tets[element];
   ksl_vec3_t a, b, c, axb;
   ksl_subtract_vv(&mesh.nodes[t[1]], &mesh.nodes[t[0]], &a);
@@ -62,7 +66,7 @@ double shift::core::fea::Tet10JacobianRatio(const TetMesh& mesh,
   return smallest / straight;
 }
 
-shift::core::fea::TetMesh shift::core::fea::MeshSolid(
+shift::core::fea::TetMesh MeshSolid(
   const cad::Model& model, int body, double element_size,
   double minimum_element_size, const std::vector<ksl_vec3_t>& interior) {
   cad::TriangulateOptions options;
@@ -152,3 +156,7 @@ shift::core::fea::TetMesh shift::core::fea::MeshSolid(
   }
   return mesh;
 }
+
+} // namespace fea
+} // namespace core
+} // namespace shift

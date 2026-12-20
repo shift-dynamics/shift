@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <cmath>
 
-void shift::core::collision_geometry::CompleteEllipticIntegrals(
+namespace shift {
+namespace core {
+namespace collision_geometry {
+
+void CompleteEllipticIntegrals(
   double m, double complement, double& k, double& e, double& k_minus_e) {
   /* a_n, b_n to their common mean; c_n by c_{n+1} = c_n^2 / (4 a_{n+1}),
   free of the cancellation in (a_n - b_n) / 2. E = K (1 - S) with
@@ -41,7 +45,7 @@ static double Ratio(double m, double complement, double& factor) {
   return ratio;
 }
 
-double shift::core::collision_geometry::HertzEllipseFactor(double ratio,
+double HertzEllipseFactor(double ratio,
                                                           double* elongation) {
   if(elongation) {
     *elongation = 1.0;
@@ -68,3 +72,7 @@ double shift::core::collision_geometry::HertzEllipseFactor(double ratio,
   }
   return factor;
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

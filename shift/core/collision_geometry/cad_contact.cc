@@ -18,7 +18,6 @@ collision_geometry::Cad */
 #include "shift/core/collision_geometry/plane.h"
 #include "shift/core/collision_geometry/sphere.h"
 
-
 namespace shift {
 namespace core {
 namespace collision_geometry {
@@ -32,12 +31,6 @@ struct CadSideOfPair {
   const std::vector<shift::core::collision_geometry::CadFaceField>* fields = nullptr;
   ksl_SE3_t d = {{{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}};
 };
-
-} // namespace collision_geometry
-} // namespace core
-} // namespace shift
-
-
 
 static ksl_vec3_t Sub(const ksl_vec3_t& a, const ksl_vec3_t& b) {
   ksl_vec3_t c;
@@ -904,7 +897,7 @@ contact not among them lay deeper than the threshold of FaceSeeds, by at least
 half of the slack it allows, outside the other face: while no point of b's face
 has moved by more than margin, a quarter of that slack, the seeds hold every
 region in which the faces can touch, and the search is not repeated */
-struct shift::core::collision_geometry::CadPairCache {
+struct CadPairCache {
   struct Entry {
     int fa = -1, fb = -1;
     double max_depth = 0.0;
@@ -3437,7 +3430,6 @@ contact of the faces */
 static constexpr double kFlushLeast = 0.1;
 static constexpr double kFlushFull = 0.5;
 
-
 /* the diagonal of a box */
 static double BoxDiagonal(const shift::core::collision_geometry::CadBox& box) {
   const ksl_vec3_t d = Sub(box.hi, box.lo);
@@ -5854,7 +5846,7 @@ static void ShapeOverlap(const shift::core::collision_geometry::CadSideOfPair& a
   }
 }
 
-bool shift::core::collision_geometry::CadCadContact(shift::core::collision_geometry::ContactPair& pair) {
+bool CadCadContact(shift::core::collision_geometry::ContactPair& pair) {
   auto cad_a = static_cast<const shift::core::collision_geometry::Cad*>(pair.a);
   auto cad_b = static_cast<const shift::core::collision_geometry::Cad*>(pair.b);
   shift::core::collision_geometry::CadSideOfPair a, b;
@@ -5888,7 +5880,7 @@ bool shift::core::collision_geometry::CadCadContact(shift::core::collision_geome
   return Finish(pair, frame, points);
 }
 
-void shift::core::collision_geometry::CopyCadCache(
+void CopyCadCache(
   const std::shared_ptr<CadPairCache>& from,
   std::shared_ptr<CadPairCache>& to) {
   if(!from) {
@@ -5918,7 +5910,7 @@ static double Lowest(const shift::core::collision_geometry::CadBox& box,
   return lowest;
 }
 
-bool shift::core::collision_geometry::CadPlaneContact(shift::core::collision_geometry::ContactPair& pair) {
+bool CadPlaneContact(shift::core::collision_geometry::ContactPair& pair) {
   const bool plane_is_a = dynamic_cast<const Plane*>(pair.a) != nullptr;
   const Plane& plane = *static_cast<const Plane*>(plane_is_a ? pair.a : pair.b);
   auto cad = static_cast<const shift::core::collision_geometry::Cad*>(plane_is_a ? pair.b : pair.a);
@@ -6591,7 +6583,7 @@ static void RoundPoints(const shift::core::collision_geometry::CadSideOfPair& si
   }
 }
 
-bool shift::core::collision_geometry::CadRoundContact(shift::core::collision_geometry::ContactPair& pair) {
+bool CadRoundContact(shift::core::collision_geometry::ContactPair& pair) {
   const bool cad_is_a = dynamic_cast<const shift::core::collision_geometry::Cad*>(pair.a) != nullptr;
   const Base* other = cad_is_a ? pair.b : pair.a;
   auto cad = static_cast<const shift::core::collision_geometry::Cad*>(cad_is_a ? pair.a : pair.b);
@@ -6685,7 +6677,7 @@ static void CapsuleEnds(const shift::core::collision_geometry::CadSideOfPair& a,
   points = std::move(kept);
 }
 
-bool shift::core::collision_geometry::CadExactContact(shift::core::collision_geometry::ContactPair& pair) {
+bool CadExactContact(shift::core::collision_geometry::ContactPair& pair) {
   const bool cad_is_a = dynamic_cast<const shift::core::collision_geometry::Cad*>(pair.a) != nullptr;
   const Base* other = cad_is_a ? pair.b : pair.a;
   auto cad = static_cast<const shift::core::collision_geometry::Cad*>(cad_is_a ? pair.a : pair.b);
@@ -6735,3 +6727,7 @@ bool shift::core::collision_geometry::CadExactContact(shift::core::collision_geo
   }
   return Finish(pair, frame, points);
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

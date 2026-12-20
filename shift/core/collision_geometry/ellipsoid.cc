@@ -8,6 +8,10 @@
 #include "shift/core/factory.h"
 #include "shift/core/log.h"
 
+namespace shift {
+namespace core {
+namespace collision_geometry {
+
 bool shift::core::collision_geometry::Ellipsoid::registered_ =
   shift::core::Factory<shift::core::collision_geometry::Base>::get()
     ->RegisterModule("ellipsoid",
@@ -49,7 +53,6 @@ void shift::core::collision_geometry::Ellipsoid::SetFromDimensions(
   bounding_radius_ = std::max({semi_axes_.x, semi_axes_.y, semi_axes_.z});
 }
 
-
 /*! \brief in place Cholesky factorization of a symmetric positive definite
  * 4x4 matrix in row major order, the lower triangle is overwritten with L */
 static bool Cholesky4(double X[16]) {
@@ -72,7 +75,6 @@ static bool Cholesky4(double X[16]) {
   }
   return true;
 }
-
 
 /*!
 Khachiyan's algorithm finds the ellipse equation in center form
@@ -245,3 +247,7 @@ void shift::core::collision_geometry::Ellipsoid::Support(
   }
   ksl_product_dv(&d_absolute_, &local, &global);
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

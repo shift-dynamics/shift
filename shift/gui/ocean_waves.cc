@@ -9,6 +9,9 @@ extern "C" {
 #include <cstdint>
 #include <stdexcept>
 
+namespace shift {
+namespace gui {
+
 static constexpr double kGravity = 9.81;
 static_assert(shift::gui::OceanWaves::kCascades == 3,
               "TileSize gives three tiles");
@@ -336,3 +339,6 @@ bool shift::gui::OceanWaves::Update(double time) {
   }
   return true;
 }
+
+} // namespace gui
+} // namespace shift

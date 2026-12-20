@@ -5,6 +5,10 @@
 
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace sph {
+
 /* the rotation vector of a rotation matrix (columns, R[3 c + r]), and the
 matrix of a rotation vector */
 static std::array<double, 3> RotationVector(const std::array<double, 9>& R) {
@@ -80,8 +84,8 @@ static std::array<double, 9> Multiply(const std::array<double, 9>& A,
 }
 
 shift::core::sph::BodyPose
-shift::core::sph::Interpolate(const BodyPose& a, const BodyPose& b,
-                              double duration, double s) {
+Interpolate(const BodyPose& a, const BodyPose& b,
+            double duration, double s) {
   const double s2 = s * s, s3 = s2 * s;
   const double h00 = 2.0 * s3 - 3.0 * s2 + 1.0, h10 = s3 - 2.0 * s2 + s;
   const double h01 = -2.0 * s3 + 3.0 * s2, h11 = s3 - s2;
@@ -157,7 +161,7 @@ void shift::core::sph::State::AddBodyMarker(const std::array<float, 3>& local,
   body_offsets.back()++;
 }
 
-void shift::core::sph::CheckBodyMarkers(const State& state) {
+void CheckBodyMarkers(const State& state) {
   const size_t markers = state.body_local.size();
   const size_t bodies = state.body_count();
   bool valid = (markers == 0) == (bodies == 0) &&
@@ -253,7 +257,7 @@ long shift::core::sph::State::Find(uint32_t wanted) const {
 }
 
 /* Wendland C2 in 3D: W = 21 / (16 pi h^3) (1 - q/2)^4 (2 q + 1), q = r / h */
-float shift::core::sph::Kernel(float r, float h) {
+float Kernel(float r, float h) {
   const float q = r / h;
   if(q >= 2.0f) {
     return 0.0f;
@@ -263,7 +267,7 @@ float shift::core::sph::Kernel(float r, float h) {
   return 21.0f / (16.0f * 3.14159265f * h * h * h) * a2 * a2 * (2.0f * q + 1.0f);
 }
 
-float shift::core::sph::KernelDerivative(float r, float h) {
+float KernelDerivative(float r, float h) {
   const float q = r / h;
   if(q >= 2.0f) {
     return 0.0f;
@@ -273,8 +277,8 @@ float shift::core::sph::KernelDerivative(float r, float h) {
          h;
 }
 
-float shift::core::sph::StableStep(const Settings& settings,
-                                   const std::vector<Material>& materials) {
+float StableStep(const Settings& settings,
+                 const std::vector<Material>& materials) {
   float c = settings.sound_speed;
   if(!(c > 0.0f)) {
     for(const Material& m : materials) {
@@ -289,7 +293,7 @@ float shift::core::sph::StableStep(const Settings& settings,
   return settings.cfl * settings.smoothing_ratio * settings.spacing / c;
 }
 
-uint32_t shift::core::sph::HashTableSize(size_t count) {
+uint32_t HashTableSize(size_t count) {
   uint32_t size = 1024;
   while(size < 2 * count && size < (1u << 30)) {
     size <<= 1;
@@ -308,7 +312,7 @@ long shift::core::sph::Solver::Advance(double duration) {
   return steps;
 }
 
-std::vector<std::array<float, 8>> shift::core::sph::MaterialTable(
+std::vector<std::array<float, 8>> MaterialTable(
   const Settings& settings, const std::vector<Material>& materials) {
   std::vector<std::array<float, 8>> table;
   for(const Material& m : materials) {
@@ -339,17 +343,21 @@ std::vector<std::array<float, 8>> shift::core::sph::MaterialTable(
   return table;
 }
 
-std::array<int32_t, 3> shift::core::sph::Cell(const std::array<float, 4>& x,
-                                              float cell) {
+std::array<int32_t, 3> Cell(const std::array<float, 4>& x,
+                            float cell) {
   return {static_cast<int32_t>(std::floor(x[0] / cell)),
           static_cast<int32_t>(std::floor(x[1] / cell)),
           static_cast<int32_t>(std::floor(x[2] / cell))};
 }
 
-uint32_t shift::core::sph::CellHash(const std::array<int32_t, 3>& c,
-                                    uint32_t mask) {
+uint32_t CellHash(const std::array<int32_t, 3>& c,
+                  uint32_t mask) {
   return ((static_cast<uint32_t>(c[0]) * 73856093u) ^
           (static_cast<uint32_t>(c[1]) * 19349663u) ^
           (static_cast<uint32_t>(c[2]) * 83492791u)) &
          mask;
 }
+
+} // namespace sph
+} // namespace core
+} // namespace shift

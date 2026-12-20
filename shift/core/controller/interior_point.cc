@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstdio>
 
+namespace shift {
+namespace core {
+namespace controller {
+
 /* the constants of Wächter and Biegler (2006), their Table 1 */
 static constexpr double kGammaTheta = 1.0e-5;
 static constexpr double kGammaPhi = 1.0e-5;
@@ -758,3 +762,7 @@ bool shift::core::controller::InteriorPoint::Solve(const Problem& p,
   }
   return converged;
 }
+
+} // namespace controller
+} // namespace core
+} // namespace shift

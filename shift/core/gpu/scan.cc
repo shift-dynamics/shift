@@ -3,6 +3,10 @@
 #include "shift/config.h"
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace gpu {
+
 #if SHIFT_HAVE_GPU
 static const uint32_t kScanBlocks[] =
 #include "shift/core/gpu/scan_blocks.comp.inc"
@@ -53,3 +57,7 @@ void shift::core::gpu::Scan::Record(Commands& commands, const Buffer& input,
                       sizeof(count_), (count_ + 255) / 256);
   }
 }
+
+} // namespace gpu
+} // namespace core
+} // namespace shift

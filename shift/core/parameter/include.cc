@@ -10,6 +10,10 @@
 #include "shift/core/log.h"
 #include "shift/core/parameter/yaml.h"
 
+namespace shift {
+namespace core {
+namespace parameter {
+
 bool shift::core::parameter::Origins::HasInside(
   const std::string& pointer) const {
   const std::string prefix = pointer + "/";
@@ -86,7 +90,6 @@ shift::core::parameter::Origins::Append(const std::string& pointer,
   }
   return pointer + "/" + escaped;
 }
-
 
 static Json::Value Steps(Json::Value path, const Json::Value& step) {
   path.append(step);
@@ -402,7 +405,6 @@ std::filesystem::path shift::core::parameter::Include::Open(
   }
   return file;
 }
-
 
 void shift::core::parameter::Include::ExpandAssembly(
   Json::Value& assembly, const std::filesystem::path& file,
@@ -753,3 +755,7 @@ bool shift::core::parameter::Include::IsObjectArray(const Json::Value& value) {
   }
   return true;
 }
+
+} // namespace parameter
+} // namespace core
+} // namespace shift

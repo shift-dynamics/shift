@@ -13,6 +13,10 @@
 #include "shift/core/factory.h"
 #include "shift/core/frame.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 bool shift::core::force_module::JournalBearing::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
     "journal_bearing", shift::core::force_module::JournalBearing::Create);
@@ -571,3 +575,7 @@ void shift::core::force_module::JournalBearing::Compute(const double* y,
   }
   context_->AddBodyLoad(bearing_.load_index, load);
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

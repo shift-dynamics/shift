@@ -9,12 +9,18 @@
 #include "shift/core/exception.h"
 #include "shift/core/log.h"
 
+#if SHIFT_HAVE_GPU
+#include <vulkan/vulkan.h>
+#endif
+
+namespace shift {
+namespace core {
+namespace gpu {
+
 bool shift::core::gpu::Device::validation_ = false;
 std::string shift::core::gpu::Device::default_name_;
 
 #if SHIFT_HAVE_GPU
-
-#include <vulkan/vulkan.h>
 
 /* the result of a Vulkan call: throws with what failed if it is an error */
 static void Check(VkResult result, const char* what) {
@@ -920,7 +926,12 @@ void shift::core::gpu::Commands::Submit() {}
 
 #endif
 
-void shift::core::gpu::ConfigureDriverEnvironment() {
+
+void ConfigureDriverEnvironment() {
   // overwrite = 0: a value the user set stays
   setenv("MVK_CONFIG_FAST_MATH_ENABLED", "0", 0);
 }
+
+} // namespace gpu
+} // namespace core
+} // namespace shift

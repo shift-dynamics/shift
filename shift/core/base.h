@@ -6,10 +6,10 @@
 #include <string>
 #include <vector>
 
-static int id__ = 0;
-
 namespace shift {
 namespace core {
+
+static int id__ = 0;
 
 /*!
 @brief Abstract base class for Shift C++ objects

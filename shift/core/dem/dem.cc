@@ -14,6 +14,10 @@
 #include "shift/core/exception.h"
 #include "shift/core/geometry/mass_properties.h"
 
+namespace shift {
+namespace core {
+namespace dem {
+
 static const double kPi = 3.14159265358979323846;
 
 shift::core::dem::Template shift::core::dem::Template::SingleSphere(
@@ -335,7 +339,7 @@ shift::core::dem::Template shift::core::dem::Template::ClumpOfHull(
   return t;
 }
 
-std::vector<std::array<float, 3>> shift::core::dem::RockPoints(uint32_t seed,
+std::vector<std::array<float, 3>> RockPoints(uint32_t seed,
                                                               float size,
                                                               uint32_t count,
                                                               float jitter) {
@@ -359,7 +363,7 @@ std::vector<std::array<float, 3>> shift::core::dem::RockPoints(uint32_t seed,
   return points;
 }
 
-std::vector<std::array<float, 3>> shift::core::dem::RockPoints(
+std::vector<std::array<float, 3>> RockPoints(
   uint32_t seed, const std::array<float, 3>& semi_axes, uint32_t count,
   float jitter) {
   std::mt19937 generator(seed);
@@ -387,7 +391,7 @@ std::vector<std::array<float, 3>> shift::core::dem::RockPoints(
 /* the most draws of points RockPointsOfAspect takes for a rock */
 static const uint32_t kRockDraws = 100;
 
-std::vector<std::array<float, 3>> shift::core::dem::RockPointsOfAspect(
+std::vector<std::array<float, 3>> RockPointsOfAspect(
   uint32_t seed, float b_over_a, float c_over_a, uint32_t count, float jitter,
   float tolerance) {
   if(!(c_over_a > 0.0f) || !(c_over_a <= b_over_a) || !(b_over_a <= 1.0f)) {
@@ -467,7 +471,7 @@ static bool FacesSeparate(const Placing& a, const std::array<double, 3>& pa,
   return false;
 }
 
-std::vector<std::array<double, 3>> shift::core::dem::PlaceParticles(
+std::vector<std::array<double, 3>> PlaceParticles(
   const std::vector<Template>& templates, const State& state,
   const std::array<double, 3>& min, const std::array<double, 3>& max,
   uint32_t seed, uint32_t tries) {
@@ -619,9 +623,9 @@ static const char* kParticleColumns =
 static const char* kFrozenParticleColumns =
   "particle,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz,frozen";
 
-void shift::core::dem::WriteParticles(const std::string& path,
-                                      const State& state,
-                                      const std::vector<std::string>& names) {
+void WriteParticles(const std::string& path,
+                    const State& state,
+                    const std::vector<std::string>& names) {
   std::ofstream file(path);
   if(!file) {
     throw shift::core::Exception("DEM: can't write the particles to " + path);
@@ -664,9 +668,9 @@ void shift::core::dem::WriteParticles(const std::string& path,
   }
 }
 
-void shift::core::dem::ReadParticles(const std::string& path,
-                                     const std::vector<std::string>& names,
-                                     State& state) {
+void ReadParticles(const std::string& path,
+                   const std::vector<std::string>& names,
+                   State& state) {
   std::ifstream file(path);
   if(!file) {
     throw shift::core::Exception("DEM: can't read the particles of " + path);
@@ -803,8 +807,8 @@ static double TurningFactor(const shift::core::dem::Template& t) {
   return 1.0 + mass * largest;
 }
 
-double shift::core::dem::RayleighTime(const std::vector<Template>& templates,
-                                      const std::vector<Material>& materials) {
+double RayleighTime(const std::vector<Template>& templates,
+                    const std::vector<Material>& materials) {
   double shortest = std::numeric_limits<double>::infinity();
   for(const Template& t : templates) {
     /* the density the contact meets, of the mass it meets */
@@ -820,9 +824,9 @@ double shift::core::dem::RayleighTime(const std::vector<Template>& templates,
   return shortest;
 }
 
-double shift::core::dem::CollisionTime(const std::vector<Template>& templates,
-                                       const std::vector<Material>& materials,
-                                       double speed) {
+double CollisionTime(const std::vector<Template>& templates,
+                     const std::vector<Material>& materials,
+                     double speed) {
   double shortest = std::numeric_limits<double>::infinity();
   for(const Template& ta : templates) {
     for(const Sphere& sa : ContactSpheres(ta)) {
@@ -848,14 +852,14 @@ double shift::core::dem::CollisionTime(const std::vector<Template>& templates,
   return shortest;
 }
 
-double shift::core::dem::StableStep(const std::vector<Template>& templates,
-                                    const std::vector<Material>& materials,
-                                    double speed, double fraction) {
+double StableStep(const std::vector<Template>& templates,
+                  const std::vector<Material>& materials,
+                  double speed, double fraction) {
   return fraction * std::min(RayleighTime(templates, materials),
                              CollisionTime(templates, materials, speed));
 }
 
-std::vector<std::array<float, 8>> shift::core::dem::PairTable(
+std::vector<std::array<float, 8>> PairTable(
   const Settings& settings, const std::vector<Material>& materials) {
   const size_t n = materials.size();
   std::vector<std::array<float, 8>> table(n * n);
@@ -894,8 +898,8 @@ std::vector<std::array<float, 8>> shift::core::dem::PairTable(
   return table;
 }
 
-float shift::core::dem::Margin(const Settings& settings,
-                               const std::vector<Template>& templates) {
+float Margin(const Settings& settings,
+             const std::vector<Template>& templates) {
   if(settings.margin > 0.0f) {
     return settings.margin;
   }
@@ -908,8 +912,8 @@ float shift::core::dem::Margin(const Settings& settings,
   return 0.2f * smallest;
 }
 
-float shift::core::dem::CellWidth(const Settings& settings,
-                                  const std::vector<Template>& templates) {
+float CellWidth(const Settings& settings,
+                const std::vector<Template>& templates) {
   float largest = 0.0f;
   for(const Template& t : templates) {
     for(const Sphere& s : t.spheres) {
@@ -920,8 +924,8 @@ float shift::core::dem::CellWidth(const Settings& settings,
   return 2.0f * largest + Margin(settings, templates);
 }
 
-void shift::core::dem::ToAnchor(double x, float w, int32_t& cell,
-                                float& offset) {
+void ToAnchor(double x, float w, int32_t& cell,
+              float& offset) {
   const double c = std::floor(x / w);
   if(!(std::abs(c) < 2.0e9)) {
     throw shift::core::Exception("DEM: a position too far from the origin");
@@ -935,19 +939,19 @@ void shift::core::dem::ToAnchor(double x, float w, int32_t& cell,
   }
 }
 
-double shift::core::dem::FromAnchor(int32_t cell, float offset, float w) {
+double FromAnchor(int32_t cell, float offset, float w) {
   return double(cell) * double(w) + double(offset);
 }
 
-uint32_t shift::core::dem::CellHash(const std::array<int32_t, 3>& c,
-                                    uint32_t mask) {
+uint32_t CellHash(const std::array<int32_t, 3>& c,
+                  uint32_t mask) {
   return ((static_cast<uint32_t>(c[0]) * 73856093u) ^
           (static_cast<uint32_t>(c[1]) * 19349663u) ^
           (static_cast<uint32_t>(c[2]) * 83492791u)) &
          mask;
 }
 
-uint32_t shift::core::dem::HashTableSize(size_t count) {
+uint32_t HashTableSize(size_t count) {
   uint32_t size = 1024;
   while(size < 2 * count && size < (1u << 30)) {
     size <<= 1;
@@ -955,7 +959,7 @@ uint32_t shift::core::dem::HashTableSize(size_t count) {
   return size;
 }
 
-void shift::core::dem::Subdivide(
+void Subdivide(
   const std::vector<std::array<float, 3>>& vertices,
   const std::vector<std::array<uint32_t, 3>>& triangles, float length,
   std::vector<std::array<float, 3>>& out_vertices,
@@ -1301,3 +1305,7 @@ void shift::core::dem::Solver::FromLayout(
     }
   }
 }
+
+} // namespace dem
+} // namespace core
+} // namespace shift

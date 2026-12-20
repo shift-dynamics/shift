@@ -13,6 +13,10 @@
 #include "shift/core/terrain/scm.h"
 #include "shift/core/utility.h"
 
+namespace shift {
+namespace core {
+namespace logger {
+
 bool shift::core::logger::HDF5::registered_ =
   shift::core::Factory<shift::core::logger::Base>::get()->RegisterModule(
     "hdf5", shift::core::logger::HDF5::Create);
@@ -539,3 +543,7 @@ void shift::core::logger::HDF5::WriteModel() {
   }
   hdf5_file_.flush(H5F_SCOPE_LOCAL);
 }
+
+} // namespace logger
+} // namespace core
+} // namespace shift

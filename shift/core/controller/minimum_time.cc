@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
+namespace shift {
+namespace core {
+namespace controller {
+
 /* the scales of the states and the inputs: the steps of the central
 differences, and the regularization of the inputs' Hessian */
 static constexpr double kStateScale[shift::core::controller::MinimumTime::
@@ -792,3 +796,7 @@ bool shift::core::controller::MinimumTime::TrackingGains(
   std::copy_n(&(*gains)[(n_ - 1) * m * n], m * n, &(*gains)[n_ * m * n]);
   return true;
 }
+
+} // namespace controller
+} // namespace core
+} // namespace shift

@@ -14,6 +14,9 @@ model to start from. It loads a model of the same rocks with shift
 #include "shift/core/exception.h"
 #include "shift/core/force_module/dem.h"
 
+namespace shift {
+namespace examples {
+
 static void Rest(const std::string& model, const std::string& input,
                  const std::string& output) {
   shift::core::Context context;
@@ -37,6 +40,9 @@ static void Rest(const std::string& model, const std::string& input,
                                    dem->get_particle_names());
 }
 
+} // namespace examples
+} // namespace shift
+
 int main(int argc, char** argv) {
   argagg::parser parser{
     {{"help", {"-h", "--help"}, "show this help message and exit", 0}}};
@@ -55,7 +61,7 @@ int main(int argc, char** argv) {
     return args["help"] ? EXIT_SUCCESS : EXIT_FAILURE;
   }
   try {
-    Rest(args.as<std::string>(0), args.as<std::string>(1),
+    shift::examples::Rest(args.as<std::string>(0), args.as<std::string>(1),
          args.as<std::string>(2));
   } catch(const std::exception& e) {
     std::cerr << "asteroid-rest: " << e.what() << std::endl;

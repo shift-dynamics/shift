@@ -8,6 +8,9 @@
 #include <cblas.h>
 #include <lapacke.h>
 
+namespace shift {
+namespace core {
+
 /* the elimination tree of the pattern of a in the order: parent[k] of the
 k-th column, -1 at a root (Liu's algorithm, with path compression) */
 static void EliminationTree(const shift::core::SparseSymmetric& a,
@@ -411,3 +414,6 @@ void shift::core::Supernodal::Solve(double* x, unsigned int count) const {
     }
   }
 }
+
+} // namespace core
+} // namespace shift

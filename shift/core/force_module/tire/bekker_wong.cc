@@ -6,6 +6,11 @@
 #include "ksl/vec3.h"
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+namespace tire {
+
 /* the nodes and weights of n point Gauss-Legendre quadrature on [-1, 1], by
 Newton's method on the Legendre polynomial P_n from Chebyshev's estimates */
 static void GaussLegendre(int n, std::vector<double>& nodes,
@@ -338,3 +343,8 @@ void shift::core::force_module::tire::BekkerWong::Evaluate(
   force_w->lin = {{force.x, force.y, fz}};
   force_w->ang = moment;
 }
+
+} // namespace tire
+} // namespace force_module
+} // namespace core
+} // namespace shift

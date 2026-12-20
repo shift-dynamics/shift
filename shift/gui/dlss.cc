@@ -19,6 +19,9 @@
 #include <array>
 #include <vector>
 
+namespace shift {
+namespace gui {
+
 static const char* const kQualityKeys[shift::gui::Dlss::kQualityCount] = {
   "dlaa", "quality", "balanced", "performance", "ultra_performance"};
 
@@ -743,3 +746,6 @@ bool shift::gui::Dlss::Evaluate(QRhiCommandBuffer* cb, float jitter_x,
 }
 
 #endif
+
+} // namespace gui
+} // namespace shift

@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cmath>
 
+namespace shift {
+namespace gui {
+
 static constexpr int kHandleWidth = 8;   // pixels, also the margin of the strip
 static constexpr int kStripHeight = 48;  // pixels
 static constexpr int kHandleReach = 10;  // pixels from a handle that grab it
@@ -200,3 +203,6 @@ void shift::gui::VideoTrimmer::leaveEvent(QEvent* event) {
   preview_->hide();
   QWidget::leaveEvent(event);
 }
+
+} // namespace gui
+} // namespace shift

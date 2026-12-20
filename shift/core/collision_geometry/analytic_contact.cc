@@ -11,6 +11,10 @@
 #include "shift/core/collision_geometry/plane.h"
 #include "shift/core/collision_geometry/sphere.h"
 
+namespace shift {
+namespace core {
+namespace collision_geometry {
+
 static inline ksl_vec3_t Sub(const ksl_vec3_t& a, const ksl_vec3_t& b) {
   return {{a.x - b.x, a.y - b.y, a.z - b.z}};
 }
@@ -100,7 +104,7 @@ static ksl_vec3_t ClosestPointOnTriangle(const ksl_vec3_t& p,
   return Add(a, Add(Scale(vb * denominator, ab), Scale(vc * denominator, ac)));
 }
 
-bool shift::core::collision_geometry::ConvexHullSphereContact(
+bool ConvexHullSphereContact(
   const ConvexHull& convex_hull, const Sphere& sphere,
   AnalyticContact& contact) {
   const ConvexHullData& hull = convex_hull.get_hull();
@@ -281,7 +285,7 @@ static void ClosestPointOnEllipsoid(const double e[3], const double y[3],
 /*! the point q of an ellipsoid's surface closest to the inertial point p,
  * the outward normal n there, both in the ellipsoid frame, and the signed
  * distance of p from the surface, negative inside */
-void shift::core::collision_geometry::ClosestOnEllipsoid(
+void ClosestOnEllipsoid(
   const Ellipsoid& ellipsoid, const ksl_vec3_t& p, ksl_vec3_t& q,
   ksl_vec3_t& n, double& distance) {
   const ksl_vec3_t& axes = ellipsoid.get_semi_axes();
@@ -314,7 +318,7 @@ void shift::core::collision_geometry::ClosestOnEllipsoid(
   }
 }
 
-bool shift::core::collision_geometry::EllipsoidSphereContact(
+bool EllipsoidSphereContact(
   const Ellipsoid& ellipsoid, const Sphere& sphere, AnalyticContact& contact) {
   const ksl_vec3_t& axes = ellipsoid.get_semi_axes();
   if(std::min({axes.x, axes.y, axes.z}) <= 0.0) {
@@ -467,7 +471,7 @@ static double MinimizeSeparation(const Sym3& ga, const Sym3& gb,
   return depth;
 }
 
-bool shift::core::collision_geometry::EllipsoidEllipsoidContact(
+bool EllipsoidEllipsoidContact(
   const Ellipsoid& a, const Ellipsoid& b, AnalyticContact& contact) {
   const ksl_vec3_t& axes_a = a.get_semi_axes();
   const ksl_vec3_t& axes_b = b.get_semi_axes();
@@ -576,9 +580,9 @@ bool shift::core::collision_geometry::EllipsoidEllipsoidContact(
   return true;
 }
 
-void shift::core::collision_geometry::PlaneContact(const Plane& plane,
-                                                   const Base& other,
-                                                   AnalyticContact& contact) {
+void PlaneContact(const Plane& plane,
+                  const Base& other,
+                  AnalyticContact& contact) {
   contact = AnalyticContact();
   const ksl_vec3_t n = plane.get_normal();
   const double offset = Dot(n, plane.get_point());
@@ -645,7 +649,7 @@ static int EdgeFaces(const shift::core::collision_geometry::ConvexHullData& h,
   return count;
 }
 
-bool shift::core::collision_geometry::ConvexHullEllipsoidContact(
+bool ConvexHullEllipsoidContact(
   const ConvexHull& hull, const Ellipsoid& ellipsoid, const ksl_vec3_t& start,
   bool nearest, AnalyticContact& contact) {
   const ksl_vec3_t& axes = ellipsoid.get_semi_axes();
@@ -949,7 +953,7 @@ static void NearVertices(LazyVertices& w, const ksl_vec3_t& d, double margin,
   }
 }
 
-bool shift::core::collision_geometry::ConvexHullPairContact(
+bool ConvexHullPairContact(
   const ConvexHull& a, const ConvexHull& b, const ksl_vec3_t& start,
   int& hint_a, int& hint_b, AnalyticContact& contact) {
   for(const ConvexHull* hull : {&a, &b}) {
@@ -1110,7 +1114,7 @@ bool shift::core::collision_geometry::ConvexHullPairContact(
   return true;
 }
 
-bool shift::core::collision_geometry::CylinderSphereContact(
+bool CylinderSphereContact(
   const Cylinder& cylinder, const Sphere& sphere, AnalyticContact& contact) {
   const double r = cylinder.get_radius();
   const double h = cylinder.get_half_length();
@@ -1182,7 +1186,7 @@ static bool InCone(const ksl_vec3_t& n1, const ksl_vec3_t& n2,
   return (b1 - k12 * b2) / det >= -1e-12 && (b2 - k12 * b1) / det >= -1e-12;
 }
 
-bool shift::core::collision_geometry::CylinderHullContact(
+bool CylinderHullContact(
   const ConvexHull& hull, const Cylinder& cylinder, const ksl_vec3_t& start,
   bool nearest, int& hint, AnalyticContact& contact) {
   const auto& data = hull.get_hull();
@@ -1609,3 +1613,7 @@ bool shift::core::collision_geometry::CylinderHullContact(
   }
   return true;
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

@@ -106,6 +106,8 @@
 #include <stdexcept>
 #include <thread>
 
+namespace shift {
+namespace gui {
 
 static constexpr int kBodyItem = QTreeWidgetItem::UserType + 1;
 static constexpr int kJointItem = QTreeWidgetItem::UserType + 2;
@@ -119,9 +121,6 @@ static constexpr int kVisibleRole = Qt::UserRole + 4;
 /* set by a click on the eye; the workspace toggles the item */
 static constexpr int kToggleRole = Qt::UserRole + 5;
 static constexpr int kEyeGap = 4; /*!< pixels between the icon and the eye */
-
-namespace shift {
-namespace gui {
 
 /*!
 @brief Draws an eye beside the icon of the items of the model tree that can
@@ -215,9 +214,6 @@ private:
   }
 };
 
-} // namespace gui
-} // namespace shift
-
 /*! gain dial 0..100 maps to a slider rate multiplier of 0.01..100 */
 static double DialGain(const QDial* dial) {
   return std::pow(10.0, (dial->value() - 50) / 25.0);
@@ -226,7 +222,6 @@ static double DialGain(const QDial* dial) {
 static QString Number(double value, int decimals = 4) {
   return QString::number(value, 'f', decimals);
 }
-
 
 shift::gui::Workspace::Workspace(QWidget* parent)
   : QMainWindow(parent) {
@@ -1481,8 +1476,6 @@ void shift::gui::Workspace::InitializeLayout() {
 
 // -------------------------------------------------------------- model file
 
-namespace shift {
-namespace gui {
 /*! thrown by the load observer of Workspace::LoadInBackground to stop the
  * load when it is cancelled */
 class LoadCancelled : public std::runtime_error {
@@ -1490,8 +1483,6 @@ public:
   LoadCancelled()
     : std::runtime_error("loading cancelled") {}
 };
-} // namespace gui
-} // namespace shift
 
 std::string shift::gui::Workspace::LoadInBackground(const QString& filename,
                                                    const Json::Value* model,
@@ -5813,3 +5804,6 @@ void shift::gui::Workspace::UpdateStatus() {
       std::lround(viewport_->TakeFrameCount() / seconds)));
   }
 }
+
+} // namespace gui
+} // namespace shift

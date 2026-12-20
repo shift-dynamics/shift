@@ -8,6 +8,10 @@
 #include "shift/core/collision_geometry/base.h"
 #include "shift/core/collision_geometry/gjk.h"
 
+namespace shift {
+namespace core {
+namespace collision_geometry {
+
 /* polytope growth stops when the support point along the closest face's
 normal is within this fraction of the geometries' size of the face */
 static constexpr double kRelativeTolerance = 1.0e-6;
@@ -234,7 +238,7 @@ static void Touching(shift::core::collision_geometry::ContactPair& p,
   p.depth = 0.0;
 }
 
-bool shift::core::collision_geometry::ComputePenetration(ContactPair& p) {
+bool ComputePenetration(ContactPair& p) {
   const double scale =
     std::max(p.a->get_bounding_radius() + p.b->get_bounding_radius(), 1e-12);
   const double eps = 1e-9 * scale;
@@ -358,3 +362,7 @@ bool shift::core::collision_geometry::ComputePenetration(ContactPair& p) {
   p.point_local_b = ToLocal(*p.b, p.point_b);
   return p.depth_converged;
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

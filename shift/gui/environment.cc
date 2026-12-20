@@ -12,6 +12,8 @@
 #include <ImfStdIO.h>
 #endif
 
+namespace shift {
+namespace gui {
 
 static constexpr float kPi = 3.14159265358979f;
 static constexpr int kSampleCount = 512;
@@ -107,8 +109,7 @@ static void Store(std::vector<float>& table, const ksl_vec3f_t& value,
   table.push_back(w);
 }
 
-
-ksl_vec3f_t shift::gui::EquirectDirection(float u, float v) {
+ksl_vec3f_t EquirectDirection(float u, float v) {
   const float azimuth = (u - 0.5f) * 2.f * kPi;
   const float altitude = (0.5f - v) * kPi;
   const float c = std::cos(altitude);
@@ -116,8 +117,8 @@ ksl_vec3f_t shift::gui::EquirectDirection(float u, float v) {
                    -std::sin(altitude));
 }
 
-void shift::gui::EquirectCoordinates(const ksl_vec3f_t& d, float& u,
-                                     float& v) {
+void EquirectCoordinates(const ksl_vec3f_t& d, float& u,
+                         float& v) {
   u = std::atan2(d.y, d.x) / (2.f * kPi) + 0.5f;
   v = 0.5f - std::asin(std::clamp(-d.z, -1.f, 1.f)) / kPi;
 }
@@ -238,9 +239,9 @@ static float SunZenithAngle(const ksl_vec3f_t& sun) {
                   kPi / 2.f - 0.02f);
 }
 
-ksl_vec3f_t shift::gui::PreethamRadiance(const ksl_vec3f_t& d,
-                                         const ksl_vec3f_t& sun,
-                                         float turbidity) {
+ksl_vec3f_t PreethamRadiance(const ksl_vec3f_t& d,
+                             const ksl_vec3f_t& sun,
+                             float turbidity) {
   // the luminance of the default gradient sky's zenith, reached by the
   // zenith of a sky of turbidity 3 for the default sun (57 degrees high)
   static const float scale = [] {
@@ -263,12 +264,12 @@ ksl_vec3f_t shift::gui::PreethamRadiance(const ksl_vec3f_t& d,
                    std::max(rgb.z, 0.f));
 }
 
-float shift::gui::AngstromBeta(float turbidity) {
+float AngstromBeta(float turbidity) {
   return std::max(0.04608366f * turbidity - 0.04586026f, 0.f);
 }
 
-ksl_vec3f_t shift::gui::SunlightColor(const ksl_vec3f_t& sun,
-                                      float turbidity) {
+ksl_vec3f_t SunlightColor(const ksl_vec3f_t& sun,
+                          float turbidity) {
   const float elevation = std::asin(std::clamp(-sun.z, -1.f, 1.f));
   if(elevation <= 0.f) {
     return ksl_vec3f(0.f, 0.f, 0.f);
@@ -302,8 +303,8 @@ ksl_vec3f_t shift::gui::SunlightColor(const ksl_vec3f_t& sun,
                    white.z * through.z / overhead.z);
 }
 
-bool shift::gui::LoadSkyImage(const std::string& path, float rotation,
-                              SkyMap& map, std::string& error) {
+bool LoadSkyImage(const std::string& path, float rotation,
+                  SkyMap& map, std::string& error) {
 #ifdef SHIFT_HAVE_OPENEXR
   QFile file(QString::fromStdString(path));
   if(!file.open(QIODevice::ReadOnly)) {
@@ -369,8 +370,8 @@ bool shift::gui::LoadSkyImage(const std::string& path, float rotation,
 #endif
 }
 
-shift::gui::SkyMap shift::gui::BuildSkyMap(const SceneEnvironment& e,
-                                           std::string* error) {
+shift::gui::SkyMap BuildSkyMap(const SceneEnvironment& e,
+                               std::string* error) {
   SkyMap map;
   if(e.sky_type == SceneEnvironment::kImage) {
     std::string message;
@@ -421,7 +422,7 @@ static void StoreMap(std::vector<float>& table, const shift::gui::SkyMap& map) {
 }
 
 shift::gui::EnvironmentTables
-shift::gui::ComputeEnvironmentTables(const SkyMap& sky) {
+ComputeEnvironmentTables(const SkyMap& sky) {
   EnvironmentTables tables;
   StoreMap(tables.radiance, sky);
   // smaller maps for wide lobes: a lobe then covers a few texels, not
@@ -525,3 +526,6 @@ shift::gui::ComputeEnvironmentTables(const SkyMap& sky) {
   tables.horizon = Scaled(horizon, 1.f / around);
   return tables;
 }
+
+} // namespace gui
+} // namespace shift

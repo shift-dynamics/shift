@@ -13,6 +13,10 @@
 #include "shift/core/force_module/soil_contact.h"
 #include "shift/core/terrain/scm.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 bool shift::core::force_module::TrackSoil::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
     "track_soil", shift::core::force_module::TrackSoil::Create);
@@ -730,3 +734,7 @@ void shift::core::force_module::TrackSoil::UpdateOutputs(double,
                                                          const double* y) {
   Evaluate(y + state_offset_, nullptr, false);
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

@@ -73,6 +73,9 @@
 #include "ksl/screw.h"
 #include "ksl/trig.h"
 
+namespace shift {
+namespace core {
+
 void shift::core::Context::DeclareParameters() {
 
   DeclareParameter("model_parameters", &model_parameters_,
@@ -5311,3 +5314,6 @@ void shift::core::Context::DetectContacts() {
     std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
       .count();
 }
+
+} // namespace core
+} // namespace shift
