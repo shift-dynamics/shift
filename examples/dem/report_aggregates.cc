@@ -16,6 +16,7 @@ reads their states from the HDF5 log of a run of the model. */
 #include <H5Cpp.h>
 
 #include "argagg/argagg.hpp"
+#include "examples/load_model.h"
 #include "shift/core/context.h"
 #include "shift/core/dem/aggregates.h"
 #include "shift/core/dem/dem.h"
@@ -122,7 +123,8 @@ static void Print(const std::vector<shift::core::dem::Aggregate>& aggregates,
   }
   if(shown > 1) {
     std::printf("\n%7s %14s %11s %14s %6s %13s %10s\n", "pair",
-                "separation (m)", "speed (m/s)", "semi-major (m)", "ecc.", "periapsis (m)",
+                "separation (m)", "speed (m/s)", "semi-major (m)", "ecc.",
+                "periapsis (m)",
                 "period (h)");
   }
   for(size_t i = 0; i < shown; i++) {
@@ -150,7 +152,7 @@ static void Print(const std::vector<shift::core::dem::Aggregate>& aggregates,
 
 static void Report(const Options& o) {
   shift::core::Context context;
-  context.LoadJSON(o.model);
+  shift::examples::LoadWithoutLoggers(context, o.model);
   shift::core::force_module::Dem* dem = nullptr;
   for(auto module : context.get_active_force_modules()) {
     if(auto d = dynamic_cast<shift::core::force_module::Dem*>(module)) {

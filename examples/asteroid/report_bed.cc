@@ -13,6 +13,7 @@ file of particles saved by another model of the same rocks. */
 #include <vector>
 
 #include "argagg/argagg.hpp"
+#include "examples/load_model.h"
 #include "shift/core/context.h"
 #include "shift/core/dem/dem.h"
 #include "shift/core/exception.h"
@@ -27,7 +28,7 @@ static void Report(const std::string& model, const std::string& particles_file,
                    double half_x, double half_y, double cell,
                    double layer) {
   shift::core::Context context;
-  context.LoadJSON(model);
+  shift::examples::LoadWithoutLoggers(context, model);
   shift::core::force_module::Dem* dem = nullptr;
   for(auto module : context.get_active_force_modules()) {
     if(auto d = dynamic_cast<shift::core::force_module::Dem*>(module)) {

@@ -7,11 +7,17 @@ rest as dust does */
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <random>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "examples/load_model.h"
+#include "shift/core/context.h"
 #include "shift/core/dem/aggregates.h"
 #include "shift/core/dem/cpu_solver.h"
 #include "shift/core/dem/dem.h"
@@ -261,6 +267,47 @@ TEST(DemAggregates, SphereFallsAsDust) {
   const auto end =
     shift::core::dem::MeasureBudget(state, templates, settings.self_gravity);
   EXPECT_NEAR(end.Energy(), start.Energy(), 2e-3 * std::abs(start.Energy()));
+}
+
+/* a program that only reads a model leaves the recording its logger names as
+it is, where loading the model to run it starts the recording over */
+TEST(DemAggregates, LoadingToReadKeepsTheRecording) {
+  const std::filesystem::path directory =
+    std::filesystem::path(::testing::TempDir()) / "dem_aggregates_recording";
+  std::filesystem::create_directories(directory);
+  const std::string recording = (directory / "recording.h5").string();
+  const std::string model = (directory / "model.json").string();
+  std::ofstream(recording) << "a recording";
+  std::ofstream(model) << R"({"model_parameters": {
+    "version": "0.2",
+    "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+              "time": "seconds"},
+    "gravity": [0.0, 0.0, 0.0],
+    "solvers": [{"type": "rnca"}],
+    "integrators": [{"type": "rk4", "time_span": 1, "time_step": 0.1}],
+    "loggers": [{"type": "hdf5", "logfile": ")"
+                       << recording << R"("}]},
+    "assemblies": [{"name": "cloud", "force_modules": [{"type": "dem",
+      "name": "dust", "device": "cpu", "materials": [{"name": "rock",
+      "youngs_modulus": 1e7}], "particles": [{"name": "ball",
+      "radius": 0.1, "density": 2000, "material": "rock"}],
+      "fill": [{"particle": "ball", "min": [0, 0, 0], "max": [1, 1, 1],
+      "spacing": 0.5}]}]}]})";
+  auto contents = [&recording]() {
+    std::ifstream in(recording);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  {
+    shift::core::Context context;
+    shift::examples::LoadWithoutLoggers(context, model);
+  }
+  EXPECT_EQ(contents(), "a recording");
+  {
+    shift::core::Context context;
+    context.LoadJSON(model);
+  }
+  EXPECT_NE(contents(), "a recording");
+  std::filesystem::remove_all(directory);
 }
 
 } // namespace test

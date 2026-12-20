@@ -9,6 +9,7 @@ model to start from. It loads a model of the same rocks with shift
 #include <string>
 
 #include "argagg/argagg.hpp"
+#include "examples/load_model.h"
 #include "shift/core/context.h"
 #include "shift/core/dem/dem.h"
 #include "shift/core/exception.h"
@@ -20,7 +21,7 @@ namespace examples {
 static void Rest(const std::string& model, const std::string& input,
                  const std::string& output) {
   shift::core::Context context;
-  context.LoadJSON(model);
+  shift::examples::LoadWithoutLoggers(context, model);
   shift::core::force_module::Dem* dem = nullptr;
   for(auto module : context.get_active_force_modules()) {
     if(auto d = dynamic_cast<shift::core::force_module::Dem*>(module)) {
