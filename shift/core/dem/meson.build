@@ -11,12 +11,12 @@ core_src += files(
 if gpu_found
   foreach name : ['dem_spheres', 'dem_count', 'dem_scatter', 'dem_cell_sort',
                   'dem_neighbor_count', 'dem_neighbors', 'dem_neighbor_copy',
-                  'dem_flags', 'dem_forces', 'dem_grains',
+                  'dem_flags', 'dem_forces', 'dem_particles',
                   'dem_triangles', 'dem_triangle_count', 'nsc_contacts',
                   'nsc_reverse', 'nsc_prepare', 'nsc_velocities',
                   'nsc_body_reduce', 'nsc_body_sum', 'nsc_gradient',
                   'nsc_update', 'nsc_reduce', 'nsc_control', 'nsc_finish',
-                  'nsc_grains', 'gravity_direct', 'gravity_bounds',
+                  'nsc_particles', 'gravity_direct', 'gravity_bounds',
                   'gravity_keys', 'gravity_sort_count',
                   'gravity_sort_scatter', 'gravity_build', 'gravity_leaves',
                   'gravity_summarize', 'gravity_groups', 'gravity_walk', 'gravity_kick']

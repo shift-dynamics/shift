@@ -429,7 +429,7 @@ TEST(Dem, GrainsSettleInBox) {
                                        std::abs(state.position[g][1])));
   }
   std::printf("%llu steps, %llu searches, at most %u neighbors; mean speed "
-              "%.4f m/s; grains from z = %.4f to %.4f m, |x|, |y| to %.4f "
+              "%.4f m/s; particles from z = %.4f to %.4f m, |x|, |y| to %.4f "
               "(walls at %.4f)\n",
               (unsigned long long)stats.steps,
               (unsigned long long)stats.searches, stats.most_neighbors, mean,
@@ -805,7 +805,7 @@ TEST(DemSpeed, Gpu) {
       spheres += templates[t].spheres.size();
     }
     const auto stats = gpu.GetStatistics();
-    std::printf("%zu grains, %zu spheres: %.3f ms a step, %.3g sphere steps "
+    std::printf("%zu particles, %zu spheres: %.3f ms a step, %.3g sphere steps "
                 "a second; %llu searches in %llu steps\n",
                 state.size(), spheres, 1e3 * seconds / steps,
                 spheres * steps / seconds, (unsigned long long)stats.searches,
@@ -1058,7 +1058,7 @@ TEST(DemNsc, GrainsSettleInBox) {
                                        std::abs(state.position[g][1])));
   }
   std::printf("%llu steps, %llu contacts, residual %.3g; mean speed %.4f "
-              "m/s; grains from z = %.4f to %.4f m, |x|, |y| to %.4f\n",
+              "m/s; particles from z = %.4f to %.4f m, |x|, |y| to %.4f\n",
               (unsigned long long)stats.steps,
               (unsigned long long)stats.contacts, stats.residual, mean,
               highest, lowest, widest);
@@ -1172,7 +1172,7 @@ TEST(DemNsc, GpuGrainsSettleInBox) {
                                        std::abs(end.position[g][1])));
   }
   std::printf("%llu steps, %llu contacts, residual %.3g; mean speed %.4f "
-              "m/s; grains from z = %.4f to %.4f m, |x|, |y| to %.4f\n",
+              "m/s; particles from z = %.4f to %.4f m, |x|, |y| to %.4f\n",
               (unsigned long long)stats.steps,
               (unsigned long long)stats.contacts, stats.residual, mean,
               highest, lowest, widest);
@@ -1299,7 +1299,7 @@ TEST(DemSpeed, NscGpu) {
           fastest = std::max(fastest, double(std::sqrt(
                                         v[0] * v[0] + v[1] * v[1] + v[2] * v[2])));
         }
-        std::printf("%s %s: %zu grains, %llu contacts: %.2f ms a step "
+        std::printf("%s %s: %zu particles, %llu contacts: %.2f ms a step "
                     "(residual %.3g)%s\n",
                     on_gpu ? "GPU" : "CPU",
                     solver_type == shift::core::dem::NscSolver::kApgd
@@ -2235,7 +2235,7 @@ TEST(DemNsc, FrozenThrows) {
 frozen particle has no frozen column, and its particles read back not frozen */
 TEST(Dem, WritesAndReadsFrozenGrains) {
   const std::vector<std::string> names = {"bead"};
-  const std::string path = testing::TempDir() + "/dem_frozen_grains.csv";
+  const std::string path = testing::TempDir() + "/dem_frozen_particles.csv";
   shift::core::dem::State state;
   for(int g = 0; g < 4; g++) {
     state.AddGrain(0, {0.01 * g, 0.0, -0.005});
@@ -2392,7 +2392,7 @@ TEST(Dem, PlacesGrainsApart) {
     }
     state.position[g] = placed[g];
   }
-  std::printf("%zu grains fill %.3f of the box\n", placed.size(),
+  std::printf("%zu particles fill %.3f of the box\n", placed.size(),
               volume / (0.12 * 0.12 * 0.12));
   shift::core::dem::Settings settings = NoGravity();
   settings.max_neighbors = 128;
@@ -2402,7 +2402,7 @@ TEST(Dem, PlacesGrainsApart) {
   solver.GetState(after);
   for(size_t g = 0; g < placed.size(); g++) {
     ASSERT_EQ(after.velocity[g], (std::array<float, 3>{0.0f, 0.0f, 0.0f}))
-      << "grain " << g << " touches another";
+      << "particle " << g << " touches another";
   }
   EXPECT_EQ(placed,
             shift::core::dem::PlaceGrains(templates, state, min, max, 3));

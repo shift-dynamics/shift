@@ -282,10 +282,10 @@ Geometry and terrain
      - a ratchet that winds a torsion spring one tooth at a time, its pawls
        in contact with the wheel on the exact surfaces of the STEP parts (see
        its `readme <https://github.com/shift-dynamics/mechanisms/blob/master/ratchet/readme.rst>`__)
-   * - .. image:: ../images/examples/dem_grain_shapes.jpg
+   * - .. image:: ../images/examples/dem_particle_shapes.jpg
           :width: 220px
-          :alt: dem_grain_shapes
-     - :source:`examples/dem/grain_shapes.json`
+          :alt: dem_particle_shapes
+     - :source:`examples/dem/particle_shapes.json`
      - :doc:`../force-modules/dem`: the three kinds of particle, a sphere, a
        clump of spheres and a convex hull, settling on a floor
    * - .. image:: ../images/examples/cube.jpg

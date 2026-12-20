@@ -437,7 +437,7 @@ private:
     float velocity[3];
     float angular_velocity[3];
   };
-  static_assert(sizeof(GrainRecord) == 64, "64 bytes a grain");
+  static_assert(sizeof(GrainRecord) == 64, "64 bytes a particle");
 
   /*! \brief the meshes and instances of the particles of a DEM */
   void AddDemView(shift::core::force_module::Dem& dem,

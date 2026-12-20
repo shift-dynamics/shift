@@ -42,7 +42,7 @@ static const char* kModel = R"({
       "materials": [{"name": "glass", "youngs_modulus": 5e7,
                      "poisson_ratio": 0.3, "restitution": 0.3,
                      "friction": 0.5, "rolling_resistance": 0.05}],
-      "grains": [{"name": "bead", "radius": 0.005, "material": "glass",
+      "particles": [{"name": "bead", "radius": 0.005, "material": "glass",
                   "mass": 0.0013},
                  {"name": "pair", "mass": 0.0018,
                   "inertia": [1.6e-8, 3.4e-8, 3.4e-8],
@@ -50,10 +50,10 @@ static const char* kModel = R"({
                                "material": "glass"},
                               {"center": [0.003, 0, 0], "radius": 0.004,
                                "material": "glass"}]}],
-      "fill": [{"grain": "bead", "min": [-0.022, -0.022, -0.011],
+      "fill": [{"particle": "bead", "min": [-0.022, -0.022, -0.011],
                 "max": [0.022, 0.022, 0], "spacing": 0.011, "jitter": 0.05,
                 "seed": 7},
-               {"grain": "pair", "min": [-0.022, -0.022, -0.022],
+               {"particle": "pair", "min": [-0.022, -0.022, -0.022],
                 "max": [0.022, 0.022, -0.011], "spacing": 0.011,
                 "jitter": 0.05, "seed": 8}],
       "walls": [{"normal": [0, 0, -1], "offset": 0, "material": "glass"},
@@ -225,7 +225,7 @@ TEST_F(DemPlayback, GrainPosesAreRotations) {
         for(int i = 0; i < 3; i++) {
           dot += r.at[a][i] * r.at[b][i];
         }
-        EXPECT_NEAR(dot, a == b ? 1.f : 0.f, 1e-5f) << "grain " << k;
+        EXPECT_NEAR(dot, a == b ? 1.f : 0.f, 1e-5f) << "particle " << k;
       }
       turned = std::max(turned, std::fabs(r.at[a][a] - 1.f));
     }
@@ -329,12 +329,12 @@ TEST_F(DemPlayback, PlaysBackTheGrainsOfAnHdf5Log) {
 }
 
 /* the faces of a hull a few millimeters across have unit normals: the
-convex hull of rock_00.obj (examples/dem/grain_shapes.json), whose smallest
+convex hull of rock_00.obj (examples/dem/particle_shapes.json), whose smallest
 triangle has an area of 5e-6 m^2, under the 1e-5 below which
 QVector3D::normalized() gives zero and the face was drawn black */
 TEST(DemViewer, SmallHullFacesHaveNormals) {
   shift::gui::Simulation simulation;
-  simulation.Load(std::string(SHIFT_EXAMPLES_DIR) + "/dem/grain_shapes.json");
+  simulation.Load(std::string(SHIFT_EXAMPLES_DIR) + "/dem/particle_shapes.json");
   const auto& scene = simulation.get_scene();
   ASSERT_EQ(scene.grain_count, 3);
   size_t vertices = 0;

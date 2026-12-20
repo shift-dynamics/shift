@@ -356,7 +356,7 @@ void shift::core::dem::SelfGravityAccelerations(
       stack.insert(stack.end(), next.begin(), next.end());
       if(stack.size() > kGravityStackRoom) {
         throw shift::core::Exception(
-          "DEM: the walk of the tree of the grains' gravity needs more room "
+          "DEM: the walk of the tree of the particles' gravity needs more room "
           "than it has (" + std::to_string(kGravityStackRoom) + " nodes)");
       }
     }

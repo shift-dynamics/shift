@@ -67,6 +67,33 @@ shift::core::force_module::Dem::Create() {
 
 shift::core::force_module::Dem::~Dem() {}
 
+/* the value of a key's former name in the JSON becomes the key's, so that
+models and logs written before it was renamed load. The value is swapped, not
+copied: the objects beneath it keep their addresses, by which included files
+are known (parameter::List::ReadJSON) */
+static void RenameKey(Json::Value& json_value, const std::string& former,
+                      const std::string& key) {
+  if(!json_value.isObject() || !json_value.isMember(former)) {
+    return;
+  }
+  if(json_value.isMember(key)) {
+    throw shift::core::Exception("DEM: '" + former + "' is the former name of "
+                                 "'" + key + "'; give one of them");
+  }
+  json_value[key].swap(json_value[former]);
+  json_value.removeMember(former);
+}
+
+void shift::core::force_module::Dem::ReadJSON(Json::Value& json_value) {
+  RenameKey(json_value, "grains", "particles");
+  shift::core::force_module::Base::ReadJSON(json_value);
+}
+
+void shift::core::force_module::DemFill::ReadJSON(Json::Value& json_value) {
+  RenameKey(json_value, "grain", "particle");
+  shift::core::parameter::List::ReadJSON(json_value);
+}
+
 void shift::core::force_module::DemMaterial::DeclareParameters() {
   DeclareParameter("name", &name, "name of the material", true);
   DeclareParameter("youngs_modulus", &youngs_modulus, "Young's modulus (Pa)",
@@ -138,10 +165,10 @@ void shift::core::force_module::DemGrain::DeclareParameters() {
 void shift::core::force_module::DemFill::DeclareParameters() {
   DeclareParameter("file", &file,
                    "particles saved by save (CSV), placed as they were saved, "
-                   "with their velocities, in place of a lattice (grain, "
+                   "with their velocities, in place of a lattice (particle, "
                    "min, max, spacing)",
                    false);
-  DeclareParameter("grain", &grain, "name of the shape of the particles",
+  DeclareParameter("particle", &grain, "name of the shape of the particles",
                    false);
   DeclareParameter("min", &min, "corner of the box, inertial frame (m)",
                    false);
@@ -190,7 +217,7 @@ void shift::core::force_module::Dem::DeclareParameters() {
                    "properties of pairs of materials in place of the "
                    "averages of the two",
                    false);
-  DeclareParameter("grains", &grains_parameter_, "the shapes of particles",
+  DeclareParameter("particles", &grains_parameter_, "the shapes of particles",
                    true);
   DeclareParameter("fill", &fill_parameter_,
                    "boxes filled with particles at the start", true);
@@ -352,7 +379,7 @@ void shift::core::force_module::Dem::Load() {
   templates_.clear();
   std::vector<std::string> names;
   for(const auto& g : grains_parameter_.get_data()) {
-    const std::string where = prefix + "grain " + g->name + ": ";
+    const std::string where = prefix + "particle " + g->name + ": ";
     const auto& spheres = g->spheres.get_data();
     shift::core::dem::Template t;
     auto file = [&](const std::string& name) {
@@ -437,7 +464,7 @@ void shift::core::force_module::Dem::Load() {
     if(!f->file.empty()) {
       if(!f->grain.empty() || f->spacing > 0.0) {
         throw shift::core::Exception(
-          prefix + "a fill is a file or a lattice (grain, min, max, "
+          prefix + "a fill is a file or a lattice (particle, min, max, "
                    "spacing), not both");
       }
       const std::string path = context_->FindFile(f->file, get_source());
@@ -450,8 +477,8 @@ void shift::core::force_module::Dem::Load() {
     }
     const auto found = std::find(names.begin(), names.end(), f->grain);
     if(found == names.end()) {
-      throw shift::core::Exception(prefix + "fill names grain '" + f->grain +
-                                   "', which is not among grains");
+      throw shift::core::Exception(prefix + "fill names particle '" + f->grain +
+                                   "', which is not among particles");
     }
     const uint32_t shape = static_cast<uint32_t>(found - names.begin());
     if(!(f->spacing > 0.0) || !(f->jitter >= 0.0) || !(f->jitter <= 0.5)) {
@@ -486,7 +513,7 @@ void shift::core::force_module::Dem::Load() {
     }
   }
   if(state_.size() == 0) {
-    throw shift::core::Exception(prefix + "fill places no grains");
+    throw shift::core::Exception(prefix + "fill places no particles");
   }
   /* the frozen particles, at rest */
   state_.frozen.resize(state_.size(), 0);
@@ -599,7 +626,7 @@ void shift::core::force_module::Dem::Load() {
     for(size_t g = 0; g < state_.size(); g++) {
       if(state_.IsFrozen(g)) {
         throw shift::core::Exception(
-          prefix + "frozen grains take contact_method \"smc\" only");
+          prefix + "frozen particles take contact_method \"smc\" only");
       }
     }
     if(device_ == "gpu" && nsc_solver_ == "gauss_seidel") {
@@ -792,7 +819,7 @@ void shift::core::force_module::Dem::Start() {
     triangles += b.triangles.size();
   }
   SHIFT_INFO("DEM " + get_name() + ": " + std::to_string(state_.size()) +
-             " grains, " + std::to_string(bodies_.size()) + " bodies of " +
+             " particles, " + std::to_string(bodies_.size()) + " bodies of " +
              std::to_string(triangles) + " triangles, substep " +
              std::to_string(step_) + " s on the " + device_ + ", " +
              (settings_.method == shift::core::dem::ContactMethod::kNsc
@@ -868,7 +895,7 @@ void shift::core::force_module::Dem::SaveIfDue(double t) {
   SaveGrains(path);
   saved_ = true;
   SHIFT_INFO("DEM " + get_name() + ": saved " +
-             std::to_string(state_.size()) + " grains at t = " +
+             std::to_string(state_.size()) + " particles at t = " +
              std::to_string(time_) + " s to " + path);
 }
 
@@ -951,7 +978,7 @@ void shift::core::force_module::Dem::SetGrains(
      state.velocity.size() != state.size() ||
      state.angular_velocity.size() != state.size()) {
     throw shift::core::Exception("DEM " + get_name() +
-                                 ": SetGrains needs the grains of the model, "
+                                 ": SetGrains needs the particles of the model, "
                                  "in their order");
   }
   state_ = state;

@@ -409,7 +409,7 @@ video:
    build/shift/main/shift impact.h5 --image section.png --time 1 \
      --view 90,15 --frame 0.02,0,-0.165,0.12 --section z-x,+,0
 
-For a model with the particles of a DEM, the *Grains colored by speed* box of
+For a model with the particles of a DEM, the *Particles colored by speed* box of
 the *Simulation* tab colors each particle by the speed :math:`v` of its center
 of mass, to show a wave moving through a bed. With *At rest below*
 :math:`v_r` and *Full at* :math:`v_f`, a particle is drawn at

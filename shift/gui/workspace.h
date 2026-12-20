@@ -210,7 +210,7 @@ public:
    * about axis 0, 1, 2 for x, y, z */
   void set_section(int plane, int side, double offset, int axis,
                    double angle);
-  /*! \brief color the particles of DEMs by their speed, as the Grains box of
+  /*! \brief color the particles of DEMs by their speed, as the Particles box of
    * the Simulation tab (Viewport::set_grain_speed_colors) */
   void set_grain_speed_colors(double full_speed, double least_opacity,
                               double rest_speed);

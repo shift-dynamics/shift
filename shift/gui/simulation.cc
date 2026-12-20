@@ -4184,7 +4184,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       if(count != int64_t(n) ||
          shapes != view.dem->get_initial_grains().template_index) {
         throw shift::core::Exception(error_prefix + path +
-                                     " does not match the grains of the "
+                                     " does not match the particles of the "
                                      "model");
       }
       DemRows& d = dem_rows[v];
@@ -4216,7 +4216,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     };
 
     if(logged_grains) {
-      ReportLoad("Reading the grains");
+      ReportLoad("Reading the particles");
     }
     std::lock_guard<std::mutex> lock(mutex_);
     for(size_t r = 0; r < rows; r++) {
@@ -4288,7 +4288,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     throw shift::core::Exception(error_prefix + e.getDetailMsg());
   }
   if(grain_records_ > 0 && grains_.empty()) {
-    SHIFT_WARNING("Log " + filename + ": it holds no grains of the DEM "
+    SHIFT_WARNING("Log " + filename + ": it holds no particles of the DEM "
                   "(/dem); they are shown as the model placed them");
   }
   if(has_results()) {

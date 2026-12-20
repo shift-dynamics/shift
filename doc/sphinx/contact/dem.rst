@@ -36,7 +36,7 @@ system of a vector, a subscript gives the frames from and to, and a value
 after a comma names a point.
 
 
-.. _dem_grains:
+.. _dem_particles:
 
 Particles
 ---------
@@ -1038,9 +1038,9 @@ In a model
      "materials": [{"name": "rock", "youngs_modulus": 1e8,
                     "poisson_ratio": 0.3, "restitution": 0.4,
                     "friction": 0.6, "rolling_resistance": 0.05}],
-     "grains": [{"name": "pebble", "radius": 0.01, "material": "rock",
+     "particles": [{"name": "pebble", "radius": 0.01, "material": "rock",
                  "mass": 0.011}],
-     "fill": [{"grain": "pebble", "min": [-0.5, -0.5, -0.5],
+     "fill": [{"particle": "pebble", "min": [-0.5, -0.5, -0.5],
                "max": [0.5, 0.5, -0.02], "spacing": 0.025, "jitter": 0.1}],
      "walls": [{"normal": [0, 0, -1], "offset": 0, "material": "rock"}],
      "bodies": [{"body": "bucket", "geometry": ["bucket_mesh"],
@@ -1055,7 +1055,7 @@ are the planes ``normal`` · :math:`\underline{p}` = ``offset``. The substep is
 ``step``, or ``step_fraction`` of the shorter of :eq:`eq:dem_rayleigh` and
 :eq:`eq:dem_collision_time` at ``max_speed``; ``margin``,
 ``max_neighbors`` and ``max_triangles`` are as above, and ``device`` is
-``"gpu"`` or ``"cpu"``. ``examples/dem/plate_on_grains.json`` drops a plate
+``"gpu"`` or ``"cpu"``. ``examples/dem/plate_on_particles.json`` drops a plate
 onto beads and clumps.
 
 

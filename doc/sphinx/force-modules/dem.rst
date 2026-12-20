@@ -17,9 +17,9 @@ described on the theory page :doc:`../contact/dem`.
     "materials": [{"name": "rock", "youngs_modulus": 1e8,
                    "poisson_ratio": 0.3, "restitution": 0.4,
                    "friction": 0.6, "rolling_resistance": 0.05}],
-    "grains": [{"name": "pebble", "radius": 0.01, "material": "rock",
+    "particles": [{"name": "pebble", "radius": 0.01, "material": "rock",
                 "mass": 0.011}],
-    "fill": [{"grain": "pebble", "min": [-0.5, -0.5, -0.5],
+    "fill": [{"particle": "pebble", "min": [-0.5, -0.5, -0.5],
               "max": [0.5, 0.5, -0.02], "spacing": 0.025, "jitter": 0.1}],
     "walls": [{"normal": [0, 0, -1], "offset": 0, "material": "rock"}],
     "bodies": [{"body": "bucket", "geometry": ["bucket_mesh"],
@@ -28,22 +28,22 @@ described on the theory page :doc:`../contact/dem`.
 Positions and directions are in the inertial frame, and gravity is the
 model's.
 
-.. _dem_grain_shapes:
+.. _dem_particle_shapes:
 
 Particle shapes
 ---------------
 
-.. figure:: ../images/examples/dem_grain_shapes.jpg
+.. figure:: ../images/examples/dem_particle_shapes.jpg
    :width: 100%
 
    The three kinds of particle, from left to right: a sphere, a clump of 12
    spheres and a convex hull, resting on a floor
-   (:source:`examples/dem/grain_shapes.json`). The clump's spheres fill the
+   (:source:`examples/dem/particle_shapes.json`). The clump's spheres fill the
    hull of the same rock and have its mass and inertia.
 
-Each of ``grains`` names a shape of particle, which ``fill`` places many times.
-A shape is one of three kinds; one model can mix all three, and each kind
-touches the others.
+Each of ``particles`` names a shape of particle, which ``fill`` places many
+times. A shape is one of three kinds; one model can mix all three, and each
+kind touches the others.
 
 **A sphere** has a ``radius``, a ``material``, and a ``mass`` (or a
 ``density`` for it). It is the cheapest particle: one contact per pair, the
@@ -64,7 +64,7 @@ clump's. Each sphere touches as a sphere, so a clump takes both contact
 methods, SMC and NSC, and approximates any shape, convex or not, with
 enough spheres. Its surface is lumpy, and its smallest spheres set the
 substep. ``mesh`` names a mesh file that the viewer draws in place of the
-spheres, in the same coordinates (see :ref:`dem_grains`).
+spheres, in the same coordinates (see :ref:`dem_particles`).
 
 .. code:: javascript
 
@@ -100,7 +100,7 @@ Choose the kind by what the particles' shape must do:
   need NSC.
 
 The mass and inertia in the model file are the particle's own, as for a body
-(see :ref:`dem_grains`); *Shift* does not compute them from a density for a
+(see :ref:`dem_particles`); *Shift* does not compute them from a density for a
 clump or a hull. To make them, ``shift::core::dem::Template::OfHull`` in C++
 takes the points of a hull and a density and returns the hull in its
 principal axes with its mass and inertia; ``Template::ClumpOfHull`` fills
@@ -352,9 +352,10 @@ take 640 MB; lengthen ``time_step`` for long runs of many particles. Playback
 interpolates the particles between output times. **Run** continues from the
 particles shown, without the history of their contacts (the tangential spring of
 each contact starts again from zero), and **Reset** returns them to where the
-``fill`` placed them. An HDF5 log does not hold the particles, so playing back a
-log draws them where they were placed. The walls are not drawn; give the fixed
-body mesh geometry to show a container.
+``fill`` placed them. An HDF5 log holds the particles of each row (see
+:doc:`../logging/logging`), which the viewer plays back; a log without them
+shows the particles where they were placed. The walls are not drawn; give the
+fixed body mesh geometry to show a container.
 
 Parameters
 ----------
@@ -373,7 +374,9 @@ Each of ``pairs``:
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemMaterialPair::DeclareParameters
 
-Each of ``grains``, a sphere, a clump of ``spheres`` or a ``hull``:
+Each of ``particles``, a sphere, a clump of ``spheres`` or a ``hull`` (the
+former names of the keys, ``grains`` here and ``grain`` in ``fill``, are still
+read):
 
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemGrain::DeclareParameters
@@ -398,9 +401,9 @@ Each of ``fill``, ``frozen``, ``walls`` and ``bodies``:
 Examples and tests
 ------------------
 
-* :source:`examples/dem/plate_on_grains.json`: a plate on a vertical slide
+* :source:`examples/dem/plate_on_particles.json`: a plate on a vertical slide
   drops onto a bed of beads and clumps and comes to rest on it.
-* :source:`examples/dem/grain_shapes.json`: a sphere, a clump and a convex
+* :source:`examples/dem/particle_shapes.json`: a sphere, a clump and a convex
   hull side by side on a floor (the figure above).
 * :source:`test/dem/test_dem.cc` (the particles alone and against bodies whose
   motion is given: restitution, Hertz's overlap, rolling, momentum, a sphere

@@ -954,13 +954,13 @@ QWidget* shift::gui::Workspace::AddSectionBox() {
 
 QWidget* shift::gui::Workspace::AddGrainBox() {
   auto& panel = grain_panel_;
-  panel.group_box = new QGroupBox("Grains colored by speed");
+  panel.group_box = new QGroupBox("Particles colored by speed");
   panel.group_box->setCheckable(true);
   panel.group_box->setChecked(false);
   panel.group_box->setToolTip(
-    "color the grains of the DEM by their speed, to see a wave move through "
-    "a bed: grains at rest in the color at 0 of the color map of Edit > "
-    "Settings > Flexible Bodies, and seen through; faster grains in the "
+    "color the particles of the DEM by their speed, to see a wave move through "
+    "a bed: particles at rest in the color at 0 of the color map of Edit > "
+    "Settings > Flexible Bodies, and seen through; faster particles in the "
     "colors further along it, and more opaque");
   auto* layout = new QGridLayout(panel.group_box);
   layout->addWidget(new QLabel("Full at"), 0, 0);
@@ -972,7 +972,7 @@ QWidget* shift::gui::Workspace::AddGrainBox() {
   panel.full_speed->setSuffix(" /s");
   panel.full_speed->setToolTip(
     "the speed, in the model's units of length per second, from which a "
-    "grain is drawn opaque, in the color at 1 of the color map");
+    "particle is drawn opaque, in the color at 1 of the color map");
   layout->addWidget(panel.full_speed, 0, 1);
   layout->addWidget(new QLabel("At rest below"), 1, 0);
   panel.rest_speed = new QDoubleSpinBox;
@@ -982,8 +982,8 @@ QWidget* shift::gui::Workspace::AddGrainBox() {
   panel.rest_speed->setValue(0.0);
   panel.rest_speed->setSuffix(" /s");
   panel.rest_speed->setToolTip(
-    "grains slower than this speed (model length units per second) are "
-    "drawn as at rest, so that grains that settle or creep do not hide a "
+    "particles slower than this speed (model length units per second) are "
+    "drawn as at rest, so that particles that settle or creep do not hide a "
     "wave; the colors run from it to the speed of Full at");
   layout->addWidget(panel.rest_speed, 1, 1);
   layout->addWidget(new QLabel("Opacity at rest"), 2, 0);
@@ -993,7 +993,7 @@ QWidget* shift::gui::Workspace::AddGrainBox() {
   panel.least_opacity->setSingleStep(0.01);
   panel.least_opacity->setValue(0.05);
   panel.least_opacity->setToolTip(
-    "the opacity of a grain at rest: 0 hides it, 1 draws it opaque");
+    "the opacity of a particle at rest: 0 hides it, 1 draws it opaque");
   layout->addWidget(panel.least_opacity, 2, 1);
   layout->setColumnStretch(1, 1);
   connect(panel.group_box, &QGroupBox::toggled, this,

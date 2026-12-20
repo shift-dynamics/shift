@@ -770,14 +770,14 @@ TEST(WorkspaceTree, GrainBoxColorsGrainsBySpeed) {
   shift::gui::Workspace workspace;
   QGroupBox* box = nullptr;
   for(QGroupBox* b : workspace.findChildren<QGroupBox*>()) {
-    if(b->title() == "Grains colored by speed") {
+    if(b->title() == "Particles colored by speed") {
       box = b;
     }
   }
   ASSERT_TRUE(box);
   QString error;
   ASSERT_TRUE(workspace.Open(
-    QString(SHIFT_EXAMPLES_DIR) + "/dem/grain_shapes.json", &error))
+    QString(SHIFT_EXAMPLES_DIR) + "/dem/particle_shapes.json", &error))
     << error.toStdString();
   EXPECT_FALSE(box->isHidden());
   const shift::gui::Viewport* viewport = workspace.get_viewport();

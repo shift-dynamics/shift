@@ -431,7 +431,7 @@ void shift::core::logger::HDF5::AppendDemLogs() {
     if(s.size() != log.grains) {
       throw shift::core::Exception("HDF5 logger: DEM " +
                                    log.dem->get_name() +
-                                   " changed its number of grains");
+                                   " changed its number of particles");
     }
     const size_t n = log.grains;
     log.positions.resize(3 * n);

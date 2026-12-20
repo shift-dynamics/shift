@@ -137,7 +137,7 @@ static void WriteModel(const std::string& path, const Options& o,
                     "poisson_ratio": )" << Number(o.poisson_ratio)
     << R"(, "restitution": )" << Number(o.restitution) << R"(,
                     "friction": )" << Number(o.friction) << R"(}],
-     "grains": [
+     "particles": [
 )";
   for(size_t k = 0; k < rocks.size(); k++) {
     const auto& t = rocks[k];
@@ -148,7 +148,7 @@ static void WriteModel(const std::string& path, const Options& o,
       << (k + 1 < rocks.size() ? ",\n" : "\n");
   }
   f << R"(     ],
-     "fill": [{"file": "grains.csv"}]}]
+     "fill": [{"file": "particles.csv"}]}]
   }]
 }
 )";
@@ -466,7 +466,7 @@ static void Write(Options o) {
       state.velocity[g][k] = static_cast<float>(velocity[g][k] - momentum[k]);
     }
   }
-  shift::core::dem::WriteGrains((fs::path(o.output) / "grains.csv").string(),
+  shift::core::dem::WriteGrains((fs::path(o.output) / "particles.csv").string(),
                                 state, names);
   /* the fastest collisions: a rock falling onto the whole mass gathered as
   densely as the rocks, from the edge, with room to spare */
@@ -545,7 +545,7 @@ int main(int argc, char** argv) {
   }
   if(args["help"] || !args["output"]) {
     std::cerr << "usage: dem-gravity-cloud --output DIRECTORY [options]\n\n"
-                 "writes gravity_cloud.json, grains.csv and rocks/ of a "
+                 "writes gravity_cloud.json, particles.csv and rocks/ of a "
                  "cloud of rocks that falls\ntogether under its own gravity "
                  "into a spinning rubble pile\n\n"
               << parser;

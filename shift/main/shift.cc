@@ -324,7 +324,7 @@ int main(int argc, char* argv[]) {
      "z-x,+,0.01 or x-y,-,0,x,30",
      "PLANE,SIDE,OFFSET[,AXIS,ANGLE]"},
     {"grain-speed",
-     "color the grains of DEMs by their speed, as the Grains box of the "
+     "color the particles of DEMs by their speed, as the Particles box of the "
      "Simulation tab: opaque, in the color at 1 of the color map, from "
      "FULL (model length units per second) on; at rest, and slower than "
      "REST (default 0), seen through with OPACITY (default 0.05)",

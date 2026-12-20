@@ -96,7 +96,7 @@ public:
   virtual ~DemGrain() {}
 
   static const std::string get_array_key() {
-    return "grains";
+    return "particles";
   }
 
   std::string name;
@@ -125,6 +125,9 @@ public:
   static const std::string get_array_key() {
     return "fill";
   }
+
+  /*! \brief read the parameters; particle by its former key, grain, too */
+  virtual void ReadJSON(Json::Value& json_value) override;
 
   std::string file;
   std::string grain;
@@ -258,9 +261,9 @@ that reaches save_time, or the end of the simulation if save_time is 0.
  "materials": [{"name": "rock", "youngs_modulus": 1e8, "poisson_ratio": 0.3,
                 "restitution": 0.4, "friction": 0.6,
                 "rolling_resistance": 0.05}],
- "grains": [{"name": "pebble", "radius": 0.01, "material": "rock",
+ "particles": [{"name": "pebble", "radius": 0.01, "material": "rock",
              "mass": 0.011}],
- "fill": [{"grain": "pebble", "min": [-0.5, -0.5, -0.5],
+ "fill": [{"particle": "pebble", "min": [-0.5, -0.5, -0.5],
            "max": [0.5, 0.5, -0.02], "spacing": 0.025, "jitter": 0.1}],
  "walls": [{"normal": [0, 0, -1], "offset": 0, "material": "rock"}],
  "bodies": [{"body": "bucket", "geometry": ["bucket_mesh"],
@@ -278,6 +281,9 @@ public:
     DeclareParameters();
   }
   virtual ~Dem() override;
+
+  /*! \brief read the parameters; particles by its former key, grains, too */
+  virtual void ReadJSON(Json::Value& json_value) override;
 
   static std::unique_ptr<Dem> Create();
 

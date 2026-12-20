@@ -38,7 +38,7 @@ static const uint32_t kForces[] =
 #include "shift/core/dem/dem_forces.comp.inc"
   ;
 static const uint32_t kGrains[] =
-#include "shift/core/dem/dem_grains.comp.inc"
+#include "shift/core/dem/dem_particles.comp.inc"
   ;
 
 static const uint32_t kTriangles[] =
@@ -81,7 +81,7 @@ static const uint32_t kNscFinish[] =
 #include "shift/core/dem/nsc_finish.comp.inc"
   ;
 static const uint32_t kNscGrains[] =
-#include "shift/core/dem/nsc_grains.comp.inc"
+#include "shift/core/dem/nsc_particles.comp.inc"
   ;
 #endif
 
@@ -793,7 +793,7 @@ void shift::core::dem::GpuSolver::CheckFlags(const uint32_t* flags) {
   }
   if((flags[1] & 32u) != 0u) {
     throw shift::core::Exception(
-      "DEM: the walk of the tree of the grains' gravity needs more room "
+      "DEM: the walk of the tree of the particles' gravity needs more room "
       "than it has (" + std::to_string(kGravityStackRoom) + " nodes)");
   }
   if((flags[1] & 4u) != 0u) {

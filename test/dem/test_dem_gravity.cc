@@ -329,7 +329,7 @@ TEST(DemGravity, CloudFallsTogetherOnGpuAsOnCpu) {
   double p0[3], l0[3], p1[3], l1[3];
   Momentum(state, templates, p0, l0);
   Momentum(b, templates, p1, l1);
-  std::printf("%zu grains, %ld steps falling: moved %.3g m, CPU and GPU "
+  std::printf("%zu particles, %ld steps falling: moved %.3g m, CPU and GPU "
               "differ by %.3g m; L_z %.6g -> %.6g\n",
               state.size(), falling, moved, difference, l0[2], l1[2]);
   EXPECT_GT(moved, 3e-3);
@@ -564,7 +564,7 @@ TEST(DemSpeed, GravityTree) {
       shift::core::dem::Settings settings = Space(1.0f);
       settings.self_gravity.opening = opening;
       const double with = seconds_of(settings);
-      std::printf("%zu grains, opening %.1f: %.2f ms an evaluation (steps "
+      std::printf("%zu particles, opening %.1f: %.2f ms an evaluation (steps "
                   "%.2f ms without gravity)\n",
                   n, opening, 1e3 * (with - without), 1e3 * without);
     }

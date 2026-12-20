@@ -85,7 +85,7 @@ static void Report(const std::string& model, const std::string& grains_file,
                                            w[2] * w[2])));
   }
   const size_t moving = grains.size() - frozen;
-  std::printf("%zu grains, %zu frozen; speed at most %.3g m/s, rms %.3g m/s; "
+  std::printf("%zu particles, %zu frozen; speed at most %.3g m/s, rms %.3g m/s; "
               "spin at most %.3g rad/s; kinetic energy %.3g J\n",
               grains.size(), frozen, fastest,
               moving ? std::sqrt(squares / moving) : 0.0, spin, energy);
@@ -132,7 +132,7 @@ int main(int argc, char** argv) {
   argagg::parser parser{
     {{"help", {"-h", "--help"}, "show this help message and exit", 0},
      {"grains", {"--grains"},
-      "file of grains to report on, saved by a model of the same rocks; by "
+      "file of particles to report on, saved by a model of the same rocks; by "
       "default those the model starts from",
       1},
      {"fraction", {"--fraction"},

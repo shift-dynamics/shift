@@ -42,7 +42,7 @@ The models
 ----------
 
 ``asteroid-bed`` turns each rock at random and places the rocks apart, the
-largest first, in a column over the bed's floor (``grains.csv``,
+largest first, in a column over the bed's floor (``particles.csv``,
 ``shift::core::dem::PlaceGrains``). Then four models, each filled from
 the particles the one before saved:
 

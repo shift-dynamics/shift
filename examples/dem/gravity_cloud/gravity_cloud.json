@@ -31,7 +31,7 @@
      "materials": [{"name": "rock", "youngs_modulus": 10000000,
                     "poisson_ratio": 0.3, "restitution": 0.5,
                     "friction": 0.5}],
-     "grains": [
+     "particles": [
       {"name": "rock_0_00", "material": "rock", "hull": "rocks/rock_0_00.obj",
        "mass": 130899.664, "inertia": [272432.562, 474779.25, 633187.125]},
       {"name": "rock_0_01", "material": "rock", "hull": "rocks/rock_0_01.obj",
@@ -97,6 +97,6 @@
       {"name": "rock_3_07", "material": "rock", "hull": "rocks/rock_3_07.obj",
        "mass": 1393820, "inertia": [18415942, 19805862, 33010254]}
      ],
-     "fill": [{"file": "grains.csv"}]}]
+     "fill": [{"file": "particles.csv"}]}]
   }]
 }

@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
   }
   if(args["help"] || args.pos.size() != 3) {
     std::cerr << "usage: asteroid-rest MODEL.json INPUT.csv OUTPUT.csv\n\n"
-                 "writes the grains of INPUT.csv, saved by a model of the "
+                 "writes the particles of INPUT.csv, saved by a model of the "
                  "rocks of MODEL.json, to\nOUTPUT.csv at rest\n\n"
               << parser;
     return args["help"] ? EXIT_SUCCESS : EXIT_FAILURE;

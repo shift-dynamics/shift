@@ -1,5 +1,5 @@
-# grains of the DEM: shape, position (m), orientation (unit quaternion, scalar last), velocity (m/s), angular velocity in principal axes (rad/s)
-grain,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz
+# particles of the DEM: shape, position (m), orientation (unit quaternion, scalar last), velocity (m/s), angular velocity in principal axes (rad/s)
+particle,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz
 rock_3_01,46.537605656385637,-3.4585929066013437,-2.6741551194640323,0.453267008,-0.041391708,0.531494737,-0.714387238,9.59316676e-05,0.00109689613,0.000124278711,0,0,0
 rock_3_00,-8.4189881649086402,118.21760350676419,11.309811409859883,-0.366724789,-0.566806495,0.641145825,0.36493206,-0.00293868175,-0.000215558583,-0.000105372426,0,0,0
 rock_3_04,-1.8311290560339515,-31.186396155410318,62.636488316940863,-0.278165549,-0.544148147,-0.0310215093,0.790926278,0.000804410665,-9.85362421e-05,0.000102270358,0,0,0
