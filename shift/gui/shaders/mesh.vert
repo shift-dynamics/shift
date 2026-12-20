@@ -10,7 +10,7 @@ layout(location = 4) in vec4 in_model_1;
 layout(location = 5) in vec4 in_model_2;
 layout(location = 6) in vec4 in_model_3;
 // per instance: the color (sRGB) and opacity it is drawn with in place of
-// its material's, as a grain colored by its speed; w = 0 for none
+// its material's, as a particle colored by its speed; w = 0 for none
 layout(location = 7) in vec4 in_tint;
 
 layout(location = 0) out vec3 world_position;

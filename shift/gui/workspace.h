@@ -210,7 +210,7 @@ public:
    * about axis 0, 1, 2 for x, y, z */
   void set_section(int plane, int side, double offset, int axis,
                    double angle);
-  /*! \brief color the grains of DEMs by their speed, as the Grains box of
+  /*! \brief color the particles of DEMs by their speed, as the Grains box of
    * the Simulation tab (Viewport::set_grain_speed_colors) */
   void set_grain_speed_colors(double full_speed, double least_opacity,
                               double rest_speed);
@@ -281,7 +281,7 @@ private:
   void UpdateFollow();
   QWidget* AddSectionBox();
   QWidget* AddGrainBox();
-  /*! \brief apply the grain box to the viewport
+  /*! \brief apply the particle box to the viewport
    * (Viewport::set_grain_speed_colors) */
   void UpdateGrainColors();
   /*! \brief apply the section box to the viewport (Viewport::set_section) */
@@ -666,8 +666,8 @@ private:
     QDoubleSpinBox* angle = nullptr; /*!< degrees */
   } section_panel_;
 
-  /* the grains of DEMs colored by their speed, shown with models that have
-   * grains */
+  /* the particles of DEMs colored by their speed, shown with models that have
+   * particles */
   struct {
     QGroupBox* group_box = nullptr; /*!< checked: colored by their speed */
     QDoubleSpinBox* full_speed = nullptr;

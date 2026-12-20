@@ -690,7 +690,7 @@ steel (``steel_base_color.png``, ``steel_roughness.png``,
 ``concrete``, ``concrete_wall``, ``cracked_sand``, ``grass`` and
 ``pebbles``, each a ``.jpg`` color image with ``_normal`` and
 ``_specular`` maps), and rock (``rock.jpg`` and ``rock_normal.jpg``, Poly
-Haven's *Rock Boulder Dry*, CC0), which the viewer draws the grains of a DEM
+Haven's *Rock Boulder Dry*, CC0), which the viewer draws the particles of a DEM
 with. Terrains name them the same way, e.g.
 ``"texture_filename": "qrc:/textures/asphalt.jpg"``. A mesh without
 texture coordinates, as many OBJ files are, takes images with

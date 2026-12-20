@@ -61,7 +61,7 @@ uint Next() {
 void Write(uint c, vec3 n, float bias, float mu, float rolling, vec3 la,
            uint a, vec3 lb, uint b, vec3 lc, uint body, vec3 vb, uint sphere,
            vec3 wb, uint kept) {
-  /* the contacts of each grain and body, for mass splitting: integer
+  /* the contacts of each particle and body, for mass splitting: integer
   sums, the same in any order */
   if(splitting != 0u) {
     atomicAdd(grain_contacts[a], 1u);

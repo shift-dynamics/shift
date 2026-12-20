@@ -3,7 +3,7 @@
 
 layout(local_size_x = 128) in;
 
-// Tree 1: the least and greatest anchor cells of the grains along each
+// Tree 1: the least and greatest anchor cells of the particles along each
 // axis (integer minima and maxima, the same in any order), into bounds,
 // which start at the greatest and least ints
 

@@ -4,7 +4,7 @@
 layout(local_size_x = 128) in;
 
 // DEM pass 1: each sphere's center, arm, velocity and angular velocity from
-// its grain; a new search when it has moved half the margin since the last
+// its particle; a new search when it has moved half the margin since the last
 
 #include "dem_common.glsl"
 

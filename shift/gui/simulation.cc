@@ -407,7 +407,7 @@ static void AddTriangles(
     const auto& a = vertices[t[0]];
     const auto& b = vertices[t[1]];
     const auto& c = vertices[t[2]];
-    /* the normal divided by its length, which for a grain a few millimeters
+    /* the normal divided by its length, which for a particle a few millimeters
     across is twice an area of the order of 1e-5 m^2 (QVector3D::normalized()
     returned zero below 1e-5, and the face was drawn black); a triangle of no
     area is left out */
@@ -439,14 +439,14 @@ static void AddTriangles(
   }
 }
 
-/* the tints of the rock texture of the shapes of grains, in turn, so that
+/* the tints of the rock texture of the shapes of particles, in turn, so that
 neighboring shapes differ as stones of one bed do: pale, buff, gray, tan,
 dark gray, brown */
 static const float kGrainTints[][3] = {
   {0.85f, 0.84f, 0.82f}, {0.80f, 0.74f, 0.64f}, {0.62f, 0.62f, 0.63f},
   {0.74f, 0.68f, 0.58f}, {0.48f, 0.47f, 0.46f}, {0.64f, 0.56f, 0.47f}};
 
-/* the pose of a grain: its principal axes at its center of mass */
+/* the pose of a particle: its principal axes at its center of mass */
 static ksl_SE3f_t GrainPose(const double position[3],
                             const float orientation[4]) {
   /* scalar last, as KSL's; in double precision, as KSL's single precision
@@ -1372,7 +1372,7 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
 }
 
 /* the particles of an SPH soil: a sphere of the particles' volume, s^3,
-of the color of earth, darker than the terrain's so that the grains show */
+of the color of earth, darker than the terrain's so that the particles show */
 static int AddParticles(const shift::core::terrain::Sph& sph,
                         shift::gui::Scene& scene) {
   shift::gui::SceneParticles particles;
@@ -1944,7 +1944,7 @@ void shift::gui::Simulation::LoadModel(
       scene_.terrains[mesh.terrain].deformable;
     mesh_bvhs_[m] = BuildSceneMeshBvh(mesh, deformable || mesh.deformable);
   }
-  /* the grains, their poses after the bodies' */
+  /* the particles, their poses after the bodies' */
   dem_views_.clear();
   grain_records_ = 0;
   for(auto module : context_->get_active_force_modules()) {
@@ -1995,7 +1995,7 @@ void shift::gui::Simulation::Run() {
     context_->UpdateDHVA();
     RestartTerrains(false);
   }
-  /* the grains shown, or, without results, those the DEM holds */
+  /* the particles shown, or, without results, those the DEM holds */
   RestartGrains(false);
   ClearResults();
 
@@ -2030,7 +2030,7 @@ void shift::gui::Simulation::Observe(double time,
     std::lock_guard<std::mutex> lock(mutex_);
     knot = times_.empty() || time > times_.back();
   }
-  /* the grains, read from the solver (from the GPU) without the lock; the
+  /* the particles, read from the solver (from the GPU) without the lock; the
   worker alone adds knot points */
   std::vector<GrainRecord> grains;
   if(knot && grain_records_ > 0) {
@@ -2424,7 +2424,7 @@ void shift::gui::Simulation::ShowContextState() {
       view.changed = view.changed || stress_peak_;
     }
   }
-  /* the grains the DEM holds: the worker is not running */
+  /* the particles the DEM holds: the worker is not running */
   shift::core::dem::State state;
   for(const auto& view : dem_views_) {
     view.dem->GetGrains(state);
@@ -2439,7 +2439,7 @@ void shift::gui::Simulation::UpdatePoses(
   poses_.time = shown_time_;
   poses_.lights = shown_lights_;
   poses_.overlay = shown_overlay_;
-  // the grains' poses after the bodies' stay as they are
+  // the particles' poses after the bodies' stay as they are
   poses_.bodies.resize(bodies_.size() + size_t(scene_.grain_count));
   for(size_t i = 0; i < bodies_.size(); i++) {
     if(bodies_[i] == context_->get_fixed_body()) {
@@ -3671,14 +3671,14 @@ bool shift::gui::Simulation::HasShownUpdates() {
   return false;
 }
 
-// ------------------------------------------------------------ grains
+// ------------------------------------------------------------ particles
 
 /*!
-The shapes of the grains become one mesh each, their spheres together in
-the grain's principal axes, or their mesh (Template::mesh_vertices, a
-hull's own triangles or a file's), flat shaded; the grains are instances of them, grouped by
-shape (Scene::instances are contiguous by mesh), and their poses follow the
-bodies' and the grains of the views before
+The shapes of the particles become one mesh each, their spheres together in
+the particle's principal axes, or their mesh (Template::mesh_vertices, a
+hull's own triangles or a file's), flat shaded; the particles are instances of
+them, grouped by shape (Scene::instances are contiguous by mesh), and their poses follow the
+bodies' and the particles of the views before
 */
 void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem,
                                         TextureLoader& textures) {
@@ -3707,7 +3707,7 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem,
       }
     }
     /* a photograph of rock (Poly Haven's Rock Boulder Dry, CC0) projected
-    along the grain's axes, about one tile across the grain */
+    along the particle's axes, about one tile across the particle */
     const float* tint = kGrainTints[t % std::size(kGrainTints)];
     mesh.albedo = ksl_vec3f(tint[0], tint[1], tint[2]);
     mesh.roughness = 0.9f;
@@ -3749,7 +3749,7 @@ void shift::gui::Simulation::ShowGrains(
   poses_changed_ = true;
 }
 
-/* the state of the grain at fraction p from a to b: the positions and
+/* the state of the particle at fraction p from a to b: the positions and
 velocities linearly, the orientation normalized, along the shorter way */
 static void Interpolate(const double a_position[3], const float a_q[4],
                         const double b_position[3], const float b_q[4],
@@ -3837,8 +3837,8 @@ bool shift::gui::Simulation::ShownGrains(const DemView& view,
 }
 
 /*!
-Without grains recorded at the time shown (no run made yet, the context's
-own state after jogging, or a log), the grains the DEM holds start over:
+Without particles recorded at the time shown (no run made yet, the context's
+own state after jogging, or a log), the particles the DEM holds start over:
 those it was set to, or where its last run left them
 */
 void shift::gui::Simulation::RestartGrains(bool reset) {
@@ -4154,7 +4154,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       }
     }
 
-    /* the grains of the DEMs, row by row; a log older than their logging
+    /* the particles of the DEMs, row by row; a log older than their logging
     holds none, and they are shown as the model placed them */
     struct DemRows {
       H5::DataSet position, orientation, velocity, angular_velocity;

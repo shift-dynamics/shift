@@ -207,13 +207,13 @@ public:
   float get_section_offset() const {
     return section_offset_;
   }
-  /*! \brief color the grains of DEMs by their speed, to see a wave move
-   * through a bed: a grain at rest is drawn in the color at 0 of the
+  /*! \brief color the particles of DEMs by their speed, to see a wave move
+   * through a bed: a particle at rest is drawn in the color at 0 of the
    * color map of the stresses (set_color_map), and seen through, at
-   * least_opacity, as are the grains slower than rest_speed (which settle
-   * or creep); faster grains in the colors further along it, more opaque,
+   * least_opacity, as are the particles slower than rest_speed (which settle
+   * or creep); faster particles in the colors further along it, more opaque,
    * up to the color at 1, opaque, from full_speed on (speeds in the
-   * model's units of length per second). Grains this colors are drawn
+   * model's units of length per second). Particles this colors are drawn
    * untextured, by both the rasterizer and the ray tracer. */
   void set_grain_speed_colors(bool enabled, float full_speed,
                               float least_opacity, float rest_speed = 0.f);
@@ -606,10 +606,10 @@ private:
     /*! indices into Scene::instances, square after square */
     std::vector<uint32_t> cell_instances;
     /*! of the instances of each level, how many of the first are drawn
-     * hiding what is behind them; the others, after them, are grains
+     * hiding what is behind them; the others, after them, are particles
      * colored by their speed seen through (set_grain_speed_colors) */
     std::vector<uint32_t> level_solid;
-    /*! the mesh of grains (Scene::grain_count) */
+    /*! the mesh of particles (Scene::grain_count) */
     bool grains = false;
   };
 
@@ -763,9 +763,9 @@ private:
   void UpdateEnvironment();
   /*! \brief the floor's axes and origin, a column major 4x4 matrix */
   void CopyFloorFrame(float out[16]) const;
-  /*! \brief the color (sRGB) and opacity of a grain colored by its speed
+  /*! \brief the color (sRGB) and opacity of a particle colored by its speed
    * (set_grain_speed_colors); false for any other instance, or with the
-   * grains not colored */
+   * particles not colored */
   bool GrainTint(const Scene& scene, const SceneInstance& instance,
                  float tint[4]) const;
   /*! the section's normal and offset (set_section), or zeros */

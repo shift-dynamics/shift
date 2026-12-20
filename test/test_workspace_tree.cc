@@ -761,8 +761,8 @@ TEST(WorkspaceTree, SectionBoxCutsTheModels) {
   EXPECT_FALSE(viewport->get_section_enabled());
 }
 
-/* the grains box of the Simulation tab is shown for a model with the grains
- * of a DEM, and colors them by their speed (Viewport::
+/* the particles box of the Simulation tab is shown for a model with the
+ * particles of a DEM, and colors them by their speed (Viewport::
  * set_grain_speed_colors) */
 TEST(WorkspaceTree, GrainBoxColorsGrainsBySpeed) {
   EnsureWorkspaceApplication();
@@ -792,7 +792,7 @@ TEST(WorkspaceTree, GrainBoxColorsGrainsBySpeed) {
   box->setChecked(false);
   EXPECT_FALSE(viewport->get_grain_speed_colors());
 
-  // a model without grains: no box
+  // a model without particles: no box
   ASSERT_TRUE(workspace.Open(
     QString(SHIFT_EXAMPLES_DIR) + "/force_modules/gear_mesh.json", &error))
     << error.toStdString();

@@ -1,10 +1,10 @@
 /* the DEM in a model (force_module::Dem): a plate on a vertical slide rests
-on a layer of grains, carried by them (DemModel.PlateRestsOnGrains, the
+on a layer of particles, carried by them (DemModel.PlateRestsOnGrains, the
 short run of the regular tests); as the benchmark dem_heavy (test/meson.build),
-the plate drops onto a bed of grains in a box of walls and comes to rest on
+the plate drops onto a bed of particles in a box of walls and comes to rest on
 it, the GPU giving what the CPU does, and a wedge, the convex hull of its
 mesh, splits a bed; and, as benchmarks (DemSpeed), a rock thrown into
-186,000 grains and a million grains falling into place. */
+186,000 particles and a million particles falling into place. */
 
 #include <algorithm>
 #include <array>
@@ -33,7 +33,7 @@ static const char* kLattice =
        "max": [0.022, 0.022, 0], "spacing": 0.011, "jitter": 0.05,
        "seed": 7}])";
 
-/* grains of radius 5 mm, by default (fill) 4 by 4 by 2 on a lattice of
+/* particles of radius 5 mm, by default (fill) 4 by 4 by 2 on a lattice of
 11 mm in a box of 6 cm with its floor at z = 0 (z down); a plate of mass,
 5 cm square and 1 cm thick, its bottom at z = -0.03, on a vertical slide;
 run for time_span, in steps of at most hmax; extra adds parameters to the
@@ -111,16 +111,17 @@ static shift::core::force_module::Dem* GetDem(shift::core::Context& context) {
   return nullptr;
 }
 
-/* the plate falls onto the grains and settles: over the run the grains'
+/* the plate falls onto the particles and settles: over the run the particles'
 impulse on it is its weight's but for its momentum at the end; it ends at
-rest on the top layer, which is 2 grains high, and the grains stay in the
+rest on the top layer, which is 2 particles high, and the particles stay in the
 box (on the CPU) */
 static void PlateSettles(const std::string& device,
                          const std::string& extra = "") {
   const double mass = 0.1, time_span = 0.5;
   shift::core::Context context;
-  /* the grains' load is a step behind: the integrator's steps no longer than
-  a substep, or the plate rattles on the grains (at 1e-4 s, 0.1 to 0.2 m/s) */
+  /* the particles' load is a step behind: the integrator's steps no longer than
+  a substep, or the plate rattles on the particles (at 1e-4 s, 0.1 to 0.2 m/s)
+  */
   const double hmax = 4e-5;
   LoadPlateOnGrains(context, device, mass, time_span, hmax, kLattice, extra);
   const auto start = std::chrono::steady_clock::now();
@@ -166,16 +167,16 @@ static void PlateSettles(const std::string& device,
               1e3 * velocity.lin.z, -impulse.lin.z, expected);
   EXPECT_GT(dem->get_time(), time_span - 2.0 * dem->get_step() - 0.01);
   EXPECT_NEAR(-impulse.lin.z, expected, 0.03 * expected);
-  /* NSC: up to 2 %, the plate free in the grains' step, its slide holding
+  /* NSC: up to 2 %, the plate free in the particles' step, its slide holding
   it a step later */
   const double sideways = extra.empty() ? 0.01 : 0.02;
   EXPECT_LT(std::abs(impulse.lin.x), sideways * expected);
   EXPECT_LT(std::abs(impulse.lin.y), sideways * expected);
   EXPECT_LT(std::abs(velocity.lin.z), 0.02);
-  /* on the top grains: their centers a radius below the plate, less the
+  /* on the top particles: their centers a radius below the plate, less the
   overlaps */
   EXPECT_NEAR(bottom, highest - 0.005, 0.002);
-  /* two layers: the top grains below 2 diameters */
+  /* two layers: the top particles below 2 diameters */
   EXPECT_GT(highest, -0.02 - 0.002);
   EXPECT_LT(widest, 0.03);
 }
@@ -184,17 +185,17 @@ TEST(DemModel, PlateSettlesOnGrains) {
   PlateSettles("cpu");
 }
 
-/* the same with non-smooth contact: the plate rests on the grains, carried
+/* the same with non-smooth contact: the plate rests on the particles, carried
 by them, as with smooth contact */
 TEST(DemModel, NscPlateSettlesOnGrains) {
   PlateSettles("cpu", R"("contact_method": "nsc",)");
 }
 
-/* the short run of the regular tests: one layer of 4 by 4 grains resting
+/* the short run of the regular tests: one layer of 4 by 4 particles resting
 on the floor, apart, and the plate starting on them, its bottom on their
-tops (lift -0.02 m); over 0.05 s the grains carry the plate's weight, but
+tops (lift -0.02 m); over 0.05 s the particles carry the plate's weight, but
 for its momentum at the end, straight up, and it stays on them at rest, the
-grains where they were */
+particles where they were */
 TEST(DemModel, PlateRestsOnGrains) {
   const double mass = 0.1, time_span = 0.05, lift = -0.02;
   const std::string layer =
@@ -244,13 +245,13 @@ TEST(DemModel, PlateRestsOnGrains) {
   EXPECT_LT(std::abs(impulse.lin.x), 0.01 * expected);
   EXPECT_LT(std::abs(impulse.lin.y), 0.01 * expected);
   EXPECT_LT(std::abs(velocity.lin.z), 0.02);
-  /* on the grains: their centers a radius below the plate, less the
+  /* on the particles: their centers a radius below the plate, less the
   overlaps (a few micrometers) */
   EXPECT_NEAR(bottom, highest - 0.005, 1e-4);
   EXPECT_LT(moved, 1e-4);
 }
 
-/* the plate on the grains, its height and the grains' impulse on it after
+/* the plate on the particles, its height and the particles' impulse on it after
 time_span on device */
 static void PlateOnGrains(const std::string& device, double time_span,
                           double& z, double& impulse) {
@@ -268,9 +269,9 @@ static void PlateOnGrains(const std::string& device, double time_span,
 }
 
 /* the GPU does the CPU's arithmetic in a model: after the plate has landed
-on the grains, at 0.045 s, and bounced off them, it is where the CPU puts it,
+on the particles, at 0.045 s, and bounced off them, it is where the CPU puts it,
 with the same impulse. The runs are the same until the landing; in it, the
-grains' many contacts make the last bits by which the GPU differs (where it
+particles' many contacts make the last bits by which the GPU differs (where it
 fuses a multiplication and an addition) grow to 0.5 % of the impulse */
 TEST(DemModel, GpuMatchesCpu) {
   if(!shift::core::gpu::Device::is_built()) {
@@ -296,7 +297,7 @@ TEST(DemModel, GpuMatchesCpu) {
   EXPECT_LT(impulse_cpu, -0.05);
 }
 
-/* the grains a model saves at its end are read back as they were, and a
+/* the particles a model saves at its end are read back as they were, and a
 model filled from them starts from them exactly */
 TEST(DemModel, SavesGrainsAndFillsFromThem) {
   const std::string file = testing::TempDir() + "/dem_saved_grains.csv";
@@ -334,7 +335,7 @@ TEST(DemModel, SavesGrainsAndFillsFromThem) {
   std::remove(file.c_str());
 }
 
-/* the largest distance a grain moves in a run of the model over time_span,
+/* the largest distance a particle moves in a run of the model over time_span,
 from its fill */
 static double LargestMove(const std::string& fill, double time_span) {
   shift::core::Context context;
@@ -355,9 +356,9 @@ static double LargestMove(const std::string& fill, double time_span) {
   return largest;
 }
 
-/* grains settled and saved stay where they are in a model filled from them,
-while grains on the lattice fall into place; the plate starts 5 m up, so
-that it does not reach them, and the grains settle on their own for 0.8 s */
+/* particles settled and saved stay where they are in a model filled from them,
+while particles on the lattice fall into place; the plate starts 5 m up, so
+that it does not reach them, and the particles settle on their own for 0.8 s */
 TEST(DemModel, SettledGrainsStayAtRest) {
   const std::string file = testing::TempDir() + "/dem_settled_grains.csv";
   {
@@ -671,9 +672,9 @@ TEST(DemModel, GpuNscPlateSettlesOnGrains) {
 }
 
 /* a rock: an icosahedron with its faces divided in four (80 triangles, at
-most six to a vertex, so that no grain is near too many of them), stretched
+most six to a vertex, so that no particle is near too many of them), stretched
 to semi-axes of 0.2, 0.15 and 0.12 m and made lumpy by a few waves of its
-radius (of up to 25 %), as an OBJ; its convex hull is the rock the grains
+radius (of up to 25 %), as an OBJ; its convex hull is the rock the particles
 touch */
 static std::string RockObj() {
   const double t = (1.0 + std::sqrt(5.0)) / 2.0;
@@ -742,7 +743,7 @@ static void Report(const char* what, shift::core::force_module::Dem* dem,
               double(dem->get_grain_count()) * double(stats.steps) / seconds);
 }
 
-/* the grains are all where they can be: finite, in the box half wide and
+/* the particles are all where they can be: finite, in the box half wide and
 above the floor but for overlaps */
 static void ExpectInBox(const shift::core::dem::State& grains, double half) {
   size_t out = 0;
@@ -759,7 +760,7 @@ static void ExpectInBox(const shift::core::dem::State& grains, double half) {
 lumpy ellipsoid's mesh, is thrown at 2 m/s, tumbling, into a bed of 186,000
 beads in a box of a meter, 0.25 m deep, on the GPU: a benchmark (meson
 benchmark dem_rock), not run with the tests. The rock sinks into the bed,
-its center below the top of it, and the grains' impulse on it is its
+its center below the top of it, and the particles' impulse on it is its
 weight's and the momentum it lost */
 TEST(DemSpeed, RockInGrains) {
   REQUIRE_GPU();
@@ -842,7 +843,7 @@ TEST(DemSpeed, RockInGrains) {
 
 /* a million beads, 100 by 100 by 100 in a box of 1.1 m, fall into place
 over 0.05 s on the GPU: a benchmark (meson benchmark dem_million), not run
-with the tests. A small plate on a slide, away from the grains, is the
+with the tests. A small plate on a slide, away from the particles, is the
 model's one body */
 TEST(DemSpeed, MillionGrains) {
   REQUIRE_GPU();
@@ -875,7 +876,7 @@ TEST(DemSpeed, MillionGrains) {
   ASSERT_EQ(grains.size(), 1000000u);
   ExpectInBox(grains, half);
   /* the lattice leaves a millimeter between layers, 0.1 m in all, so the
-  top grains fall freely over the run while the bottom ones rest on the
+  top particles fall freely over the run while the bottom ones rest on the
   floor */
   double fall = 0.0, top_before = 0.0, top_after = 0.0;
   for(size_t g = 0; g < grains.size(); g++) {
@@ -1097,7 +1098,7 @@ TEST(DemSpeed, BlockOnRocks) {
   EXPECT_NEAR(impulse, expected, 0.03 * expected);
 }
 
-/* grains of a convex hull from a mesh file, and a clump drawn as that
+/* particles of a convex hull from a mesh file, and a clump drawn as that
 mesh: the hull is the cube's, the clump keeps its spheres and takes the
 file's triangles to draw; cubes dropped in a row come to rest flat on the
 floor */
@@ -1170,10 +1171,10 @@ f 4 5 8
   }
 }
 
-/* the grains of the bottom layer of the lattice, in the box of "frozen",
+/* the particles of the bottom layer of the lattice, in the box of "frozen",
 stay where they are while the top layer falls onto them; the saved file
 names them frozen, and a model filled from it freezes them again; with the
-non-smooth method, frozen grains are an error. The plate starts 5 m up */
+non-smooth method, frozen particles are an error. The plate starts 5 m up */
 TEST(DemModel, FrozenGrainsStayAndAreSaved) {
   const std::string file = testing::TempDir() + "/dem_frozen_saved.csv";
   std::remove(file.c_str());

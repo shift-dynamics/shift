@@ -3,8 +3,8 @@
 
 layout(local_size_x = 128) in;
 
-// Tree 4: each leaf, the grain at sorted position t: its center of mass
-// from the least cell and its mass (frozen grains attract as their
+// Tree 4: each leaf, the particle at sorted position t: its center of mass
+// from the least cell and its mass (frozen particles attract as their
 // absolute mass)
 
 #include "gravity_common.glsl"

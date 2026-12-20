@@ -121,9 +121,9 @@ static Vec3 Rocking(Vec3 n, float d, float r, float m, Vec3 w,
   return moment;
 }
 
-/* the effective mass of a pair of spheres of grains of masses ma and mb, a
-frozen grain's negative (Layout::template_mass): the other's for a pair with
-one frozen grain, as for a wall */
+/* the effective mass of a pair of spheres of particles of masses ma and mb, a
+frozen particle's negative (Layout::template_mass): the other's for a pair with
+one frozen particle, as for a wall */
 static float EffectiveMass(float ma, float mb) {
   if(ma < 0.0f && mb < 0.0f) {
     ma = -ma;
@@ -220,7 +220,7 @@ static Vec3 ClosestPointOnTriangle(Vec3 p, Vec3 a, Vec3 b, Vec3 c) {
 
 /* the convex shapes of contact of dem_hull.glsl: a sphere of radius
 (count 0), a hull's vertices and planes at orientation q, centered on the
-grain's center of mass, or a triangle of a body (triangle), its corners
+particle's center of mass, or a triangle of a body (triangle), its corners
 from a point of it, with the unit normal of its corners in order */
 struct Shape {
   Quat q;
@@ -568,8 +568,8 @@ static bool Collide(const Shape& a, const Shape& b, Vec3 c, float scale,
   return true;
 }
 
-/* the shape of contact of sphere s of grain g and template sphere k: its
-sphere of radius, or the grain's hull */
+/* the shape of contact of sphere s of particle g and template sphere k: its
+sphere of radius, or the particle's hull */
 static Shape ShapeOf(const std::array<uint32_t, 4>& hull, float radius,
                      const std::array<float, 4>& quaternion,
                      const std::vector<std::array<float, 4>>& vertex,
@@ -1347,7 +1347,7 @@ void shift::core::dem::CpuSolver::Grains(float dt) {
   }
 }
 
-/*! \brief the grains' velocities after a step of dt of their gravity
+/*! \brief the particles' velocities after a step of dt of their gravity
 (Settings::self_gravity), as GpuGravity: the accelerations at the positions
 of the start of the step, evaluated every interval-th step */
 void shift::core::dem::CpuSolver::SelfGravity(float dt) {
@@ -1452,15 +1452,15 @@ static void ProjectOnCone(float mu, float g[3]) {
   g[2] *= scale;
 }
 
-/* the change of a grain's angular velocity (in its principal axes) of the
+/* the change of a particle's angular velocity (in its principal axes) of the
 moment impulse m (inertial frame) */
 static Vec3 AngularChange(Quat q, Vec3 inertia, Vec3 m) {
   return RotateBack(q, m) / inertia;
 }
 
 /* the mean, over the three directions of the basis, of the change of the
-velocity at arm l of a grain of mass and inertia, for a unit impulse along
-each: the grain's part of the diagonal of the Delassus operator */
+velocity at arm l of a particle of mass and inertia, for a unit impulse along
+each: the particle's part of the diagonal of the Delassus operator */
 static float Delassus(Quat q, float mass, Vec3 inertia, Vec3 l, Vec3 n,
                       Vec3 t1, Vec3 t2) {
   float sum = 3.0f / mass;
@@ -1820,7 +1820,7 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
       }
     }
   }
-  /* with mass splitting, the contacts of each grain and body, its shares
+  /* with mass splitting, the contacts of each particle and body, its shares
   of the diagonals of its contacts */
   const bool split = SplitsMasses(nsc);
   std::vector<uint32_t> grain_contacts(split ? grains : 0, 0u),
@@ -1882,7 +1882,7 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
   };
   /* the velocities of the impulses, as the GPU sums them
   (nsc_velocities.comp, nsc_body_reduce.comp, nsc_body_sum.comp): each
-  grain, sphere by sphere, the pairs it is the higher sphere of by index,
+  particle, sphere by sphere, the pairs it is the higher sphere of by index,
   then its own contacts in order; each body's impulses in trees of the
   contacts */
   auto rebuild = [&]() {
@@ -2205,7 +2205,7 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
       }
     }
   }
-  /* each grain moves with its new velocity */
+  /* each particle moves with its new velocity */
   Layout& lw = layout_;
   for(size_t g = 0; g < grains; g++) {
     std::array<int32_t, 4>& a = lw.anchor[g];

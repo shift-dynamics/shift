@@ -3,7 +3,7 @@
 
 layout(local_size_x = 128) in;
 
-// Tree 2: each grain's Morton key (63 bits), of its cell from the least,
+// Tree 2: each particle's Morton key (63 bits), of its cell from the least,
 // shifted to kMortonBits a side, and its index, to sort
 
 #include "gravity_common.glsl"

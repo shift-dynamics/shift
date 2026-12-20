@@ -143,9 +143,9 @@ vec3 RotateBack(vec4 q, vec3 v) {
   return Rotate(vec4(-q.xyz, q.w), v);
 }
 
-// the effective mass of a pair of spheres of grains of masses ma and mb, a
-// frozen grain's negative: the other's for a pair with one frozen grain, as
-// for a wall (EffectiveMass in cpu_solver.cc)
+// the effective mass of a pair of spheres of particles of masses ma and mb, a
+// frozen particle's negative: the other's for a pair with one frozen particle,
+// as for a wall (EffectiveMass in cpu_solver.cc)
 float EffectiveMass(float ma, float mb) {
   if(ma < 0.0 && mb < 0.0) {
     ma = -ma;

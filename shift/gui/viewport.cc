@@ -48,7 +48,7 @@ static constexpr float kHistoryStatic = 64.f;
 static constexpr float kBlendStart = 4.f;
 static constexpr float kBlendEnd = 256.f;
 
-/*! grains colored by their speed at least this opaque hide what is behind
+/*! particles colored by their speed at least this opaque hide what is behind
  * them (Viewport::set_grain_speed_colors) */
 static constexpr float kGrainSolidOpacity = 0.5f;
 
@@ -1260,7 +1260,7 @@ void shift::gui::Viewport::set_grain_speed_colors(bool enabled,
   grain_full_speed_ = std::max(full_speed, 1e-30f);
   grain_rest_speed_ = std::clamp(rest_speed, 0.f, 0.999f * grain_full_speed_);
   grain_least_opacity_ = std::clamp(least_opacity, 0.001f, 1.f);
-  // the ray tracer's instances hold the grains' colors
+  // the ray tracer's instances hold the particles' colors
   rt_instances_dirty_ = true;
   rt_frame_ = 0;
   rt_history_valid_ = false;
@@ -3126,7 +3126,7 @@ void shift::gui::Viewport::CreatePipelines() {
   transparent_pipeline_->setTargetBlends({blend});
   transparent_pipeline_->setVertexInputLayout(layout);
   transparent_pipeline_->create();
-  // the grains colored by their speed that are nearly opaque (the moving
+  // the particles colored by their speed that are nearly opaque (the moving
   // ones): blended by their opacity, but hiding what is behind them, so
   // that they are seen in depth order (set_grain_speed_colors)
   grain_pipeline_.reset(make_pipeline("mesh.vert.qsb", "mesh.frag.qsb",
@@ -5413,7 +5413,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       }
       instances.resize(first);
       // within a level, the instances that hide what is behind them first
-      // (level_solid), then the grains colored by their speed that are seen
+      // (level_solid), then the particles colored by their speed that are seen
       // through, from the end
       std::vector<uint32_t> through(gpu.level_count.size(), 0u);
       for(size_t k = 0; k < drawn_instances_.size(); k++) {
@@ -5598,7 +5598,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
 
   // one instanced draw per mesh, either those that hide what is behind
   // them or those that let light through (Scene::meshes opacity below 1);
-  // the grains colored by their speed (set_grain_speed_colors) in both:
+  // the particles colored by their speed (set_grain_speed_colors) in both:
   // the nearly opaque ones (level_solid) hiding what is behind them, the
   // others let through
   auto draw_meshes = [&](bool transparent) {
@@ -6069,7 +6069,7 @@ void shift::gui::Viewport::FillInstance(int i, RtInstance& record) const {
     hardware_scene_ ? hardware_->structure_of_root(record.lod_roots[0]) : -1;
   float tint[4];
   if(instance.mesh_index < mesh_count && GrainTint(scene, instance, tint)) {
-    // a grain colored by its speed: that color, untextured, and seen
+    // a particle colored by its speed: that color, untextured, and seen
     // through as much as it is not opaque
     for(int k = 0; k < 3; k++) {
       record.albedo[k] = SrgbToLinear(tint[k]);
@@ -6266,7 +6266,7 @@ bool shift::gui::Viewport::UploadMovingInstances(
     const bool moved = !std::equal(std::begin(previous.as_array),
                                    std::end(previous.as_array),
                                    std::begin(pose.as_array));
-    // a grain colored by its speed: its color follows its speed, moved or
+    // a particle colored by its speed: its color follows its speed, moved or
     // not (GrainTint)
     const bool tinted = grain_speed_colors_ &&
                         instance.body_index >= scene.body_count;

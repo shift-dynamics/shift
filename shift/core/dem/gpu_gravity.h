@@ -13,7 +13,7 @@ namespace core {
 namespace dem {
 
 /*!
-@brief the gravity of the grains on each other on the GPU, for GpuSolver:
+@brief the gravity of the particles on each other on the GPU, for GpuSolver:
 the arithmetic of SelfGravityAccelerations (gravity.h)
 
 With an opening angle, each evaluation builds the tree again: the bounds of
@@ -22,9 +22,9 @@ stable radix sort of them, 4 bits a pass in 16 passes, each counting the
 digits of each workgroup's keys, scanning the counts (gpu::Scan) and
 scattering the keys in order (gravity_sort_*.comp); the radix tree
 (gravity_build.comp), the leaves and the nodes from the leaves up
-(gravity_leaves.comp, gravity_summarize.comp), the groups of grains
+(gravity_leaves.comp, gravity_summarize.comp), the groups of particles
 (gravity_groups.comp) and the walk of each group (gravity_walk.comp). Without, every pair (gravity_direct.comp). Each step
-the grains' velocities gain the accelerations (gravity_kick.comp).
+the particles' velocities gain the accelerations (gravity_kick.comp).
 */
 class GpuGravity {
 public:
@@ -32,7 +32,7 @@ public:
              uint32_t grains, float cell);
   ~GpuGravity();
 
-  /*! \brief record an evaluation of the accelerations of the grains
+  /*! \brief record an evaluation of the accelerations of the particles
    * anchored by anchor (cell, template) with offsets offset, of the
    * templates' masses mass; a tree too deep sets 32 in flags[1] */
   void RecordAccelerations(gpu::Commands& commands, const gpu::Buffer& anchor,

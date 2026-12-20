@@ -354,7 +354,7 @@ void shift::core::logger::HDF5::AppendTerrainLogs() {
   }
 }
 
-/* a dataset of rows x grains x columns values of type, a row a chunk,
+/* a dataset of rows x particles x columns values of type, a row a chunk,
 growing by rows */
 static H5::DataSet CreateGrainSeries(const H5::Group& group,
                                      const std::string& name, hsize_t grains,

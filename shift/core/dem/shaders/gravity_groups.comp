@@ -4,7 +4,7 @@
 layout(local_size_x = 128) in;
 
 // Tree 6: the groups that walk the tree: the nodes of at most kWalkGroup
-// grains whose parent has more (or the root), and the leaves whose parent
+// particles whose parent has more (or the root), and the leaves whose parent
 // has more, listed in any order (an integer atomic: each group's walk does
 // not depend on the others), their number the walk's workgroups (args)
 

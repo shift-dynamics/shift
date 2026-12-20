@@ -3,8 +3,8 @@
 
 layout(local_size_x = 128) in;
 
-// Each step, before the grains move: each grain's velocity gains dt times
-// its acceleration of gravity, but a frozen grain's
+// Each step, before the particles move: each particle's velocity gains dt times
+// its acceleration of gravity, but a frozen particle's
 
 #include "gravity_common.glsl"
 

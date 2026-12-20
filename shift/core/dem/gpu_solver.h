@@ -17,7 +17,7 @@ namespace dem {
 /*!
 @brief DEM on the GPU (see dem.h), on a gpu::Device
 
-The grains, spheres and neighbor lists stay on the device; each step is a
+The particles, spheres and neighbor lists stay on the device; each step is a
 sequence of the passes in shift/core/dem/shaders, and up to 256 steps go in
 one submission. Whether a step searches for neighbors is decided on the
 device: the search passes run every step and return at once unless a
@@ -46,7 +46,7 @@ The non-smooth method (ContactMethod::kNsc) runs with APGD or Jacobi; the
 Gauss-Seidel method, one contact after another, has no parallel form here.
 Each step lists the contacts within the margin, sphere by sphere in the
 order of the CPU solver, into room for max_neighbors / 2 + 1 per sphere
-(the counts summed by gpu::Scan), and each grain sums the impulses of its
+(the counts summed by gpu::Scan), and each particle sums the impulses of its
 own contacts in the CPU's order, so that no sum needs atomic additions.
 The sums over all contacts that APGD needs are trees over workgroups, and
 its decisions (whether a step descends, whether the momentum restarts,
@@ -98,7 +98,7 @@ private:
   gpu::Device& device_;
   uint32_t grains_ = 0;
   uint32_t table_size_ = 0;
-  /* the grains */
+  /* the particles */
   std::unique_ptr<gpu::Buffer> grain_anchor_, grain_offset_, grain_velocity_,
     grain_omega_, grain_quaternion_, first_sphere_;
   /* the templates, walls and pairs of materials */
@@ -139,7 +139,7 @@ private:
   std::vector<float> sums_;
   std::unique_ptr<gpu::Scan> triangle_scan_;
   std::unique_ptr<gpu::SegmentSum> impulse_sum_;
-  /* the grains' gravity, with self gravity only, and the steps it has
+  /* the particles' gravity, with self gravity only, and the steps it has
   taken */
   std::unique_ptr<GpuGravity> gravity_;
   uint64_t gravity_steps_ = 0;
@@ -151,7 +151,7 @@ private:
   /* the non-smooth method: the room for contacts; the contacts of each
   sphere, counted and summed, the contacts; each sphere's contact of each
   of its pairs it is the lower sphere of, and of those it is the higher;
-  the bodies' masses and inverse inertias of a submission; the grains'
+  the bodies' masses and inverse inertias of a submission; the particles'
   velocities for the impulses, the bodies' changes of velocity, the
   partial sums of the bodies and of the reductions, the solver's state
   (NscControl) and the workgroup counts of the indirect dispatches; the

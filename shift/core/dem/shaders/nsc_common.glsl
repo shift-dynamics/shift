@@ -36,7 +36,7 @@ struct NscControl {
 // the workgroup counts of the indirect dispatches, 4 words each: [0] the
 // contacts, in groups of 128; [1] the contacts, in groups of 1024 (the
 // reductions); [2] and [3] the same while APGD has not accepted its step,
-// else 0; [4] the grains while it has not; [5] the contacts if the iterate
+// else 0; [4] the particles while it has not; [5] the contacts if the iterate
 // is the best yet, else 0
 const uint kArgsContacts = 0u;
 const uint kArgsReduce = 1u;
@@ -94,13 +94,13 @@ vec3 ProjectOnDisk(vec3 n, float most, vec3 r) {
   return r;
 }
 
-// the change of a grain's angular velocity (in its principal axes) of the
+// the change of a particle's angular velocity (in its principal axes) of the
 // moment impulse m (inertial frame)
 vec3 AngularChange(vec4 q, vec3 inertia, vec3 m) {
   return RotateBack(q, m) / inertia;
 }
 
-// a grain's part of the diagonal of the Delassus operator: the mean over
+// a particle's part of the diagonal of the Delassus operator: the mean over
 // n, t1 and t2 of the change of the velocity at arm l for a unit impulse
 float Delassus(vec4 q, float mass, vec3 inertia, vec3 l, vec3 n, vec3 t1,
                vec3 t2) {

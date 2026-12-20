@@ -1,5 +1,5 @@
-/* gravity between the grains of the DEM (Settings::self_gravity): off unless
-enabled; a grain's first step from rest is g m / d^2 toward another, a frozen
+/* gravity between the particles of the DEM (Settings::self_gravity): off unless
+enabled; a particle's first step from rest is g m / d^2 toward another, a frozen
 one too, which stays put; two spheres in a circular orbit come back to where
 they started after a period; a spinning cloud of spheres and convex hull
 rocks of more than one tile of the GPU's sums falls together keeping its
@@ -40,7 +40,7 @@ static shift::core::dem::Material Glass() {
   return m;
 }
 
-/* no gravity of the model; the grains' own, of constant, if constant > 0 */
+/* no gravity of the model; the particles' own, of constant, if constant > 0 */
 static shift::core::dem::Settings Space(float constant) {
   shift::core::dem::Settings s;
   s.gravity = {0.0f, 0.0f, 0.0f};
@@ -96,7 +96,7 @@ TEST(DemGravity, OffByDefault) {
 }
 
 /* each step adds dt g m / d^2 toward the other, on the CPU and on the GPU;
-a frozen grain attracts and stays put */
+a frozen particle attracts and stays put */
 static void ExpectFirstStep(shift::core::dem::Solver& solver, bool frozen,
                             float mass) {
   const float constant = 1.0e-3f, dt = 1e-3f;
@@ -218,7 +218,7 @@ TEST(DemGravity, GpuCircularOrbitCloses) {
   ExpectOrbitCloses(gpu, state, dt, steps);
 }
 
-/* a cloud of 300 grains, spheres and convex hull rocks, in a sphere of
+/* a cloud of 300 particles, spheres and convex hull rocks, in a sphere of
 radius 0.07 m turning about z, of a gravitational constant that brings it
 together in about 0.05 s */
 static void Cloud(std::vector<shift::core::dem::Template>& templates,
@@ -359,8 +359,8 @@ TEST(DemGravity, CloudFallsTogetherOnGpuAsOnCpu) {
             0);
 }
 
-/* n grains in a Plummer sphere of scale 0.2 m about the origin (its dense
-core puts many grains in one cell of the tree's keys), each of mass 1 kg
+/* n particles in a Plummer sphere of scale 0.2 m about the origin (its dense
+core puts many particles in one cell of the tree's keys), each of mass 1 kg
 (spheres of radius 1e-4 m, which do not touch), of a fixed seed */
 static void Plummer(size_t n, std::vector<shift::core::dem::Template>& templates,
                     shift::core::dem::State& state) {
@@ -389,7 +389,7 @@ static void Plummer(size_t n, std::vector<shift::core::dem::Template>& templates
   }
 }
 
-/* the anchors and offsets of the grains of state, as the solvers lay them
+/* the anchors and offsets of the particles of state, as the solvers lay them
 out, of cell width cell */
 static void Anchored(const shift::core::dem::State& state, float cell,
                      std::vector<std::array<int32_t, 4>>& anchor,
@@ -408,7 +408,7 @@ static void Anchored(const shift::core::dem::State& state, float cell,
 }
 
 /* the relative errors of a against exact: the root mean square and the
-largest, over the grains, each over the size of the exact */
+largest, over the particles, each over the size of the exact */
 static void Errors(const std::vector<std::array<float, 4>>& a,
                    const std::vector<std::array<float, 4>>& exact,
                    double& rms, double& largest) {
@@ -428,7 +428,7 @@ static void Errors(const std::vector<std::array<float, 4>>& a,
 
 /* the tree's accelerations are those of every pair within the error of its
 opening angle, which falls as the angle does, about as its fourth power
-with the quadrupoles; the Plummer core's grains
+with the quadrupoles; the Plummer core's particles
 share keys (the cells are 0.01 m, coarser than the core) */
 TEST(DemGravity, TreeMatchesEveryPair) {
   std::vector<shift::core::dem::Template> templates;
@@ -457,7 +457,7 @@ TEST(DemGravity, TreeMatchesEveryPair) {
                 opening, rms, largest);
     EXPECT_LT(rms, last);
     last = rms;
-    /* the largest are of grains in the core, whose pulls nearly cancel */
+    /* the largest are of particles in the core, whose pulls nearly cancel */
     if(opening == 0.5f) {
       EXPECT_LT(rms, 3e-4);
       EXPECT_LT(largest, 5e-3);
@@ -469,7 +469,7 @@ TEST(DemGravity, TreeMatchesEveryPair) {
   }
 }
 
-/* one step of the grains of state, from rest and apart, on a solver: their
+/* one step of the particles of state, from rest and apart, on a solver: their
 velocities over dt, the accelerations */
 static void Accelerations(shift::core::dem::Solver& solver, size_t n,
                           std::vector<std::array<float, 4>>& a) {
@@ -533,7 +533,7 @@ TEST(DemGravity, IntervalKeepsAccelerations) {
 }
 
 /* the time of an evaluation of the gravity on the GPU, of 10^5 and 10^6
-grains in a Plummer sphere, by the tree and, of 10^5, every pair: the time
+particles in a Plummer sphere, by the tree and, of 10^5, every pair: the time
 of the steps with gravity less that of the steps without (benchmark
 dem_gravity) */
 TEST(DemSpeed, GravityTree) {

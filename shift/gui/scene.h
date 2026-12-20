@@ -473,7 +473,7 @@ struct Scene {
   /*! grouped by mesh: the instances of a mesh are contiguous */
   std::vector<SceneInstance> instances;
   int body_count = 0;
-  /*! the grains of the DEM (shift::core::force_module::Dem): their poses
+  /*! the particles of the DEM (shift::core::force_module::Dem): their poses
    * follow the bodies' in Poses::bodies, from body_count, and each is drawn
    * as an instance of the mesh of its shape */
   int grain_count = 0;
@@ -593,13 +593,13 @@ private:
 };
 
 /*! \brief body origin poses with respect to the inertial frame at one
- * output time, then those of the grains (Scene::grain_count): the poses of
+ * output time, then those of the particles (Scene::grain_count): the poses of
  * their principal axes at their centers of mass */
 struct Poses {
   double time = 0.0;
   std::vector<ksl_SE3f_t> bodies;
-  /*! the speed of each grain (Scene::grain_count), of its center of mass;
-   * empty where none was recorded (the grains as the model placed them) */
+  /*! the speed of each particle (Scene::grain_count), of its center of mass;
+   * empty where none was recorded (the particles as the model placed them) */
   std::vector<float> grain_speeds;
   /*! the intensity of each of Scene::lights at the time (a controller may
    * change it, as a brake lamp); empty: SceneLight::intensity */

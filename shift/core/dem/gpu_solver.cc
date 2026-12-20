@@ -122,7 +122,7 @@ static const long kNscBatch = 4; // steps of the non-smooth method
 
 /* the words of NscControl (nsc_common.glsl), and the indirect dispatches'
 workgroup counts, 4 words each, of the contacts in groups of 128 and of
-1024, of the same while APGD tries, of the grains while it tries, and of
+1024, of the same while APGD tries, of the particles while it tries, and of
 the contacts if the iterate is the best */
 static const size_t kControlWords = 12;
 static const size_t kArgsContacts = 0, kArgsReduce = 1,
@@ -186,7 +186,7 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
   grains_ = static_cast<uint32_t>(state.size());
   const size_t S = l.spheres, K = settings.max_neighbors;
   table_size_ = l.mask + 1;
-  /* the grains */
+  /* the particles */
   std::vector<std::array<float, 4>> velocity(grains_), omega(grains_);
   for(size_t g = 0; g < grains_; g++) {
     if(state.IsFrozen(g)) {
@@ -533,7 +533,7 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
                     p, size, groups);
   commands.Dispatch(*flags_kernel_, {flags_.get()}, p, size, 1);
   if(gravity_) {
-    /* the grains' gravity, at the positions of the start of the step, every
+    /* the particles' gravity, at the positions of the start of the step, every
     interval-th step; their sphere velocities are already set, so the kick
     acts with the forces of the step */
     if(gravity_steps_ % std::max<uint32_t>(1, settings_.self_gravity.interval) ==
@@ -587,7 +587,7 @@ void shift::core::dem::GpuSolver::Control(const void* constants,
                       &c, sizeof(c), 1);
 }
 
-/* the grains' velocities for the impulses (option, see nsc_velocities.comp),
+/* the particles' velocities for the impulses (option, see nsc_velocities.comp),
 and the bodies' changes of velocity; only while APGD tries if trying */
 void shift::core::dem::GpuSolver::Velocities(const void* constants,
                                              uint32_t option,
@@ -750,7 +750,7 @@ void shift::core::dem::GpuSolver::RecordNsc(const void* constants) {
     c.option = 0;
   }
   /* the velocities of the impulses found, which the contacts keep and the
-  bodies take, and the grains' motion */
+  bodies take, and the particles' motion */
   const gpu::Buffer& found = apgd ? *best_ : *x_;
   Velocities(&c, c.option, found, false);
   commands.Dispatch(*nsc_finish_,

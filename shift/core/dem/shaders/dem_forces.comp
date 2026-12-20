@@ -3,8 +3,8 @@
 
 layout(local_size_x = 128) in;
 
-// DEM pass 9: the force on each sphere and the moment on its grain about
-// the grain's center, from its neighbors in order, the walls and the
+// DEM pass 9: the force on each sphere and the moment on its particle about
+// the particle's center, from its neighbors in order, the walls and the
 // triangles of bodies; and the sphere's impulse on each body, about the
 // body's origin. A pair
 // is evaluated by both spheres with the same arithmetic, the lower index

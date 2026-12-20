@@ -1,6 +1,6 @@
 /* asteroid-bed: writes the models of a bed of regolith like Bennu's surface,
 for a probe's low speed impact (see readme.rst): the rocks, convex hulls of
-22 sizes from 3 to 25 mm in the numbers of a power law, their grains placed
+22 sizes from 3 to 25 mm in the numbers of a power law, their particles placed
 apart in a tall column, and the models that settle them into a bed and
 relax it to the asteroid's gravity. The shapes and the placement are
 shift's (shift::core::dem::RockPointsOfAspect, Template::OfHull,
@@ -25,7 +25,7 @@ PlaceGrains); the same seed always writes the same files. */
 static const double kPi = 3.14159265358979323846;
 
 /* the size bins, 1 mm wide from 3 to 25 mm, by the diameter of the sphere
-of a grain's volume, and their numbers of grains: a volumetric power law
+of a particle's volume, and their numbers of particles: a volumetric power law
 dN/dD ~ D^-3.6 filling 11,700 cm^3 of solid, 0.52 of a bed 30 x 50 x 15 cm */
 static const int kBins = 22;
 static const double kFirstDiameter = 0.0035; // m, the mean of the first bin
@@ -115,8 +115,8 @@ struct Probe {
   double hmax;
 };
 
-/* a model of the bed's grains: gravity g (m/s^2, down), filled from fill,
-saving the grains at the end to save, frozen below the floor's frozen_depth
+/* a model of the bed's particles: gravity g (m/s^2, down), filled from fill,
+saving the particles at the end to save, frozen below the floor's frozen_depth
 if frozen, run for time_span with the fastest collisions at max_speed; with
 probe, the probe's impact, its motion logged to impact_probe.csv and the
 whole run, the rocks too, to impact.h5. The impact has no walls at the
@@ -247,7 +247,7 @@ static void WriteModel(const std::string& path, const std::string& name,
   f << R"(     ],
      "fill": [{"file": ")" << fill << R"("}],
 )";
-  /* boxes of frozen grains, min and max (z down) */
+  /* boxes of frozen particles, min and max (z down) */
   std::vector<std::array<double, 6>> boxes;
   if(frozen) {
     boxes.push_back({-half_x, -half_y, -o.frozen_depth, half_x, half_y, 0.0});
@@ -355,7 +355,7 @@ static void Write(const Options& o) {
                rocks.back());
     }
   }
-  /* the grains: the numbers of each bin, of fraction of the bed, each of a
+  /* the particles: the numbers of each bin, of fraction of the bed, each of a
   prototype at random */
   std::vector<uint32_t> shapes;
   double solid = 0.0;

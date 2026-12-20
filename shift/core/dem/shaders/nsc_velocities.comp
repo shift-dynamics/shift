@@ -3,7 +3,7 @@
 
 layout(local_size_x = 128) in;
 
-// NSC pass 4: each grain's velocity and angular velocity at the end of the
+// NSC pass 4: each particle's velocity and angular velocity at the end of the
 // step for the impulses of its contacts: those without contacts (gravity,
 // and the gyroscopic term), then, sphere by sphere, the impulses of the
 // pairs of which it is the higher sphere, by index, and those of its own

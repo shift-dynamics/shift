@@ -1,9 +1,9 @@
-/* the grains of a DEM (force_module::Dem) in the viewer (gui::Simulation):
-each shape of grain is a mesh and each grain an instance of it, its pose
-after the bodies'; the grains recorded at each knot point are played back
+/* the particles of a DEM (force_module::Dem) in the viewer (gui::Simulation):
+each shape of particle is a mesh and each particle an instance of it, its pose
+after the bodies'; the particles recorded at each knot point are played back
 forward and back; Reset starts them over as the model placed them, and the
 run after it is the first again, and Run from a time shown starts them from
-the grains shown. An HDF5 log holds the grains of each row, and the viewer
+the particles shown. An HDF5 log holds the particles of each row, and the viewer
 plays them back from it without simulating them again. */
 
 #include <chrono>
@@ -103,7 +103,7 @@ protected:
     ASSERT_EQ(simulation_.get_error(), "");
   }
 
-  /* the centers of the grains drawn */
+  /* the centers of the particles drawn */
   std::vector<float> Shown() {
     shift::gui::Poses poses;
     simulation_.TakePoses(poses);
@@ -119,7 +119,7 @@ protected:
     return centers;
   }
 
-  /* the centers of grains */
+  /* the centers of particles */
   static std::vector<float> Centers(const shift::core::dem::State& grains) {
     std::vector<float> centers;
     for(size_t g = 0; g < grains.size(); g++) {
@@ -151,7 +151,7 @@ static float MaxDifference(const std::vector<float>& a,
 }
 
 /* a mesh for each shape, its spheres' bounds, and an instance for each
-grain, with its pose */
+particle, with its pose */
 TEST_F(DemPlayback, Scene) {
   const auto& scene = simulation_.get_scene();
   const auto& initial = dem_->get_initial_grains();
@@ -181,7 +181,7 @@ TEST_F(DemPlayback, Scene) {
   EXPECT_EQ(Shown(), Centers(initial));
 }
 
-/* the grains at the end of the run and at the start, forward and back */
+/* the particles at the end of the run and at the start, forward and back */
 TEST_F(DemPlayback, ForwardAndBack) {
   const std::vector<float> start = Centers(dem_->get_initial_grains());
   RunToEnd();
@@ -205,7 +205,7 @@ TEST_F(DemPlayback, ForwardAndBack) {
   EXPECT_EQ(Shown(), end);
 }
 
-/* the grains drawn at the end of the run, turned by then, have rotations:
+/* the particles drawn at the end of the run, turned by then, have rotations:
 orthonormal, as KSL's single precision ksl_quaternionf_toMat3x3f does not
 give (it drew the beads as ellipsoids) */
 TEST_F(DemPlayback, GrainPosesAreRotations) {
@@ -230,12 +230,12 @@ TEST_F(DemPlayback, GrainPosesAreRotations) {
       turned = std::max(turned, std::fabs(r.at[a][a] - 1.f));
     }
   }
-  /* the grains have turned, so the check is not of identities */
+  /* the particles have turned, so the check is not of identities */
   EXPECT_GT(turned, 1e-3f);
 }
 
-/* Reset starts the grains over as they were placed, and the run after it is
-the first one again; the grains' impulse on the plate starts from zero */
+/* Reset starts the particles over as they were placed, and the run after it is
+the first one again; the particles' impulse on the plate starts from zero */
 TEST_F(DemPlayback, ResetRepeatsTheRun) {
   RunToEnd();
   const std::vector<float> end = Grains();
@@ -250,7 +250,7 @@ TEST_F(DemPlayback, ResetRepeatsTheRun) {
   EXPECT_EQ(dem_->get_body_impulse(0).lin.z, impulse);
 }
 
-/* Run from a time shown starts the grains from those shown */
+/* Run from a time shown starts the particles from those shown */
 TEST_F(DemPlayback, RunFromShownGrains) {
   RunToEnd();
   simulation_.ShowTime(0.025);
@@ -264,9 +264,9 @@ TEST_F(DemPlayback, RunFromShownGrains) {
   EXPECT_EQ(Shown(), Grains());
 }
 
-/* a run logged to HDF5 is played back from the log: the grains shown at its
+/* a run logged to HDF5 is played back from the log: the particles shown at its
 first and last rows are those the run started and ended with, and between
-them the grains logged, not those the model placed */
+them the particles logged, not those the model placed */
 TEST_F(DemPlayback, PlaysBackTheGrainsOfAnHdf5Log) {
   const std::filesystem::path directory =
     std::filesystem::path(testing::TempDir()) / "dem_hdf5_log";

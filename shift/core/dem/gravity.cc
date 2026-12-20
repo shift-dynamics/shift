@@ -33,7 +33,7 @@ static float Dot(GravityVec a, GravityVec b) {
 
 /*! a node of the tree, or a leaf: center of mass and mass, the quadrupole
 (xx, yy, zz, xy; yz, zx) and, of a node, the square of its distance of
-opening; the box of its grains' centers */
+opening; the box of its particles' centers */
 struct GravityNode {
   GravityVec c;
   float m;
@@ -268,7 +268,7 @@ void shift::core::dem::SelfGravityAccelerations(
       }
     }
   }
-  /* the groups: the nodes of at most kGravityGroup grains whose parent has
+  /* the groups: the nodes of at most kGravityGroup particles whose parent has
   more, or the root, and the leaves whose parent has more */
   auto size_of = [&](uint32_t c) {
     return (c & kLeaf) != 0u ? 1u : children[c][3] - children[c][2] + 1u;
@@ -290,7 +290,7 @@ void shift::core::dem::SelfGravityAccelerations(
   /* each group's walk, as gravity_walk.comp takes it: rounds of up to
   kGravityGroup nodes off the top of the stack, each judged against the
   group's box, their far nodes, children and pairs in the order of the
-  nodes; then each grain's sums of the far nodes and of the pairs, in the
+  nodes; then each particle's sums of the far nodes and of the pairs, in the
   order of the lists */
   auto leaf_pair = [&](GravityVec x, const GravityNode& y) {
     const GravityVec d = y.c - x;

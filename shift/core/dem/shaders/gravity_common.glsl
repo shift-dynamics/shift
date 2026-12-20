@@ -1,6 +1,7 @@
-// Shared by the shaders of the grains' gravity (shift/core/dem/gpu_gravity.h):
-// the constants, the Morton keys, the radix tree and the nodes' arithmetic,
-// as SelfGravityAccelerations (gravity.cc) computes them.
+// Shared by the shaders of the particles' gravity
+// (shift/core/dem/gpu_gravity.h): the constants, the Morton keys, the radix
+// tree and the nodes' arithmetic, as SelfGravityAccelerations (gravity.cc)
+// computes them.
 
 layout(push_constant) uniform GravityConstants {
   uint grains;
@@ -16,7 +17,7 @@ layout(push_constant) uniform GravityConstants {
 const uint kLeaf = 0x80000000u;
 const uint kNone = 0xffffffffu;
 const uint kMortonBits = 21u;
-const uint kWalkGroup = 64u;     // kGravityGroup: grains walking together
+const uint kWalkGroup = 64u;     // kGravityGroup: particles walking together
 const uint kBucket = 16u;        // kGravityBucket: a near node summed directly
 const uint kGravityTooDeep = 32u; // of the DEM's flags[1]
 const uint kOutOfRoom = 16u;      // dem_common.glsl
@@ -76,8 +77,8 @@ vec3 FarNode(vec3 x, vec3 c, float m, vec4 q0, vec4 q1, float r2) {
   return sum + (inverse5 * qr + (-2.5 * rqr * inverse5 * inverse2) * r);
 }
 
-// the acceleration over the gravitational constant of grain j of mass m,
-// anchored at b with offset y, on a grain anchored at a with offset x
+// the acceleration over the gravitational constant of particle j of mass m,
+// anchored at b with offset y, on a particle anchored at a with offset x
 vec3 Pair(ivec3 a, vec3 x, ivec3 b, vec3 y, float m) {
   const vec3 d = vec3(b - a) * cell + (y - x);
   const float r2 = dot(d, d) + softening2;
@@ -88,7 +89,7 @@ vec3 Pair(ivec3 a, vec3 x, ivec3 b, vec3 y, float m) {
   return (m * inverse * inverse * inverse) * d;
 }
 
-// the acceleration over the gravitational constant of a grain of mass m at
+// the acceleration over the gravitational constant of a particle of mass m at
 // y (a leaf) on one at x
 vec3 LeafPair(vec3 x, vec3 y, float m) {
   const vec3 d = y - x;

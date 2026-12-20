@@ -4,7 +4,7 @@
 layout(local_size_x = 128) in;
 
 // NSC pass 6: each contact's relative velocity and angular velocity at the
-// end of the step, from the grains' (nsc_velocities.comp) and the bodies'.
+// end of the step, from the particles' (nsc_velocities.comp) and the bodies'.
 // Mode 0 (APGD): the gradient N z + r of the scaled impulses, the normal
 // and tangent velocities and the bias times sqrt(eta), and the rolling
 // velocity times sqrt(eta_r). Mode 1 (Jacobi): the new impulses from the

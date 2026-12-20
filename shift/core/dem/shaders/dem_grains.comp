@@ -3,7 +3,7 @@
 
 layout(local_size_x = 128) in;
 
-// DEM pass 10: each grain's motion from the forces on its spheres, summed in
+// DEM pass 10: each particle's motion from the forces on its spheres, summed in
 // order (symplectic Euler; Euler's equations in the principal axes, with
 // the gyroscopic term; the quaternion by the exponential of the rotation)
 

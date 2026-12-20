@@ -40,7 +40,7 @@ void main() {
              kept = floatBitsToUint(contacts[r + 7u].w);
   const vec4 ma = template_mass[uint(grain_anchor[a].w)];
   const vec4 qa = grain_quaternion[a];
-  /* with mass splitting, each grain's and body's share n times as large,
+  /* with mass splitting, each particle's and body's share n times as large,
   for its n contacts */
   const bool split = splitting != 0u;
   const float share_a = split ? float(grain_contacts[a]) : 1.0;

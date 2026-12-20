@@ -4,7 +4,7 @@
 // CpuSolver computes them (cpu_solver.cc)
 
 // a shape of contact: a sphere of radius (count 0), a hull's vertices and
-// planes at orientation q, centered on the grain's center of mass, or a
+// planes at orientation q, centered on the particle's center of mass, or a
 // triangle of a body (triangle), its corners from a point of it, with the
 // unit normal of its corners in order
 struct Shape {
@@ -23,7 +23,7 @@ const int kMprIterations = 32;
 // the most points of a clipped face: 12 and one more for each of 12 sides
 const int kClipped = 32;
 
-// the shape of template sphere k of sphere radius, of a grain at q
+// the shape of template sphere k of sphere radius, of a particle at q
 Shape ShapeOf(uint k, float radius, vec4 q) {
   const uvec4 h = template_hull[k];
   Shape s;

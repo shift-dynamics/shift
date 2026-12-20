@@ -1,8 +1,8 @@
 /* asteroid-report: how a bed of asteroid-bed lies (see readme.rst): the
 height of its surface, its solid fraction by depth, and how fast its rocks
 still move. It loads a model of the bed with shift (shift::core::Context)
-for the rocks' shapes, and reports on the grains it starts from, or on a
-file of grains saved by another model of the same rocks. */
+for the rocks' shapes, and reports on the particles it starts from, or on a
+file of particles saved by another model of the same rocks. */
 
 #include <algorithm>
 #include <cmath>
@@ -112,7 +112,7 @@ static void Report(const std::string& model, const std::string& grains_file,
               "%.0f mm, %.2f to %.2f cm); solid fraction below it %.3f\n",
               100.0 * surface, nx * ny, 1e3 * cell, 100.0 * sorted.front(),
               100.0 * sorted.back(), solid / (area * surface));
-  /* the solid fraction by layers, of the grains centered in each */
+  /* the solid fraction by layers, of the particles centered in each */
   const long layers = std::max(1L, long(std::ceil(surface / layer)));
   std::vector<double> in_layer(layers, 0.0);
   for(size_t g = 0; g < grains.size(); g++) {

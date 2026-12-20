@@ -3,19 +3,19 @@
 
 layout(local_size_x = 64) in; // kWalkGroup
 
-// Tree 7: the accelerations of the grains of a group (gravity_groups.comp),
+// Tree 7: the accelerations of the particles of a group (gravity_groups.comp),
 // by a walk of the tree all the workgroup's invocations take together,
 // after Bonsai (Bedorf, Gaburov and Portegies Zwart 2012). Each round takes
 // up to kWalkGroup nodes off the top of a stack in shared memory, one each,
-// and judges them against the box of the group's grains: a node far from it
+// and judges them against the box of the group's particles: a node far from it
 // (its box apart, its center of mass beyond its distance of opening from
 // the box) goes to the list of far nodes; a near one of at most kBucket
-// grains, or a leaf, puts its grains on the list of pairs; a near larger
+// particles, or a leaf, puts its particles on the list of pairs; a near larger
 // one puts its children, the left then the right, on the stack. The lists
 // and the stack take each invocation's items in its order (prefix sums, not
 // atomics), so that their order is the same on every run. Whenever a list
 // holds kWalkGroup items, they are loaded into shared memory together and
-// each invocation adds them to its grain's sum of far nodes or of pairs, in
+// each invocation adds them to its particle's sum of far nodes or of pairs, in
 // the order of the list; the acceleration is the first sum plus the second
 
 #include "gravity_common.glsl"

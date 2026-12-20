@@ -1,6 +1,6 @@
 /* asteroid-rest: stops the rocks of a bed of asteroid-bed (see readme.rst):
-reads a file of grains saved by a model of the bed, and writes it again with
-every grain at rest, its velocity and angular velocity zero, for the next
+reads a file of particles saved by a model of the bed, and writes it again with
+every particle at rest, its velocity and angular velocity zero, for the next
 model to start from. It loads a model of the same rocks with shift
 (shift::core::Context) for the names of their shapes. */
 

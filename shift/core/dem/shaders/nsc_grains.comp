@@ -3,7 +3,7 @@
 
 layout(local_size_x = 128) in;
 
-// NSC pass 11: each grain moves with its new velocity and angular velocity
+// NSC pass 11: each particle moves with its new velocity and angular velocity
 // (nsc_velocities.comp of the impulses found), as in dem_grains.comp
 
 #include "dem_common.glsl"

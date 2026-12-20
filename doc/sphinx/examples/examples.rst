@@ -286,7 +286,7 @@ Geometry and terrain
           :width: 220px
           :alt: dem_grain_shapes
      - :source:`examples/dem/grain_shapes.json`
-     - :doc:`../force-modules/dem`: the three kinds of grain, a sphere, a
+     - :doc:`../force-modules/dem`: the three kinds of particle, a sphere, a
        clump of spheres and a convex hull, settling on a floor
    * - .. image:: ../images/examples/cube.jpg
           :width: 220px

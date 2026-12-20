@@ -487,11 +487,11 @@ Contact Detection and the Graphics Processor
 *Shift* detects contact between the bodies of a model on the central
 processor, distributing the poses of the geometries and the tests of the
 candidate pairs among its threads. The graphics processor draws the model, and
-it computes the granular materials: the grains of the discrete element method
+it computes the granular materials: the particles of the discrete element method
 and their contacts with each other and with the bodies of the model (see
 :ref:`dem_theory`), and the particles of the SPH soil and the forces they
 exert on the bodies (see :doc:`../force-modules/soil`). Both consist of many
-thousands of grains or particles that each perform the same computation. The remainder of this
+thousands of particles that each perform the same computation. The remainder of this
 section considers whether the detection of contact between bodies would also
 gain from the graphics processor. A graphics processor executes one operation
 on many data at once, with thousands of arithmetic units
@@ -548,7 +548,7 @@ micrometers on bodies of meters. Third, the results must not depend on the
 order in which the parallel tasks complete, as they do not on the central
 processor. Moving detection to the graphics processor is therefore
 worthwhile only for models with many bodies of primitive shapes, in which the
-many pairs found by the broad phase can be tested together, as for the grains
+many pairs found by the broad phase can be tested together, as for the particles
 of the discrete element method. It is not worthwhile for models of a few STEP
 parts, whose search does not map onto the graphics processor, nor for terrain
 queries, each of which has a constant cost below that of the transfer.

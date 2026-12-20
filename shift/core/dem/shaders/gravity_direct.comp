@@ -3,10 +3,10 @@
 
 layout(local_size_x = 128) in;
 
-// Gravity, every pair (opening 0): each grain's acceleration from all the
+// Gravity, every pair (opening 0): each particle's acceleration from all the
 // others (Nyland, Harris and Prins, GPU Gems 3, chapter 31): the workgroup
-// loads the grains a tile of 128 at a time into shared memory, and each
-// invocation sums the tile for its own grain, in index order
+// loads the particles a tile of 128 at a time into shared memory, and each
+// invocation sums the tile for its own particle, in index order
 
 #include "gravity_common.glsl"
 

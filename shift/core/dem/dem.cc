@@ -425,8 +425,8 @@ std::vector<std::array<float, 3>> shift::core::dem::RockPointsOfAspect(
     std::to_string(kRockDraws) + " draws");
 }
 
-/* a grain to place: its hull's vertices and face planes in the frame of
-the box (from its center), or none for a grain placed by its bounding
+/* a particle to place: its hull's vertices and face planes in the frame of
+the box (from its center), or none for a particle placed by its bounding
 sphere */
 struct Placing {
   std::vector<std::array<double, 3>> vertices;
@@ -471,7 +471,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
   const std::vector<Template>& templates, const State& state,
   const std::array<double, 3>& min, const std::array<double, 3>& max,
   uint32_t seed, uint32_t tries) {
-  /* each grain's shape in its orientation */
+  /* each particle's shape in its orientation */
   std::vector<Placing> grains(state.size());
   double largest = 0.0;
   for(size_t g = 0; g < state.size(); g++) {
@@ -507,7 +507,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
         "DEM: a box to place grains in narrower than the largest");
     }
   }
-  /* a grid of cells as wide as the largest grain: two grains that overlap
+  /* a grid of cells as wide as the largest particle: two particles that overlap
   are in the same or adjacent cells */
   const double w = 2.0 * largest;
   std::array<long, 3> cells;
@@ -551,7 +551,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
                 continue;
               }
               /* hulls apart if a face of either separates them (the
-              planes of edges are not tried: some grains apart are taken
+              planes of edges are not tried: some particles apart are taken
               for touching, none touching for apart) */
               if(a.planes.empty() || b.planes.empty() ||
                  !(FacesSeparate(a, p, b, placed[t]) ||
@@ -615,7 +615,7 @@ void shift::core::dem::State::AddGrain(uint32_t index,
 
 static const char* kGrainColumns =
   "grain,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz";
-/* the columns with the frozen column, written when a grain is frozen */
+/* the columns with the frozen column, written when a particle is frozen */
 static const char* kFrozenGrainColumns =
   "grain,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz,frozen";
 
@@ -1195,7 +1195,7 @@ shift::core::dem::Solver::Solver(const Settings& settings,
     throw shift::core::Exception(
       "DEM: grains of convex hulls take the smooth method (smc) only");
   }
-  /* the twins, for frozen grains */
+  /* the twins, for frozen particles */
   l.templates = static_cast<uint32_t>(templates.size());
   for(uint32_t t = 0; t < l.templates; t++) {
     const std::array<float, 4> mass = l.template_mass[t];

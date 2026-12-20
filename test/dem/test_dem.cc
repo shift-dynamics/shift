@@ -2,12 +2,12 @@
 of restitution and rests at Hertz's overlap; it rolls down a slope at
 5/7 g sin(angle) without slipping, and stops on one gentler than its rolling
 resistance; a collision keeps the momentum and the angular momentum; a free
-clump keeps its angular momentum (the gyroscopic term); a grain far from the
+clump keeps its angular momentum (the gyroscopic term); a particle far from the
 origin behaves as one near it; and the GPU does the CPU's arithmetic and
 gives the same bits on every run. A sphere rests on the triangles of a body
 as on a wall, once where triangles meet, and its weight is the body's
-impulse; a moving body pushes grains and takes the opposite impulse, on the
-GPU as on the CPU. Grains of convex hulls rest flat on a floor and on
+impulse; a moving body pushes particles and takes the opposite impulse, on the
+GPU as on the CPU. Particles of convex hulls rest flat on a floor and on
 each other, keep momentum in collisions with each other and with spheres,
 settle in a box, rest on a body's triangles as on a wall, are pushed by a
 moving body, and do on the GPU what they do on the CPU. The GPU tests
@@ -198,7 +198,7 @@ TEST(Dem, RollingResistanceHoldsOnGentleSlope) {
   EXPECT_GT(rolls.velocity[0][0], 0.1f);
 }
 
-/* the linear and angular momentum (about the origin) of the grains */
+/* the linear and angular momentum (about the origin) of the particles */
 static void Momentum(const shift::core::dem::State& state,
                      const std::vector<shift::core::dem::Template>& templates,
                      double p[3], double l[3]) {
@@ -350,7 +350,7 @@ TEST(Dem, FarFromOriginAsNear) {
   EXPECT_NEAR(overlap[1], overlap[0], 1e-3 * overlap[0]);
 }
 
-/* grains of two shapes, spheres and three-sphere clumps, poured into a box
+/* particles of two shapes, spheres and three-sphere clumps, poured into a box
 of walls: n per side, spaced apart, with small random velocities */
 static void Box(int n, std::vector<shift::core::dem::Template>& templates,
                 std::vector<shift::core::dem::Material>& materials,
@@ -404,7 +404,7 @@ static void Box(int n, std::vector<shift::core::dem::Template>& templates,
   }
 }
 
-/* the grains in the box fall onto the floor and stay inside the walls,
+/* the particles in the box fall onto the floor and stay inside the walls,
 slowing down; the spheres on the floor still roll after 0.3 s */
 TEST(Dem, GrainsSettleInBox) {
   std::vector<shift::core::dem::Template> templates;
@@ -443,8 +443,8 @@ TEST(Dem, GrainsSettleInBox) {
   EXPECT_LT(stats.searches, stats.steps);
 }
 
-/* the GPU solver does the CPU's arithmetic: after 1000 steps of grains
-falling in the box, the grains are where the CPU puts them */
+/* the GPU solver does the CPU's arithmetic: after 1000 steps of particles
+falling in the box, the particles are where the CPU puts them */
 TEST(Dem, GpuMatchesCpu) {
   REQUIRE_DEVICE(device);
   std::vector<shift::core::dem::Template> templates;
@@ -658,7 +658,7 @@ TEST(Dem, MovingBodyPushesSphere) {
             1e-6f);
 }
 
-/* the box of grains, and a plate tilted 30 degrees about x, turning about z
+/* the box of particles, and a plate tilted 30 degrees about x, turning about z
 and moving down into them along a path of steps of dt */
 static void BoxAndPlate(int n,
                         std::vector<shift::core::dem::Template>& templates,
@@ -672,7 +672,7 @@ static void BoxAndPlate(int n,
   dt =
     static_cast<float>(shift::core::dem::StableStep(templates, materials, 1.0));
   const double duration = steps * double(dt);
-  /* small enough that its corners keep a grain's width from the walls */
+  /* small enough that its corners keep a particle's width from the walls */
   plate = Plate({0.0f, 0.0f}, 0.012f);
   plate.material = 1;
   const double a = 30.0 * kPi / 180.0, w = 20.0, v = 1.0;
@@ -694,9 +694,9 @@ static void BoxAndPlate(int n,
 }
 
 /* the GPU does the CPU's arithmetic with a body too: after the plate has
-moved 1.6 cm, into the top grains (later the hits make the runs part as any
-two runs of grains do, by their last bits), the grains and the impulse on the
-plate are the CPU's */
+moved 1.6 cm, into the top particles (later the hits make the runs part as any
+two runs of particles do, by their last bits), the particles and the impulse on
+the plate are the CPU's */
 TEST(Dem, GpuMatchesCpuWithBody) {
   REQUIRE_DEVICE(device);
   std::vector<shift::core::dem::Template> templates;
@@ -748,7 +748,7 @@ TEST(Dem, GpuMatchesCpuWithBody) {
   EXPECT_GT(sa.most_triangles, 0u);
   EXPECT_EQ(sa.most_triangles, sb.most_triangles);
   EXPECT_EQ(sa.searches, sb.searches);
-  /* the grains push the plate back up */
+  /* the particles push the plate back up */
   EXPECT_LT(ia[0][2], 0.0);
   double size = 0.0;
   for(int c = 0; c < 3; c++) {
@@ -767,7 +767,7 @@ TEST(Dem, TooManyNeighborsThrows) {
   shift::core::dem::Settings settings;
   shift::core::dem::State state;
   Box(3, templates, materials, settings, state);
-  /* pack the grains: every sphere within reach of many */
+  /* pack the particles: every sphere within reach of many */
   for(size_t g = 0; g < state.size(); g++) {
     for(int k = 0; k < 3; k++) {
       state.position[g][k] *= 0.5;
@@ -778,7 +778,7 @@ TEST(Dem, TooManyNeighborsThrows) {
   EXPECT_THROW(solver.Step(1e-6f), shift::core::Exception);
 }
 
-/* the speed of the GPU solver on n^3 grains (half of them three-sphere
+/* the speed of the GPU solver on n^3 particles (half of them three-sphere
 clumps) falling in the box: a benchmark (meson benchmark dem_speed), not run
 with the tests */
 TEST(DemSpeed, Gpu) {
@@ -1033,7 +1033,7 @@ TEST(DemNsc, CollisionKeepsMomentum) {
   }
 }
 
-/* the grains of the box, 4 by 4 by 4, settle as with SMC, in steps of 0.4 ms
+/* the particles of the box, 4 by 4 by 4, settle as with SMC, in steps of 0.4 ms
 longer, with 30 iterations of APGD: inside the walls and slowed */
 TEST(DemNsc, GrainsSettleInBox) {
   std::vector<shift::core::dem::Template> templates;
@@ -1070,7 +1070,7 @@ TEST(DemNsc, GrainsSettleInBox) {
 
 /* the non-smooth method on the GPU */
 
-/* the largest difference of the grains' positions and of their velocities
+/* the largest difference of the particles' positions and of their velocities
 between two solvers, and how far the first's moved from state */
 static void Differences(shift::core::dem::Solver& a,
                         shift::core::dem::Solver& b,
@@ -1092,14 +1092,14 @@ static void Differences(shift::core::dem::Solver& a,
 }
 
 /* the GPU's APGD and Jacobi do the CPU's arithmetic in the CPU's order:
-grains and clumps falling into the box in steps of 4e-4 s, as the first
-grains land, have the same contacts and are where the CPU puts them. They
+particles and clumps falling into the box in steps of 4e-4 s, as the first
+particles land, have the same contacts and are where the CPU puts them. They
 differ by the multiplications and additions the GPU fuses, which Jacobi
 carries over 0.06 s (150 steps) to 1e-7 m. APGD stops at a residual of
 about 1e-5 in float, and keeps as its best iterate one of those near it, so
 that the runs differ by that much from the first impacts; at 0.044 s a
-grain landing at about min_bounce_speed bounces in one run and not in the
-other, and the runs part, as any two runs of grains do. APGD is compared
+particle landing at about min_bounce_speed bounces in one run and not in the
+other, and the runs part, as any two runs of particles do. APGD is compared
 over 0.04 s (100 steps) */
 TEST(DemNsc, GpuMatchesCpu) {
   REQUIRE_DEVICE(device);
@@ -1140,7 +1140,7 @@ TEST(DemNsc, GpuMatchesCpu) {
   }
 }
 
-/* the grains settle in the box on the GPU as on the CPU (DemNsc.
+/* the particles settle in the box on the GPU as on the CPU (DemNsc.
 GrainsSettleInBox), and two runs give the same bits */
 TEST(DemNsc, GpuGrainsSettleInBox) {
   REQUIRE_DEVICE(device);
@@ -1191,8 +1191,8 @@ TEST(DemNsc, GpuGrainsSettleInBox) {
 }
 
 /* the plate of DemNsc.GpuMatchesCpuWithBody, of mass, moving into the
-grains: on the GPU, as on the CPU, it takes part in each step as a free body,
-and the grains' impulse on it and the grains are the CPU's until the plate
+particles: on the GPU, as on the CPU, it takes part in each step as a free body,
+and the particles' impulse on it and the particles are the CPU's until the plate
 has gone 1 cm into them */
 TEST(DemNsc, GpuMatchesCpuWithBody) {
   REQUIRE_DEVICE(device);
@@ -1255,7 +1255,7 @@ TEST(DemNsc, GpuMatchesCpuWithBody) {
 }
 
 /* the speed of the non-smooth method on the GPU, APGD and Jacobi of 100
-iterations, against the CPU's: the grains of the box of n by n by n fall
+iterations, against the CPU's: the particles of the box of n by n by n fall
 for 0.2 s in steps of 4e-4 s, then the next 50 steps are timed */
 TEST(DemSpeed, NscGpu) {
   REQUIRE_DEVICE(device);
@@ -1326,7 +1326,7 @@ TEST(DemNsc, GpuGaussSeidelThrows) {
                shift::core::Exception);
 }
 
-/* the shape of grains at rest: the largest overlap of two spheres or of a
+/* the shape of particles at rest: the largest overlap of two spheres or of a
 sphere and a wall (m), the mean speed (m/s), the height of the highest
 sphere's top above the floor, and the farthest a sphere's center reaches
 along x, of all but the farthest 1 % (m) */
@@ -1447,7 +1447,7 @@ TEST(DemSpeed, NscAgainstSmc) {
   and y = 4 s, the far wall at x = 0.5 */
   shift::core::dem::Settings column;
   column.walls = {Floor()};
-  /* each wall's normal, out of its solid, and offset: the grains in
+  /* each wall's normal, out of its solid, and offset: the particles in
   x >= 0, x <= 0.5, y >= 0 and y <= 4 s */
   const double sides[4][4] = {{1, 0, 0, 0},
                               {-1, 0, 0, -0.5},
@@ -2147,7 +2147,7 @@ TEST(Dem, ReboundsFromFrozenGrainAsFromWall) {
   }
 }
 
-/* the grains of the box fall onto its bottom layer, frozen, whose grains,
+/* the particles of the box fall onto its bottom layer, frozen, whose particles,
 given velocities, stay where they are, at rest; the GPU does what the CPU
 does */
 TEST(Dem, FrozenGrainsGpuMatchesCpu) {
@@ -2162,7 +2162,7 @@ TEST(Dem, FrozenGrainsGpuMatchesCpu) {
   }
   const float dt =
     static_cast<float>(shift::core::dem::StableStep(templates, materials, 1.0));
-  /* the frozen grains where the first step leaves them: where they were
+  /* the frozen particles where the first step leaves them: where they were
   given, to the precision of the anchored offsets */
   shift::core::dem::CpuSolver cpu(settings, materials, templates, state);
   cpu.Step(dt);
@@ -2217,7 +2217,7 @@ TEST(Dem, FrozenGrainsGpuMatchesCpu) {
   EXPECT_LT(difference, 1e-3 * moved);
 }
 
-/* frozen grains take the smooth method only */
+/* frozen particles take the smooth method only */
 TEST(DemNsc, FrozenThrows) {
   const auto sphere =
     shift::core::dem::Template::SingleSphere(kRadius, kDensity, 0);
@@ -2231,8 +2231,8 @@ TEST(DemNsc, FrozenThrows) {
                shift::core::Exception);
 }
 
-/* the frozen grains are written to a file and read back; a file with no
-frozen grain has no frozen column, and its grains read back not frozen */
+/* the frozen particles are written to a file and read back; a file with no
+frozen particle has no frozen column, and its particles read back not frozen */
 TEST(Dem, WritesAndReadsFrozenGrains) {
   const std::vector<std::string> names = {"bead"};
   const std::string path = testing::TempDir() + "/dem_frozen_grains.csv";
@@ -2345,7 +2345,7 @@ TEST(DemHull, RockPointsOfAspect) {
 
 /* rocks of a wide range of sizes, slender and turned at random, and a few
 spheres, placed in a box, the largest first: all in the box, and none
-touching another, as the solver finds them (with gravity off, no grain
+touching another, as the solver finds them (with gravity off, no particle
 moves in a step); the same with the same seed; too many for the box throw */
 TEST(Dem, PlacesGrainsApart) {
   std::vector<shift::core::dem::Template> templates;
