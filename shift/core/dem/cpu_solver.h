@@ -38,7 +38,7 @@ private:
   void TriangleForces(uint32_t s, float dt, float force[3], float torque[3]);
   void HullTriangleForces(uint32_t s, float dt, float force[3],
                           float torque[3]);
-  void Grains(float dt);
+  void Particles(float dt);
   void SelfGravity(float dt);
   /* a step of the non-smooth method */
   void NscStep(float dt);

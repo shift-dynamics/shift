@@ -38,10 +38,10 @@ void Load(uint c, out vec4 center, out vec4 q0, out vec2 q1, out vec3 low,
 
 void main() {
   const uint t = gl_GlobalInvocationID.x;
-  if(t >= grains || grains < 2u) {
+  if(t >= particles || particles < 2u) {
     return;
   }
-  uint node = parents[grains - 1u + t];
+  uint node = parents[particles - 1u + t];
   while(node != kNone) {
     memoryBarrierBuffer();
     if(atomicAdd(arrivals[node], 1u) == 0u) {

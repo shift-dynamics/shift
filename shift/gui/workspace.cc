@@ -704,7 +704,7 @@ void shift::gui::Workspace::InitializeLeftPanel() {
   simulation_layout->addWidget(AddModelParametersBox());
   simulation_layout->addWidget(AddCameraBox());
   simulation_layout->addWidget(AddSectionBox());
-  simulation_layout->addWidget(AddGrainBox());
+  simulation_layout->addWidget(AddParticleBox());
   simulation_layout->addWidget(AddVideoBox());
   simulation_layout->addStretch();
   tab_widget_->addTab(simulation_box, QIcon(":/icons/clapper.png"),
@@ -952,8 +952,8 @@ QWidget* shift::gui::Workspace::AddSectionBox() {
   return panel.group_box;
 }
 
-QWidget* shift::gui::Workspace::AddGrainBox() {
-  auto& panel = grain_panel_;
+QWidget* shift::gui::Workspace::AddParticleBox() {
+  auto& panel = particle_panel_;
   panel.group_box = new QGroupBox("Particles colored by speed");
   panel.group_box->setCheckable(true);
   panel.group_box->setChecked(false);
@@ -997,35 +997,35 @@ QWidget* shift::gui::Workspace::AddGrainBox() {
   layout->addWidget(panel.least_opacity, 2, 1);
   layout->setColumnStretch(1, 1);
   connect(panel.group_box, &QGroupBox::toggled, this,
-          &Workspace::UpdateGrainColors);
+          &Workspace::UpdateParticleColors);
   for(QDoubleSpinBox* box :
       {panel.full_speed, panel.rest_speed, panel.least_opacity}) {
     connect(box, &QDoubleSpinBox::valueChanged, this,
-            &Workspace::UpdateGrainColors);
+            &Workspace::UpdateParticleColors);
   }
   panel.group_box->setVisible(false);
   return panel.group_box;
 }
 
-void shift::gui::Workspace::UpdateGrainColors() {
-  const auto& panel = grain_panel_;
-  viewport_->set_grain_speed_colors(panel.group_box->isChecked(),
-                                    float(panel.full_speed->value()),
-                                    float(panel.least_opacity->value()),
-                                    float(panel.rest_speed->value()));
+void shift::gui::Workspace::UpdateParticleColors() {
+  const auto& panel = particle_panel_;
+  viewport_->set_particle_speed_colors(panel.group_box->isChecked(),
+                                       float(panel.full_speed->value()),
+                                       float(panel.least_opacity->value()),
+                                       float(panel.rest_speed->value()));
 }
 
-void shift::gui::Workspace::set_grain_speed_colors(double full_speed,
-                                                   double least_opacity,
-                                                   double rest_speed) {
-  auto& panel = grain_panel_;
+void shift::gui::Workspace::set_particle_speed_colors(double full_speed,
+                                                      double least_opacity,
+                                                      double rest_speed) {
+  auto& panel = particle_panel_;
   panel.full_speed->setDecimals(10);
   panel.full_speed->setValue(full_speed);
   panel.rest_speed->setDecimals(10);
   panel.rest_speed->setValue(rest_speed);
   panel.least_opacity->setValue(least_opacity);
   panel.group_box->setChecked(true);
-  UpdateGrainColors();
+  UpdateParticleColors();
 }
 
 void shift::gui::Workspace::UpdateSection() {
@@ -1703,7 +1703,7 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
     camera_panel_.group_box->setVisible(false);
     video_panel_.group_box->setVisible(false);
     section_panel_.group_box->setVisible(false);
-    grain_panel_.group_box->setVisible(false);
+    particle_panel_.group_box->setVisible(false);
     UpdateStatus();
     return false;
   }
@@ -1743,8 +1743,9 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
   }
   section_panel_.group_box->setVisible(true);
   UpdateSection();
-  grain_panel_.group_box->setVisible(simulation_.get_scene().grain_count > 0);
-  UpdateGrainColors();
+  particle_panel_.group_box->setVisible(
+    simulation_.get_scene().dem_particle_count > 0);
+  UpdateParticleColors();
   if(!reselect.follow_body.isEmpty()) {
     const int index = camera_panel_.body->findText(reselect.follow_body);
     if(index >= 0) {

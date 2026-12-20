@@ -13,8 +13,12 @@ layout(local_size_x = 128) in;
 #include "nsc_common.glsl"
 
 layout(std430, binding = 0) buffer Contacts { vec4 contacts[]; };
-layout(std430, binding = 1) readonly buffer GrainQuaternion { vec4 grain_quaternion[]; };
-layout(std430, binding = 2) readonly buffer GrainAnchor { ivec4 grain_anchor[]; };
+layout(std430, binding = 1) readonly buffer ParticleQuaternion {
+  vec4 particle_quaternion[];
+};
+layout(std430, binding = 2) readonly buffer ParticleAnchor {
+  ivec4 particle_anchor[];
+};
 layout(std430, binding = 3) readonly buffer TemplateMass { vec4 template_mass[]; };
 layout(std430, binding = 4) readonly buffer BodyInfo { vec4 body_info[]; };
 layout(std430, binding = 5) readonly buffer History { vec4 history[]; };
@@ -22,7 +26,9 @@ layout(std430, binding = 6) readonly buffer WallHistory { vec4 wall_history[]; }
 layout(std430, binding = 7) readonly buffer TriangleHistory { vec4 triangle_history[]; };
 layout(std430, binding = 8) writeonly buffer Impulse { vec4 impulse[]; };
 layout(std430, binding = 9) readonly buffer Control { NscControl control; };
-layout(std430, binding = 10) readonly buffer GrainContacts { uint grain_contacts[]; };
+layout(std430, binding = 10) readonly buffer ParticleContacts {
+  uint particle_contacts[];
+};
 layout(std430, binding = 11) readonly buffer BodyContacts { uint body_contacts[]; };
 
 void main() {
@@ -38,19 +44,19 @@ void main() {
              b = floatBitsToUint(contacts[r + 4u].w),
              body = floatBitsToUint(contacts[r + 5u].w),
              kept = floatBitsToUint(contacts[r + 7u].w);
-  const vec4 ma = template_mass[uint(grain_anchor[a].w)];
-  const vec4 qa = grain_quaternion[a];
+  const vec4 ma = template_mass[uint(particle_anchor[a].w)];
+  const vec4 qa = particle_quaternion[a];
   /* with mass splitting, each particle's and body's share n times as large,
   for its n contacts */
   const bool split = splitting != 0u;
-  const float share_a = split ? float(grain_contacts[a]) : 1.0;
+  const float share_a = split ? float(particle_contacts[a]) : 1.0;
   float diagonal =
     share_a * Delassus(qa, ma.x, ma.yzw, contacts[r + 3u].xyz, n, t1, t2);
   float rolling = share_a * RollingDelassus(qa, ma.yzw, t1, t2);
   if(b != kNone) {
-    const vec4 mb = template_mass[uint(grain_anchor[b].w)];
-    const vec4 qb = grain_quaternion[b];
-    const float share_b = split ? float(grain_contacts[b]) : 1.0;
+    const vec4 mb = template_mass[uint(particle_anchor[b].w)];
+    const vec4 qb = particle_quaternion[b];
+    const float share_b = split ? float(particle_contacts[b]) : 1.0;
     diagonal +=
       share_b * Delassus(qb, mb.x, mb.yzw, contacts[r + 4u].xyz, n, t1, t2);
     rolling += share_b * RollingDelassus(qb, mb.yzw, t1, t2);

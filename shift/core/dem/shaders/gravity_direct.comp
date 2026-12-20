@@ -10,8 +10,12 @@ layout(local_size_x = 128) in;
 
 #include "gravity_common.glsl"
 
-layout(std430, binding = 0) readonly buffer GrainAnchor { ivec4 grain_anchor[]; };
-layout(std430, binding = 1) readonly buffer GrainOffset { vec4 grain_offset[]; };
+layout(std430, binding = 0) readonly buffer ParticleAnchor {
+  ivec4 particle_anchor[];
+};
+layout(std430, binding = 1) readonly buffer ParticleOffset {
+  vec4 particle_offset[];
+};
 layout(std430, binding = 2) readonly buffer TemplateMass { vec4 template_mass[]; };
 layout(std430, binding = 3) writeonly buffer Acceleration { vec4 acceleration[]; };
 
@@ -21,23 +25,24 @@ shared vec4 tile_offset[128]; // and w the mass
 void main() {
   const uint g = gl_GlobalInvocationID.x;
   const uint local = gl_LocalInvocationID.x;
-  const bool mine = g < grains;
+  const bool mine = g < particles;
   ivec4 a = ivec4(0);
   vec3 x = vec3(0.0);
   if(mine) {
-    a = grain_anchor[g];
-    x = grain_offset[g].xyz;
+    a = particle_anchor[g];
+    x = particle_offset[g].xyz;
   }
   vec3 sum = vec3(0.0);
-  for(uint first = 0u; first < grains; first += 128u) {
+  for(uint first = 0u; first < particles; first += 128u) {
     const uint j = first + local;
-    if(j < grains) {
-      const ivec4 b = grain_anchor[j];
+    if(j < particles) {
+      const ivec4 b = particle_anchor[j];
       tile_anchor[local] = b;
-      tile_offset[local] = vec4(grain_offset[j].xyz, abs(template_mass[b.w].x));
+      tile_offset[local] =
+        vec4(particle_offset[j].xyz, abs(template_mass[b.w].x));
     }
     barrier();
-    const uint count = min(128u, grains - first);
+    const uint count = min(128u, particles - first);
     for(uint k = 0u; k < count; k++) {
       if(first + k != g) {
         const vec4 o = tile_offset[k];

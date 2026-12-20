@@ -74,8 +74,8 @@ static std::unique_ptr<shift::core::gpu::Device> TestDevice() {
 /* two spheres at rest 0.1 m apart, the first step of dt */
 static void TwoAtRest(bool frozen, shift::core::dem::State& state) {
   state = shift::core::dem::State();
-  state.AddGrain(0, {0.0, 0.0, 0.0});
-  state.AddGrain(0, {0.1, 0.0, 0.0});
+  state.AddParticle(0, {0.0, 0.0, 0.0});
+  state.AddParticle(0, {0.1, 0.0, 0.0});
   if(frozen) {
     state.frozen = {0, 1};
   }
@@ -151,8 +151,8 @@ static void Orbit(shift::core::dem::Settings& settings,
   settings = Space(static_cast<float>(omega * omega * d * d * d /
                                       (2.0 * sphere.mass)));
   state = shift::core::dem::State();
-  state.AddGrain(0, {-0.5 * d, 0.0, 0.0});
-  state.AddGrain(0, {0.5 * d, 0.0, 0.0});
+  state.AddParticle(0, {-0.5 * d, 0.0, 0.0});
+  state.AddParticle(0, {0.5 * d, 0.0, 0.0});
   const float v = static_cast<float>(0.5 * omega * d);
   state.velocity[0] = {0.0f, -v, 0.0f};
   state.velocity[1] = {0.0f, v, 0.0f};
@@ -247,9 +247,9 @@ static void Cloud(std::vector<shift::core::dem::Template>& templates,
         if(x[0] * x[0] + x[1] * x[1] + x[2] * x[2] > reach * reach) {
           continue;
         }
-        state.AddGrain(state.size() % 3 == 0 ? 1 : 0,
-                       {x[0] + 0.1 * s * random(), x[1] + 0.1 * s * random(),
-                        x[2] + 0.1 * s * random()});
+        state.AddParticle(state.size() % 3 == 0 ? 1 : 0,
+                          {x[0] + 0.1 * s * random(), x[1] + 0.1 * s * random(),
+                           x[2] + 0.1 * s * random()});
         const float omega = 3.0f;
         state.velocity.back() = {-omega * static_cast<float>(x[1]),
                                  omega * static_cast<float>(x[0]), 0.0f};
@@ -385,7 +385,7 @@ static void Plummer(size_t n, std::vector<shift::core::dem::Template>& templates
       size += d[k] * d[k];
     }
     size = std::sqrt(size);
-    state.AddGrain(0, {r * d[0] / size, r * d[1] / size, r * d[2] / size});
+    state.AddParticle(0, {r * d[0] / size, r * d[1] / size, r * d[2] / size});
   }
 }
 

@@ -164,20 +164,20 @@ heavy_contact_tests = [
 # of a wedge splitting them (2 s to 45 s each in a debug build): run as the
 # benchmark dem_heavy. The regular tests keep the DEM's checks of single
 # contacts, of the GPU against the CPU over a few steps, and a short run of
-# a plate resting on particles in a model (DemModel.PlateRestsOnGrains)
+# a plate resting on particles in a model (DemModel.PlateRestsOnParticles)
 heavy_dem_tests = [
-  'Dem.GrainsSettleInBox',
-  'DemNsc.GrainsSettleInBox',
+  'Dem.ParticlesSettleInBox',
+  'DemNsc.ParticlesSettleInBox',
   'DemNsc.StackRestsWithoutOverlap',
-  'DemNsc.GpuGrainsSettleInBox',
+  'DemNsc.GpuParticlesSettleInBox',
   'DemHull.RocksSettleInBox',
-  'DemModel.PlateSettlesOnGrains',
-  'DemModel.NscPlateSettlesOnGrains',
-  'DemModel.GpuNscPlateSettlesOnGrains',
+  'DemModel.PlateSettlesOnParticles',
+  'DemModel.NscPlateSettlesOnParticles',
+  'DemModel.GpuNscPlateSettlesOnParticles',
   'DemModel.GpuMatchesCpu',
-  'DemModel.SettledGrainsStayAtRest',
-  'DemModel.WedgeHullSplitsGrains',
-  'DemModel.NscWedgeHullSplitsGrains',
+  'DemModel.SettledParticlesStayAtRest',
+  'DemModel.WedgeHullSplitsParticles',
+  'DemModel.NscWedgeHullSplitsParticles',
 ]
 
 # the SPH soil's long runs on the GPU (10 s to 75 s each, in a release
@@ -243,9 +243,9 @@ benchmark('dem_nsc_gpu', shift_test,
 # a rock (the convex hull of a mesh) thrown into 186,000 particles, and a
 # million particles falling into place, on the GPU (test/dem/test_dem_model.cc)
 benchmark('dem_rock', shift_test,
-          args: ['--gtest_filter=DemSpeed.RockInGrains'], timeout: 0)
+          args: ['--gtest_filter=DemSpeed.RockInParticles'], timeout: 0)
 benchmark('dem_million', shift_test,
-          args: ['--gtest_filter=DemSpeed.MillionGrains'], timeout: 0)
+          args: ['--gtest_filter=DemSpeed.MillionParticles'], timeout: 0)
 # 100,000 convex hull rocks settling, and a block dropped on them, on the
 # GPU (test/dem/test_dem_model.cc)
 benchmark('dem_rocks', shift_test,

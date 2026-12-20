@@ -425,7 +425,7 @@ is behind them. *At rest below* keeps particles that settle or creep from
 clouding the bed. The rasterizer draws the moving particles (opacity of at
 least one half) in depth order and blends the others over them; the ray
 tracer passes each particle with the probability of the light it lets
-through. ``--grain-speed FULL[,OPACITY[,REST]]`` sets the same for an image
+through. ``--particle-speed FULL[,OPACITY[,REST]]`` sets the same for an image
 or a video; with ``--section``, the inside of the bed is seen:
 
 .. code:: bash
@@ -434,7 +434,7 @@ or a video; with ``--section``, the inside of the bed is seen:
    # at rest, 3 % opaque
    build/shift/main/shift impact.h5 --image wave.png --time 0.5 \
      --view 90,15 --frame 0.02,0,-0.165,0.14 --section z-x,+,0 \
-     --grain-speed 0.003,0.03,0.0005
+     --particle-speed 0.003,0.03,0.0005
 
 To export part of a run, use the film strip in the *Video* box of the
 *Simulation* tab. Drag its two handles, or type in *Start* and *End*, to choose

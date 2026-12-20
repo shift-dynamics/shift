@@ -211,9 +211,9 @@ public:
   void set_section(int plane, int side, double offset, int axis,
                    double angle);
   /*! \brief color the particles of DEMs by their speed, as the Particles box of
-   * the Simulation tab (Viewport::set_grain_speed_colors) */
-  void set_grain_speed_colors(double full_speed, double least_opacity,
-                              double rest_speed);
+   * the Simulation tab (Viewport::set_particle_speed_colors) */
+  void set_particle_speed_colors(double full_speed, double least_opacity,
+                                 double rest_speed);
 
   /*! \brief write the edits made to the model's parameters to the files
    * they belong to, in place (File > Save): the model file, or the model
@@ -280,10 +280,10 @@ private:
   /*! \brief apply the camera box to the viewport */
   void UpdateFollow();
   QWidget* AddSectionBox();
-  QWidget* AddGrainBox();
+  QWidget* AddParticleBox();
   /*! \brief apply the particle box to the viewport
-   * (Viewport::set_grain_speed_colors) */
-  void UpdateGrainColors();
+   * (Viewport::set_particle_speed_colors) */
+  void UpdateParticleColors();
   /*! \brief apply the section box to the viewport (Viewport::set_section) */
   void UpdateSection();
   QWidget* AddVideoBox();
@@ -673,7 +673,7 @@ private:
     QDoubleSpinBox* full_speed = nullptr;
     QDoubleSpinBox* least_opacity = nullptr;
     QDoubleSpinBox* rest_speed = nullptr;
-  } grain_panel_;
+  } particle_panel_;
 
   struct {
     QGroupBox* group_box = nullptr;

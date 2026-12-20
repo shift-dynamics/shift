@@ -1,5 +1,5 @@
 /* the DEM in a model (force_module::Dem): a plate on a vertical slide rests
-on a layer of particles, carried by them (DemModel.PlateRestsOnGrains, the
+on a layer of particles, carried by them (DemModel.PlateRestsOnParticles, the
 short run of the regular tests); as the benchmark dem_heavy (test/meson.build),
 the plate drops onto a bed of particles in a box of walls and comes to rest on
 it, the GPU giving what the CPU does, and a wedge, the convex hull of its
@@ -13,7 +13,6 @@ mesh, splits a bed; and, as benchmarks (DemSpeed), a rock thrown into
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <regex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -38,14 +37,13 @@ static const char* kLattice =
 11 mm in a box of 6 cm with its floor at z = 0 (z down); a plate of mass,
 5 cm square and 1 cm thick, its bottom at z = -0.03, on a vertical slide;
 run for time_span, in steps of at most hmax; extra adds parameters to the
-DEM, such as "save"; the plate starts lift higher; former writes the model
-with the former names of the keys, grains and grain */
-static void LoadPlateOnGrains(shift::core::Context& context,
-                              const std::string& device, double mass,
-                              double time_span, double hmax,
-                              const std::string& fill = kLattice,
-                              const std::string& extra = "",
-                              double lift = 0.0, bool former = false) {
+DEM, such as "save"; the plate starts lift higher */
+static void LoadPlateOnParticles(shift::core::Context& context,
+                                 const std::string& device, double mass,
+                                 double time_span, double hmax,
+                                 const std::string& fill = kLattice,
+                                 const std::string& extra = "",
+                              double lift = 0.0) {
   const double plate_z = -0.035 - lift;
   const std::string path =
     testing::TempDir() + "/dem_plate_" + device + ".json";
@@ -62,7 +60,7 @@ static void LoadPlateOnGrains(shift::core::Context& context,
         << R"(, "time_step": 0.01, "hmax": )" << hmax << R"(}]
   },
   "assemblies": [{"name": "a",
-    "force_modules": [{"type": "dem", "name": "grains", "device": ")"
+    "force_modules": [{"type": "dem", "name": "particles", "device": ")"
         << device << R"(",
       "materials": [{"name": "glass", "youngs_modulus": 5e7,
                      "poisson_ratio": 0.3, "restitution": 0.3,
@@ -91,13 +89,8 @@ static void LoadPlateOnGrains(shift::core::Context& context,
   }]
 })";
   {
-    std::string text = model.str();
-    if(former) {
-      text = std::regex_replace(text, std::regex("\"particle(s?)\":"),
-                                "\"grain$1\":");
-    }
     std::ofstream file(path);
-    file << text;
+    file << model.str();
   }
   try {
     context.LoadJSON(path);
@@ -130,7 +123,7 @@ static void PlateSettles(const std::string& device,
   a substep, or the plate rattles on the particles (at 1e-4 s, 0.1 to 0.2 m/s)
   */
   const double hmax = 4e-5;
-  LoadPlateOnGrains(context, device, mass, time_span, hmax, kLattice, extra);
+  LoadPlateOnParticles(context, device, mass, time_span, hmax, kLattice, extra);
   const auto start = std::chrono::steady_clock::now();
   context.Simulate();
   const double seconds =
@@ -152,13 +145,13 @@ static void PlateSettles(const std::string& device,
     context.GetBodyVelocity(context.GetBodyLoadIndex(plate));
   const ksl_coscrew_t& impulse = dem->get_body_impulse(0);
   const double expected = mass * 9.81 * dem->get_time() - mass * velocity.lin.z;
-  shift::core::dem::State grains;
-  dem->GetGrains(grains);
+  shift::core::dem::State particles;
+  dem->GetParticles(particles);
   double highest = 0.0, widest = 0.0;
-  for(size_t g = 0; g < grains.size(); g++) {
-    highest = std::min(highest, grains.position[g][2]);
-    widest = std::max(widest, std::max(std::abs(grains.position[g][0]),
-                                       std::abs(grains.position[g][1])));
+  for(size_t g = 0; g < particles.size(); g++) {
+    highest = std::min(highest, particles.position[g][2]);
+    widest = std::max(widest, std::max(std::abs(particles.position[g][0]),
+                                       std::abs(particles.position[g][1])));
   }
   /* the bottom of the plate (z down) */
   const double bottom = z - 0.03;
@@ -168,7 +161,7 @@ static void PlateSettles(const std::string& device,
               "plate bottom at %.4f m, top particle at %.4f m; speed %.3g mm/s; "
               "impulse %.4g N s, of the weight %.4g N s\n",
               device.c_str(), extra.c_str(), seconds,
-              dem->get_grain_count(),
+              dem->get_particle_count(),
               dem->get_body_triangle_count(0), dem->get_step(),
               (unsigned long long)stats.steps, bottom, highest,
               1e3 * velocity.lin.z, -impulse.lin.z, expected);
@@ -188,13 +181,13 @@ static void PlateSettles(const std::string& device,
   EXPECT_LT(widest, 0.03);
 }
 
-TEST(DemModel, PlateSettlesOnGrains) {
+TEST(DemModel, PlateSettlesOnParticles) {
   PlateSettles("cpu");
 }
 
 /* the same with non-smooth contact: the plate rests on the particles, carried
 by them, as with smooth contact */
-TEST(DemModel, NscPlateSettlesOnGrains) {
+TEST(DemModel, NscPlateSettlesOnParticles) {
   PlateSettles("cpu", R"("contact_method": "nsc",)");
 }
 
@@ -203,18 +196,18 @@ on the floor, apart, and the plate starting on them, its bottom on their
 tops (lift -0.02 m); over 0.05 s the particles carry the plate's weight, but
 for its momentum at the end, straight up, and it stays on them at rest, the
 particles where they were */
-TEST(DemModel, PlateRestsOnGrains) {
+TEST(DemModel, PlateRestsOnParticles) {
   const double mass = 0.1, time_span = 0.05, lift = -0.02;
   const std::string layer =
     R"([{"particle": "bead", "min": [-0.022, -0.022, -0.0105],
          "max": [0.022, 0.022, 0.0005], "spacing": 0.011, "jitter": 0,
          "seed": 7}])";
   shift::core::Context context;
-  LoadPlateOnGrains(context, "cpu", mass, time_span, 4e-5, layer, "", lift);
+  LoadPlateOnParticles(context, "cpu", mass, time_span, 4e-5, layer, "", lift);
   context.Simulate();
   shift::core::force_module::Dem* dem = GetDem(context);
   ASSERT_NE(dem, nullptr);
-  ASSERT_EQ(dem->get_grain_count(), 16u);
+  ASSERT_EQ(dem->get_particle_count(), 16u);
   shift::core::body::Base* plate = nullptr;
   for(auto body : context.get_active_articulated_bodies()) {
     if(body->get_name() == "plate") {
@@ -230,15 +223,15 @@ TEST(DemModel, PlateRestsOnGrains) {
     context.GetBodyVelocity(context.GetBodyLoadIndex(plate));
   const ksl_coscrew_t& impulse = dem->get_body_impulse(0);
   const double expected = mass * 9.81 * dem->get_time() - mass * velocity.lin.z;
-  shift::core::dem::State grains;
-  dem->GetGrains(grains);
-  const auto& start = dem->get_initial_grains();
+  shift::core::dem::State particles;
+  dem->GetParticles(particles);
+  const auto& start = dem->get_initial_particles();
   double highest = 0.0, moved = 0.0;
-  for(size_t g = 0; g < grains.size(); g++) {
-    highest = std::min(highest, grains.position[g][2]);
+  for(size_t g = 0; g < particles.size(); g++) {
+    highest = std::min(highest, particles.position[g][2]);
     double d = 0.0;
     for(int k = 0; k < 3; k++) {
-      d += std::pow(grains.position[g][k] - start.position[g][k], 2);
+      d += std::pow(particles.position[g][k] - start.position[g][k], 2);
     }
     moved = std::max(moved, std::sqrt(d));
   }
@@ -260,10 +253,10 @@ TEST(DemModel, PlateRestsOnGrains) {
 
 /* the plate on the particles, its height and the particles' impulse on it after
 time_span on device */
-static void PlateOnGrains(const std::string& device, double time_span,
-                          double& z, double& impulse) {
+static void PlateOnParticles(const std::string& device, double time_span,
+                             double& z, double& impulse) {
   shift::core::Context context;
-  LoadPlateOnGrains(context, device, 0.1, time_span, 4e-5);
+  LoadPlateOnParticles(context, device, 0.1, time_span, 4e-5);
   context.Simulate();
   shift::core::force_module::Dem* dem = GetDem(context);
   ASSERT_NE(dem, nullptr);
@@ -294,8 +287,8 @@ TEST(DemModel, GpuMatchesCpu) {
     GTEST_SKIP() << "no GPU device: " << e.what();
   }
   double z_cpu = 0.0, z_gpu = 0.0, impulse_cpu = 0.0, impulse_gpu = 0.0;
-  PlateOnGrains("cpu", 0.06, z_cpu, impulse_cpu);
-  PlateOnGrains("gpu", 0.06, z_gpu, impulse_gpu);
+  PlateOnParticles("cpu", 0.06, z_cpu, impulse_cpu);
+  PlateOnParticles("gpu", 0.06, z_gpu, impulse_gpu);
   std::printf("plate at z = %.6f m (GPU %.6f), impulse %.5g N s (GPU "
               "%.5g)\n",
               z_cpu, z_gpu, impulse_cpu, impulse_gpu);
@@ -306,20 +299,20 @@ TEST(DemModel, GpuMatchesCpu) {
 
 /* the particles a model saves at its end are read back as they were, and a
 model filled from them starts from them exactly */
-TEST(DemModel, SavesGrainsAndFillsFromThem) {
+TEST(DemModel, SavesParticlesAndFillsFromThem) {
   const std::string file = testing::TempDir() + "/dem_saved_particles.csv";
   std::remove(file.c_str());
   shift::core::dem::State saved;
   {
     shift::core::Context context;
-    LoadPlateOnGrains(context, "cpu", 0.1, 0.02, 4e-5, kLattice,
-                      R"("save": ")" + file + R"(",)");
+    LoadPlateOnParticles(context, "cpu", 0.1, 0.02, 4e-5, kLattice,
+                         R"("save": ")" + file + R"(",)");
     context.Simulate();
     shift::core::force_module::Dem* dem = GetDem(context);
     ASSERT_NE(dem, nullptr);
-    dem->GetGrains(saved);
+    dem->GetParticles(saved);
     shift::core::dem::State read;
-    shift::core::dem::ReadGrains(file, dem->get_grain_names(), read);
+    shift::core::dem::ReadParticles(file, dem->get_particle_names(), read);
     ASSERT_EQ(read.size(), saved.size());
     EXPECT_EQ(read.template_index, saved.template_index);
     EXPECT_EQ(read.position, saved.position);
@@ -327,14 +320,14 @@ TEST(DemModel, SavesGrainsAndFillsFromThem) {
     EXPECT_EQ(read.velocity, saved.velocity);
     EXPECT_EQ(read.angular_velocity, saved.angular_velocity);
     /* they moved: not the lattice */
-    EXPECT_NE(saved.position, dem->get_initial_grains().position);
+    EXPECT_NE(saved.position, dem->get_initial_particles().position);
   }
   shift::core::Context context;
-  LoadPlateOnGrains(context, "cpu", 0.1, 0.02, 4e-5,
-                    R"([{"file": ")" + file + R"("}])");
+  LoadPlateOnParticles(context, "cpu", 0.1, 0.02, 4e-5,
+                       R"([{"file": ")" + file + R"("}])");
   shift::core::force_module::Dem* dem = GetDem(context);
   ASSERT_NE(dem, nullptr);
-  const auto& initial = dem->get_initial_grains();
+  const auto& initial = dem->get_initial_particles();
   EXPECT_EQ(initial.position, saved.position);
   EXPECT_EQ(initial.orientation, saved.orientation);
   EXPECT_EQ(initial.velocity, saved.velocity);
@@ -342,50 +335,16 @@ TEST(DemModel, SavesGrainsAndFillsFromThem) {
   std::remove(file.c_str());
 }
 
-/* a model with the former names of the keys, grains and grain, places the same
-particles, as does a file whose first column is grain; a model that gives a
-key by both names is an error */
-TEST(DemModel, ReadsFormerNames) {
-  shift::core::Context context, former;
-  LoadPlateOnGrains(context, "cpu", 0.1, 0.02, 4e-5);
-  LoadPlateOnGrains(former, "cpu", 0.1, 0.02, 4e-5, kLattice, "", 0.0, true);
-  ASSERT_NE(GetDem(context), nullptr);
-  ASSERT_NE(GetDem(former), nullptr);
-  const auto& expected = GetDem(context)->get_initial_grains();
-  EXPECT_GT(expected.size(), 0u);
-  EXPECT_EQ(GetDem(former)->get_initial_grains().position, expected.position);
-
-  const std::string path = testing::TempDir() + "/dem_former_particles.csv";
-  {
-    std::ofstream file(path);
-    file << "# grains of the DEM\n"
-            "grain,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz,frozen\n"
-            "bead,1,2,3,0,0,0,1,4,5,6,7,8,9,1\n";
-  }
-  shift::core::dem::State read;
-  shift::core::dem::ReadGrains(path, {"bead"}, read);
-  std::remove(path.c_str());
-  ASSERT_EQ(read.size(), 1u);
-  EXPECT_EQ(read.position[0][2], 3.0);
-  EXPECT_EQ(read.angular_velocity[0][2], 9.0f);
-  EXPECT_TRUE(read.IsFrozen(0));
-
-  shift::core::Context both;
-  EXPECT_THROW(LoadPlateOnGrains(both, "cpu", 0.1, 0.02, 4e-5, kLattice,
-                                 R"("grains": [],)"),
-               shift::core::Exception);
-}
-
 /* the largest distance a particle moves in a run of the model over time_span,
 from its fill */
 static double LargestMove(const std::string& fill, double time_span) {
   shift::core::Context context;
-  LoadPlateOnGrains(context, "cpu", 0.1, time_span, 4e-5, fill, "", 5.0);
+  LoadPlateOnParticles(context, "cpu", 0.1, time_span, 4e-5, fill, "", 5.0);
   context.Simulate();
   shift::core::force_module::Dem* dem = GetDem(context);
   shift::core::dem::State end;
-  dem->GetGrains(end);
-  const auto& start = dem->get_initial_grains();
+  dem->GetParticles(end);
+  const auto& start = dem->get_initial_particles();
   double largest = 0.0;
   for(size_t g = 0; g < end.size(); g++) {
     double d = 0.0;
@@ -400,12 +359,12 @@ static double LargestMove(const std::string& fill, double time_span) {
 /* particles settled and saved stay where they are in a model filled from them,
 while particles on the lattice fall into place; the plate starts 5 m up, so
 that it does not reach them, and the particles settle on their own for 0.8 s */
-TEST(DemModel, SettledGrainsStayAtRest) {
+TEST(DemModel, SettledParticlesStayAtRest) {
   const std::string file = testing::TempDir() + "/dem_settled_particles.csv";
   {
     shift::core::Context context;
-    LoadPlateOnGrains(context, "cpu", 0.1, 0.8, 4e-5, kLattice,
-                      R"("save": ")" + file + R"(",)", 5.0);
+    LoadPlateOnParticles(context, "cpu", 0.1, 0.8, 4e-5, kLattice,
+                         R"("save": ")" + file + R"(",)", 5.0);
     context.Simulate();
   }
   const std::string settled = R"([{"file": ")" + file + R"("}])";
@@ -425,14 +384,14 @@ the bodies, joints and DEM bodies given (JSON arrays), run for time_span in
 steps of at most hmax on device; files are written beside the model, by
 name and text, for its meshes, and removed with it once it is loaded; extra
 adds parameters to the DEM, each followed by a comma */
-static void LoadGrainsModel(
+static void LoadParticlesModel(
   shift::core::Context& context, const std::string& base,
   const std::string& device, double time_span, double hmax, double max_speed,
   double half, const std::string& fill, const std::string& bodies,
   const std::string& joints, const std::string& dem_bodies,
   const std::vector<std::pair<std::string, std::string>>& files,
   const std::string& extra = "",
-  const std::string& grains = R"([{"name": "bead", "radius": 0.005,
+  const std::string& particles = R"([{"name": "bead", "radius": 0.005,
                                    "material": "glass", "mass": 0.0013}])") {
   const std::string directory = testing::TempDir();
   const std::string path = directory + "/" + base + ".json";
@@ -449,7 +408,7 @@ static void LoadGrainsModel(
         << R"(, "time_step": 0.01, "hmax": )" << hmax << R"(}]
   },
   "assemblies": [{"name": "a",
-    "force_modules": [{"type": "dem", "name": "grains", "device": ")"
+    "force_modules": [{"type": "dem", "name": "particles", "device": ")"
         << device << R"(", "max_speed": )" << max_speed << R"(,)" << extra
         << R"(
       "materials": [{"name": "glass", "youngs_modulus": 5e7,
@@ -458,7 +417,7 @@ static void LoadGrainsModel(
                     {"name": "steel", "youngs_modulus": 2e8,
                      "poisson_ratio": 0.3, "restitution": 0.3,
                      "friction": 0.3}],
-      "particles": )" << grains << R"(,
+      "particles": )" << particles << R"(,
       "fill": )" << fill << R"(,
       "walls": [{"normal": [0, 0, -1], "offset": 0, "material": "steel"},
                 {"normal": [1, 0, 0], "offset": )" << -half
@@ -577,7 +536,7 @@ a bed of beads and splits it: its edge sinks below the top of the bed, the
 beads under it are pushed aside and to the floor, none is in the wedge but
 by its overlap, and the beads' impulse on it is its weight's but for its
 momentum at the end (on the CPU) */
-static void WedgeSplitsGrains(const std::string& extra) {
+static void WedgeSplitsParticles(const std::string& extra) {
   const double mass = 0.2, time_span = 0.25, z_start = -0.05;
   shift::core::Context context;
   std::ostringstream bodies, joints;
@@ -595,7 +554,7 @@ static void WedgeSplitsGrains(const std::string& extra) {
   joints << R"([{"name": "slide", "type": "prismatic",
     "parent": [["fixed"], "origin"], "child": [["wedge"], "origin"],
     "axis": [0, 0, 1], "initial_displacement": )" << z_start << R"(}])";
-  LoadGrainsModel(
+  LoadParticlesModel(
     context, "dem_wedge", "cpu", time_span, 4e-5, 2.0, 0.04,
     R"([{"particle": "bead", "min": [-0.033, -0.033, -0.033],
          "max": [0.033, 0.033, 0], "spacing": 0.011, "jitter": 0.04,
@@ -605,7 +564,7 @@ static void WedgeSplitsGrains(const std::string& extra) {
     {{"dem_wedge.obj", kWedgeObj}}, extra);
   shift::core::force_module::Dem* dem = GetDem(context);
   ASSERT_NE(dem, nullptr);
-  const shift::core::dem::State start = dem->get_initial_grains();
+  const shift::core::dem::State start = dem->get_initial_particles();
   const auto clock = std::chrono::steady_clock::now();
   context.Simulate();
   const double seconds =
@@ -620,14 +579,14 @@ static void WedgeSplitsGrains(const std::string& extra) {
     context.GetBodyVelocity(context.GetBodyLoadIndex(wedge));
   const double expected = mass * 9.81 * dem->get_time() - mass * velocity.lin.z;
   const double impulse = -dem->get_body_impulse(0).lin.z;
-  shift::core::dem::State grains;
-  dem->GetGrains(grains);
+  shift::core::dem::State particles;
+  dem->GetParticles(particles);
   /* the top of the bed at the start, and the deepest a bead is in the
   wedge */
   double top = 0.0, deepest = -1.0, under_start = 0.0, under_end = 0.0;
   int under = 0;
-  for(size_t g = 0; g < grains.size(); g++) {
-    const auto& p = grains.position[g];
+  for(size_t g = 0; g < particles.size(); g++) {
+    const auto& p = particles.position[g];
     top = std::min(top, start.position[g][2] - 0.005);
     deepest = std::max(deepest, WedgeDepth(p, z_edge, 0.005));
     /* the beads of the top two layers that started under the edge */
@@ -645,7 +604,7 @@ static void WedgeSplitsGrains(const std::string& extra) {
               "%.4f m; speed %.3g mm/s; impulse %.4g N s, of the weight "
               "%.4g N s\n",
               extra.c_str(), seconds,
-              (unsigned long long)dem->GetStatistics().steps, grains.size(),
+              (unsigned long long)dem->GetStatistics().steps, particles.size(),
               dem->get_body_triangle_count(0), z_edge, top,
               1e3 * deepest, under, under_end / std::max(under, 1),
               under_start / std::max(under, 1), 1e3 * velocity.lin.z,
@@ -669,13 +628,13 @@ static void WedgeSplitsGrains(const std::string& extra) {
   EXPECT_LT(std::abs(velocity.lin.z), 0.5 * reaching);
 }
 
-TEST(DemModel, WedgeHullSplitsGrains) {
-  WedgeSplitsGrains("");
+TEST(DemModel, WedgeHullSplitsParticles) {
+  WedgeSplitsParticles("");
 }
 
 /* the same with non-smooth contact */
-TEST(DemModel, NscWedgeHullSplitsGrains) {
-  WedgeSplitsGrains(R"("contact_method": "nsc",)");
+TEST(DemModel, NscWedgeHullSplitsParticles) {
+  WedgeSplitsParticles(R"("contact_method": "nsc",)");
 }
 
 /* whether the model's GPU device can be made: false, with why, if not */
@@ -705,9 +664,9 @@ static bool HasGpu(std::string& why) {
     }                                                                         \
   }
 
-/* the plate of DemModel.NscPlateSettlesOnGrains on the GPU: the non-smooth
+/* the plate of DemModel.NscPlateSettlesOnParticles on the GPU: the non-smooth
 method there, with the plate taking part in its steps */
-TEST(DemModel, GpuNscPlateSettlesOnGrains) {
+TEST(DemModel, GpuNscPlateSettlesOnParticles) {
   REQUIRE_GPU();
   PlateSettles("gpu", R"("contact_method": "nsc",)");
 }
@@ -777,19 +736,20 @@ static void Report(const char* what, shift::core::force_module::Dem* dem,
   std::printf("%s: %zu particles, %.4g s in %llu substeps of %.3g s, %llu "
               "searches: %.1f s, %.3g ms a substep, %.3g particle steps a "
               "second\n",
-              what, dem->get_grain_count(), dem->get_time(),
+              what, dem->get_particle_count(), dem->get_time(),
               (unsigned long long)stats.steps, dem->get_step(),
               (unsigned long long)stats.searches, seconds,
               1e3 * seconds / double(std::max<uint64_t>(stats.steps, 1)),
-              double(dem->get_grain_count()) * double(stats.steps) / seconds);
+              double(dem->get_particle_count()) * double(stats.steps) /
+                seconds);
 }
 
 /* the particles are all where they can be: finite, in the box half wide and
 above the floor but for overlaps */
-static void ExpectInBox(const shift::core::dem::State& grains, double half) {
+static void ExpectInBox(const shift::core::dem::State& particles, double half) {
   size_t out = 0;
-  for(size_t g = 0; g < grains.size(); g++) {
-    const auto& p = grains.position[g];
+  for(size_t g = 0; g < particles.size(); g++) {
+    const auto& p = particles.position[g];
     if(!(std::abs(p[0]) < half && std::abs(p[1]) < half && p[2] < 0.0)) {
       out++;
     }
@@ -803,7 +763,7 @@ beads in a box of a meter, 0.25 m deep, on the GPU: a benchmark (meson
 benchmark dem_rock), not run with the tests. The rock sinks into the bed,
 its center below the top of it, and the particles' impulse on it is its
 weight's and the momentum it lost */
-TEST(DemSpeed, RockInGrains) {
+TEST(DemSpeed, RockInParticles) {
   REQUIRE_GPU();
   const double half = 0.5, time_span = 0.3;
   /* the mass and the moments of inertia of the ellipsoid, 2700 kg/m^3 */
@@ -832,7 +792,7 @@ TEST(DemSpeed, RockInGrains) {
          << std::cos(0.3) << R"(]]},
     "initial_velocity": [0, 0, 2, 1, 3, 0]}])";
   shift::core::Context context;
-  LoadGrainsModel(
+  LoadParticlesModel(
     context, "dem_rock", "gpu", time_span, 1e-4, 3.0, half,
     R"([{"particle": "bead", "min": [-0.495, -0.495, -0.253],
          "max": [0.495, 0.495, 0], "spacing": 0.011, "jitter": 0.04,
@@ -860,12 +820,12 @@ TEST(DemSpeed, RockInGrains) {
   rock's tilted z axis */
   const double expected =
     mass * 9.81 * dem->get_time() + mass * (2.0 * std::cos(0.3) - velocity.lin.z);
-  shift::core::dem::State grains;
-  dem->GetGrains(grains);
+  shift::core::dem::State particles;
+  dem->GetParticles(particles);
   double top = 0.0;
-  for(size_t g = 0; g < grains.size(); g++) {
-    if(std::hypot(grains.position[g][0], grains.position[g][1]) > 0.35) {
-      top = std::min(top, grains.position[g][2] - 0.005);
+  for(size_t g = 0; g < particles.size(); g++) {
+    if(std::hypot(particles.position[g][0], particles.position[g][1]) > 0.35) {
+      top = std::min(top, particles.position[g][2] - 0.005);
     }
   }
   std::printf("%zu triangles; the rock's center at z = %.4f m, from %.4f "
@@ -874,8 +834,8 @@ TEST(DemSpeed, RockInGrains) {
               "%.3g m/s\n",
               dem->get_body_triangle_count(0), z, z_start, top, impulse,
               expected, velocity.lin.z);
-  EXPECT_EQ(grains.size(), 186300u);
-  ExpectInBox(grains, half);
+  EXPECT_EQ(particles.size(), 186300u);
+  ExpectInBox(particles, half);
   EXPECT_GT(dem->get_time(), time_span - 0.01);
   /* in the bed: its center below the top of it */
   EXPECT_GT(z, top);
@@ -886,11 +846,11 @@ TEST(DemSpeed, RockInGrains) {
 over 0.05 s on the GPU: a benchmark (meson benchmark dem_million), not run
 with the tests. A small plate on a slide, away from the particles, is the
 model's one body */
-TEST(DemSpeed, MillionGrains) {
+TEST(DemSpeed, MillionParticles) {
   REQUIRE_GPU();
   const double half = 0.56;
   shift::core::Context context;
-  LoadGrainsModel(
+  LoadParticlesModel(
     context, "dem_million", "gpu", 0.05, 1e-3, 2.0, half,
     R"([{"particle": "bead", "min": [-0.55, -0.55, -1.1],
          "max": [0.55, 0.55, 0], "spacing": 0.011, "jitter": 0.04,
@@ -904,26 +864,26 @@ TEST(DemSpeed, MillionGrains) {
     "[]", {});
   shift::core::force_module::Dem* dem = GetDem(context);
   ASSERT_NE(dem, nullptr);
-  ASSERT_EQ(dem->get_grain_count(), 1000000u);
-  const shift::core::dem::State lattice = dem->get_initial_grains();
+  ASSERT_EQ(dem->get_particle_count(), 1000000u);
+  const shift::core::dem::State lattice = dem->get_initial_particles();
   const auto start = std::chrono::steady_clock::now();
   context.Simulate();
   const double seconds =
     std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
       .count();
   Report("a million particles", dem, seconds);
-  shift::core::dem::State grains;
-  dem->GetGrains(grains);
-  ASSERT_EQ(grains.size(), 1000000u);
-  ExpectInBox(grains, half);
+  shift::core::dem::State particles;
+  dem->GetParticles(particles);
+  ASSERT_EQ(particles.size(), 1000000u);
+  ExpectInBox(particles, half);
   /* the lattice leaves a millimeter between layers, 0.1 m in all, so the
   top particles fall freely over the run while the bottom ones rest on the
   floor */
   double fall = 0.0, top_before = 0.0, top_after = 0.0;
-  for(size_t g = 0; g < grains.size(); g++) {
-    fall = std::max(fall, grains.position[g][2] - lattice.position[g][2]);
+  for(size_t g = 0; g < particles.size(); g++) {
+    fall = std::max(fall, particles.position[g][2] - lattice.position[g][2]);
     top_before = std::min(top_before, lattice.position[g][2]);
-    top_after = std::min(top_after, grains.position[g][2]);
+    top_after = std::min(top_after, particles.position[g][2]);
   }
   std::printf("the top particle from z = %.4f m to %.4f m; the largest fall "
               "%.4g mm\n",
@@ -986,9 +946,9 @@ TEST(DemSpeed, BlockOnRocks) {
   std::vector<shift::core::dem::Template> rocks;
   std::vector<std::string> names;
   std::vector<std::pair<std::string, std::string>> files;
-  std::ostringstream grains;
-  grains.precision(9);
-  grains << "[";
+  std::ostringstream particles;
+  particles.precision(9);
+  particles << "[";
   float bounding = 0.0f;
   for(int k = 0; k < shapes; k++) {
     rocks.push_back(shift::core::dem::Template::OfHull(
@@ -997,13 +957,13 @@ TEST(DemSpeed, BlockOnRocks) {
     names.push_back("rock_" + std::to_string(k));
     files.push_back({"dem_" + names.back() + ".obj", HullObj(t)});
     bounding = std::max(bounding, t.hull.BoundingRadius());
-    grains << (k ? ",\n" : "") << R"({"name": ")" << names.back()
+    particles << (k ? ",\n" : "") << R"({"name": ")" << names.back()
            << R"(", "material": "glass", "hull": "dem_)" << names.back()
            << R"(.obj", "mass": )" << t.mass << R"(, "inertia": [)"
            << t.inertia[0] << ", " << t.inertia[1] << ", " << t.inertia[2]
            << "]}";
   }
-  grains << "]";
+  particles << "]";
   /* the lattice from the floor up, of random shapes and orientations */
   {
     const double spacing = 2.0 * bounding + 0.0005;
@@ -1017,10 +977,10 @@ TEST(DemSpeed, BlockOnRocks) {
     shift::core::dem::State lattice;
     for(size_t g = 0; g < count; g++) {
       const size_t layer = g / (across * across), cell = g % (across * across);
-      lattice.AddGrain(static_cast<uint32_t>(random() * shapes) % shapes,
-                       {start + (cell % across) * spacing,
-                        start + (cell / across) * spacing,
-                        -(layer + 0.5) * spacing - 0.001});
+      lattice.AddParticle(static_cast<uint32_t>(random() * shapes) % shapes,
+                          {start + (cell % across) * spacing,
+                           start + (cell / across) * spacing,
+                           -(layer + 0.5) * spacing - 0.001});
       /* a random axis and angle */
       const float z = 2.0f * random() - 1.0f, a = 6.2831853f * random();
       const float r = std::sqrt(1.0f - z * z), angle = 3.1415927f * random();
@@ -1028,13 +988,13 @@ TEST(DemSpeed, BlockOnRocks) {
       lattice.orientation.back() = {s * r * std::cos(a), s * r * std::sin(a),
                                     s * z, std::cos(angle)};
     }
-    shift::core::dem::WriteGrains(lattice_file, lattice, names);
+    shift::core::dem::WriteParticles(lattice_file, lattice, names);
   }
   /* the settling, a far plate on a hinge the model's one body */
   double settle_seconds = 0.0, mean = 0.0;
   {
     shift::core::Context context;
-    LoadGrainsModel(
+    LoadParticlesModel(
       context, "dem_rocks_settle", "gpu", 1.5, 1e-3, 5.0, half,
       R"([{"file": ")" + lattice_file + R"("}])",
       R"([{"name": "plate", "center_of_mass": [0, 0, -5],
@@ -1045,10 +1005,10 @@ TEST(DemSpeed, BlockOnRocks) {
            "axis": [0, 0, 1]}])",
       "[]", files,
       R"("max_neighbors": 32, "save": ")" + settled_file + R"(",)",
-      grains.str());
+      particles.str());
     shift::core::force_module::Dem* dem = GetDem(context);
     ASSERT_NE(dem, nullptr);
-    ASSERT_EQ(dem->get_grain_count(), count);
+    ASSERT_EQ(dem->get_particle_count(), count);
     const auto start = std::chrono::steady_clock::now();
     context.Simulate();
     settle_seconds =
@@ -1056,7 +1016,7 @@ TEST(DemSpeed, BlockOnRocks) {
         .count();
     Report("rocks settling", dem, settle_seconds);
     shift::core::dem::State settled;
-    dem->GetGrains(settled);
+    dem->GetParticles(settled);
     ExpectInBox(settled, half);
     for(size_t g = 0; g < settled.size(); g++) {
       const auto& v = settled.velocity[g];
@@ -1086,11 +1046,11 @@ TEST(DemSpeed, BlockOnRocks) {
     "axis": [0, 0, 1], "initial_displacement": )"
          << drop << "}]";
   shift::core::Context context;
-  LoadGrainsModel(
+  LoadParticlesModel(
     context, "dem_rocks", "gpu", 0.5, 4e-5, 5.0, half,
     R"([{"file": ")" + settled_file + R"("}])", bodies.str(), joints.str(),
     R"([{"body": "block", "geometry": ["block_mesh"], "material": "steel"}])",
-    files, R"("max_neighbors": 32,)", grains.str());
+    files, R"("max_neighbors": 32,)", particles.str());
   shift::core::force_module::Dem* dem = GetDem(context);
   ASSERT_NE(dem, nullptr);
   const auto start = std::chrono::steady_clock::now();
@@ -1109,7 +1069,7 @@ TEST(DemSpeed, BlockOnRocks) {
   /* the weight's impulse and the momentum it has */
   const double expected = mass * 9.81 * dem->get_time() - mass * speed;
   shift::core::dem::State end;
-  dem->GetGrains(end);
+  dem->GetParticles(end);
   double top = 0.0;
   size_t inside = 0;
   for(size_t g = 0; g < end.size(); g++) {
@@ -1143,7 +1103,7 @@ TEST(DemSpeed, BlockOnRocks) {
 mesh: the hull is the cube's, the clump keeps its spheres and takes the
 file's triangles to draw; cubes dropped in a row come to rest flat on the
 floor */
-TEST(DemModel, HullGrainsFromFile) {
+TEST(DemModel, HullParticlesFromFile) {
   const std::string cube = R"(v -0.005 -0.005 -0.005
 v 0.005 -0.005 -0.005
 v 0.005 0.005 -0.005
@@ -1168,7 +1128,7 @@ f 4 5 8
   /* a cube of 1 cm of glass, 2500 kg/m^3 */
   const std::string inertia = "[4.1667e-08, 4.1667e-08, 4.1667e-08]";
   shift::core::Context context;
-  LoadGrainsModel(
+  LoadParticlesModel(
     context, "dem_hull_file", "cpu", 0.15, 1e-3, 1.0, 0.03,
     R"([{"particle": "cube", "min": [-0.03, -0.01, -0.028],
          "max": [0.03, 0.01, -0.008], "spacing": 0.02, "jitter": 0}])",
@@ -1196,18 +1156,18 @@ f 4 5 8
   EXPECT_TRUE(templates[1].hull.vertices.empty());
   EXPECT_EQ(templates[1].spheres.size(), 1u);
   EXPECT_EQ(templates[1].mesh_triangles.size(), 12u);
-  ASSERT_EQ(dem->get_grain_count(), 3u);
+  ASSERT_EQ(dem->get_particle_count(), 3u);
   context.Simulate();
-  shift::core::dem::State grains;
-  dem->GetGrains(grains);
-  for(size_t g = 0; g < grains.size(); g++) {
-    const auto& q = grains.orientation[g];
+  shift::core::dem::State particles;
+  dem->GetParticles(particles);
+  for(size_t g = 0; g < particles.size(); g++) {
+    const auto& q = particles.orientation[g];
     std::printf("cube %zu: %.4g mm above the floor, turned by %.3g "
                 "(q %.3g %.3g %.3g)\n",
-                g, -1e3 * grains.position[g][2],
+                g, -1e3 * particles.position[g][2],
                 std::abs(q[0]) + std::abs(q[1]) + std::abs(q[2]), q[0], q[1],
                 q[2]);
-    EXPECT_NEAR(-grains.position[g][2], 0.005, 5e-5);
+    EXPECT_NEAR(-particles.position[g][2], 0.005, 5e-5);
     EXPECT_LT(std::abs(q[0]) + std::abs(q[1]) + std::abs(q[2]), 1e-3f);
   }
 }
@@ -1216,7 +1176,7 @@ f 4 5 8
 stay where they are while the top layer falls onto them; the saved file
 names them frozen, and a model filled from it freezes them again; with the
 non-smooth method, frozen particles are an error. The plate starts 5 m up */
-TEST(DemModel, FrozenGrainsStayAndAreSaved) {
+TEST(DemModel, FrozenParticlesStayAndAreSaved) {
   const std::string file = testing::TempDir() + "/dem_frozen_saved.csv";
   std::remove(file.c_str());
   const std::string frozen =
@@ -1225,13 +1185,13 @@ TEST(DemModel, FrozenGrainsStayAndAreSaved) {
   std::vector<uint8_t> initial_frozen;
   {
     shift::core::Context context;
-    LoadPlateOnGrains(context, "cpu", 0.1, 0.05, 4e-5, kLattice,
-                      frozen + R"("save": ")" + file + R"(",)", 5.0);
+    LoadPlateOnParticles(context, "cpu", 0.1, 0.05, 4e-5, kLattice,
+                         frozen + R"("save": ")" + file + R"(",)", 5.0);
     shift::core::force_module::Dem* dem = GetDem(context);
     ASSERT_NE(dem, nullptr);
-    const shift::core::dem::State start = dem->get_initial_grains();
+    const shift::core::dem::State start = dem->get_initial_particles();
     context.Simulate();
-    dem->GetGrains(end);
+    dem->GetParticles(end);
     size_t frozen_count = 0;
     double top_moved = 0.0;
     for(size_t g = 0; g < start.size(); g++) {
@@ -1258,16 +1218,16 @@ TEST(DemModel, FrozenGrainsStayAndAreSaved) {
   }
   {
     shift::core::Context context;
-    LoadPlateOnGrains(context, "cpu", 0.1, 0.01, 4e-5,
-                      R"([{"file": ")" + file + R"("}])", "", 5.0);
+    LoadPlateOnParticles(context, "cpu", 0.1, 0.01, 4e-5,
+                         R"([{"file": ")" + file + R"("}])", "", 5.0);
     shift::core::force_module::Dem* dem = GetDem(context);
     ASSERT_NE(dem, nullptr);
-    const auto& initial = dem->get_initial_grains();
+    const auto& initial = dem->get_initial_particles();
     EXPECT_EQ(initial.frozen, initial_frozen);
     EXPECT_EQ(initial.position, end.position);
   }
   shift::core::Context context;
-  EXPECT_THROW(LoadPlateOnGrains(context, "cpu", 0.1, 0.01, 4e-5, kLattice,
+  EXPECT_THROW(LoadPlateOnParticles(context, "cpu", 0.1, 0.01, 4e-5, kLattice,
                                  frozen + R"("contact_method": "nsc",)", 5.0),
                shift::core::Exception);
   std::remove(file.c_str());

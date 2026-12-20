@@ -859,7 +859,7 @@ bool TraceBounce(inout vec3 origin, vec3 direction, bool coarse,
 // lets through, as TraceBounce, and stops at the one it does not pass,
 // which takes all the light left: what is beyond the layers is sampled,
 // the mean over frames exact, not dropped (a bed of particles seen through,
-// set_grain_speed_colors of viewport.h, is many layers deep)
+// set_particle_speed_colors of viewport.h, is many layers deep)
 bool TraceLayer(inout vec3 origin, vec3 direction, int layer, out Hit hit) {
   if(!Trace(origin, direction, kInfinity, false, false, hit)) {
     return false;

@@ -23,13 +23,13 @@ void main() {
   const uint local = gl_LocalInvocationID.x;
   uvec2 key = uvec2(0u);
   uint digit = 16u;
-  if(g < grains) {
+  if(g < particles) {
     key = keys[g];
     digit = ((shift < 32u ? key.x : key.y) >> (shift % 32u)) & 15u;
   }
   digits[local] = digit;
   barrier();
-  if(g >= grains) {
+  if(g >= particles) {
     return;
   }
   uint rank = 0u;

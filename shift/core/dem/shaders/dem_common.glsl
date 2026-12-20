@@ -7,7 +7,7 @@ layout(push_constant) uniform Constants {
   float cell;   // width of the cells of the grid and of the anchors
   float margin; // of the neighbors
   uint spheres;
-  uint grains;
+  uint particles;
   uint mask;          // hash table size - 1
   uint max_neighbors; // per sphere
   uint walls;

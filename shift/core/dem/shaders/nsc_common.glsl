@@ -42,7 +42,7 @@ const uint kArgsContacts = 0u;
 const uint kArgsReduce = 1u;
 const uint kArgsContactsTrying = 2u;
 const uint kArgsReduceTrying = 3u;
-const uint kArgsGrainsTrying = 4u;
+const uint kArgsParticlesTrying = 4u;
 const uint kArgsBest = 5u;
 
 const uint kNone = 0xffffffffu;

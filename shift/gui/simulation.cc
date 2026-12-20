@@ -442,13 +442,13 @@ static void AddTriangles(
 /* the tints of the rock texture of the shapes of particles, in turn, so that
 neighboring shapes differ as stones of one bed do: pale, buff, gray, tan,
 dark gray, brown */
-static const float kGrainTints[][3] = {
+static const float kParticleTints[][3] = {
   {0.85f, 0.84f, 0.82f}, {0.80f, 0.74f, 0.64f}, {0.62f, 0.62f, 0.63f},
   {0.74f, 0.68f, 0.58f}, {0.48f, 0.47f, 0.46f}, {0.64f, 0.56f, 0.47f}};
 
 /* the pose of a particle: its principal axes at its center of mass */
-static ksl_SE3f_t GrainPose(const double position[3],
-                            const float orientation[4]) {
+static ksl_SE3f_t ParticlePose(const double position[3],
+                               const float orientation[4]) {
   /* scalar last, as KSL's; in double precision, as KSL's single precision
   ksl_quaternionf_toMat3x3f takes z y for z w in two entries */
   ksl_quaternion_t q;
@@ -1585,7 +1585,7 @@ void shift::gui::Simulation::Unload() {
   terrain_indices_.clear();
   particles_indices_.clear();
   dem_views_.clear();
-  grain_records_ = 0;
+  particle_records_ = 0;
   flex_views_.clear();
   preview_view_ = -1;
   context_.reset();
@@ -1946,7 +1946,7 @@ void shift::gui::Simulation::LoadModel(
   }
   /* the particles, their poses after the bodies' */
   dem_views_.clear();
-  grain_records_ = 0;
+  particle_records_ = 0;
   for(auto module : context_->get_active_force_modules()) {
     if(auto dem = dynamic_cast<shift::core::force_module::Dem*>(module)) {
       AddDemView(*dem, textures);
@@ -1996,7 +1996,7 @@ void shift::gui::Simulation::Run() {
     RestartTerrains(false);
   }
   /* the particles shown, or, without results, those the DEM holds */
-  RestartGrains(false);
+  RestartParticles(false);
   ClearResults();
 
   std::lock_guard<std::mutex> lock(mutex_);
@@ -2032,20 +2032,20 @@ void shift::gui::Simulation::Observe(double time,
   }
   /* the particles, read from the solver (from the GPU) without the lock; the
   worker alone adds knot points */
-  std::vector<GrainRecord> grains;
-  if(knot && grain_records_ > 0) {
-    grains.resize(grain_records_);
+  std::vector<ParticleRecord> particles;
+  if(knot && particle_records_ > 0) {
+    particles.resize(particle_records_);
     for(const auto& view : dem_views_) {
-      view.dem->GetGrains(worker_grains_);
-      for(size_t g = 0; g < worker_grains_.size(); g++) {
-        GrainRecord& r = grains[view.record + g];
+      view.dem->GetParticles(worker_particles_);
+      for(size_t g = 0; g < worker_particles_.size(); g++) {
+        ParticleRecord& r = particles[view.record + g];
         for(int k = 0; k < 3; k++) {
-          r.position[k] = worker_grains_.position[g][k];
-          r.velocity[k] = worker_grains_.velocity[g][k];
-          r.angular_velocity[k] = worker_grains_.angular_velocity[g][k];
+          r.position[k] = worker_particles_.position[g][k];
+          r.velocity[k] = worker_particles_.velocity[g][k];
+          r.angular_velocity[k] = worker_particles_.angular_velocity[g][k];
         }
         for(int k = 0; k < 4; k++) {
-          r.orientation[k] = worker_grains_.orientation[g][k];
+          r.orientation[k] = worker_particles_.orientation[g][k];
         }
       }
     }
@@ -2058,7 +2058,7 @@ void shift::gui::Simulation::Observe(double time,
     times_.push_back(time);
     states_.insert(states_.end(), y.begin(), y.begin() + state_size_);
     knot_deltas_.push_back(deltas_.size());
-    grains_.insert(grains_.end(), grains.begin(), grains.end());
+    particles_.insert(particles_.end(), particles.begin(), particles.end());
     // the lights as the controllers set them for this state
     for(const auto* light : light_sources_) {
       light_values_.push_back(float(light->get_intensity()));
@@ -2114,7 +2114,7 @@ void shift::gui::Simulation::Reset() {
   }
   Stop();
   RestartTerrains(true);
-  RestartGrains(true);
+  RestartParticles(true);
   for(SphView& view : sph_views_) {
     view.sph->Restart();
     Snapshot(*view.sph, view.initial);
@@ -2139,7 +2139,7 @@ void shift::gui::Simulation::ClearResults() {
   overlay_values_.clear();
   deltas_.clear();
   knot_deltas_.clear();
-  grains_.clear();
+  particles_.clear();
   shown_i0_ = 1;
   shown_i1_ = 0;
   base_delta_ = partial_begin_ = partial_end_ = 0;
@@ -2270,7 +2270,7 @@ void shift::gui::Simulation::ShowTime(double t) {
         ShowLevels(knot_end(i1), 0, 0, 0.0);
       }
     }
-    InterpolateGrains(i0, i1, p);
+    InterpolateParticles(i0, i1, p);
   }
   shown_time_ = t;
   // the worker owns the context DHVA while computing; evaluate the
@@ -2427,8 +2427,8 @@ void shift::gui::Simulation::ShowContextState() {
   /* the particles the DEM holds: the worker is not running */
   shift::core::dem::State state;
   for(const auto& view : dem_views_) {
-    view.dem->GetGrains(state);
-    ShowGrains(view, state);
+    view.dem->GetParticles(state);
+    ShowDemParticles(view, state);
   }
   shown_i0_ = 1;
   shown_i1_ = 0;
@@ -2440,7 +2440,7 @@ void shift::gui::Simulation::UpdatePoses(
   poses_.lights = shown_lights_;
   poses_.overlay = shown_overlay_;
   // the particles' poses after the bodies' stay as they are
-  poses_.bodies.resize(bodies_.size() + size_t(scene_.grain_count));
+  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count));
   for(size_t i = 0; i < bodies_.size(); i++) {
     if(bodies_[i] == context_->get_fixed_body()) {
       ksl_SE3f_setIdentity(&poses_.bodies[i]);
@@ -3684,14 +3684,14 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem,
                                         TextureLoader& textures) {
   DemView view;
   view.dem = &dem;
-  view.first = bodies_.size() + size_t(scene_.grain_count);
-  view.record = grain_records_;
+  view.first = bodies_.size() + size_t(scene_.dem_particle_count);
+  view.record = particle_records_;
   const auto& templates = dem.get_templates();
-  const shift::core::dem::State& grains = dem.get_initial_grains();
+  const shift::core::dem::State& particles = dem.get_initial_particles();
   /* finer spheres for fewer: 24 by 12 to 20000 spheres, 12 by 6 beyond */
   size_t spheres = 0;
-  for(size_t g = 0; g < grains.size(); g++) {
-    spheres += templates[grains.template_index[g]].spheres.size();
+  for(size_t g = 0; g < particles.size(); g++) {
+    spheres += templates[particles.template_index[g]].spheres.size();
   }
   const int segments = spheres <= 20000 ? 24 : 12;
   std::vector<int> meshes(templates.size());
@@ -3708,7 +3708,7 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem,
     }
     /* a photograph of rock (Poly Haven's Rock Boulder Dry, CC0) projected
     along the particle's axes, about one tile across the particle */
-    const float* tint = kGrainTints[t % std::size(kGrainTints)];
+    const float* tint = kParticleTints[t % std::size(kParticleTints)];
     mesh.albedo = ksl_vec3f(tint[0], tint[1], tint[2]);
     mesh.roughness = 0.9f;
     mesh.base_color_layer = textures.Load("qrc:/textures/rock.jpg");
@@ -3723,27 +3723,27 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem,
     scene_.meshes.push_back(std::move(mesh));
   }
   for(size_t t = 0; t < templates.size(); t++) {
-    for(size_t g = 0; g < grains.size(); g++) {
-      if(grains.template_index[g] == t) {
+    for(size_t g = 0; g < particles.size(); g++) {
+      if(particles.template_index[g] == t) {
         scene_.instances.push_back({meshes[t], static_cast<int>(view.first + g)});
       }
     }
   }
-  scene_.grain_count += static_cast<int>(grains.size());
-  grain_records_ += grains.size();
+  scene_.dem_particle_count += static_cast<int>(particles.size());
+  particle_records_ += particles.size();
   dem_views_.push_back(view);
 }
 
-void shift::gui::Simulation::ShowGrains(
+void shift::gui::Simulation::ShowDemParticles(
   const DemView& view, const shift::core::dem::State& state) {
-  poses_.bodies.resize(bodies_.size() + size_t(scene_.grain_count));
-  poses_.grain_speeds.resize(size_t(scene_.grain_count), 0.f);
-  const size_t first_grain = view.first - bodies_.size();
+  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count));
+  poses_.particle_speeds.resize(size_t(scene_.dem_particle_count), 0.f);
+  const size_t first_particle = view.first - bodies_.size();
   for(size_t g = 0; g < state.size(); g++) {
     poses_.bodies[view.first + g] =
-      GrainPose(state.position[g].data(), state.orientation[g].data());
+      ParticlePose(state.position[g].data(), state.orientation[g].data());
     const auto& v = state.velocity[g];
-    poses_.grain_speeds[first_grain + g] =
+    poses_.particle_speeds[first_particle + g] =
       std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
   }
   poses_changed_ = true;
@@ -3771,25 +3771,26 @@ static void Interpolate(const double a_position[3], const float a_q[4],
   }
 }
 
-void shift::gui::Simulation::InterpolateGrains(size_t i0, size_t i1,
-                                               double p) {
-  if(grain_records_ == 0 || grains_.size() < (i1 + 1) * grain_records_) {
+void shift::gui::Simulation::InterpolateParticles(size_t i0, size_t i1,
+                                                  double p) {
+  if(particle_records_ == 0 ||
+     particles_.size() < (i1 + 1) * particle_records_) {
     return; // none recorded (a log): as the model placed them
   }
-  const GrainRecord* a = grains_.data() + i0 * grain_records_;
-  const GrainRecord* b = grains_.data() + i1 * grain_records_;
-  poses_.grain_speeds.resize(size_t(scene_.grain_count), 0.f);
+  const ParticleRecord* a = particles_.data() + i0 * particle_records_;
+  const ParticleRecord* b = particles_.data() + i1 * particle_records_;
+  poses_.particle_speeds.resize(size_t(scene_.dem_particle_count), 0.f);
   for(const auto& view : dem_views_) {
-    const size_t count = view.dem->get_initial_grains().size();
-    const size_t first_grain = view.first - bodies_.size();
+    const size_t count = view.dem->get_initial_particles().size();
+    const size_t first_particle = view.first - bodies_.size();
     for(size_t g = 0; g < count; g++) {
-      const GrainRecord& r0 = a[view.record + g];
-      const GrainRecord& r1 = b[view.record + g];
+      const ParticleRecord& r0 = a[view.record + g];
+      const ParticleRecord& r1 = b[view.record + g];
       double position[3];
       float q[4];
       Interpolate(r0.position, r0.orientation, r1.position, r1.orientation, p,
                   position, q);
-      poses_.bodies[view.first + g] = GrainPose(position, q);
+      poses_.bodies[view.first + g] = ParticlePose(position, q);
       // the velocity, linearly between the knot points
       float speed = 0.f;
       for(int k = 0; k < 3; k++) {
@@ -3797,7 +3798,7 @@ void shift::gui::Simulation::InterpolateGrains(size_t i0, size_t i1,
           r0.velocity[k] + float(p) * (r1.velocity[k] - r0.velocity[k]);
         speed += v * v;
       }
-      poses_.grain_speeds[first_grain + g] = std::sqrt(speed);
+      poses_.particle_speeds[first_particle + g] = std::sqrt(speed);
     }
   }
   shown_i0_ = i0;
@@ -3805,20 +3806,20 @@ void shift::gui::Simulation::InterpolateGrains(size_t i0, size_t i1,
   shown_p_ = p;
 }
 
-bool shift::gui::Simulation::ShownGrains(const DemView& view,
-                                         shift::core::dem::State& state) {
+bool shift::gui::Simulation::ShownDemParticles(const DemView& view,
+                                               shift::core::dem::State& state) {
   std::lock_guard<std::mutex> lock(mutex_);
   if(shown_i0_ > shown_i1_ ||
-     grains_.size() < (shown_i1_ + 1) * grain_records_) {
+     particles_.size() < (shown_i1_ + 1) * particle_records_) {
     return false;
   }
-  state = view.dem->get_initial_grains();
-  const GrainRecord* a = grains_.data() + shown_i0_ * grain_records_;
-  const GrainRecord* b = grains_.data() + shown_i1_ * grain_records_;
+  state = view.dem->get_initial_particles();
+  const ParticleRecord* a = particles_.data() + shown_i0_ * particle_records_;
+  const ParticleRecord* b = particles_.data() + shown_i1_ * particle_records_;
   const float p = float(shown_p_);
   for(size_t g = 0; g < state.size(); g++) {
-    const GrainRecord& r0 = a[view.record + g];
-    const GrainRecord& r1 = b[view.record + g];
+    const ParticleRecord& r0 = a[view.record + g];
+    const ParticleRecord& r1 = b[view.record + g];
     float q[4];
     Interpolate(r0.position, r0.orientation, r1.position, r1.orientation,
                 shown_p_, state.position[g].data(), q);
@@ -3841,17 +3842,17 @@ Without particles recorded at the time shown (no run made yet, the context's
 own state after jogging, or a log), the particles the DEM holds start over:
 those it was set to, or where its last run left them
 */
-void shift::gui::Simulation::RestartGrains(bool reset) {
+void shift::gui::Simulation::RestartParticles(bool reset) {
   // the worker is not running: Run, Reset and AdoptShownState joined it
   shift::core::dem::State state;
   for(const auto& view : dem_views_) {
     if(reset) {
-      state = view.dem->get_initial_grains();
-    } else if(!ShownGrains(view, state)) {
-      view.dem->GetGrains(state);
+      state = view.dem->get_initial_particles();
+    } else if(!ShownDemParticles(view, state)) {
+      view.dem->GetParticles(state);
     }
-    view.dem->SetGrains(state);
-    ShowGrains(view, state);
+    view.dem->SetParticles(state);
+    ShowDemParticles(view, state);
   }
 }
 
@@ -3868,7 +3869,7 @@ bool shift::gui::Simulation::AdoptShownState() {
     std::memcpy(context_->get_q().data(), interpolated_.data(),
                 state_size_ * sizeof(double));
     RestartTerrains(false);
-    RestartGrains(false);
+    RestartParticles(false);
     ClearResults();
     context_->UpdateDHVA();
   }
@@ -4162,19 +4163,19 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       std::vector<float> orientations, velocities, angular_velocities;
     };
     std::vector<DemRows> dem_rows(dem_views_.size());
-    bool logged_grains = !dem_views_.empty();
-    for(size_t v = 0; v < dem_views_.size() && logged_grains; v++) {
+    bool logged_particles = !dem_views_.empty();
+    for(size_t v = 0; v < dem_views_.size() && logged_particles; v++) {
       const DemView& view = dem_views_[v];
       const std::string path =
         "/dem/" + view.dem->FullyQualifiedName(view.dem->get_name());
       if(!file.nameExists("/dem") || !file.nameExists(path)) {
-        logged_grains = false;
+        logged_particles = false;
         break;
       }
       H5::Group group = file.openGroup(path);
-      const size_t n = view.dem->get_initial_grains().size();
+      const size_t n = view.dem->get_initial_particles().size();
       int64_t count = 0;
-      group.openAttribute("grain_count")
+      group.openAttribute("particle_count")
         .read(H5::PredType::NATIVE_INT64, &count);
       std::vector<uint32_t> shapes(n);
       if(count == int64_t(n) && n > 0) {
@@ -4182,7 +4183,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
           .read(shapes.data(), H5::PredType::NATIVE_UINT32);
       }
       if(count != int64_t(n) ||
-         shapes != view.dem->get_initial_grains().template_index) {
+         shapes != view.dem->get_initial_particles().template_index) {
         throw shift::core::Exception(error_prefix + path +
                                      " does not match the particles of the "
                                      "model");
@@ -4215,7 +4216,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       dataset.read(values, type, memory_space, file_space);
     };
 
-    if(logged_grains) {
+    if(logged_particles) {
       ReportLoad("Reading the particles");
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -4223,12 +4224,12 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       if(!times_.empty() && !(times[r] > times_.back())) {
         continue; // a repeated time: Observe keeps the first
       }
-      if(logged_grains) {
-        const size_t first = grains_.size();
-        grains_.resize(first + grain_records_);
+      if(logged_particles) {
+        const size_t first = particles_.size();
+        particles_.resize(first + particle_records_);
         for(size_t v = 0; v < dem_views_.size(); v++) {
           DemRows& d = dem_rows[v];
-          const size_t n = dem_views_[v].dem->get_initial_grains().size();
+          const size_t n = dem_views_[v].dem->get_initial_particles().size();
           read_row(d.position, r, n, 3, d.positions.data(),
                    H5::PredType::NATIVE_DOUBLE);
           read_row(d.orientation, r, n, 4, d.orientations.data(),
@@ -4237,7 +4238,8 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
                    H5::PredType::NATIVE_FLOAT);
           read_row(d.angular_velocity, r, n, 3, d.angular_velocities.data(),
                    H5::PredType::NATIVE_FLOAT);
-          GrainRecord* records = grains_.data() + first + dem_views_[v].record;
+          ParticleRecord* records =
+            particles_.data() + first + dem_views_[v].record;
           for(size_t g = 0; g < n; g++) {
             for(int k = 0; k < 3; k++) {
               records[g].position[k] = d.positions[3 * g + k];
@@ -4287,7 +4289,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
   } catch(H5::Exception& e) {
     throw shift::core::Exception(error_prefix + e.getDetailMsg());
   }
-  if(grain_records_ > 0 && grains_.empty()) {
+  if(particle_records_ > 0 && particles_.empty()) {
     SHIFT_WARNING("Log " + filename + ": it holds no particles of the DEM "
                   "(/dem); they are shown as the model placed them");
   }

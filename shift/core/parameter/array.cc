@@ -39,7 +39,7 @@ template class shift::core::parameter::Array<
 template class shift::core::parameter::Array<
   shift::core::force_module::DemSphere>;
 template class shift::core::parameter::Array<
-  shift::core::force_module::DemGrain>;
+  shift::core::force_module::DemParticle>;
 template class shift::core::parameter::Array<
   shift::core::force_module::DemFill>;
 template class shift::core::parameter::Array<

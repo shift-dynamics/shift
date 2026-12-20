@@ -20,7 +20,7 @@ file of particles saved by another model of the same rocks. */
 
 static const double kPi = 3.14159265358979323846;
 
-static void Report(const std::string& model, const std::string& grains_file,
+static void Report(const std::string& model, const std::string& particles_file,
                    double half_x, double half_y, double cell,
                    double layer) {
   shift::core::Context context;
@@ -35,11 +35,12 @@ static void Report(const std::string& model, const std::string& grains_file,
     throw shift::core::Exception(model + " has no dem force module");
   }
   const auto& templates = dem->get_templates();
-  shift::core::dem::State grains;
-  if(grains_file.empty()) {
-    grains = dem->get_initial_grains();
+  shift::core::dem::State particles;
+  if(particles_file.empty()) {
+    particles = dem->get_initial_particles();
   } else {
-    shift::core::dem::ReadGrains(grains_file, dem->get_grain_names(), grains);
+    shift::core::dem::ReadParticles(particles_file, dem->get_particle_names(),
+                                    particles);
   }
   /* the volume of each shape, of the tetrahedra of its mesh's triangles
   and its center (a sphere's for a shape of spheres), and its bounding
@@ -67,27 +68,27 @@ static void Report(const std::string& model, const std::string& grains_file,
   /* the motion */
   size_t frozen = 0;
   double fastest = 0.0, squares = 0.0, energy = 0.0, spin = 0.0;
-  for(size_t g = 0; g < grains.size(); g++) {
-    if(grains.IsFrozen(g)) {
+  for(size_t g = 0; g < particles.size(); g++) {
+    if(particles.IsFrozen(g)) {
       frozen++;
       continue;
     }
-    const auto& v = grains.velocity[g];
-    const auto& w = grains.angular_velocity[g];
+    const auto& v = particles.velocity[g];
+    const auto& w = particles.angular_velocity[g];
     const double s2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     fastest = std::max(fastest, std::sqrt(s2));
     squares += s2;
-    const auto& t = templates[grains.template_index[g]];
+    const auto& t = templates[particles.template_index[g]];
     energy += 0.5 * t.mass * s2 +
               0.5 * (t.inertia[0] * w[0] * w[0] + t.inertia[1] * w[1] * w[1] +
                      t.inertia[2] * w[2] * w[2]);
     spin = std::max(spin, double(std::sqrt(w[0] * w[0] + w[1] * w[1] +
                                            w[2] * w[2])));
   }
-  const size_t moving = grains.size() - frozen;
+  const size_t moving = particles.size() - frozen;
   std::printf("%zu particles, %zu frozen; speed at most %.3g m/s, rms %.3g m/s; "
               "spin at most %.3g rad/s; kinetic energy %.3g J\n",
-              grains.size(), frozen, fastest,
+              particles.size(), frozen, fastest,
               moving ? std::sqrt(squares / moving) : 0.0, spin, energy);
   /* the surface: in each cell of the floor, the highest top of a rock
   centered over it (its center's height, z down, and the radius of its
@@ -96,9 +97,9 @@ static void Report(const std::string& model, const std::string& grains_file,
              ny = std::max(1L, std::lround(2.0 * half_y / cell));
   std::vector<double> top(nx * ny, 0.0);
   double solid = 0.0;
-  for(size_t g = 0; g < grains.size(); g++) {
-    const auto& p = grains.position[g];
-    const uint32_t t = grains.template_index[g];
+  for(size_t g = 0; g < particles.size(); g++) {
+    const auto& p = particles.position[g];
+    const uint32_t t = particles.template_index[g];
     solid += volume[t];
     const long i = std::clamp(long((p[0] + half_x) / cell), 0L, nx - 1),
                j = std::clamp(long((p[1] + half_y) / cell), 0L, ny - 1);
@@ -115,10 +116,10 @@ static void Report(const std::string& model, const std::string& grains_file,
   /* the solid fraction by layers, of the particles centered in each */
   const long layers = std::max(1L, long(std::ceil(surface / layer)));
   std::vector<double> in_layer(layers, 0.0);
-  for(size_t g = 0; g < grains.size(); g++) {
-    const long k = long(-grains.position[g][2] / layer);
+  for(size_t g = 0; g < particles.size(); g++) {
+    const long k = long(-particles.position[g][2] / layer);
     if(k >= 0 && k < layers) {
-      in_layer[k] += volume[grains.template_index[g]];
+      in_layer[k] += volume[particles.template_index[g]];
     }
   }
   std::printf("solid fraction by height above the floor:\n");
@@ -131,7 +132,7 @@ static void Report(const std::string& model, const std::string& grains_file,
 int main(int argc, char** argv) {
   argagg::parser parser{
     {{"help", {"-h", "--help"}, "show this help message and exit", 0},
-     {"grains", {"--grains"},
+     {"particles", {"--particles"},
       "file of particles to report on, saved by a model of the same rocks; by "
       "default those the model starts from",
       1},
@@ -154,7 +155,7 @@ int main(int argc, char** argv) {
   }
   try {
     const double side = std::sqrt(args["fraction"].as<double>(1.0));
-    Report(args.as<std::string>(0), args["grains"].as<std::string>(""),
+    Report(args.as<std::string>(0), args["particles"].as<std::string>(""),
            0.25 * side, 0.15 * side, args["cell"].as<double>(0.02),
            args["layer"].as<double>(0.01));
   } catch(const std::exception& e) {

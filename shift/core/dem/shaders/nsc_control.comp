@@ -36,7 +36,8 @@ uint Groups(uint n, uint size) {
 void SetTrying(bool trying) {
   args[kArgsContactsTrying] = uvec4(trying ? args[kArgsContacts].x : 0u, 1u, 1u, 0u);
   args[kArgsReduceTrying] = uvec4(trying ? args[kArgsReduce].x : 0u, 1u, 1u, 0u);
-  args[kArgsGrainsTrying] = uvec4(trying ? Groups(grains, 128u) : 0u, 1u, 1u, 0u);
+  args[kArgsParticlesTrying] =
+    uvec4(trying ? Groups(particles, 128u) : 0u, 1u, 1u, 0u);
 }
 
 void main() {

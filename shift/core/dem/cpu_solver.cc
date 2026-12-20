@@ -607,11 +607,11 @@ shift::core::dem::CpuSolver::CpuSolver(const Settings& settings,
                                        const State& state,
                                        const std::vector<Body>& bodies)
   : Solver(settings, materials, templates, state, bodies) {
-  const size_t grains = state.size(), spheres = layout_.spheres;
-  velocity_.resize(grains);
-  omega_.resize(grains);
-  quaternion_.resize(grains);
-  for(size_t g = 0; g < grains; g++) {
+  const size_t particles = state.size(), spheres = layout_.spheres;
+  velocity_.resize(particles);
+  omega_.resize(particles);
+  quaternion_.resize(particles);
+  for(size_t g = 0; g < particles; g++) {
     const bool frozen = state.IsFrozen(g);
     for(int k = 0; k < 3; k++) {
       velocity_[g][k] = frozen ? 0.0f : state.velocity[g][k];
@@ -1304,7 +1304,7 @@ void shift::core::dem::CpuSolver::Forces(float dt) {
   }
 }
 
-void shift::core::dem::CpuSolver::Grains(float dt) {
+void shift::core::dem::CpuSolver::Particles(float dt) {
   Layout& l = layout_;
   const Vec3 gravity = {settings_.gravity[0], settings_.gravity[1],
                         settings_.gravity[2]};
@@ -1388,7 +1388,7 @@ void shift::core::dem::CpuSolver::Step(float dt) {
   if(settings_.self_gravity.enabled) {
     SelfGravity(dt);
   }
-  Grains(dt);
+  Particles(dt);
   statistics_.steps++;
   time_ += dt;
 }
@@ -1590,7 +1590,7 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
   const Layout& l = layout_;
   const Nsc& nsc = settings_.nsc;
   const uint32_t none = 0xffffffffu;
-  const size_t grains = l.anchor.size();
+  const size_t particles = l.anchor.size();
   /* the bodies where they are at the start of the step, at the velocities
   of its end: the path there carries the impulses of the steps before,
   which the multibody step has applied, and not this step's */
@@ -1614,11 +1614,12 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
   /* the velocities without contacts: gravity and the gyroscopic term */
   const Vec3 gravity = {settings_.gravity[0], settings_.gravity[1],
                         settings_.gravity[2]};
-  std::vector<Vec3> v(grains), w(grains), v_free(grains), w_free(grains);
-  std::vector<Quat> q(grains);
-  std::vector<float> mass(grains);
-  std::vector<Vec3> inertia(grains);
-  for(size_t g = 0; g < grains; g++) {
+  std::vector<Vec3> v(particles), w(particles), v_free(particles),
+    w_free(particles);
+  std::vector<Quat> q(particles);
+  std::vector<float> mass(particles);
+  std::vector<Vec3> inertia(particles);
+  for(size_t g = 0; g < particles; g++) {
     const std::array<float, 4>& m = l.template_mass[l.anchor[g][3]];
     mass[g] = m[0];
     inertia[g] = {m[1], m[2], m[3]};
@@ -1823,13 +1824,13 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
   /* with mass splitting, the contacts of each particle and body, its shares
   of the diagonals of its contacts */
   const bool split = SplitsMasses(nsc);
-  std::vector<uint32_t> grain_contacts(split ? grains : 0, 0u),
+  std::vector<uint32_t> particle_contacts(split ? particles : 0, 0u),
     body_contacts(split ? B : 0, 0u);
   if(split) {
     for(const NscContact& c : contacts_) {
-      grain_contacts[c.a]++;
+      particle_contacts[c.a]++;
       if(c.b != none) {
-        grain_contacts[c.b]++;
+        particle_contacts[c.b]++;
       } else if(c.body != none) {
         body_contacts[c.body]++;
       }
@@ -1838,12 +1839,12 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
   /* the step sizes, and the impulses of the step before */
   for(NscContact& c : contacts_) {
     const Vec3 n = V3(c.n), t1 = V3(c.t1), t2 = V3(c.t2);
-    const float share_a = split ? float(grain_contacts[c.a]) : 1.0f;
+    const float share_a = split ? float(particle_contacts[c.a]) : 1.0f;
     float diagonal = share_a * Delassus(q[c.a], mass[c.a], inertia[c.a],
                                         V3(c.la), n, t1, t2);
     float rolling = share_a * RollingDelassus(q[c.a], inertia[c.a], t1, t2);
     if(c.b != none) {
-      const float share_b = split ? float(grain_contacts[c.b]) : 1.0f;
+      const float share_b = split ? float(particle_contacts[c.b]) : 1.0f;
       diagonal += share_b * Delassus(q[c.b], mass[c.b], inertia[c.b],
                                      V3(c.lb), n, t1, t2);
       rolling += share_b * RollingDelassus(q[c.b], inertia[c.b], t1, t2);
@@ -1887,7 +1888,7 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
   contacts */
   auto rebuild = [&]() {
     const Layout& lr = layout_;
-    for(size_t g = 0; g < grains; g++) {
+    for(size_t g = 0; g < particles; g++) {
       Vec3 vg = v_free[g], wg = w_free[g];
       const uint32_t first = lr.first_sphere[g],
                      count = lr.template_spheres[lr.anchor[g][3]][1];
@@ -2207,7 +2208,7 @@ void shift::core::dem::CpuSolver::NscStep(float h) {
   }
   /* each particle moves with its new velocity */
   Layout& lw = layout_;
-  for(size_t g = 0; g < grains; g++) {
+  for(size_t g = 0; g < particles; g++) {
     std::array<int32_t, 4>& a = lw.anchor[g];
     Vec3 x = V(lw.offset[g]) + h * v[g];
     const Vec3 cells = {std::floor(x.x / lw.cell), std::floor(x.y / lw.cell),

@@ -8,11 +8,21 @@ layout(local_size_x = 128) in;
 
 #include "dem_common.glsl"
 
-layout(std430, binding = 0) readonly buffer GrainAnchor { ivec4 grain_anchor[]; };
-layout(std430, binding = 1) readonly buffer GrainOffset { vec4 grain_offset[]; };
-layout(std430, binding = 2) readonly buffer GrainVelocity { vec4 grain_velocity[]; };
-layout(std430, binding = 3) readonly buffer GrainOmega { vec4 grain_omega[]; };
-layout(std430, binding = 4) readonly buffer GrainQuaternion { vec4 grain_quaternion[]; };
+layout(std430, binding = 0) readonly buffer ParticleAnchor {
+  ivec4 particle_anchor[];
+};
+layout(std430, binding = 1) readonly buffer ParticleOffset {
+  vec4 particle_offset[];
+};
+layout(std430, binding = 2) readonly buffer ParticleVelocity {
+  vec4 particle_velocity[];
+};
+layout(std430, binding = 3) readonly buffer ParticleOmega {
+  vec4 particle_omega[];
+};
+layout(std430, binding = 4) readonly buffer ParticleQuaternion {
+  vec4 particle_quaternion[];
+};
 layout(std430, binding = 5) readonly buffer TemplateMass { vec4 template_mass[]; };
 layout(std430, binding = 6) readonly buffer TemplateSphere { vec4 template_sphere[]; };
 layout(std430, binding = 7) readonly buffer TemplateMaterial { uint template_material[]; };
@@ -32,17 +42,17 @@ void main() {
     return;
   }
   const uint g = sphere_info[s].x, k = sphere_info[s].y;
-  const ivec4 a = grain_anchor[g];
-  const vec4 q = grain_quaternion[g];
+  const ivec4 a = particle_anchor[g];
+  const vec4 q = particle_quaternion[g];
   const vec4 local = template_sphere[k];
   const vec3 arm = Rotate(q, local.xyz);
-  const vec3 x = grain_offset[g].xyz + arm;
+  const vec3 x = particle_offset[g].xyz + arm;
   sphere_anchor[s] = ivec4(a.xyz, int(g));
   sphere_offset[s] = vec4(x, local.w);
   sphere_arm[s] = vec4(arm, uintBitsToFloat(template_material[k]));
   sphere_velocity[s] =
-    vec4(grain_velocity[g].xyz, template_mass[uint(a.w)].x);
-  sphere_omega[s] = vec4(Rotate(q, grain_omega[g].xyz), 0.0);
+    vec4(particle_velocity[g].xyz, template_mass[uint(a.w)].x);
+  sphere_omega[s] = vec4(Rotate(q, particle_omega[g].xyz), 0.0);
   const vec3 moved = Relative(a.xyz, x, reference_anchor[s].xyz,
                               reference_offset[s].xyz);
   if(2.0 * length(moved) >= margin) {

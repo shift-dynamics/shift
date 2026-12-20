@@ -456,7 +456,8 @@ struct State {
   }
   void resize(size_t n);
   /*! \brief add a particle of template at position, at rest, not rotated */
-  void AddGrain(uint32_t template_index, const std::array<double, 3>& position);
+  void AddParticle(uint32_t template_index,
+                   const std::array<double, 3>& position);
 };
 
 /*! \brief write particles to a text file of comma separated values: a line
@@ -466,13 +467,13 @@ struct State {
  * its principal axes), with as many digits as read back exactly, and, when
  * a particle is frozen, a last column frozen, 1 or 0; lines starting with # are
  * comments. Throws if the file can't be written */
-void WriteGrains(const std::string& path, const State& state,
-                 const std::vector<std::string>& names);
-/*! \brief append the particles of a file of WriteGrains to state, each of the
- * shape of its name among names; throws if the file can't be read, or names
+void WriteParticles(const std::string& path, const State& state,
+                    const std::vector<std::string>& names);
+/*! \brief append the particles of a file of WriteParticles to state, each of
+ * the shape of its name among names; throws if the file can't be read, or names
  * a shape not among names */
-void ReadGrains(const std::string& path, const std::vector<std::string>& names,
-                State& state);
+void ReadParticles(const std::string& path,
+                   const std::vector<std::string>& names, State& state);
 
 /*! \brief the positions (m) of the particles of state, in their order and
  * orientations, in the box from min to max (m), apart from each other
@@ -483,7 +484,7 @@ void ReadGrains(const std::string& path, const std::vector<std::string>& names,
  * bounding spheres are apart: some particles apart may be taken for touching,
  * but none touching for apart. Placing the largest first packs the most.
  * Throws if a particle finds no place in tries draws */
-std::vector<std::array<double, 3>> PlaceGrains(
+std::vector<std::array<double, 3>> PlaceParticles(
   const std::vector<Template>& templates, const State& state,
   const std::array<double, 3>& min, const std::array<double, 3>& max,
   uint32_t seed, uint32_t tries = 100000);

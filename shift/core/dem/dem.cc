@@ -467,12 +467,12 @@ static bool FacesSeparate(const Placing& a, const std::array<double, 3>& pa,
   return false;
 }
 
-std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
+std::vector<std::array<double, 3>> shift::core::dem::PlaceParticles(
   const std::vector<Template>& templates, const State& state,
   const std::array<double, 3>& min, const std::array<double, 3>& max,
   uint32_t seed, uint32_t tries) {
   /* each particle's shape in its orientation */
-  std::vector<Placing> grains(state.size());
+  std::vector<Placing> particles(state.size());
   double largest = 0.0;
   for(size_t g = 0; g < state.size(); g++) {
     const uint32_t t = state.template_index[g];
@@ -480,7 +480,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
       throw shift::core::Exception("DEM: a particle to place of no template");
     }
     const Template& shape = templates[t];
-    Placing& p = grains[g];
+    Placing& p = particles[g];
     const std::array<float, 4>& q = state.orientation[g];
     if(!shape.hull.vertices.empty()) {
       p.radius = shape.hull.BoundingRadius();
@@ -524,7 +524,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
   std::uniform_real_distribution<double> uniform(0.0, 1.0);
   std::vector<std::array<double, 3>> placed(state.size());
   for(size_t g = 0; g < state.size(); g++) {
-    const Placing& a = grains[g];
+    const Placing& a = particles[g];
     bool found = false;
     std::array<double, 3> p;
     for(uint32_t attempt = 0; attempt < tries && !found; attempt++) {
@@ -541,7 +541,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
           for(long x = std::max(0L, c[0] - 1);
               found && x <= std::min(cells[0] - 1, c[0] + 1); x++) {
             for(uint32_t t : grid[(z * cells[1] + y) * cells[0] + x]) {
-              const Placing& b = grains[t];
+              const Placing& b = particles[t];
               double d = 0.0;
               for(int k = 0; k < 3; k++) {
                 d += (p[k] - placed[t][k]) * (p[k] - placed[t][k]);
@@ -600,8 +600,8 @@ void shift::core::dem::State::resize(size_t n) {
   angular_velocity.resize(n);
 }
 
-void shift::core::dem::State::AddGrain(uint32_t index,
-                                       const std::array<double, 3>& x) {
+void shift::core::dem::State::AddParticle(uint32_t index,
+                                          const std::array<double, 3>& x) {
   if(frozen.size() < template_index.size()) {
     frozen.resize(template_index.size(), 0);
   }
@@ -613,15 +613,15 @@ void shift::core::dem::State::AddGrain(uint32_t index,
   angular_velocity.push_back({0.0f, 0.0f, 0.0f});
 }
 
-static const char* kGrainColumns =
+static const char* kParticleColumns =
   "particle,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz";
 /* the columns with the frozen column, written when a particle is frozen */
-static const char* kFrozenGrainColumns =
+static const char* kFrozenParticleColumns =
   "particle,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz,frozen";
 
-void shift::core::dem::WriteGrains(const std::string& path,
-                                   const State& state,
-                                   const std::vector<std::string>& names) {
+void shift::core::dem::WriteParticles(const std::string& path,
+                                      const State& state,
+                                      const std::vector<std::string>& names) {
   std::ofstream file(path);
   if(!file) {
     throw shift::core::Exception("DEM: can't write the particles to " + path);
@@ -634,7 +634,7 @@ void shift::core::dem::WriteGrains(const std::string& path,
           "quaternion, scalar last), velocity (m/s), angular velocity in "
           "principal axes (rad/s)"
        << (any_frozen ? ", frozen (1) or not (0)" : "") << "\n"
-       << (any_frozen ? kFrozenGrainColumns : kGrainColumns) << "\n";
+       << (any_frozen ? kFrozenParticleColumns : kParticleColumns) << "\n";
   char line[512];
   for(size_t g = 0; g < state.size(); g++) {
     const uint32_t t = state.template_index[g];
@@ -664,9 +664,9 @@ void shift::core::dem::WriteGrains(const std::string& path,
   }
 }
 
-void shift::core::dem::ReadGrains(const std::string& path,
-                                  const std::vector<std::string>& names,
-                                  State& state) {
+void shift::core::dem::ReadParticles(const std::string& path,
+                                     const std::vector<std::string>& names,
+                                     State& state) {
   std::ifstream file(path);
   if(!file) {
     throw shift::core::Exception("DEM: can't read the particles of " + path);
@@ -685,14 +685,10 @@ void shift::core::dem::ReadGrains(const std::string& path,
     const std::string where =
       "DEM: particles " + path + ", line " + std::to_string(number) + ": ";
     if(!header) {
-      /* the first column by its former name, as older files have it */
-      if(line.rfind("grain,", 0) == 0) {
-        line.replace(0, 5, "particle");
-      }
-      with_frozen = line == kFrozenGrainColumns;
-      if(line != kGrainColumns && !with_frozen) {
+      with_frozen = line == kFrozenParticleColumns;
+      if(line != kParticleColumns && !with_frozen) {
         throw shift::core::Exception(where + "the columns are not " +
-                                     kGrainColumns + " (or with frozen)");
+                                     kParticleColumns + " (or with frozen)");
       }
       header = true;
       continue;
@@ -720,8 +716,8 @@ void shift::core::dem::ReadGrains(const std::string& path,
     if(with_frozen && value[13] != 0.0 && value[13] != 1.0) {
       throw shift::core::Exception(where + "frozen is 1 or 0");
     }
-    state.AddGrain(static_cast<uint32_t>(found - names.begin()),
-                   {value[0], value[1], value[2]});
+    state.AddParticle(static_cast<uint32_t>(found - names.begin()),
+                      {value[0], value[1], value[2]});
     state.frozen.back() = with_frozen && value[13] == 1.0 ? 1 : 0;
     for(int k = 0; k < 4; k++) {
       state.orientation.back()[k] = static_cast<float>(value[3 + k]);
@@ -733,7 +729,7 @@ void shift::core::dem::ReadGrains(const std::string& path,
   }
   if(!header) {
     throw shift::core::Exception("DEM: particles " + path + " has no line of "
-                                 "columns " + kGrainColumns);
+                                 "columns " + kParticleColumns);
   }
 }
 

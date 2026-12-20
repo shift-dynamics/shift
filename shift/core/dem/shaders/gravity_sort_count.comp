@@ -21,7 +21,7 @@ void main() {
     histogram[local] = 0u;
   }
   barrier();
-  if(g < grains) {
+  if(g < particles) {
     const uvec2 key = keys[g];
     atomicAdd(histogram[((shift < 32u ? key.x : key.y) >> (shift % 32u)) & 15u], 1u);
   }

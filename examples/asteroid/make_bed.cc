@@ -4,7 +4,7 @@ for a probe's low speed impact (see readme.rst): the rocks, convex hulls of
 apart in a tall column, and the models that settle them into a bed and
 relax it to the asteroid's gravity. The shapes and the placement are
 shift's (shift::core::dem::RockPointsOfAspect, Template::OfHull,
-PlaceGrains); the same seed always writes the same files. */
+PlaceParticles); the same seed always writes the same files. */
 
 #include <algorithm>
 #include <cmath>
@@ -377,7 +377,7 @@ static void Write(const Options& o) {
   });
   shift::core::dem::State state;
   for(uint32_t s : shapes) {
-    state.AddGrain(s, {0.0, 0.0, 0.0});
+    state.AddParticle(s, {0.0, 0.0, 0.0});
     double q[4], size = 0.0;
     for(int k = 0; k < 4; k++) {
       q[k] = normal(generator);
@@ -392,13 +392,13 @@ static void Write(const Options& o) {
   const double half_x = 0.5 * kLength * side, half_y = 0.5 * kWidth * side;
   const double area = 4.0 * half_x * half_y;
   const double height = std::max(kDepth, solid / (o.column_fraction * area));
-  const auto placed = shift::core::dem::PlaceGrains(
+  const auto placed = shift::core::dem::PlaceParticles(
     rocks, state, {-half_x, -half_y, -height}, {half_x, half_y, 0.0}, o.seed);
   for(size_t g = 0; g < state.size(); g++) {
     state.position[g] = placed[g];
   }
-  shift::core::dem::WriteGrains((fs::path(o.output) / "particles.csv").string(),
-                                state, names);
+  shift::core::dem::WriteParticles(
+    (fs::path(o.output) / "particles.csv").string(), state, names);
   /* the models: settle, then lower gravity in two steps; each step lets
   go of most of the elastic energy of the bed's weight at once, and the
   rocks are stopped after it (asteroid-rest) before the next */

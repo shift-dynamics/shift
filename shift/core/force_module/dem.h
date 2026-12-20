@@ -66,7 +66,7 @@ protected:
   virtual void DeclareParameters() override;
 };
 
-/*! \brief a sphere of a clump, see DemGrain */
+/*! \brief a sphere of a clump, see DemParticle */
 class DemSphere : public parameter::List {
 public:
   DemSphere() {
@@ -88,12 +88,12 @@ protected:
 
 /*! \brief a shape of particles: a sphere (radius, material, mass), or a clump
  * of spheres (spheres, mass, inertia), see Dem */
-class DemGrain : public parameter::List {
+class DemParticle : public parameter::List {
 public:
-  DemGrain() {
+  DemParticle() {
     DeclareParameters();
   }
-  virtual ~DemGrain() {}
+  virtual ~DemParticle() {}
 
   static const std::string get_array_key() {
     return "particles";
@@ -126,11 +126,8 @@ public:
     return "fill";
   }
 
-  /*! \brief read the parameters; particle by its former key, grain, too */
-  virtual void ReadJSON(Json::Value& json_value) override;
-
   std::string file;
-  std::string grain;
+  std::string particle;
   ksl_vec3_t min = {{0.0, 0.0, 0.0}};
   ksl_vec3_t max = {{0.0, 0.0, 0.0}};
   double spacing = 0.0;
@@ -214,7 +211,7 @@ of the clump, the spheres' centers from its center of mass along its
 principal axes. Each box of fill places particles of a shape on a lattice of
 spacing from min to max (inertial frame), moved by up to jitter spacings at
 random (seed), at an initial velocity; or a fill names a file of particles
-written by save (dem::WriteGrains), such as particles settled in another
+written by save (dem::WriteParticles), such as particles settled in another
 simulation, which are placed as they were saved, with their velocities.
 The particles whose centers are in a box of frozen at the start, and those a
 file names as frozen, are frozen: fixed, of infinite mass to the particles
@@ -252,7 +249,7 @@ the particles advance to its time exactly, in equal steps no shorter than
 step, so that the load on the bodies starts where the particles stop; within
 those steps each body takes part with its mass (dem::Body).
 
-With save, the particles are written to that file (dem::WriteGrains, in the
+With save, the particles are written to that file (dem::WriteParticles, in the
 directory of the model if the path is relative) after the accepted step
 that reaches save_time, or the end of the simulation if save_time is 0.
 
@@ -282,9 +279,6 @@ public:
   }
   virtual ~Dem() override;
 
-  /*! \brief read the parameters; particles by its former key, grains, too */
-  virtual void ReadJSON(Json::Value& json_value) override;
-
   static std::unique_ptr<Dem> Create();
 
   static bool is_registered() {
@@ -298,26 +292,25 @@ public:
 
   /*! \brief the particles now, read from the solver, or before the first
    * accepted step those the solver will start from */
-  void GetGrains(shift::core::dem::State& state);
-  /*! \brief write the particles now to a file (dem::WriteGrains) */
-  void SaveGrains(const std::string& path);
+  void GetParticles(shift::core::dem::State& state);
+  /*! \brief write the particles now to a file (dem::WriteParticles) */
+  void SaveParticles(const std::string& path);
   /*! \brief the names of the shapes of the particles, in the order of
    * get_templates */
-  const std::vector<std::string>& get_grain_names() const {
-    return grain_names_;
+  const std::vector<std::string>& get_particle_names() const {
+    return particle_names_;
   }
   /*! \brief the particles as the fill placed them, at Load */
-  const shift::core::dem::State& get_initial_grains() const {
+  const shift::core::dem::State& get_initial_particles() const {
     return initial_state_;
   }
   /*! \brief start the particles over from state at the next simulation
    * (Context::Simulate, which starts from time 0): the solver is made again
    * at the first accepted step, without the history of the contacts, and
    * the loads and impulses on the bodies start from zero. state holds the
-   * particles of get_initial_grains, in their order, with their templates and
-   * the same particles frozen;
-   * throws otherwise */
-  void SetGrains(const shift::core::dem::State& state);
+   * particles of get_initial_particles, in their order, with their templates
+   * and the same particles frozen; throws otherwise */
+  void SetParticles(const shift::core::dem::State& state);
   /*! \brief the settings the solver is made with, as the model gives
    * them (the margin, if 0, is the solver's own) */
   const shift::core::dem::Settings& get_settings() const {
@@ -332,7 +325,7 @@ public:
     return templates_;
   }
   /*! \brief the number of particles */
-  size_t get_grain_count() const {
+  size_t get_particle_count() const {
     return state_.size();
   }
   /*! \brief the substep (s), from the first accepted step */
@@ -403,7 +396,7 @@ private:
   double nsc_step_ = 0.0; //!< the NSC step, from Load
   parameter::Array<DemMaterial> materials_parameter_;
   parameter::Array<DemMaterialPair> pairs_parameter_;
-  parameter::Array<DemGrain> grains_parameter_;
+  parameter::Array<DemParticle> particles_parameter_;
   parameter::Array<DemFill> fill_parameter_;
   parameter::Array<DemFrozen> frozen_parameter_;
   parameter::Array<DemWall> walls_parameter_;
@@ -412,7 +405,7 @@ private:
   shift::core::dem::Settings settings_;
   std::vector<shift::core::dem::Material> materials_;
   std::vector<shift::core::dem::Template> templates_;
-  std::vector<std::string> grain_names_;
+  std::vector<std::string> particle_names_;
   shift::core::dem::State state_;
   shift::core::dem::State initial_state_; //!< as the fill placed them
   /* the device outlives the solver on it, which is destroyed first */

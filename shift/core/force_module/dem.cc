@@ -67,33 +67,6 @@ shift::core::force_module::Dem::Create() {
 
 shift::core::force_module::Dem::~Dem() {}
 
-/* the value of a key's former name in the JSON becomes the key's, so that
-models and logs written before it was renamed load. The value is swapped, not
-copied: the objects beneath it keep their addresses, by which included files
-are known (parameter::List::ReadJSON) */
-static void RenameKey(Json::Value& json_value, const std::string& former,
-                      const std::string& key) {
-  if(!json_value.isObject() || !json_value.isMember(former)) {
-    return;
-  }
-  if(json_value.isMember(key)) {
-    throw shift::core::Exception("DEM: '" + former + "' is the former name of "
-                                 "'" + key + "'; give one of them");
-  }
-  json_value[key].swap(json_value[former]);
-  json_value.removeMember(former);
-}
-
-void shift::core::force_module::Dem::ReadJSON(Json::Value& json_value) {
-  RenameKey(json_value, "grains", "particles");
-  shift::core::force_module::Base::ReadJSON(json_value);
-}
-
-void shift::core::force_module::DemFill::ReadJSON(Json::Value& json_value) {
-  RenameKey(json_value, "grain", "particle");
-  shift::core::parameter::List::ReadJSON(json_value);
-}
-
 void shift::core::force_module::DemMaterial::DeclareParameters() {
   DeclareParameter("name", &name, "name of the material", true);
   DeclareParameter("youngs_modulus", &youngs_modulus, "Young's modulus (Pa)",
@@ -131,7 +104,7 @@ void shift::core::force_module::DemSphere::DeclareParameters() {
   DeclareParameter("material", &material, "name of the material", true);
 }
 
-void shift::core::force_module::DemGrain::DeclareParameters() {
+void shift::core::force_module::DemParticle::DeclareParameters() {
   DeclareParameter("name", &name, "name of the shape of particles", true);
   DeclareParameter("radius", &radius,
                    "radius of a single sphere (m); not with spheres", false);
@@ -168,7 +141,7 @@ void shift::core::force_module::DemFill::DeclareParameters() {
                    "with their velocities, in place of a lattice (particle, "
                    "min, max, spacing)",
                    false);
-  DeclareParameter("particle", &grain, "name of the shape of the particles",
+  DeclareParameter("particle", &particle, "name of the shape of the particles",
                    false);
   DeclareParameter("min", &min, "corner of the box, inertial frame (m)",
                    false);
@@ -217,7 +190,8 @@ void shift::core::force_module::Dem::DeclareParameters() {
                    "properties of pairs of materials in place of the "
                    "averages of the two",
                    false);
-  DeclareParameter("particles", &grains_parameter_, "the shapes of particles",
+  DeclareParameter("particles", &particles_parameter_,
+                   "the shapes of particles",
                    true);
   DeclareParameter("fill", &fill_parameter_,
                    "boxes filled with particles at the start", true);
@@ -378,7 +352,7 @@ void shift::core::force_module::Dem::Load() {
   /* the shapes of particles */
   templates_.clear();
   std::vector<std::string> names;
-  for(const auto& g : grains_parameter_.get_data()) {
+  for(const auto& g : particles_parameter_.get_data()) {
     const std::string where = prefix + "particle " + g->name + ": ";
     const auto& spheres = g->spheres.get_data();
     shift::core::dem::Template t;
@@ -458,11 +432,11 @@ void shift::core::force_module::Dem::Load() {
     names.push_back(g->name);
   }
   /* the particles, on the lattice of each box */
-  grain_names_ = names;
+  particle_names_ = names;
   state_ = shift::core::dem::State();
   for(const auto& f : fill_parameter_.get_data()) {
     if(!f->file.empty()) {
-      if(!f->grain.empty() || f->spacing > 0.0) {
+      if(!f->particle.empty() || f->spacing > 0.0) {
         throw shift::core::Exception(
           prefix + "a fill is a file or a lattice (particle, min, max, "
                    "spacing), not both");
@@ -472,12 +446,13 @@ void shift::core::force_module::Dem::Load() {
         throw shift::core::Exception(prefix + "fill: file " + f->file +
                                      " not found");
       }
-      shift::core::dem::ReadGrains(path, names, state_);
+      shift::core::dem::ReadParticles(path, names, state_);
       continue;
     }
-    const auto found = std::find(names.begin(), names.end(), f->grain);
+    const auto found = std::find(names.begin(), names.end(), f->particle);
     if(found == names.end()) {
-      throw shift::core::Exception(prefix + "fill names particle '" + f->grain +
+      throw shift::core::Exception(prefix + "fill names particle '" +
+                                   f->particle +
                                    "', which is not among particles");
     }
     const uint32_t shape = static_cast<uint32_t>(found - names.begin());
@@ -504,7 +479,7 @@ void shift::core::force_module::Dem::Load() {
             p[k] = f->min.at[k] + (i[k] + 0.5) * f->spacing +
                    2.0 * f->jitter * f->spacing * random();
           }
-          state_.AddGrain(shape, p);
+          state_.AddParticle(shape, p);
           state_.velocity.back() = {static_cast<float>(f->velocity.x),
                                     static_cast<float>(f->velocity.y),
                                     static_cast<float>(f->velocity.z)};
@@ -892,17 +867,17 @@ void shift::core::force_module::Dem::SaveIfDue(double t) {
             path)
              .string();
   }
-  SaveGrains(path);
+  SaveParticles(path);
   saved_ = true;
   SHIFT_INFO("DEM " + get_name() + ": saved " +
              std::to_string(state_.size()) + " particles at t = " +
              std::to_string(time_) + " s to " + path);
 }
 
-void shift::core::force_module::Dem::SaveGrains(const std::string& path) {
-  shift::core::dem::State grains;
-  GetGrains(grains);
-  shift::core::dem::WriteGrains(path, grains, grain_names_);
+void shift::core::force_module::Dem::SaveParticles(const std::string& path) {
+  shift::core::dem::State particles;
+  GetParticles(particles);
+  shift::core::dem::WriteParticles(path, particles, particle_names_);
 }
 
 /*!
@@ -957,7 +932,7 @@ void shift::core::force_module::Dem::Service(const double*, double*) {
   }
 }
 
-void shift::core::force_module::Dem::GetGrains(
+void shift::core::force_module::Dem::GetParticles(
   shift::core::dem::State& state) {
   if(solver_) {
     solver_->GetState(state);
@@ -966,7 +941,7 @@ void shift::core::force_module::Dem::GetGrains(
   }
 }
 
-void shift::core::force_module::Dem::SetGrains(
+void shift::core::force_module::Dem::SetParticles(
   const shift::core::dem::State& state) {
   bool same_frozen = state.size() == initial_state_.size();
   for(size_t g = 0; same_frozen && g < state.size(); g++) {
@@ -978,7 +953,8 @@ void shift::core::force_module::Dem::SetGrains(
      state.velocity.size() != state.size() ||
      state.angular_velocity.size() != state.size()) {
     throw shift::core::Exception("DEM " + get_name() +
-                                 ": SetGrains needs the particles of the model, "
+                                 ": SetParticles needs the particles of the "
+                                 "model, "
                                  "in their order");
   }
   state_ = state;

@@ -29,7 +29,7 @@ the particles' velocities gain the accelerations (gravity_kick.comp).
 class GpuGravity {
 public:
   GpuGravity(gpu::Device& device, const SelfGravity& settings,
-             uint32_t grains, float cell);
+             uint32_t particles, float cell);
   ~GpuGravity();
 
   /*! \brief record an evaluation of the accelerations of the particles
@@ -49,7 +49,7 @@ public:
 
 private:
   SelfGravity settings_;
-  uint32_t grains_;
+  uint32_t particles_;
   float cell_;
   uint32_t blocks_;
   std::unique_ptr<gpu::Buffer> acceleration_, bounds_, keys_[2], values_[2],

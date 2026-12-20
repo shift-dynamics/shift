@@ -16,7 +16,9 @@ layout(local_size_x = 128) in;
 #include "nsc_common.glsl"
 
 layout(std430, binding = 0) readonly buffer Contacts { vec4 contacts[]; };
-layout(std430, binding = 1) readonly buffer GrainQuaternion { vec4 grain_quaternion[]; };
+layout(std430, binding = 1) readonly buffer ParticleQuaternion {
+  vec4 particle_quaternion[];
+};
 layout(std430, binding = 2) readonly buffer Velocity { vec4 velocity[]; };
 layout(std430, binding = 3) readonly buffer Omega { vec4 omega_of[]; };
 layout(std430, binding = 4) readonly buffer BodyDelta { vec4 body_delta[]; };
@@ -37,11 +39,11 @@ void main() {
   const uint a = floatBitsToUint(contacts[r + 3u].w),
              b = floatBitsToUint(contacts[r + 4u].w),
              body = floatBitsToUint(contacts[r + 5u].w);
-  const vec3 wa = Rotate(grain_quaternion[a], omega_of[a].xyz);
+  const vec3 wa = Rotate(particle_quaternion[a], omega_of[a].xyz);
   vec3 u = velocity[a].xyz + cross(wa, contacts[r + 3u].xyz);
   vec3 relative_w = wa;
   if(b != kNone) {
-    const vec3 wb = Rotate(grain_quaternion[b], omega_of[b].xyz);
+    const vec3 wb = Rotate(particle_quaternion[b], omega_of[b].xyz);
     u = u - (velocity[b].xyz + cross(wb, contacts[r + 4u].xyz));
     relative_w = relative_w - wb;
   } else {

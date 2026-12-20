@@ -9,7 +9,9 @@ layout(local_size_x = 128) in;
 
 #include "gravity_common.glsl"
 
-layout(std430, binding = 0) readonly buffer GrainAnchor { ivec4 grain_anchor[]; };
+layout(std430, binding = 0) readonly buffer ParticleAnchor {
+  ivec4 particle_anchor[];
+};
 layout(std430, binding = 1) buffer Bounds { int bounds[]; };
 
 shared int lows[3], highs[3];
@@ -22,8 +24,8 @@ void main() {
     highs[local] = int(0x80000000u);
   }
   barrier();
-  if(g < grains) {
-    const ivec4 a = grain_anchor[g];
+  if(g < particles) {
+    const ivec4 a = particle_anchor[g];
     for(int k = 0; k < 3; k++) {
       atomicMin(lows[k], a[k]);
       atomicMax(highs[k], a[k]);

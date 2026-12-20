@@ -49,8 +49,8 @@ static constexpr float kBlendStart = 4.f;
 static constexpr float kBlendEnd = 256.f;
 
 /*! particles colored by their speed at least this opaque hide what is behind
- * them (Viewport::set_grain_speed_colors) */
-static constexpr float kGrainSolidOpacity = 0.5f;
+ * them (Viewport::set_particle_speed_colors) */
+static constexpr float kParticleSolidOpacity = 0.5f;
 
 // uniform and storage buffer layouts, keep in sync with the shaders
 
@@ -1252,14 +1252,15 @@ void shift::gui::Viewport::set_floor_enabled(bool enabled) {
   update();
 }
 
-void shift::gui::Viewport::set_grain_speed_colors(bool enabled,
-                                                  float full_speed,
-                                                  float least_opacity,
-                                                  float rest_speed) {
-  grain_speed_colors_ = enabled;
-  grain_full_speed_ = std::max(full_speed, 1e-30f);
-  grain_rest_speed_ = std::clamp(rest_speed, 0.f, 0.999f * grain_full_speed_);
-  grain_least_opacity_ = std::clamp(least_opacity, 0.001f, 1.f);
+void shift::gui::Viewport::set_particle_speed_colors(bool enabled,
+                                                     float full_speed,
+                                                     float least_opacity,
+                                                     float rest_speed) {
+  particle_speed_colors_ = enabled;
+  particle_full_speed_ = std::max(full_speed, 1e-30f);
+  particle_rest_speed_ =
+    std::clamp(rest_speed, 0.f, 0.999f * particle_full_speed_);
+  particle_least_opacity_ = std::clamp(least_opacity, 0.001f, 1.f);
   // the ray tracer's instances hold the particles' colors
   rt_instances_dirty_ = true;
   rt_frame_ = 0;
@@ -1267,19 +1268,19 @@ void shift::gui::Viewport::set_grain_speed_colors(bool enabled,
   update();
 }
 
-bool shift::gui::Viewport::GrainTint(const Scene& scene,
-                                     const SceneInstance& instance,
-                                     float tint[4]) const {
+bool shift::gui::Viewport::ParticleTint(const Scene& scene,
+                                        const SceneInstance& instance,
+                                        float tint[4]) const {
   const int g = instance.body_index - scene.body_count;
-  if(!grain_speed_colors_ || g < 0) {
+  if(!particle_speed_colors_ || g < 0) {
     return false;
   }
-  const float speed = size_t(g) < poses_.grain_speeds.size()
-                        ? poses_.grain_speeds[size_t(g)]
+  const float speed = size_t(g) < poses_.particle_speeds.size()
+                        ? poses_.particle_speeds[size_t(g)]
                         : 0.f;
   const float t =
-    std::clamp((speed - grain_rest_speed_) /
-                 (grain_full_speed_ - grain_rest_speed_), 0.f, 1.f);
+    std::clamp((speed - particle_rest_speed_) /
+                 (particle_full_speed_ - particle_rest_speed_), 0.f, 1.f);
   // the color map at t, between its samples (as mesh.frag the stress's)
   ksl_vec3f_t color = ksl_vec3f(t, 0.2f, 1.f - t);
   const size_t n = color_map_.size();
@@ -1296,7 +1297,7 @@ bool shift::gui::Viewport::GrainTint(const Scene& scene,
   tint[0] = color.x;
   tint[1] = color.y;
   tint[2] = color.z;
-  tint[3] = grain_least_opacity_ + (1.f - grain_least_opacity_) * t;
+  tint[3] = particle_least_opacity_ + (1.f - particle_least_opacity_) * t;
   return true;
 }
 
@@ -2606,7 +2607,7 @@ void shift::gui::Viewport::ReleaseAll() {
   points_pipeline_.reset();
   spider_pipeline_.reset();
   transparent_pipeline_.reset();
-  grain_pipeline_.reset();
+  dem_particle_pipeline_.reset();
   mesh_pipeline_.reset();
   raster_bindings_.reset();
   instance_buffer_.reset();
@@ -3128,12 +3129,12 @@ void shift::gui::Viewport::CreatePipelines() {
   transparent_pipeline_->create();
   // the particles colored by their speed that are nearly opaque (the moving
   // ones): blended by their opacity, but hiding what is behind them, so
-  // that they are seen in depth order (set_grain_speed_colors)
-  grain_pipeline_.reset(make_pipeline("mesh.vert.qsb", "mesh.frag.qsb",
-                                      raster_bindings_.get(), true));
-  grain_pipeline_->setTargetBlends({blend});
-  grain_pipeline_->setVertexInputLayout(layout);
-  grain_pipeline_->create();
+  // that they are seen in depth order (set_particle_speed_colors)
+  dem_particle_pipeline_.reset(make_pipeline("mesh.vert.qsb", "mesh.frag.qsb",
+                                             raster_bindings_.get(), true));
+  dem_particle_pipeline_->setTargetBlends({blend});
+  dem_particle_pipeline_->setVertexInputLayout(layout);
+  dem_particle_pipeline_->create();
 
   // particles: the meshes' vertices, and the centre of each instance
   particle_pipeline_.reset(make_pipeline("particle.vert.qsb", "mesh.frag.qsb",
@@ -4740,7 +4741,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
       gpu.first_instance = quint32(i);
     }
     gpu.instance_count++;
-    gpu.grains = scene.instances[i].body_index >= scene.body_count;
+    gpu.particles = scene.instances[i].body_index >= scene.body_count;
   }
   for(size_t m = 0; m < gpu_meshes_.size(); m++) {
     PlacedCells(scene, scene.meshes[m], gpu_meshes_[m]);
@@ -5421,9 +5422,9 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         const size_t l = size_t(drawn_levels_[k]);
         const uint32_t level_start = gpu.level_first[l] - gpu.first_instance;
         float tint[4] = {0.f, 0.f, 0.f, 0.f};
-        const bool tinted = GrainTint(scene, instance, tint);
+        const bool tinted = ParticleTint(scene, instance, tint);
         InstanceAttributes& drawn =
-          tinted && tint[3] < kGrainSolidOpacity
+          tinted && tint[3] < kParticleSolidOpacity
             ? instances[level_start + gpu.level_count[l] - 1 - through[l]++]
             : instances[level_start + gpu.level_solid[l]++];
         std::copy(tint, tint + 4, drawn.tint);
@@ -5598,7 +5599,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
 
   // one instanced draw per mesh, either those that hide what is behind
   // them or those that let light through (Scene::meshes opacity below 1);
-  // the particles colored by their speed (set_grain_speed_colors) in both:
+  // the particles colored by their speed (set_particle_speed_colors) in both:
   // the nearly opaque ones (level_solid) hiding what is behind them, the
   // others let through
   auto draw_meshes = [&](bool transparent) {
@@ -5608,7 +5609,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     const Scene& scene = simulation_->get_scene();
     for(size_t i = 0; i < gpu_meshes_.size(); i++) {
       const GpuMesh& gpu = gpu_meshes_[i];
-      const bool tinted = gpu.grains && grain_speed_colors_;
+      const bool tinted = gpu.particles && particle_speed_colors_;
       if(gpu.drawn_count == 0 ||
          (tessellate && scene.meshes[i].terrain >= 0 &&
           std::any_of(gpu_terrains_.begin(), gpu_terrains_.end(),
@@ -5619,7 +5620,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         continue; // terrains are tessellated below
       }
       QRhiGraphicsPipeline* const wanted =
-        tinted && !transparent ? grain_pipeline_.get() : base;
+        tinted && !transparent ? dem_particle_pipeline_.get() : base;
       int bound = -1;
       if(wanted != pipeline) {
         pipeline = wanted;
@@ -6068,7 +6069,7 @@ void shift::gui::Viewport::FillInstance(int i, RtInstance& record) const {
   record.camera[3] =
     hardware_scene_ ? hardware_->structure_of_root(record.lod_roots[0]) : -1;
   float tint[4];
-  if(instance.mesh_index < mesh_count && GrainTint(scene, instance, tint)) {
+  if(instance.mesh_index < mesh_count && ParticleTint(scene, instance, tint)) {
     // a particle colored by its speed: that color, untextured, and seen
     // through as much as it is not opaque
     for(int k = 0; k < 3; k++) {
@@ -6267,8 +6268,8 @@ bool shift::gui::Viewport::UploadMovingInstances(
                                    std::end(previous.as_array),
                                    std::begin(pose.as_array));
     // a particle colored by its speed: its color follows its speed, moved or
-    // not (GrainTint)
-    const bool tinted = grain_speed_colors_ &&
+    // not (ParticleTint)
+    const bool tinted = particle_speed_colors_ &&
                         instance.body_index >= scene.body_count;
     // after a frame with motion the record still holds the old previous
     // pose, so it is uploaded once more with previous = current

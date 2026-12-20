@@ -22,8 +22,8 @@ uint SizeOf(uint node) {
 
 void main() {
   const uint k = gl_GlobalInvocationID.x;
-  const uint n1 = grains - 1u;
-  if(k >= n1 + grains) {
+  const uint n1 = particles - 1u;
+  if(k >= n1 + particles) {
     return;
   }
   const uint parent = parents[k];

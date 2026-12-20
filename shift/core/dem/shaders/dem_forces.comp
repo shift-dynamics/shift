@@ -36,7 +36,9 @@ layout(std430, binding = 19) buffer TriangleHistory { vec4 triangle_history[]; }
 layout(std430, binding = 20) readonly buffer Poses { vec4 poses[]; };
 layout(std430, binding = 21) buffer Impulse { float impulse[]; };
 layout(std430, binding = 22) readonly buffer SphereInfo { uvec2 sphere_info[]; };
-layout(std430, binding = 23) readonly buffer GrainQuaternion { vec4 grain_quaternion[]; };
+layout(std430, binding = 23) readonly buffer ParticleQuaternion {
+  vec4 particle_quaternion[];
+};
 layout(std430, binding = 24) readonly buffer TemplateHull { uvec4 template_hull[]; };
 layout(std430, binding = 25) readonly buffer HullVertex { vec4 hull_vertex[]; };
 layout(std430, binding = 26) readonly buffer HullPlane { vec4 hull_plane[]; };
@@ -184,9 +186,9 @@ void main() {
     vec3 la, lb;
     float ra_star = x.w, rb_star = y.w, spread = 0.0;
     const Shape sa = ShapeOf(sphere_info[lo].y, x.w,
-                             grain_quaternion[sphere_info[lo].x]);
+                             particle_quaternion[sphere_info[lo].x]);
     const Shape sb = ShapeOf(sphere_info[hi].y, y.w,
-                             grain_quaternion[sphere_info[hi].x]);
+                             particle_quaternion[sphere_info[hi].x]);
     if(sa.count > 0u || sb.count > 0u) {
       /* a hull: the overlap of the two shapes */
       vec3 point;
@@ -229,7 +231,7 @@ void main() {
   const ivec4 a = sphere_anchor[s];
   const vec4 x = sphere_offset[s];
   const Shape shape =
-    ShapeOf(sphere_info[s].y, x.w, grain_quaternion[sphere_info[s].x]);
+    ShapeOf(sphere_info[s].y, x.w, particle_quaternion[sphere_info[s].x]);
   for(uint w = 0u; w < walls; w++) {
     const vec3 n = wall_normal[w].xyz;
     const float height =

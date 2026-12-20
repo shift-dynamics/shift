@@ -347,7 +347,7 @@ The first video is cut by a section plane along the probe's path; the
 second colors the rocks by their speed through the stress color map,
 translucent at rest and opaque in motion, so that the disturbance spreading
 from the probe can be seen. Both are set in the viewer's Simulation tab,
-or with ``--section`` and ``--grain-speed`` (see :ref:`getting-started`).
+or with ``--section`` and ``--particle-speed`` (see :ref:`getting-started`).
 In 3 s of simulated time, 84 minutes on an NVIDIA RTX 5060 Ti, the probe
 loses 72 % of its kinetic energy and leaves the bed after about 2 s.
 :source:`examples/asteroid/readme.rst` gives the commands and the details

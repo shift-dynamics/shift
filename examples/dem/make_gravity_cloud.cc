@@ -418,7 +418,7 @@ static void Write(Options o) {
     }
     grid[key(cell_of(x[0]), cell_of(x[1]), cell_of(x[2]))].push_back(
       uint32_t(state.size()));
-    state.AddGrain(s, x);
+    state.AddParticle(s, x);
     bounds.push_back(r);
     random_velocity.push_back(fractal && !alone ? point_velocities[n]
                                       : std::array<double, 3>{
@@ -466,8 +466,8 @@ static void Write(Options o) {
       state.velocity[g][k] = static_cast<float>(velocity[g][k] - momentum[k]);
     }
   }
-  shift::core::dem::WriteGrains((fs::path(o.output) / "particles.csv").string(),
-                                state, names);
+  shift::core::dem::WriteParticles(
+    (fs::path(o.output) / "particles.csv").string(), state, names);
   /* the fastest collisions: a rock falling onto the whole mass gathered as
   densely as the rocks, from the edge, with room to spare */
   const double packed = std::cbrt(3.0 * mass / (4.0 * kPi * o.density));

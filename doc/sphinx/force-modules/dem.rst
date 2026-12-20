@@ -109,7 +109,7 @@ random rock from a seed, either of a mean size or on an ellipsoid of given
 semi-axes, each point moved radially by up to a given fraction; and
 ``RockPointsOfAspect`` those of a rock of unit volume whose hull has given
 aspect ratios b/a and c/a (``Hull::Aspect``), since the hull of a few
-points differs from its ellipsoid. ``PlaceGrains`` places particles, turned
+points differs from its ellipsoid. ``PlaceParticles`` places particles, turned
 as given, apart from each other in a box, to fill from (see
 :source:`shift/core/dem/dem.h`). The benchmark
 ``dem_rocks`` (:source:`test/dem/test_dem_model.cc`) uses them to write a
@@ -374,12 +374,10 @@ Each of ``pairs``:
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemMaterialPair::DeclareParameters
 
-Each of ``particles``, a sphere, a clump of ``spheres`` or a ``hull`` (the
-former names of the keys, ``grains`` here and ``grain`` in ``fill``, are still
-read):
+Each of ``particles``, a sphere, a clump of ``spheres`` or a ``hull``:
 
 .. shift-parameters:: shift/core/force_module/dem.cc
-   :function: DemGrain::DeclareParameters
+   :function: DemParticle::DeclareParameters
 
 .. shift-parameters:: shift/core/force_module/dem.cc
    :function: DemSphere::DeclareParameters

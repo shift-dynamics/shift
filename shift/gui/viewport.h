@@ -215,19 +215,19 @@ public:
    * up to the color at 1, opaque, from full_speed on (speeds in the
    * model's units of length per second). Particles this colors are drawn
    * untextured, by both the rasterizer and the ray tracer. */
-  void set_grain_speed_colors(bool enabled, float full_speed,
-                              float least_opacity, float rest_speed = 0.f);
-  bool get_grain_speed_colors() const {
-    return grain_speed_colors_;
+  void set_particle_speed_colors(bool enabled, float full_speed,
+                                 float least_opacity, float rest_speed = 0.f);
+  bool get_particle_speed_colors() const {
+    return particle_speed_colors_;
   }
-  float get_grain_full_speed() const {
-    return grain_full_speed_;
+  float get_particle_full_speed() const {
+    return particle_full_speed_;
   }
-  float get_grain_least_opacity() const {
-    return grain_least_opacity_;
+  float get_particle_least_opacity() const {
+    return particle_least_opacity_;
   }
-  float get_grain_rest_speed() const {
-    return grain_rest_speed_;
+  float get_particle_rest_speed() const {
+    return particle_rest_speed_;
   }
   /*! \brief the spacing of the floor's grid lines, a power of ten near a
    * quarter of the size of the model */
@@ -607,10 +607,10 @@ private:
     std::vector<uint32_t> cell_instances;
     /*! of the instances of each level, how many of the first are drawn
      * hiding what is behind them; the others, after them, are particles
-     * colored by their speed seen through (set_grain_speed_colors) */
+     * colored by their speed seen through (set_particle_speed_colors) */
     std::vector<uint32_t> level_solid;
-    /*! the mesh of particles (Scene::grain_count) */
-    bool grains = false;
+    /*! the mesh of particles (Scene::dem_particle_count) */
+    bool particles = false;
   };
 
   /*! the control points of a terrain (SceneTerrain) for the tessellation
@@ -764,10 +764,10 @@ private:
   /*! \brief the floor's axes and origin, a column major 4x4 matrix */
   void CopyFloorFrame(float out[16]) const;
   /*! \brief the color (sRGB) and opacity of a particle colored by its speed
-   * (set_grain_speed_colors); false for any other instance, or with the
+   * (set_particle_speed_colors); false for any other instance, or with the
    * particles not colored */
-  bool GrainTint(const Scene& scene, const SceneInstance& instance,
-                 float tint[4]) const;
+  bool ParticleTint(const Scene& scene, const SceneInstance& instance,
+                    float tint[4]) const;
   /*! the section's normal and offset (set_section), or zeros */
   void SectionUniforms(float section[4]) const;
   /*! \brief uploads the lights of the model in the current poses; false
@@ -987,10 +987,10 @@ private:
   ksl_vec3f_t floor_normal_ = ksl_vec3f(0.f, 0.f, -1.f); // up, +z is down
   bool floor_below_model_ = false; /*!< see set_floor_below_model */
   bool section_enabled_ = false; /*!< see set_section */
-  bool grain_speed_colors_ = false; /*!< see set_grain_speed_colors */
-  float grain_full_speed_ = 0.05f;
-  float grain_least_opacity_ = 0.05f;
-  float grain_rest_speed_ = 0.f;
+  bool particle_speed_colors_ = false; /*!< see set_particle_speed_colors */
+  float particle_full_speed_ = 0.05f;
+  float particle_least_opacity_ = 0.05f;
+  float particle_rest_speed_ = 0.f;
   ksl_vec3f_t section_normal_ = ksl_vec3f(0.f, 0.f, -1.f);
   float section_offset_ = 0.f;
   float floor_spacing_ = 1.f;
@@ -1053,7 +1053,7 @@ private:
   std::unique_ptr<QRhiGraphicsPipeline> mesh_pipeline_;
   /*! mesh_pipeline_ blending the meshes that let light through */
   std::unique_ptr<QRhiGraphicsPipeline> transparent_pipeline_;
-  std::unique_ptr<QRhiGraphicsPipeline> grain_pipeline_;
+  std::unique_ptr<QRhiGraphicsPipeline> dem_particle_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> sky_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> floor_pipeline_;
   // the stars of the environment (stars.vert): their directions and light,

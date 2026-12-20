@@ -44,7 +44,7 @@ static const uint32_t kKick[] =
 
 /* the push constants of the shaders (gravity_common.glsl) */
 struct GravityConstants {
-  uint32_t grains;
+  uint32_t particles;
   float cell;
   float constant;
   float softening2;
@@ -69,13 +69,13 @@ static std::unique_ptr<shift::core::gpu::Buffer> GravityBytes(
 
 shift::core::dem::GpuGravity::GpuGravity(gpu::Device& device,
                                          const SelfGravity& settings,
-                                         uint32_t grains, float cell)
-  : settings_(settings), grains_(grains), cell_(cell),
-    blocks_(GravityGroups(grains)) {
+                                         uint32_t particles, float cell)
+  : settings_(settings), particles_(particles), cell_(cell),
+    blocks_(GravityGroups(particles)) {
 #if !SHIFT_HAVE_GPU
   throw shift::core::Exception("DEM: shift was built without Vulkan");
 #else
-  const size_t n = std::max<uint32_t>(grains, 1);
+  const size_t n = std::max<uint32_t>(particles, 1);
   const size_t c = sizeof(GravityConstants);
   acceleration_ = GravityBytes(device, n * 16);
   kick_ = std::make_unique<gpu::Kernel>(device, kKick, sizeof(kKick), 5, c);
@@ -126,15 +126,15 @@ void shift::core::dem::GpuGravity::RecordAccelerations(
   const gpu::Buffer& flags) {
 #if SHIFT_HAVE_GPU
   GravityConstants c{};
-  c.grains = grains_;
+  c.particles = particles_;
   c.cell = cell_;
   c.constant = settings_.constant;
   c.softening2 = settings_.softening * settings_.softening;
   c.opening = settings_.opening;
   c.blocks = blocks_;
   const size_t size = sizeof(c);
-  const uint32_t groups = GravityGroups(grains_);
-  if(grains_ == 0) {
+  const uint32_t groups = GravityGroups(particles_);
+  if(particles_ == 0) {
     return;
   }
   if(direct_) {
@@ -163,7 +163,7 @@ void shift::core::dem::GpuGravity::RecordAccelerations(
                       &c, size, groups);
   }
   static_assert(kSortPasses % 2 == 0, "the sorted keys end in keys_[0]");
-  if(grains_ < 2) {
+  if(particles_ < 2) {
     commands.Fill(*acceleration_, 0u);
     return;
   }
@@ -171,7 +171,7 @@ void shift::core::dem::GpuGravity::RecordAccelerations(
   commands.Fill(*parents_, 0xffffffffu, 0, 4); // the root's
   commands.Dispatch(*build_,
                     {keys_[0].get(), children_.get(), parents_.get()}, &c,
-                    size, GravityGroups(grains_ - 1));
+                    size, GravityGroups(particles_ - 1));
   commands.Dispatch(*leaves_kernel_,
                     {values_[0].get(), &anchor, &offset, &mass, bounds_.get(),
                      leaves_.get()},
@@ -187,7 +187,7 @@ void shift::core::dem::GpuGravity::RecordAccelerations(
   commands.Dispatch(*groups_kernel_,
                     {children_.get(), parents_.get(), args_.get(),
                      groups_.get()},
-                    &c, size, GravityGroups(2 * size_t(grains_) - 1));
+                    &c, size, GravityGroups(2 * size_t(particles_) - 1));
   commands.DispatchIndirect(*walk_,
                             {values_[0].get(), leaves_.get(), children_.get(),
                              center_.get(), quadrupole_.get(), low_.get(),
@@ -204,14 +204,14 @@ void shift::core::dem::GpuGravity::RecordKick(gpu::Commands& commands,
                                               const gpu::Buffer& velocity,
                                               const gpu::Buffer& flags) {
 #if SHIFT_HAVE_GPU
-  if(grains_ == 0) {
+  if(particles_ == 0) {
     return;
   }
   GravityConstants c{};
-  c.grains = grains_;
+  c.particles = particles_;
   c.dt = dt;
   commands.Dispatch(*kick_,
                     {&anchor, &mass, acceleration_.get(), &velocity, &flags},
-                    &c, sizeof(c), GravityGroups(grains_));
+                    &c, sizeof(c), GravityGroups(particles_));
 #endif
 }

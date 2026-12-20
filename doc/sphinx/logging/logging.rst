@@ -171,7 +171,7 @@ particles logged every 0.01 s for 2 s take some 1.3 GB.
 
    * - entry
      - contents
-   * - attribute ``grain_count``
+   * - attribute ``particle_count``
      - the number of particles ``n``
    * - ``template_index``
      - ``n`` (uint32): the shape of each particle, its index among the module's

@@ -76,8 +76,8 @@ Follows the conventions of the original OpenGL workspace:
   each knot point, their positions, orientations and velocities, 64 bytes
   a particle; playback interpolates them linearly (their orientations
   normalized) and draws each particle as an instance of the mesh of its shape
-  (Scene::grain_count). Run and AdoptShownState restart the particles from
-  those shown (Dem::SetGrains), without the history of their contacts,
+  (Scene::dem_particle_count). Run and AdoptShownState restart the particles
+  from those shown (Dem::SetParticles), without the history of their contacts,
   Reset from the particles as the model placed them. An HDF5 log holds the
   particles of each row (/dem, see logger::HDF5), which become those of its
   knot points; in a log without them, the particles are shown as the model
@@ -428,31 +428,32 @@ private:
   struct DemView {
     shift::core::force_module::Dem* dem = nullptr;
     size_t first = 0;  /*!< pose of the first particle */
-    size_t record = 0; /*!< its record in a knot point's (GrainRecord) */
+    size_t record = 0; /*!< its record in a knot point's (ParticleRecord) */
   };
   /*! the state of a particle recorded at a knot point */
-  struct GrainRecord {
+  struct ParticleRecord {
     double position[3];
     float orientation[4]; /*!< scalar last */
     float velocity[3];
     float angular_velocity[3];
   };
-  static_assert(sizeof(GrainRecord) == 64, "64 bytes a particle");
+  static_assert(sizeof(ParticleRecord) == 64, "64 bytes a particle");
 
   /*! \brief the meshes and instances of the particles of a DEM */
   void AddDemView(shift::core::force_module::Dem& dem,
                   TextureLoader& textures);
   /*! \brief the particles' poses (in poses_) from their states */
-  void ShowGrains(const DemView& view, const shift::core::dem::State& state);
+  void ShowDemParticles(const DemView& view,
+                        const shift::core::dem::State& state);
   /*! \brief the particles shown at knot points i0 and i1 and the fraction p
    * between them (mutex_ held) */
-  void InterpolateGrains(size_t i0, size_t i1, double p);
+  void InterpolateParticles(size_t i0, size_t i1, double p);
   /*! \brief the state of the particles of a view shown, interpolated between
    * the knot points shown; false if none are recorded there */
-  bool ShownGrains(const DemView& view, shift::core::dem::State& state);
+  bool ShownDemParticles(const DemView& view, shift::core::dem::State& state);
   /*! \brief start the particles over from those shown, or as the model placed
    * them (reset) */
-  void RestartGrains(bool reset);
+  void RestartParticles(bool reset);
 
   /*! \brief the view of a deformable terrain drawn as
    * Scene::terrains[index] */
@@ -543,9 +544,9 @@ private:
   /*! the first of deltas_ of each knot point, which lead to it from the
    * previous one */
   std::vector<size_t> knot_deltas_;
-  /*! the particles at each knot point that has them, grain_records_ each */
-  std::vector<GrainRecord> grains_;
-  size_t grain_records_ = 0; /*!< all the views' particles */
+  /*! the particles at each knot point that has them, particle_records_ each */
+  std::vector<ParticleRecord> particles_;
+  size_t particle_records_ = 0; /*!< all the views' particles */
   /*! the intensity of each light of the scene at each knot point,
    * light_sources_.size() each */
   std::vector<float> light_values_;
@@ -576,7 +577,7 @@ private:
   std::vector<OverlayText> shown_overlay_; /*!< their text at the time shown */
   std::vector<ScmView> scm_views_;
   std::vector<DemView> dem_views_;
-  shift::core::dem::State worker_grains_; /*!< worker thread */
+  shift::core::dem::State worker_particles_; /*!< worker thread */
   /*! the knot points of the particles shown and the fraction between them;
    * i0 > i1 if they are not those of a knot point (the context's) */
   size_t shown_i0_ = 1, shown_i1_ = 0;

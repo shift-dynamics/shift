@@ -4,7 +4,7 @@
 // computes them.
 
 layout(push_constant) uniform GravityConstants {
-  uint grains;
+  uint particles;
   float cell;        // width of the cells of the anchors
   float constant;    // the gravitational constant
   float softening2;  // the square of the softening length

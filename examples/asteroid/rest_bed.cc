@@ -27,13 +27,14 @@ static void Rest(const std::string& model, const std::string& input,
   if(!dem) {
     throw shift::core::Exception(model + " has no dem force module");
   }
-  shift::core::dem::State grains;
-  shift::core::dem::ReadGrains(input, dem->get_grain_names(), grains);
-  for(size_t g = 0; g < grains.size(); g++) {
-    grains.velocity[g] = {0.0f, 0.0f, 0.0f};
-    grains.angular_velocity[g] = {0.0f, 0.0f, 0.0f};
+  shift::core::dem::State particles;
+  shift::core::dem::ReadParticles(input, dem->get_particle_names(), particles);
+  for(size_t g = 0; g < particles.size(); g++) {
+    particles.velocity[g] = {0.0f, 0.0f, 0.0f};
+    particles.angular_velocity[g] = {0.0f, 0.0f, 0.0f};
   }
-  shift::core::dem::WriteGrains(output, grains, dem->get_grain_names());
+  shift::core::dem::WriteParticles(output, particles,
+                                   dem->get_particle_names());
 }
 
 int main(int argc, char** argv) {
