@@ -546,6 +546,11 @@ void shift::core::force_module::Dem::Load() {
   }
   settings_.max_neighbors = static_cast<uint32_t>(max_neighbors_);
   settings_.max_triangles = static_cast<uint32_t>(max_triangles_);
+  settings_.self_gravity.enabled = self_gravity_;
+  settings_.self_gravity.constant = static_cast<float>(gravitational_constant_);
+  settings_.self_gravity.softening = static_cast<float>(softening_);
+  settings_.self_gravity.opening = static_cast<float>(opening_angle_);
+  settings_.self_gravity.interval = static_cast<uint32_t>(gravity_interval_);
   /* the bodies */
   bodies_.clear();
   bodies_dem_.clear();
@@ -749,11 +754,6 @@ void shift::core::force_module::Dem::Start() {
   const ksl_vec3_t* g = context_->get_model_parameters().get_gravity();
   settings_.gravity = {static_cast<float>(g->x), static_cast<float>(g->y),
                        static_cast<float>(g->z)};
-  settings_.self_gravity.enabled = self_gravity_;
-  settings_.self_gravity.constant = static_cast<float>(gravitational_constant_);
-  settings_.self_gravity.softening = static_cast<float>(softening_);
-  settings_.self_gravity.opening = static_cast<float>(opening_angle_);
-  settings_.self_gravity.interval = static_cast<uint32_t>(gravity_interval_);
   BodyTriangles();
   /* the bodies' mass, for the non-smooth method */
   for(size_t b = 0; b < bodies_.size(); b++) {

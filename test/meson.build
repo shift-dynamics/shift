@@ -112,6 +112,7 @@ test_sources = [
   'dem/test_dem.cc',
   'dem/test_dem_model.cc',
   'dem/test_dem_gravity.cc',
+  'dem/test_dem_aggregates.cc',
 ]
 # the compute shader of the GPU tests, as a C initializer of SPIR-V words
 if gpu_found

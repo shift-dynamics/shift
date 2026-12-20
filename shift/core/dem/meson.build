@@ -1,4 +1,5 @@
 core_src += files(
+  'aggregates.cc',
   'cpu_solver.cc',
   'dem.cc',
   'gpu_gravity.cc',

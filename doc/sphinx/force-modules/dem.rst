@@ -323,6 +323,74 @@ together into a spinning rubble pile over about three hours. The program
 ``build-release/examples/dem/dem-gravity-cloud`` writes it, its rocks and
 its particles, from a seed; ``--help`` lists the cloud's options.
 
+.. _dem_aggregates:
+
+Aggregates and checks against theory
+------------------------------------
+
+``build-release/examples/dem/dem-aggregates MODEL.json RECORDING.h5`` reads
+the HDF5 log of a run and reports its aggregates, the groups of particles that
+hang together. Two particles are linked when their centers are no farther
+apart than the sum of their bounding radii (times ``--link``), and an
+aggregate is all the particles linked to one another through others. Each is
+described as a rigid body: its angular velocity is
+:math:`\bar{I}^{-1} \underline{h}`, of its angular momentum
+:math:`\underline{h}` and inertia :math:`\bar{I}` about its center of mass,
+and its semi-axes :math:`a \ge b \ge c` are those of the uniform ellipsoid of
+its mass :math:`m` and principal moments of inertia
+:math:`I_1 \le I_2 \le I_3`,
+
+.. math::
+
+   a^2 = \frac{5}{2m}\left(I_2 + I_3 - I_1\right), \quad
+   b^2 = \frac{5}{2m}\left(I_1 + I_3 - I_2\right), \quad
+   c^2 = \frac{5}{2m}\left(I_1 + I_2 - I_3\right).
+
+The orbit of each pair is that of two point masses through their present
+positions and velocities. The energy is the kinetic energy of the particles and
+the gravitational energy of every pair; the energy stored in contacts pressed
+together is not counted. ``--csv`` writes the energy, the angular momentum and
+the heaviest aggregates over time.
+
+``build-release/examples/dem/dem-gravity-check`` compares the simulation with
+results known from theory:
+
+* ``orbit``: two spheres on an orbit of eccentricity 0.5, against Kepler's.
+* ``collapse``: particles spread evenly over a sphere, falling together from
+  rest. Every shell of dust comes to the share :math:`\cos^2 \eta` of its
+  radius at the time :math:`t = \frac{2}{\pi}\left(\eta + \frac{1}{2} \sin 2\eta
+  \right) t_f`, with the free-fall time
+  :math:`t_f = \sqrt{3\pi / (32\, g \rho)}` of the density :math:`\rho`.
+* ``plummer``: a star cluster in equilibrium (Plummer's model), which keeps
+  its energy and its half-mass radius.
+* ``spin``: piles of spheres set turning at once at fractions of the rate
+  :math:`\Omega_0 = \sqrt{4\pi g \rho / 3}` at which the equator of a sphere
+  is weightless.
+
+The limit for ``spin`` follows from the mean stress in a uniform sphere of
+radius :math:`R`. The virial theorem gives the mean pressure along the axis,
+:math:`p_z`, and across it, :math:`p_x`:
+
+.. math::
+
+   p_z = \frac{\rho R^2}{5} \Omega_0^2, \qquad
+   p_x = \frac{\rho R^2}{5} \left(\Omega_0^2 - \Omega^2\right).
+
+A material without cohesion, of friction angle :math:`\phi`, yields where the
+ratio of the least to the greatest principal pressure falls to
+:math:`(1 - \sin\phi) / (1 + \sin\phi)` (Mohr-Coulomb), so that the sphere
+keeps its shape up to
+
+.. math::
+
+   \frac{\Omega}{\Omega_0} = \sqrt{\frac{2 \sin\phi}{1 + \sin\phi}},
+
+0.71 at a friction angle of 20°, 0.82 at 30° and 0.88 at 40°. Spheres without
+friction flatten instead until they turn at about the rate of a liquid
+spheroid of their shape (Maclaurin's), which the program prints beside theirs.
+The friction angle of a pile is not the coefficient of friction of its
+particles: the packing sets it as well.
+
 Settling and filling
 --------------------
 
@@ -417,9 +485,12 @@ Examples and tests
   body), :source:`test/dem/test_dem_model.cc` (a plate in a model resting
   on a layer of particles for 0.05 s, its weight carried by them; saving the
   particles and filling from the file; particles of a hull and a clump drawn as
-  a mesh, read from a file) and :source:`test/dem/test_dem_playback.cc` (the
+  a mesh, read from a file), :source:`test/dem/test_dem_aggregates.cc`
+  (aggregates, their shapes, spins and orbits, and the energy of particles
+  under their own gravity) and :source:`test/dem/test_dem_playback.cc` (the
   particles in the viewer: played back forward and back, Reset repeating the
-  run, Run from the particles shown). These check behavior and take a few
+  run, Run from the particles shown).
+  These check behavior and take a few
   seconds in all.
 * The long simulations in these files run with the benchmark ``dem_heavy``
   instead (``meson test -C build --benchmark dem_heavy``): particles settling
