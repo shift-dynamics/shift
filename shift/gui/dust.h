@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "ksl/SE3.h"
 #include "ksl/vec3.h"
 
 namespace shift {
@@ -110,6 +111,10 @@ struct DustShell {
   DustShell();
   static const ksl_vec3f_t& Axis(int k);
   void Include(const ksl_vec3f_t& point);
+  /*! \brief the part of the line p + s d within the shell, \p first
+   * < s < \p last; false if the line misses it */
+  bool Cross(const ksl_vec3f_t& p, const ksl_vec3f_t& d, float& first,
+             float& last) const;
 };
 
 /*!
@@ -188,6 +193,17 @@ eddies, a fixed field of random Fourier modes (Kraichnan, 1970), carry the
 parcels apart. Coarser particles are thrown, slowed by the drag of the air
 over their response time, and fall at their settling speed (Ferguson and
 Church, 2004).
+
+<b>Bodies.</b> A car drives over the dust of its front wheels, which the air
+carries around it. AddShell follows the parcels of up to kOldestPushed past
+the shell of the body from output to output: one in its way, or under its
+floor, is pushed to the nearer side across the way the body goes, until its
+middle is its own standard deviation (kMostClearance at most) out of the
+shell. It stays there as the body passes. One that the body leaves behind
+within kLeaving, as that of the rear wheels, is let be, and goes into the
+wake. Thrown particles that rise into the body are caught by it. What was
+pushed and caught is kept with the parcels, so the dust still looks the same
+at each time shown. The rule is geometry, not the flow of the air.
 */
 class Dust {
 public:
@@ -201,6 +217,12 @@ public:
   /*! percent, the mean of the haul roads of stone quarries (AP-42, table
    * 13.2.2-1) */
   static constexpr float kGravelSilt = 8.3f;
+  /*! the oldest dust that a body pushes aside (s) */
+  static constexpr double kOldestPushed = 3.0;
+  /*! the most a parcel is kept out of a body by (m) */
+  static constexpr float kMostClearance = 0.5f;
+  /*! dust that a body leaves behind so soon is not pushed (s) */
+  static constexpr float kLeaving = 0.12f;
   /*! the oldest dust drawn (s) */
   static constexpr double kLongestAge = 40.0;
   /*! the most parcels drawn */
@@ -212,6 +234,12 @@ public:
   /*! \brief wheel \p index at time \p t, after its last: raises the dust
    * of the time between them */
   void AddWheel(int index, double t, const DustWheel& wheel);
+
+  /*! \brief body \p index, of the shell \p shell at \p pose at time \p t,
+   * after its last: moves the dust raised so far out of its way. Called
+   * after AddWheel of the time */
+  void AddShell(int index, double t, const DustShell& shell,
+                const ksl_SE3f_t& pose);
 
   /*! \brief the dust of soil pressed down from \p t0 to \p t1 */
   void AddImpact(double t0, double t1, const DustImpact& impact);
@@ -243,6 +271,11 @@ public:
   static ksl_vec3f_t Eddies(const ksl_vec3f_t& p);
 
 private:
+  /*! how far a body has pushed a parcel at a time, linear between them */
+  struct Push {
+    double time;
+    ksl_vec3f_t offset;
+  };
   /*! a parcel as it was emitted */
   struct Emission {
     double time;
@@ -259,6 +292,13 @@ private:
     float rank;        /*!< in [0, 1): those of the highest are left out
                         * first as the dust thins */
     float thinning;    /*!< sigma over which neighbors still overlap (m) */
+    double caught = 1e30; /*!< when it hit a body (s) */
+    std::vector<Push> pushes; /*!< by the bodies in its way */
+  };
+  struct ShellState {
+    double time = 0.0;
+    bool known = false;
+    ksl_SE3f_t pose;
   };
   struct WheelState {
     double time = 0.0;
@@ -271,12 +311,19 @@ private:
   float Random();
   /*! \brief emitted in the order of their times */
   void Emit(const Emission& emission);
+  /*! \brief how far an emission has moved at age (s), the bodies aside,
+   * and its standard deviation (m) */
+  static void Move(const Emission& emission, float age, ksl_vec3f_t& moved,
+                   float& sigma);
+  /*! \brief how far the bodies have pushed it at time \p t */
+  static ksl_vec3f_t Offset(const Emission& emission, double t);
   /*! \brief the parcel of an emission at age (s); false if not seen */
   bool Parcel(const Emission& emission, float age, float share,
               DustParcel& parcel) const;
 
   std::vector<Emission> emissions_;
   std::vector<WheelState> wheels_;
+  std::vector<ShellState> shells_;
   float gravity_ = 9.81f;
   double mass_ = 0.0;
   uint32_t seed_ = 1;

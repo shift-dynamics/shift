@@ -2645,6 +2645,12 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
     }
     dust_.AddWheel(int(i), t, wheel);
   }
+  for(size_t i = 0; i < dust_shells_.size(); i++) {
+    const DustShell& shell = dust_shells_[i];
+    dust_.AddShell(int(i), t, shell,
+                   ToPose(context_->get_body_origin_pose(
+                     bodies_[size_t(shell.body_index)], dust_dhva_)));
+  }
 
   /* the soil of deformable terrains pressed down, in patches of nodes next
   to each other */

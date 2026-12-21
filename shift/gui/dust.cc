@@ -137,9 +137,30 @@ void DustShell::Include(const ksl_vec3f_t& point) {
   }
 }
 
+bool DustShell::Cross(const ksl_vec3f_t& p, const ksl_vec3f_t& d,
+                      float& first, float& last) const {
+  first = -1e30f;
+  last = 1e30f;
+  for(int k = 0; k < kAxes; k++) {
+    const float c = ksl_dot_vvf(&Axis(k), &p);
+    const float rate = ksl_dot_vvf(&Axis(k), &d);
+    if(std::fabs(rate) < 1e-6f) {
+      if(c < low[k] || c > high[k]) {
+        return false;
+      }
+      continue;
+    }
+    const float a = (low[k] - c) / rate, b = (high[k] - c) / rate;
+    first = std::max(first, std::min(a, b));
+    last = std::min(last, std::max(a, b));
+  }
+  return first < last;
+}
+
 void Dust::Clear(float gravity) {
   emissions_.clear();
   wheels_.clear();
+  shells_.clear();
   gravity_ = gravity;
   mass_ = 0.0;
   seed_ = 1;
@@ -322,6 +343,124 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
       grit.thinning = 1e30f;
       Emit(grit);
     }
+  }
+}
+
+ksl_vec3f_t Dust::Offset(const Emission& e, double t) {
+  if(e.pushes.empty() || t <= e.pushes.front().time) {
+    return ksl_vec3f(0.f, 0.f, 0.f);
+  }
+  const auto next = std::upper_bound(
+    e.pushes.begin(), e.pushes.end(), t,
+    [](double time, const Push& push) { return time < push.time; });
+  const Push& last = *(next - 1);
+  if(next == e.pushes.end()) {
+    return last.offset;
+  }
+  const float s = float((t - last.time) / (next->time - last.time));
+  ksl_vec3f_t offset = last.offset;
+  ksl_vec3f_scale(&offset, 1.f - s);
+  return Sum(offset, s, next->offset);
+}
+
+void Dust::AddShell(int index, double t, const DustShell& shell,
+                    const ksl_SE3f_t& pose) {
+  if(index < 0) {
+    return;
+  }
+  if(size_t(index) >= shells_.size()) {
+    shells_.resize(size_t(index) + 1);
+  }
+  ShellState& state = shells_[size_t(index)];
+  const ShellState last = state;
+  state.time = t;
+  state.known = true;
+  state.pose = pose;
+  const float dt = float(t - last.time);
+  if(!last.known || !(dt > 0.f) || dt > 0.5f) {
+    return;
+  }
+  ksl_vec3f_t middle;
+  for(int k = 0; k < 3; k++) {
+    middle.at[k] = 0.5f * (shell.low[k] + shell.high[k]);
+  }
+  auto e = std::lower_bound(
+    emissions_.begin(), emissions_.end(), t - kOldestPushed,
+    [](const Emission& emission, double time) { return emission.time < time; });
+  for(; e != emissions_.end() && e->time < t; ++e) {
+    if(e->caught <= t) {
+      continue;
+    }
+    /* where it is, and was at the last time or as it was emitted */
+    const double before = std::max(last.time, e->time);
+    const float step = float(t - before);
+    ksl_vec3f_t moved, moved_before;
+    float sigma, sigma_before;
+    Move(*e, float(t - e->time), moved, sigma);
+    Move(*e, float(before - e->time), moved_before, sigma_before);
+    const ksl_vec3f_t offset = Offset(*e, t);
+    const ksl_vec3f_t p = Sum(Sum(e->position, 1.f, moved), 1.f, offset);
+
+    /* in the body's coordinates: the parcel, up, and the way the body goes
+    past it */
+    ksl_vec3f_t q, q_before, up, way;
+    ksl_product_dinvvf(&pose, &p, &q);
+    ksl_product_dinvvf(&last.pose, &p, &q_before);
+    ksl_product_drinvvf(&pose.R, &e->up, &up);
+    ksl_vec3f_t drift = Sum(moved, -1.f, moved_before);
+    ksl_vec3f_scale(&drift, step > 1e-6f ? 1.f / step : 0.f);
+    ksl_product_drinvvf(&pose.R, &drift, &way);
+    ksl_vec3f_scale(&way, -1.f);
+    way = Sum(Sum(way, 1.f / dt, q_before), -1.f / dt, q);
+    way = Sum(way, -ksl_dot_vvf(&way, &up), up);
+    float speed = Length(way);
+    if(speed < 1.f) {
+      /* standing in its dust: along the body */
+      speed = 0.f;
+      way = ksl_vec3f(1.f, 0.f, 0.f);
+      way = Sum(way, -ksl_dot_vvf(&way, &up), up);
+    }
+    if(!(Length(way) > 1e-3f)) {
+      continue;
+    }
+    ksl_vec3f_normalize(&way);
+    ksl_vec3f_t side;
+    ksl_cross_vvf(&up, &way, &side);
+
+    float first, end;
+    const bool thrown = e->response > 0.f;
+    if(!thrown) {
+      /* no lower than its middle: under the floor is in the way too */
+      const ksl_vec3f_t to_middle = Sum(middle, -1.f, q);
+      q = Sum(q, std::max(ksl_dot_vvf(&to_middle, &up), 0.f), up);
+    }
+    /* behind the body soon */
+    if(shell.Cross(q, way, first, end) && first < 0.f &&
+       -first < kLeaving * speed) {
+      continue;
+    }
+    if(!shell.Cross(q, side, first, end)) {
+      continue;
+    }
+    if(thrown) {
+      if(first < 0.f && end > 0.f) {
+        e->caught = t;
+      }
+      continue;
+    }
+    const float clearance = std::min(sigma, kMostClearance);
+    first -= clearance;
+    end += clearance;
+    if(first >= 0.f || end <= 0.f) {
+      continue;
+    }
+    ksl_vec3f_t push;
+    ksl_product_drvf(&pose.R, &side, &push);
+    ksl_vec3f_scale(&push, -first < end ? first : end);
+    if(e->pushes.empty() || e->pushes.back().time < before) {
+      e->pushes.push_back({before, offset});
+    }
+    e->pushes.push_back({t, Sum(offset, 1.f, push)});
   }
 }
 
@@ -529,21 +668,16 @@ ksl_vec3f_t Dust::Eddies(const ksl_vec3f_t& p) {
   return v;
 }
 
-bool Dust::Parcel(const Emission& e, float age, float share,
-                  DustParcel& parcel) const {
-  const float speed = Length(e.velocity);
-  ksl_vec3f_t moved;
-  float sigma, mass = e.mass;
+void Dust::Move(const Emission& e, float age, ksl_vec3f_t& moved,
+                float& sigma) {
   if(e.response > 0.f) {
     /* thrown: slowed by the air, and falling */
     const float gone = 1.f - std::exp(-age / e.response);
     moved = Sum(ksl_vec3f(0.f, 0.f, 0.f), e.response * gone, e.velocity);
     moved = Sum(moved, -e.settling * (age - e.response * gone), e.up);
     sigma = e.sigma + 0.06f * Length(moved);
-    /* back on the ground */
-    const float height = ksl_dot_vvf(&moved, &e.up);
-    mass *= std::clamp(1.f + (height + e.sigma) / (0.15f + sigma), 0.f, 1.f);
   } else {
+    const float speed = Length(e.velocity);
     /* with the air: a wake of constant momentum, sigma^2 times its speed */
     const float t0 = e.sigma / (0.25f * speed + 0.05f);
     const float g = std::cbrt(1.f + age / t0);
@@ -557,6 +691,22 @@ bool Dust::Parcel(const Emission& e, float age, float share,
     if(down < 0.f) {
       moved = Sum(moved, -down, e.up); /* not into the ground */
     }
+  }
+}
+
+bool Dust::Parcel(const Emission& e, float age, float share,
+                  DustParcel& parcel) const {
+  if(e.time + double(age) >= e.caught) {
+    return false;
+  }
+  ksl_vec3f_t moved;
+  float sigma, mass = e.mass;
+  Move(e, age, moved, sigma);
+  if(e.response > 0.f) {
+    /* back on the ground */
+    const float height = ksl_dot_vvf(&moved, &e.up);
+    mass *= std::clamp(1.f + (height + e.sigma) / (0.15f + sigma), 0.f, 1.f);
+  } else {
     /* settled out of the layer the parcel fills */
     mass *= std::exp(-age * (e.settling + 0.01f) / (2.f * sigma));
   }
@@ -577,8 +727,9 @@ bool Dust::Parcel(const Emission& e, float age, float share,
   if(!(column > kLeastDepth)) {
     return false;
   }
+  const ksl_vec3f_t offset = Offset(e, e.time + double(age));
   for(int k = 0; k < 3; k++) {
-    parcel.position[k] = e.position.at[k] + moved.at[k];
+    parcel.position[k] = e.position.at[k] + moved.at[k] + offset.at[k];
     parcel.origin[k] = e.position.at[k];
     parcel.color[k] = e.color.at[k];
     parcel.ground[k] = e.ground.at[k];
