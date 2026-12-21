@@ -248,6 +248,11 @@ int main(int argc, char* argv[]) {
      "with --image or --video: the factor of the draw distance of scenery; "
      "Settings > Rendering > Export draw distance by default (3)",
      "factor"},
+    // temporary, until a liquid's own force module exists: to be removed
+    // with Viewport::set_liquid_particles
+    {"liquid-particles",
+     "draw the particles of SPH soils as a liquid (water) in the ray traced "
+     "mode (temporary, for testing)"},
     {"gpu-profile",
      "print the mean GPU time of each pass of the ray traced frames: after "
      "an --image or --video, or every 300 frames in the viewer"},
@@ -410,6 +415,7 @@ int main(int argc, char* argv[]) {
 
   shift::gui::Workspace window;
   window.set_gpu_profile(parser.isSet("gpu-profile"));
+  window.set_liquid_particles(parser.isSet("liquid-particles"));
   if(parser.isSet("exposure")) {
     bool ok = false;
     const double stops = parser.value("exposure").toDouble(&ok);

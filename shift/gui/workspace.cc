@@ -2134,6 +2134,10 @@ void shift::gui::Workspace::set_gpu_profile(bool profile) {
   viewport_->set_gpu_profile(profile);
 }
 
+void shift::gui::Workspace::set_liquid_particles(bool liquid) {
+  viewport_->set_liquid_particles(liquid);
+}
+
 void shift::gui::Workspace::set_exposure(float stops) {
   viewport_->set_exposure(stops);
 }

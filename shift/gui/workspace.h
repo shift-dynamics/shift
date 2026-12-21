@@ -190,6 +190,9 @@ public:
   void set_flames_shown(bool shown);
   /*! \brief see Viewport::set_gpu_profile; before the window is shown */
   void set_gpu_profile(bool profile);
+  /*! \brief see Viewport::set_liquid_particles (temporary, for testing
+   * the ray traced liquid on SPH soils; to be removed with it) */
+  void set_liquid_particles(bool liquid);
   /*! \brief DLSS on in a mode, or off, for this session, over the
    * settings (Settings::is_dlss_enabled, Settings::get_dlss_quality), and
    * for images and videos too (Viewport::set_dlss_offscreen) */

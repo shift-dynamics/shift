@@ -1,0 +1,5 @@
+#version 450
+// the field of a liquid (liquid_field.glsl), pass 2: the field from fixed point to floating point
+#extension GL_GOOGLE_include_directive : require
+#define LIQUID_STAGE 2
+#include "liquid_field.glsl"

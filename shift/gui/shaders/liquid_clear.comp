@@ -1,0 +1,5 @@
+#version 450
+// the field of a liquid (liquid_field.glsl), pass 0: the field and the caustics' table emptied
+#extension GL_GOOGLE_include_directive : require
+#define LIQUID_STAGE 0
+#include "liquid_field.glsl"
