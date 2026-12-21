@@ -267,6 +267,18 @@ struct SceneTerrain {
 struct SceneParticles {
   int mesh_index = -1; /*!< the sphere, about the origin, in world units */
   float radius = 0.f;
+  /*! a liquid (shift::core::force_module::SphFluid), drawn as a clear volume
+   * that refracts, disperses and absorbs light, in place of the opaque
+   * surface of a soil */
+  bool liquid = false;
+  /*! of a liquid: the refractive index at 589 nm (the sodium D line) */
+  float refractive_index = 1.333f;
+  /*! of a liquid: the Abbe number, (n_d - 1) / (n_F - n_C), of its
+   * dispersion */
+  float abbe_number = 55.7f;
+  /*! of a liquid: its absorption coefficients of red, green and blue light
+   * (1/m), of pure water after Pope and Fry (1997) */
+  ksl_vec3f_t absorption = ksl_vec3f(0.45f, 0.064f, 0.0145f);
 };
 
 /*! \brief a material of the ground (shift::core::environment::
