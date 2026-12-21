@@ -1,0 +1,5 @@
+#version 450
+// the field of a liquid (liquid_field.glsl), pass 1: each particle's kernel added to the field
+#extension GL_GOOGLE_include_directive : require
+#define LIQUID_STAGE 1
+#include "liquid_field.glsl"

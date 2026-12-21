@@ -141,7 +141,8 @@ if not is_disabler(shift_gui_dep)
                    'test_overlay_playback.cc',
                    'test_ocean_waves.cc', 'test_flex_playback.cc',
                    'test_sparse_terrain_scene.cc', 'test_terrain_tree.cc',
-                   'test_flex_gpu.cc', 'test_sound_tracks.cc']
+                   'test_flex_gpu.cc', 'test_sound_tracks.cc',
+                   'test_liquid_field.cc']
   test_deps += [shift_gui_dep]
 endif
 
@@ -284,10 +285,12 @@ if gpu_found
   endif
 endif
 
-# the viewer's compute shaders of flexible bodies on Mesa's software OpenGL
-# (llvmpipe), so that they run without a GPU; skipped without OpenGL 4.3
+# the viewer's compute shaders of flexible bodies and of the ray traced
+# liquid's field on Mesa's software OpenGL (llvmpipe), so that they run
+# without a GPU; skipped without OpenGL 4.3
 if not is_disabler(shift_gui_dep)
-  test('flex-gpu-llvmpipe', shift_test, args: ['--gtest_filter=FlexGpu.*'],
+  test('flex-gpu-llvmpipe', shift_test,
+       args: ['--gtest_filter=FlexGpu.*:LiquidField.*'],
        env: ['LIBGL_ALWAYS_SOFTWARE=1', '__GLX_VENDOR_LIBRARY_NAME=mesa'],
        timeout: 300)
 endif

@@ -42,6 +42,13 @@ namespace shift {
 namespace gui {
 
 static constexpr int kRtMaxFrames = 1024; //!< accumulated samples per pixel
+/* the ray traced liquid (liquid.glsl): the voxels of its field at most, the
+voxels along a brick's edge, the photons along a side of the sun's rectangle
+in a frame and the entries of the caustics' hash table (a power of 2) */
+static constexpr int kLiquidVoxels = 1 << 23;
+static constexpr int kLiquidBrick = 8;
+static constexpr int kCausticSide = 512;
+static constexpr int kCausticEntries = 1 << 20;
 static constexpr int kAtrousIterations = 5;  //!< steps 1, 2, 4, 8, 16
 // maximum SVGF history: short while bodies move (less ghosting), longer when
 // only the camera moves (reprojection is exact for a static scene)
@@ -714,6 +721,24 @@ struct RtUniforms {
   float color_map[shift::gui::Viewport::kColorMapSamples][4]; // as in
                                                               // FrameUniforms
   float section[4]; // as in FrameUniforms
+  // the liquid, as in raytrace.comp (liquid.glsl)
+  float liquid_box[4];
+  int32_t liquid_dims[4];
+  int32_t liquid_bricks[4];
+  float liquid_optics[4];
+  float liquid_absorption[4];
+  float caustic_grid[4];
+  int32_t liquid_control[4];
+};
+
+/* the uniforms of the passes that build the liquid's field
+(liquid_field.glsl) */
+struct LiquidUniforms {
+  float box_min[4];
+  int32_t dims[4];
+  int32_t bricks[4];
+  float kernel[4];
+  int32_t control[4];
 };
 
 struct RtInstance {
@@ -1156,15 +1181,7 @@ void shift::gui::Viewport::set_particle_surface(bool surface) {
   update();
 }
 
-void shift::gui::Viewport::set_liquid_particles(bool liquid) {
-  liquid_particles_ = liquid;
-  update();
-}
-
 bool shift::gui::Viewport::is_liquid() const {
-  if(liquid_particles_) {
-    return true;
-  }
   if(!simulation_) {
     return false;
   }
@@ -1473,6 +1490,9 @@ void shift::gui::Viewport::set_hidden_terrains(std::vector<bool> hidden) {
 }
 
 void shift::gui::Viewport::set_hidden_particles(std::vector<bool> hidden) {
+  if(hidden != hidden_particles_) {
+    liquid_dirty_ = true; // a liquid shown or hidden
+  }
   hidden_particles_ = std::move(hidden);
   update();
 }
@@ -2182,6 +2202,9 @@ void shift::gui::Viewport::PrintGpuProfile() {
       names.push_back("motion blur: neighbors");
       names.push_back("motion blur: gather");
     }
+    if(liquid_profiled_) {
+      names.insert(names.begin() + 1, "liquid: field and photons");
+    }
     std::vector<const char*> pointers;
     for(const auto& name : names) {
       pointers.push_back(name.c_str());
@@ -2626,6 +2649,7 @@ void shift::gui::Viewport::ReleaseAll() {
     svgf_variance_bindings_[p].reset();
     svgf_temporal_bindings_[p].reset();
     rt_bindings_[p].reset();
+    rt_photon_bindings_[p].reset();
     rt_filter_[p].reset();
     rt_history_albedo_[p].reset();
     rt_history_moments_[p].reset();
@@ -2675,6 +2699,25 @@ void shift::gui::Viewport::ReleaseAll() {
   rt_triangle_face_buffer_.reset();
   rt_triangle_buffer_.reset();
   rt_ubo_.reset();
+  rt_photon_ubo_.reset();
+  for(auto& gpu : gpu_particles_) {
+    gpu.liquid_bindings.reset();
+    gpu.liquid_ubo.reset();
+    gpu.bound_centers = nullptr;
+  }
+  liquid_field_bindings_.reset();
+  liquid_clear_pipeline_.reset();
+  liquid_scatter_pipeline_.reset();
+  liquid_finalize_pipeline_.reset();
+  liquid_bricks_pipeline_.reset();
+  liquid_field_buffer_.reset();
+  liquid_brick_buffer_.reset();
+  caustic_buffer_.reset();
+  liquid_ubo_.reset();
+  liquid_no_centers_.reset();
+  liquid_voxel_capacity_ = 0;
+  liquid_brick_capacity_ = 0;
+  caustic_entries_ = 0;
   floor_pipeline_.reset();
   sky_pipeline_.reset();
   edges_pipeline_.reset();
@@ -2812,6 +2855,18 @@ void shift::gui::Viewport::CreateDeviceResources() {
                                   QRhiBuffer::UniformBuffer,
                                   sizeof(RtUniforms)));
     rt_ubo_->create();
+    rt_photon_ubo_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic,
+                                         QRhiBuffer::UniformBuffer,
+                                         sizeof(RtUniforms)));
+    rt_photon_ubo_->create();
+    liquid_ubo_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic,
+                                      QRhiBuffer::UniformBuffer,
+                                      sizeof(LiquidUniforms)));
+    liquid_ubo_->create();
+    liquid_no_centers_.reset(rhi_->newBuffer(
+      QRhiBuffer::Immutable, QRhiBuffer::StorageBuffer, 16));
+    liquid_no_centers_->create();
+    CreateLiquidBuffers(false);
     // placeholders so the bindings are valid before a scene is loaded
     rt_triangle_buffer_.reset(rhi_->newBuffer(
       QRhiBuffer::Immutable, QRhiBuffer::StorageBuffer, sizeof(RtTriangle)));
@@ -3795,9 +3850,13 @@ void shift::gui::Viewport::CreatePipelines() {
   // parity p writes set p of the G-buffer and the history, reading set q
   for(int p = 0; p < 2; p++) {
     const int q = 1 - p;
-    rt_bindings_[p] = make_bindings(
+    // the camera's pass, and the photon pass of the liquid's caustics
+    // (liquid.glsl), with its own uniforms
+    for(int photons = 0; photons < 2; photons++) {
+    QRhiBuffer* ubo = photons ? rt_photon_ubo_.get() : rt_ubo_.get();
+    (photons ? rt_photon_bindings_ : rt_bindings_)[p] = make_bindings(
       {store(0, rt_illumination_),
-       QRhiShaderResourceBinding::uniformBuffer(1, compute, rt_ubo_.get()),
+       QRhiShaderResourceBinding::uniformBuffer(1, compute, ubo),
        QRhiShaderResourceBinding::bufferLoad(2, compute, rt_triangle_buffer_.get()),
        QRhiShaderResourceBinding::bufferLoad(3, compute, rt_node_buffer_.get()),
        QRhiShaderResourceBinding::bufferLoad(4, compute, rt_instance_buffer_.get()),
@@ -3827,7 +3886,11 @@ void shift::gui::Viewport::CreatePipelines() {
        QRhiShaderResourceBinding::bufferLoad(25, compute, rt_camera_lod_buffer_.get()),
        QRhiShaderResourceBinding::bufferLoad(26, compute, rt_visibility_buffer_.get()),
        store(27, rr_diffuse_), store(28, rr_specular_),
-       rt_dust[0], rt_dust[1], rt_dust[2]});
+       rt_dust[0], rt_dust[1], rt_dust[2],
+       QRhiShaderResourceBinding::bufferLoad(32, compute, liquid_field_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoad(33, compute, liquid_brick_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoadStore(34, compute, caustic_buffer_.get())});
+    }
     sun_shadow_bindings_[p] = make_bindings(
       {denoise_uniforms, load(1, rt_position_[p]), load(2, rt_normal_[p]),
        load(3, rt_sun_),
@@ -3900,6 +3963,30 @@ void shift::gui::Viewport::CreatePipelines() {
   rt_pipeline_->create();
   sun_shadow_pipeline_.reset(NewComputePipeline(
     "sun_shadow.comp.qsb", sun_shadow_bindings_[0].get()));
+  // the passes that build the liquid's field; each liquid's particles are
+  // bound for the scatter pass (DispatchLiquid)
+  for(auto& gpu : gpu_particles_) {
+    gpu.liquid_bindings.reset();
+    gpu.bound_centers = nullptr;
+  }
+  liquid_field_bindings_ = make_bindings(
+    {QRhiShaderResourceBinding::uniformBuffer(0, compute, liquid_ubo_.get()),
+     QRhiShaderResourceBinding::bufferLoadStore(1, compute, liquid_field_buffer_.get()),
+     QRhiShaderResourceBinding::bufferLoadStore(2, compute, liquid_brick_buffer_.get()),
+     QRhiShaderResourceBinding::bufferLoad(3, compute, liquid_no_centers_.get()),
+     QRhiShaderResourceBinding::bufferLoadStore(4, compute, caustic_buffer_.get())});
+  liquid_clear_pipeline_.reset(
+    NewComputePipeline("liquid_clear.comp.qsb",
+                       liquid_field_bindings_.get()));
+  liquid_scatter_pipeline_.reset(
+    NewComputePipeline("liquid_scatter.comp.qsb",
+                       liquid_field_bindings_.get()));
+  liquid_finalize_pipeline_.reset(
+    NewComputePipeline("liquid_finalize.comp.qsb",
+                       liquid_field_bindings_.get()));
+  liquid_bricks_pipeline_.reset(
+    NewComputePipeline("liquid_bricks.comp.qsb",
+                       liquid_field_bindings_.get()));
   svgf_temporal_pipeline_.reset(NewComputePipeline(
     "svgf_temporal.comp.qsb", svgf_temporal_bindings_[0].get()));
   svgf_variance_pipeline_.reset(NewComputePipeline(
@@ -4635,9 +4722,24 @@ void shift::gui::Viewport::UploadParticleUpdates(
         continue;
       }
       if(!gpu.centers || gpu.centers->size() < bytes) {
-        gpu.centers.reset(rhi_->newBuffer(QRhiBuffer::Static,
-                                          QRhiBuffer::VertexBuffer, bytes));
+        // read by the pass that builds a liquid's field too
+        gpu.centers.reset(rhi_->newBuffer(
+          QRhiBuffer::Static,
+          QRhiBuffer::VertexBuffer | QRhiBuffer::StorageBuffer, bytes));
         gpu.centers->create();
+      }
+      if(gpu.liquid) {
+        ksl_vec3f_t lo = ksl_vec3f(1e30f, 1e30f, 1e30f);
+        ksl_vec3f_t hi = ksl_vec3f(-1e30f, -1e30f, -1e30f);
+        for(size_t k = 0; k + 3 < update.centers.size(); k += 4) {
+          for(int c = 0; c < 3; c++) {
+            lo.at[c] = std::min(lo.at[c], update.centers[k + size_t(c)]);
+            hi.at[c] = std::max(hi.at[c], update.centers[k + size_t(c)]);
+          }
+        }
+        gpu.box_min = lo;
+        gpu.box_max = hi;
+        liquid_dirty_ = true;
       }
       batch->uploadStaticBuffer(gpu.centers.get(), 0, bytes,
                                 update.centers.data());
@@ -5031,10 +5133,17 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
   // the particles of the SPH soils, uploaded with the updates
   gpu_particles_.clear();
   gpu_particles_reset_ = true;
+  bool any_liquid = false;
   for(size_t p = 0; p < scene.particles.size(); p++) {
     GpuParticles gpu;
     gpu.particles_index = static_cast<int>(p);
+    gpu.liquid = scene.particles[p].liquid;
+    any_liquid = any_liquid || gpu.liquid;
     gpu_particles_.push_back(std::move(gpu));
+  }
+  liquid_dirty_ = true;
+  if(ray_tracing_supported_) {
+    CreateLiquidBuffers(any_liquid);
   }
 
   // terrain control points, read exactly by the tessellation shaders
@@ -6190,10 +6299,8 @@ bool shift::gui::Viewport::RenderFluidDepth(
   u.filter_params[2] = kFluidBlurMaxPixels;
   SectionUniforms(u.section);
   if(is_liquid()) {
-    // the first particles' optics, or water's (SceneParticles' defaults)
-    const SceneParticles liquid = liquid_particles_ && !scene.particles[0].liquid
-                                    ? SceneParticles()
-                                    : scene.particles[0];
+    // the first particles' optics
+    const SceneParticles& liquid = scene.particles[0];
     const ksl_vec3f_t indices = LiquidOptics::ChannelIndices(
       liquid.refractive_index, liquid.abbe_number);
     u.liquid[0] = 1.f;
@@ -6678,6 +6785,123 @@ bool shift::gui::Viewport::UploadMovingInstances(
   return moved_any;
 }
 
+void shift::gui::Viewport::CreateLiquidBuffers(bool any_liquid) {
+  const int voxels = any_liquid ? kLiquidVoxels : 4;
+  if(voxels == liquid_voxel_capacity_) {
+    return;
+  }
+  liquid_voxel_capacity_ = voxels;
+  liquid_brick_capacity_ = any_liquid ? kLiquidVoxels / 64 : 1;
+  caustic_entries_ = any_liquid ? kCausticEntries : 1;
+  auto storage = [this](std::unique_ptr<QRhiBuffer>& buffer, quint32 bytes) {
+    buffer.reset(rhi_->newBuffer(QRhiBuffer::Static,
+                                 QRhiBuffer::StorageBuffer, bytes));
+    buffer->create();
+  };
+  storage(liquid_field_buffer_, quint32(liquid_voxel_capacity_) * 4u);
+  storage(liquid_brick_buffer_, quint32(liquid_brick_capacity_) * 16u);
+  storage(caustic_buffer_, quint32(caustic_entries_) * 16u);
+}
+
+bool shift::gui::Viewport::UpdateLiquid() {
+  if(!simulation_ || !liquid_field_buffer_ ||
+     liquid_voxel_capacity_ < kLiquidVoxels) {
+    liquid_grid_.active = false;
+    return false;
+  }
+  if(!liquid_dirty_) {
+    return liquid_grid_.active;
+  }
+  const Scene& scene = simulation_->get_scene();
+  LiquidGrid grid;
+  ksl_vec3f_t lo = ksl_vec3f(1e30f, 1e30f, 1e30f);
+  ksl_vec3f_t hi = ksl_vec3f(-1e30f, -1e30f, -1e30f);
+  for(const auto& gpu : gpu_particles_) {
+    if(!gpu.liquid || gpu.count == 0 ||
+       !is_particles_shown(gpu.particles_index) ||
+       gpu.particles_index >= static_cast<int>(scene.particles.size())) {
+      continue;
+    }
+    if(grid.first < 0) {
+      grid.first = gpu.particles_index;
+      // the particles' spheres hold their volume, s^3 (AddParticles of
+      // simulation.cc): r = s (3 / (4 pi))^(1/3)
+      grid.spacing = scene.particles[size_t(gpu.particles_index)].radius /
+                     std::cbrt(3.f / (4.f * float(M_PI)));
+    }
+    for(int c = 0; c < 3; c++) {
+      lo.at[c] = std::min(lo.at[c], gpu.box_min.at[c]);
+      hi.at[c] = std::max(hi.at[c], gpu.box_max.at[c]);
+    }
+  }
+  if(grid.first < 0 || !(grid.spacing > 0.f)) {
+    liquid_grid_ = grid;
+    return false;
+  }
+  // voxels of half the spacing, larger if the grid would hold too many;
+  // around the particles, the kernel's support 2h and a voxel, where the
+  // field is 0
+  float voxel = 0.5f * grid.spacing;
+  const float margin = 2.f * 1.3f * grid.spacing;
+  for(int attempt = 0; attempt < 64; attempt++) {
+    long long count = 1;
+    long long bricks = 1;
+    for(int c = 0; c < 3; c++) {
+      const float extent = hi.at[c] - lo.at[c] + 2.f * (margin + voxel);
+      grid.dims[c] = std::max(1, int(std::ceil(extent / voxel)));
+      grid.bricks[c] = (grid.dims[c] + kLiquidBrick - 1) / kLiquidBrick;
+      count *= grid.dims[c];
+      bricks *= grid.bricks[c];
+    }
+    if(count <= liquid_voxel_capacity_ && bricks <= liquid_brick_capacity_) {
+      break;
+    }
+    voxel *= 1.1f;
+  }
+  for(int c = 0; c < 3; c++) {
+    grid.origin[c] = lo.at[c] - margin - voxel;
+  }
+  grid.voxel = voxel;
+  grid.active = true;
+  liquid_grid_ = grid;
+  return true;
+}
+
+void shift::gui::Viewport::DispatchLiquid(QRhiCommandBuffer* cb,
+                                          QRhiResourceUpdateBatch*& batch,
+                                          int parity) {
+  auto pass = [&](QRhiComputePipeline* pipeline,
+                  QRhiShaderResourceBindings* bindings, int x, int y) {
+    cb->beginComputePass(batch);
+    batch = nullptr;
+    cb->setComputePipeline(pipeline);
+    cb->setShaderResources(bindings);
+    cb->dispatch(std::max(x, 1), std::max(y, 1), 1);
+    cb->endComputePass();
+  };
+  // as many groups as kGroups of liquid_field.glsl
+  const int strided = 4096;
+  pass(liquid_clear_pipeline_.get(), liquid_field_bindings_.get(), strided,
+       1);
+  if(liquid_dirty_) {
+    for(const auto& gpu : gpu_particles_) {
+      if(gpu.liquid_bindings && gpu.liquid && gpu.count > 0 &&
+         is_particles_shown(gpu.particles_index)) {
+        pass(liquid_scatter_pipeline_.get(), gpu.liquid_bindings.get(),
+             int((gpu.count + 255u) / 256u), 1);
+      }
+    }
+    pass(liquid_finalize_pipeline_.get(), liquid_field_bindings_.get(),
+         strided, 1);
+    const int bricks = liquid_grid_.bricks[0] * liquid_grid_.bricks[1] *
+                       liquid_grid_.bricks[2];
+    pass(liquid_bricks_pipeline_.get(), liquid_field_bindings_.get(),
+         (bricks + 255) / 256, 1);
+  }
+  pass(rt_pipeline_.get(), rt_photon_bindings_[parity].get(),
+       (kCausticSide + 7) / 8, (kCausticSide + 7) / 8);
+}
+
 void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
                                            QRhiResourceUpdateBatch* batch) {
   // the ray tracer's images, which the anti-aliasing pass scales up to the
@@ -6762,6 +6986,13 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
     rt_active_bound_ = -1; // counted again where the camera is
   }
 
+  // the liquid moved: its field built again, and the mean restarted
+  const bool liquid = UpdateLiquid() && liquid_clear_pipeline_ &&
+                      liquid_scatter_pipeline_ && liquid_finalize_pipeline_ &&
+                      liquid_bricks_pipeline_;
+  if(liquid && liquid_dirty_) {
+    rt_frame_ = 0;
+  }
   if(rt_frame_ < kRtMaxFrames) {
     RtUniforms uniforms{};
     ksl_SE3f_t inverse_view;
@@ -6797,6 +7028,80 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
       CopyVector(color_map_[k], 1.f, uniforms.color_map[k]);
     }
     SectionUniforms(uniforms.section);
+    if(liquid) {
+      const LiquidGrid& grid = liquid_grid_;
+      const SceneParticles& optics =
+        simulation_->get_scene().particles[size_t(grid.first)];
+      const float box[4] = {grid.origin[0], grid.origin[1], grid.origin[2],
+                            grid.voxel};
+      CopyArray(box, uniforms.liquid_box);
+      for(int c = 0; c < 3; c++) {
+        uniforms.liquid_dims[c] = grid.dims[c];
+        uniforms.liquid_bricks[c] = grid.bricks[c];
+      }
+      uniforms.liquid_bricks[3] = kLiquidBrick;
+      uniforms.liquid_optics[0] = optics.refractive_index;
+      uniforms.liquid_optics[1] = optics.abbe_number;
+      // the caustics' cells as wide as the field's voxels, half the
+      // spacing of the particles: about the finest detail of the surface
+      // that focuses the light
+      CopyVector(optics.absorption, grid.voxel, uniforms.liquid_absorption);
+      // their offset, new each frame (DepositCaustic)
+      const uint32_t index = uint32_t(rt_sample_) + 1u;
+      uniforms.caustic_grid[0] = Halton(index, 5u) * grid.voxel;
+      uniforms.caustic_grid[1] = Halton(index, 7u) * grid.voxel;
+      uniforms.caustic_grid[2] = Halton(index, 11u) * grid.voxel;
+      uniforms.caustic_grid[3] = float(caustic_entries_);
+      uniforms.liquid_control[1] =
+        uniforms.sun_direction[3] > 0.f ? kCausticSide : 0;
+      uniforms.liquid_control[3] = optics.abbe_number > 0.f ? 1 : 0;
+
+      // the passes that build the field, and their particles
+      LiquidUniforms field{};
+      CopyArray(box, field.box_min);
+      for(int c = 0; c < 3; c++) {
+        field.dims[c] = grid.dims[c];
+        field.bricks[c] = grid.bricks[c];
+      }
+      field.bricks[3] = kLiquidBrick;
+      // h = 1.3 s, the smoothing length of shift::core::sph (its
+      // smoothing_ratio), V = s^3, and the Wendland C2 kernel's constant
+      const float h = 1.3f * grid.spacing;
+      field.kernel[0] = h;
+      field.kernel[1] = grid.spacing * grid.spacing * grid.spacing;
+      field.kernel[2] = 21.f / (16.f * float(M_PI) * h * h * h);
+      field.kernel[3] = float(1 << 24);
+      field.control[0] = liquid_dirty_ ? 1 : 0;
+      field.control[1] = caustic_entries_;
+      batch->updateDynamicBuffer(liquid_ubo_.get(), 0, sizeof(field), &field);
+      for(auto& gpu : gpu_particles_) {
+        if(!gpu.liquid || gpu.count == 0 || !gpu.centers ||
+           !is_particles_shown(gpu.particles_index)) {
+          continue;
+        }
+        if(!gpu.liquid_ubo) {
+          gpu.liquid_ubo.reset(rhi_->newBuffer(QRhiBuffer::Dynamic,
+                                               QRhiBuffer::UniformBuffer,
+                                               sizeof(LiquidUniforms)));
+          gpu.liquid_ubo->create();
+        }
+        if(!gpu.liquid_bindings || gpu.bound_centers != gpu.centers.get()) {
+          const auto compute = QRhiShaderResourceBinding::ComputeStage;
+          gpu.liquid_bindings.reset(rhi_->newShaderResourceBindings());
+          gpu.liquid_bindings->setBindings(
+            {QRhiShaderResourceBinding::uniformBuffer(0, compute, gpu.liquid_ubo.get()),
+             QRhiShaderResourceBinding::bufferLoadStore(1, compute, liquid_field_buffer_.get()),
+             QRhiShaderResourceBinding::bufferLoadStore(2, compute, liquid_brick_buffer_.get()),
+             QRhiShaderResourceBinding::bufferLoad(3, compute, gpu.centers.get()),
+             QRhiShaderResourceBinding::bufferLoadStore(4, compute, caustic_buffer_.get())});
+          gpu.liquid_bindings->create();
+          gpu.bound_centers = gpu.centers.get();
+        }
+        LiquidUniforms own = field;
+        own.dims[3] = int32_t(gpu.count);
+        batch->updateDynamicBuffer(gpu.liquid_ubo.get(), 0, sizeof(own), &own);
+      }
+    }
     // angle subtended by a pixel, to scale the denoiser's depth tolerances
     const float spread =
       2.f * std::tan(0.5f * camera_.get_fov_y() * float(M_PI) / 180.f) /
@@ -6861,6 +7166,12 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
       uniforms.hardware[2] = address != 0 ? 1u : 0u;
     }
     batch->updateDynamicBuffer(rt_ubo_.get(), 0, sizeof(uniforms), &uniforms);
+    if(liquid) {
+      RtUniforms photons = uniforms;
+      photons.liquid_control[0] = 1;
+      batch->updateDynamicBuffer(rt_photon_ubo_.get(), 0, sizeof(photons),
+                                 &photons);
+    }
 
     DenoiseUniforms denoise{};
     CopyMatrix(rt_previous_view_projection_, denoise.previous_view_projection);
@@ -6932,6 +7243,20 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
       }
     };
     const int p = rt_parity_;
+    liquid_profiled_ = profile && liquid;
+    if(liquid) {
+      DispatchLiquid(cb, batch, p);
+      liquid_dirty_ = false;
+      if(profile) {
+        cb->beginExternal();
+        hardware_->Stamp(
+          static_cast<const QRhiVulkanCommandBufferNativeHandles*>(
+            cb->nativeHandles())
+            ->commandBuffer,
+          rhi_->currentFrameSlot(), stamp++);
+        cb->endExternal();
+      }
+    }
     dispatch(rt_pipeline_.get(), rt_bindings_[p].get(), nullptr);
     dispatch(sun_shadow_pipeline_.get(), sun_shadow_bindings_[p].get(),
              nullptr);

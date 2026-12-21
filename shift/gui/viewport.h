@@ -187,12 +187,6 @@ public:
    * found in screen space: the depths of the spheres seen, smoothed by a
    * bilateral filter, are shaded as a surface. */
   void set_particle_surface(bool surface);
-  /*! \brief draw the surface over the particles of SPH soils as that of a
-   * clear liquid, with the optical properties of water
-   * (SceneParticles::liquid and its defaults), as the particles of a liquid
-   * are drawn. Temporary: for the viewer's --liquid-particles option, until
-   * the scene has liquids; to be removed then. */
-  void set_liquid_particles(bool liquid);
   /*! \brief place the floor: a point on it and its normal, up (out of the
    * solid), in the inertial frame */
   void set_floor(const ksl_vec3f_t& point, const ksl_vec3f_t& normal);
@@ -736,6 +730,16 @@ private:
     std::unique_ptr<QRhiBuffer> centers;
     uint32_t count = 0;
     int particles_index = 0; /*!< in Scene::particles */
+    /*! a liquid's (SceneParticles::liquid), which
+     * the ray tracer draws from its field (UpdateLiquid) */
+    bool liquid = false;
+    ksl_vec3f_t box_min = {}; /*!< of the centres, in the world */
+    ksl_vec3f_t box_max = {};
+    /*! the pass that adds the particles to the liquid's field, its
+     * uniforms (LiquidUniforms) and the centres it was bound to */
+    std::unique_ptr<QRhiBuffer> liquid_ubo;
+    std::unique_ptr<QRhiShaderResourceBindings> liquid_bindings;
+    QRhiBuffer* bound_centers = nullptr;
   };
   /*! \brief upload the particles that changed (Simulation::
    * TakeParticleUpdates), or all of them; the buffers grow as needed */
@@ -994,7 +998,6 @@ private:
   std::vector<DustParcel> dust_parcels_;
   double dust_time_ = 0.0;
   bool particle_surface_ = true;
-  bool liquid_particles_ = false; /*!< set_liquid_particles */
   /*! smooth_terrain_ when the ray tracer's terrains were shaped */
   bool rt_terrain_smooth_ = true;
   bool scene_dirty_ = false;
@@ -1174,6 +1177,49 @@ private:
   std::unique_ptr<QRhiGraphicsPipeline> terrain_pipeline_;
   // the particles of SPH soils, instances of a sphere
   std::vector<GpuParticles> gpu_particles_;
+  /*! the ray traced liquid (liquid.glsl): the grid of its field over the
+   * particles of the liquids (liquid_field.glsl), placed by UpdateLiquid */
+  struct LiquidGrid {
+    bool active = false;    /*!< any liquid particles shown */
+    float origin[3] = {};   /*!< the grid's corner (m, world) */
+    float voxel = 0.f;      /*!< edge of a voxel (m) */
+    int dims[3] = {};       /*!< voxels along x, y, z */
+    int bricks[3] = {};     /*!< bricks along x, y, z */
+    float spacing = 0.f;    /*!< of the particles (m) */
+    int first = -1;         /*!< the first liquid, in Scene::particles,
+                                 whose optics the ray tracer takes */
+  };
+  /*! \brief place the liquid's grid over its particles; false if there
+   * are none */
+  bool UpdateLiquid();
+  /*! \brief record the passes that build the liquid's field and trace
+   * the photons of its caustics, ahead of the ray tracing pass */
+  void DispatchLiquid(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& batch,
+                      int parity);
+  LiquidGrid liquid_grid_;
+  /*! \brief the buffers of the liquid's field and caustics, of full size
+   * if any particles are a liquid's, else placeholders */
+  void CreateLiquidBuffers(bool any_liquid);
+  bool liquid_profiled_ = false; /*!< its passes stamped (PrintGpuProfile) */
+  bool liquid_dirty_ = false; /*!< the particles of a liquid moved */
+  std::unique_ptr<QRhiBuffer> liquid_field_buffer_;
+  std::unique_ptr<QRhiBuffer> liquid_brick_buffer_;
+  std::unique_ptr<QRhiBuffer> caustic_buffer_;
+  std::unique_ptr<QRhiBuffer> liquid_ubo_; /*!< clear, finalize, bricks */
+  std::unique_ptr<QRhiBuffer> liquid_no_centers_; /*!< their binding 3 */
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_field_bindings_;
+  std::unique_ptr<QRhiComputePipeline> liquid_clear_pipeline_;
+  std::unique_ptr<QRhiComputePipeline> liquid_scatter_pipeline_;
+  std::unique_ptr<QRhiComputePipeline> liquid_finalize_pipeline_;
+  std::unique_ptr<QRhiComputePipeline> liquid_bricks_pipeline_;
+  /*! the voxels and bricks the buffers hold, the entries of the caustics'
+   * table */
+  int liquid_voxel_capacity_ = 0;
+  int liquid_brick_capacity_ = 0;
+  int caustic_entries_ = 0;
+  /*! the ray tracer's uniforms in its photon pass, and its bindings */
+  std::unique_ptr<QRhiBuffer> rt_photon_ubo_;
+  std::unique_ptr<QRhiShaderResourceBindings> rt_photon_bindings_[2];
   std::vector<ParticleUpdate> particle_updates_; /*!< reused each frame */
   bool gpu_particles_reset_ = false; /*!< all to upload, see UploadScene */
   std::vector<FlexUpdate> flex_updates_; /*!< reused each frame */
@@ -1226,7 +1272,7 @@ private:
   std::unique_ptr<QRhiGraphicsPipeline> liquid_thickness_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> liquid_pipeline_;
   /*! \brief whether the particles are drawn as a liquid: those of the
-   * first SPH soil or liquid (SceneParticles::liquid, set_liquid_particles) */
+   * first SPH soil or liquid (SceneParticles::liquid) */
   bool is_liquid() const;
   /*! \brief the render target's color and depth textures, null if it has
    * none (the swap chain) */
