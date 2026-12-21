@@ -45,7 +45,7 @@ struct SphConstants {
   uint32_t count;
   uint32_t mask;
   float viscosity;
-  uint32_t unused0;
+  uint32_t placed; //!< 1 if the poses of the batch are placed
   uint32_t unused1;
   float gravity[4];
   uint32_t bodies[4]; // first body marker, body markers, bodies, substep
@@ -117,7 +117,7 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
   gather_ = std::make_unique<gpu::Kernel>(device, kGather, sizeof(kGather), 13,
                                           constants);
   markers_ = std::make_unique<gpu::Kernel>(device, kMarkers, sizeof(kMarkers),
-                                           6, constants);
+                                           7, constants);
   rates_ =
     std::make_unique<gpu::Kernel>(device, kRates, sizeof(kRates), 9, constants);
   momentum_ = std::make_unique<gpu::Kernel>(device, kMomentum,
@@ -133,7 +133,7 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
     body_local_->Upload(state.body_local.data(), body_markers_ * 16);
   }
   poses_ = std::make_unique<gpu::Buffer>(
-    device, size_t(kBatch) * std::max<size_t>(1, bodies_) * 6 * 16);
+    device, size_t(kBatch) * std::max<size_t>(1, bodies_) * 8 * 16);
   impulse_ = std::make_unique<gpu::Buffer>(device, 6 * markers * 4);
   sums_ = std::make_unique<gpu::Buffer>(device,
                                         6 * std::max<size_t>(1, bodies_) * 4);
@@ -167,6 +167,7 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep) {
   c.count = count_;
   c.mask = table_size_ - 1;
   c.viscosity = settings_.artificial_viscosity;
+  c.placed = placed_ ? 1u : 0u;
   for(int k = 0; k < 3; k++) {
     c.gravity[k] = settings_.gravity[k];
   }
@@ -202,7 +203,8 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep) {
   /* the markers, the rates, the motion */
   commands.Dispatch(*markers_,
                     {b_.position.get(), b_.density.get(), b_.stress.get(),
-                     b_.kind.get(), start_.get(), materials_buffer_.get()},
+                     b_.kind.get(), start_.get(), materials_buffer_.get(),
+                     poses_.get()},
                     p, size, Groups(count_));
   commands.Dispatch(*rates_,
                     {b_.position.get(), b_.velocity.get(), b_.density.get(),
@@ -226,7 +228,7 @@ void shift::core::sph::GpuSolver::UploadPoses(float dt, long n) {
   if(bodies_ == 0) {
     return;
   }
-  std::vector<float> table(size_t(n) * bodies_ * 24, 0.0f);
+  std::vector<float> table(size_t(n) * bodies_ * 32, 0.0f);
   std::vector<BodyPose> poses;
   for(long k = 0; k < n; k++) {
     /* the time of the substep as the CPU solver's, a sum of the steps */
@@ -239,7 +241,7 @@ void shift::core::sph::GpuSolver::UploadPoses(float dt, long n) {
       return;
     }
     for(size_t b = 0; b < bodies_; b++) {
-      float* p = &table[(size_t(k) * bodies_ + b) * 24];
+      float* p = &table[(size_t(k) * bodies_ + b) * 32];
       const BodyPose& pose = poses[b];
       for(int c = 0; c < 3; c++) {
         for(int r = 0; r < 3; r++) {
@@ -248,6 +250,8 @@ void shift::core::sph::GpuSolver::UploadPoses(float dt, long n) {
         p[12 + c] = static_cast<float>(pose.t[c]);
         p[16 + c] = static_cast<float>(pose.v[c]);
         p[20 + c] = static_cast<float>(pose.w[c]);
+        p[24 + c] = static_cast<float>(pose.a[c]);
+        p[28 + c] = static_cast<float>(pose.alpha[c]);
       }
     }
   }

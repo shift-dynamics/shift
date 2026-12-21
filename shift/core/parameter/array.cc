@@ -7,6 +7,7 @@
 #include "shift/core/force_module/contact.h"
 #include "shift/core/force_module/dem.h"
 #include "shift/core/force_module/powertrain.h"
+#include "shift/core/force_module/sph_fluid.h"
 #include "shift/core/force_module/track.h"
 #include "shift/core/logger/base.h"
 #include "shift/core/overlay/readout.h"
@@ -34,6 +35,12 @@ template class shift::core::parameter::Array<
   shift::core::force_module::ContactMaterialPair>;
 template class shift::core::parameter::Array<
   shift::core::force_module::DemMaterial>;
+template class shift::core::parameter::Array<
+  shift::core::force_module::SphFluidMaterial>;
+template class shift::core::parameter::Array<
+  shift::core::force_module::SphFluidFill>;
+template class shift::core::parameter::Array<
+  shift::core::force_module::SphFluidBody>;
 template class shift::core::parameter::Array<
   shift::core::force_module::DemMaterialPair>;
 template class shift::core::parameter::Array<

@@ -19,6 +19,7 @@
 #include "shift/core/force_module/powertrain.h"
 #include "shift/core/force_module/soil_contact.h"
 #include "shift/core/force_module/soil_tool.h"
+#include "shift/core/force_module/sph_fluid.h"
 #include "shift/core/force_module/spline.h"
 #include "shift/core/force_module/spring_damper.h"
 #include "shift/core/force_module/thrust_collar.h"
@@ -101,6 +102,9 @@ bool shift::core::force_module::Modules::is_initialized() {
     return false;
   }
   if(!shift::core::force_module::TrackSoil::is_registered()) {
+    return false;
+  }
+  if(!shift::core::force_module::SphFluid::is_registered()) {
     return false;
   }
   return true;

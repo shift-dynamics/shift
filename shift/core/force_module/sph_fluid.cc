@@ -1,0 +1,315 @@
+#include "shift/core/force_module/sph_fluid.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "shift/core/body/base.h"
+#include "shift/core/collision_geometry/base.h"
+#include "shift/core/context.h"
+#include "shift/core/exception.h"
+#include "shift/core/factory.h"
+#include "shift/core/log.h"
+#include "shift/core/model_parameters.h"
+#include "shift/core/sph/body_markers.h"
+#include "shift/core/sph/cpu_solver.h"
+#include "shift/core/sph/gpu_solver.h"
+
+bool shift::core::force_module::SphFluid::registered_ =
+  shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
+    "sph_fluid", shift::core::force_module::SphFluid::Create);
+
+std::unique_ptr<shift::core::force_module::SphFluid>
+shift::core::force_module::SphFluid::Create() {
+  return std::make_unique<shift::core::force_module::SphFluid>();
+}
+
+shift::core::force_module::SphFluid::~SphFluid() {}
+
+void shift::core::force_module::SphFluidMaterial::DeclareParameters() {
+  DeclareParameter("name", &name, "name of the liquid", true);
+  DeclareParameter("density", &density, "density at rest (kg/m^3); default "
+                   "1000", false);
+  DeclareParameter("viscosity", &viscosity,
+                   "dynamic viscosity (Pa s), 0.001 for water at 20 C; "
+                   "default 0",
+                   false);
+  DeclareParameter("density_diffusion", &density_diffusion,
+                   "delta of delta-SPH's diffusion of the density; default "
+                   "0.1",
+                   false);
+}
+
+void shift::core::force_module::SphFluidFill::DeclareParameters() {
+  DeclareParameter("material", &material, "name of the liquid", true);
+  DeclareParameter("min", &min, "corner of the box, inertial frame (m)",
+                   true);
+  DeclareParameter("max", &max, "opposite corner of the box (m)", true);
+}
+
+void shift::core::force_module::SphFluidBody::DeclareParameters() {
+  DeclareParameter("body", &body, "name of the body", true);
+  DeclareParameter("geometry", &geometry,
+                   "names of the body's collision geometry the liquid meets; "
+                   "default all of it",
+                   false);
+}
+
+void shift::core::force_module::SphFluid::DeclareParameters() {
+  shift::core::force_module::Base::DeclareParameters();
+  DeclareParameter("spacing", &spacing_,
+                   "distance between the particles (m); default 0.01", false);
+  DeclareParameter("sound_speed", &sound_speed_,
+                   "speed of sound of the liquid (m/s), about ten times the "
+                   "fastest flow",
+                   true);
+  DeclareParameter("smoothing_ratio", &smoothing_ratio_,
+                   "smoothing length over spacing; default 1.3", false);
+  DeclareParameter("artificial_viscosity", &artificial_viscosity_,
+                   "Monaghan's alpha, a kinematic viscosity of about alpha h "
+                   "c / 10, which damps sloshing and raises its frequency "
+                   "(by 1.4 % at 0.01); default 0: delta-SPH keeps the "
+                   "pressure smooth",
+                   false);
+  DeclareParameter("cfl", &cfl_,
+                   "substep over smoothing length / sound_speed; default "
+                   "0.25",
+                   false);
+  DeclareParameter("marker_layers", &marker_layers_,
+                   "depth of the bodies' markers, in spacings; default 3",
+                   false);
+  DeclareParameter("device", &device_,
+                   "\"gpu\" (default) or \"cpu\" (single threaded, for a few "
+                   "thousand particles)",
+                   false, {"gpu", "cpu"});
+  DeclareParameter("materials", &materials_parameter_, "the liquids", true);
+  DeclareParameter("fill", &fill_parameter_, "boxes of liquid", true);
+  DeclareParameter("bodies", &bodies_parameter_,
+                   "bodies that hold or meet the liquid", false);
+}
+
+void shift::core::force_module::SphFluid::Load() {
+  shift::core::force_module::Base::Load();
+  const std::string prefix = "SPH fluid " + get_name() + ": ";
+  if(!(spacing_ > 0.0) || !(sound_speed_ > 0.0) || !(smoothing_ratio_ > 0.0) ||
+     artificial_viscosity_ < 0.0 || !(cfl_ > 0.0) || marker_layers_ < 1) {
+    throw shift::core::Exception(
+      prefix + "spacing, sound_speed, smoothing_ratio and cfl must be "
+               "positive, artificial_viscosity not negative, marker_layers "
+               "at least 1");
+  }
+  if(device_ != "gpu" && device_ != "cpu") {
+    throw shift::core::Exception(prefix + "device is \"gpu\" or \"cpu\", not "
+                                 "\"" + device_ + "\"");
+  }
+  settings_ = shift::core::sph::Settings();
+  settings_.spacing = static_cast<float>(spacing_);
+  settings_.smoothing_ratio = static_cast<float>(smoothing_ratio_);
+  settings_.artificial_viscosity = static_cast<float>(artificial_viscosity_);
+  settings_.cfl = static_cast<float>(cfl_);
+  settings_.sound_speed = static_cast<float>(sound_speed_);
+  const ksl_vec3_t* g = context_->get_model_parameters().get_gravity();
+  settings_.gravity = {static_cast<float>(g->x), static_cast<float>(g->y),
+                       static_cast<float>(g->z)};
+  materials_.clear();
+  std::vector<std::string> names;
+  for(const auto& m : materials_parameter_.get_data()) {
+    shift::core::sph::Material material;
+    material.fluid = true;
+    material.density = static_cast<float>(m->density);
+    material.viscosity = static_cast<float>(m->viscosity);
+    material.density_diffusion = static_cast<float>(m->density_diffusion);
+    if(!(m->density > 0.0) || m->viscosity < 0.0 ||
+       m->density_diffusion < 0.0) {
+      throw shift::core::Exception(prefix + "material " + m->name +
+                                   ": density must be positive, viscosity "
+                                   "and density_diffusion not negative");
+    }
+    materials_.push_back(material);
+    names.push_back(m->name);
+  }
+  if(materials_.empty()) {
+    throw shift::core::Exception(prefix + "no materials");
+  }
+  /* the fill, at the hydrostatic pressure from its top */
+  initial_state_ = shift::core::sph::State();
+  for(const auto& f : fill_parameter_.get_data()) {
+    const auto found = std::find(names.begin(), names.end(), f->material);
+    if(found == names.end()) {
+      throw shift::core::Exception(prefix + "fill of material " +
+                                   f->material + ", which is not among the "
+                                   "materials");
+    }
+    const uint32_t kind = static_cast<uint32_t>(found - names.begin());
+    initial_state_.AddLiquidBox({f->min.x, f->min.y, f->min.z},
+                                {f->max.x, f->max.y, f->max.z}, kind,
+                                materials_[kind], settings_);
+  }
+  if(initial_state_.size() == 0) {
+    throw shift::core::Exception(prefix + "no particles");
+  }
+  /* the bodies and their collision geometry */
+  bodies_.clear();
+  body_geometry_.clear();
+  for(const auto& b : bodies_parameter_.get_data()) {
+    auto body = context_->FindActiveBody(b->body, get_parent_assembly());
+    if(!body) {
+      throw shift::core::Exception(prefix + "body " + b->body +
+                                   " not found among the active bodies");
+    }
+    bodies_.push_back(body);
+    std::vector<collision_geometry::Base*> geometry;
+    for(auto g : context_->get_active_collision_geometry()) {
+      if(g->get_parent_body() == body &&
+         (b->geometry.empty() ||
+          std::find(b->geometry.begin(), b->geometry.end(), g->get_name()) !=
+            b->geometry.end())) {
+        geometry.push_back(g);
+      }
+    }
+    if(geometry.empty()) {
+      throw shift::core::Exception(prefix + "body " + b->body +
+                                   " has no collision geometry" +
+                                   (b->geometry.empty()
+                                      ? ""
+                                      : " of the names in geometry"));
+    }
+    body_geometry_.push_back(geometry);
+  }
+  load_indices_.assign(bodies_.size(), -2);
+  body_loads_.assign(bodies_.size(), ksl_coscrew_t{});
+  body_impulses_.assign(bodies_.size(), ksl_coscrew_t{});
+  body_offsets_.clear();
+  step_ = shift::core::sph::StableStep(settings_, materials_);
+  solver_.reset();
+  started_ = false;
+}
+
+void shift::core::force_module::SphFluid::BodyPoses(
+  std::vector<shift::core::sph::BodyPose>& poses) {
+  poses.resize(bodies_.size());
+  for(size_t b = 0; b < bodies_.size(); b++) {
+    if(load_indices_[b] == -2) {
+      load_indices_[b] = context_->GetBodyLoadIndex(bodies_[b]);
+    }
+    const ksl_SE3_t pose =
+      context_->get_body_origin_pose(bodies_[b], context_->get_dhva());
+    const ksl_screw_t velocity = context_->GetBodyVelocity(load_indices_[b]);
+    /* the velocity of the body's origin, v + w x t */
+    ksl_vec3_t v;
+    ksl_cross_vv(&velocity.ang, &pose.t, &v);
+    shift::core::sph::BodyPose& p = poses[b];
+    for(int row = 0; row < 3; row++) {
+      for(int column = 0; column < 3; column++) {
+        p.R[3 * column + row] = pose.R.v[column].at[row];
+      }
+      p.t[row] = pose.t.at[row];
+      p.v[row] = v.at[row] + velocity.lin.at[row];
+      p.w[row] = velocity.ang.at[row];
+    }
+  }
+}
+
+void shift::core::force_module::SphFluid::Start() {
+  const std::string prefix = "SPH fluid " + get_name() + ": ";
+  shift::core::sph::State state = initial_state_;
+  body_offsets_.assign(1, 0);
+  for(size_t b = 0; b < bodies_.size(); b++) {
+    const ksl_SE3_t body_pose =
+      context_->get_body_origin_pose(bodies_[b], context_->get_dhva());
+    /* the markers have the density of the first liquid */
+    const size_t count = shift::core::sph::AddBodyMarkers(
+      body_pose, body_geometry_[b], static_cast<uint32_t>(b), spacing_,
+      marker_layers_, materials_.front(),
+      prefix + "body " + bodies_[b]->get_name() + ": ", state);
+    if(count == 0) {
+      throw shift::core::Exception(prefix + "body " + bodies_[b]->get_name() +
+                                   " has no markers");
+    }
+    body_offsets_.push_back(body_offsets_.back() +
+                            static_cast<uint32_t>(count));
+  }
+  BodyPoses(last_poses_);
+  if(device_ == "gpu") {
+    device_ptr_ = context_->GetGpuDevice();
+    solver_ = std::make_unique<shift::core::sph::GpuSolver>(
+      *device_ptr_, settings_, materials_, state);
+  } else {
+    solver_ = std::make_unique<shift::core::sph::CpuSolver>(settings_,
+                                                            materials_, state);
+  }
+  SHIFT_INFO(prefix + std::to_string(initial_state_.size()) +
+             " particles, " + std::to_string(state.size() -
+                                             initial_state_.size()) +
+             " markers on " + std::to_string(bodies_.size()) +
+             " bodies, substep " + std::to_string(step_) + " s on the " +
+             device_);
+}
+
+void shift::core::force_module::SphFluid::AcceptStep() {
+  const double t = context_->get_force_time();
+  if(!started_) {
+    Start();
+    started_ = true;
+    time_ = last_time_ = t;
+    solver_->set_time(t);
+    return;
+  }
+  if(!(t > last_time_)) {
+    return;
+  }
+  /* to t in equal substeps no longer than the stable step; the bodies'
+  markers follow them from the last accepted step to this one */
+  const double duration = t - last_time_;
+  std::vector<shift::core::sph::BodyPose> poses;
+  if(!bodies_.empty()) {
+    BodyPoses(poses);
+    solver_->SetBodyPaths(last_poses_, poses, last_time_, t);
+    solver_->ClearImpulses();
+  }
+  const long n =
+    std::max(1L, static_cast<long>(std::ceil(duration / step_ - 1e-9)));
+  solver_->Steps(static_cast<float>(duration / n), n);
+  /* the float substeps sum to about duration; the time is t */
+  solver_->set_time(t);
+  time_ = last_time_ = t;
+  if(!bodies_.empty()) {
+    UpdateBodyLoads(duration);
+    last_poses_.swap(poses);
+  }
+}
+
+/*!
+The impulses of the markers are about the origin of the inertial frame, the
+frame of the particles; the load is their mean over duration
+*/
+void shift::core::force_module::SphFluid::UpdateBodyLoads(double duration) {
+  std::vector<std::array<double, 6>> impulses;
+  solver_->GetImpulses(impulses);
+  for(size_t b = 0; b < bodies_.size(); b++) {
+    ksl_coscrew_t& load = body_loads_[b];
+    for(int k = 0; k < 3; k++) {
+      load.lin.at[k] = impulses[b][k] / duration;
+      load.ang.at[k] = impulses[b][3 + k] / duration;
+      body_impulses_[b].lin.at[k] += impulses[b][k];
+      body_impulses_[b].ang.at[k] += impulses[b][3 + k];
+    }
+  }
+}
+
+void shift::core::force_module::SphFluid::Service(const double*, double*) {
+  for(size_t b = 0; b < bodies_.size(); b++) {
+    if(load_indices_[b] == -2) {
+      load_indices_[b] = context_->GetBodyLoadIndex(bodies_[b]);
+    }
+    context_->AddBodyLoad(load_indices_[b], body_loads_[b]);
+  }
+}
+
+void shift::core::force_module::SphFluid::GetParticles(
+  shift::core::sph::State& state) {
+  if(solver_) {
+    solver_->GetState(state);
+  } else {
+    state = initial_state_;
+  }
+}

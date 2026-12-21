@@ -1,4 +1,5 @@
 core_src += files(
+  'body_markers.cc',
   'cpu_solver.cc',
   'gpu_solver.cc',
   'sph.cc',

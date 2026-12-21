@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "shift/core/exception.h"
 
@@ -91,6 +92,9 @@ Interpolate(const BodyPose& a, const BodyPose& b,
   const double h01 = -2.0 * s3 + 3.0 * s2, h11 = s3 - s2;
   const double d00 = 6.0 * s2 - 6.0 * s, d10 = 3.0 * s2 - 4.0 * s + 1.0;
   const double d01 = -6.0 * s2 + 6.0 * s, d11 = 3.0 * s2 - 2.0 * s;
+  /* the second derivatives, over s */
+  const double e00 = 12.0 * s - 6.0, e10 = 6.0 * s - 4.0;
+  const double e01 = 6.0 - 12.0 * s, e11 = 6.0 * s - 2.0;
   const double T = duration;
   BodyPose pose;
   const std::array<double, 3> theta =
@@ -105,6 +109,14 @@ Interpolate(const BodyPose& a, const BodyPose& b,
     phi[k] = h10 * T * a.w[k] + h01 * theta[k] + h11 * T * b.w[k];
     pose.w[k] = T > 0.0 ? d10 * a.w[k] + d01 * theta[k] / T + d11 * b.w[k]
                         : a.w[k];
+    /* the second derivative of the rotation vector, for the angular
+    acceleration: exact for a turn about a fixed axis */
+    pose.a[k] = T > 0.0 ? (e00 * a.t[k] + e01 * b.t[k]) / (T * T) +
+                            (e10 * a.v[k] + e11 * b.v[k]) / T
+                        : a.a[k];
+    pose.alpha[k] = T > 0.0 ? (e10 * a.w[k] + e11 * b.w[k]) / T +
+                                e01 * theta[k] / (T * T)
+                            : a.alpha[k];
   }
   pose.R = Multiply(RotationMatrix(phi), a.R, false);
   return pose;
@@ -240,6 +252,59 @@ void shift::core::sph::State::AddParticle(const std::array<float, 3>& x,
   kind.push_back(material);
 }
 
+size_t shift::core::sph::State::AddLiquidBox(
+  const std::array<double, 3>& min, const std::array<double, 3>& max,
+  uint32_t material, const Material& properties, const Settings& settings) {
+  const double s = settings.spacing;
+  long n[3];
+  for(int a = 0; a < 3; a++) {
+    n[a] = static_cast<long>(std::floor((max[a] - min[a]) / s + 1e-6));
+    if(n[a] < 1) {
+      throw shift::core::Exception("SPH: a box of liquid is thinner than the "
+                                   "spacing");
+    }
+  }
+  const size_t first = size();
+  const std::array<double, 3> g = {settings.gravity[0], settings.gravity[1],
+                                   settings.gravity[2]};
+  const double g_norm = std::sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+  double top = std::numeric_limits<double>::infinity();
+  for(long k = 0; k < n[2]; k++) {
+    for(long j = 0; j < n[1]; j++) {
+      for(long i = 0; i < n[0]; i++) {
+        const double x[3] = {min[0] + (i + 0.5) * s, min[1] + (j + 0.5) * s,
+                             min[2] + (k + 0.5) * s};
+        AddParticle({static_cast<float>(x[0]), static_cast<float>(x[1]),
+                     static_cast<float>(x[2])},
+                    material, properties, static_cast<float>(s));
+        if(g_norm > 0.0) {
+          top = std::min(top, (g[0] * x[0] + g[1] * x[1] + g[2] * x[2]) /
+                                g_norm);
+        }
+      }
+    }
+  }
+  if(!(g_norm > 0.0) || !properties.fluid) {
+    return size() - first;
+  }
+  const double rho0 = properties.density;
+  const double c = settings.sound_speed;
+  const double b = rho0 * c * c / 7.0;
+  for(size_t p = first; p < size(); p++) {
+    const std::array<float, 4>& x = position[p];
+    const double depth =
+      (g[0] * x[0] + g[1] * x[1] + g[2] * x[2]) / g_norm - top + 0.5 * s;
+    const double pressure = rho0 * g_norm * depth;
+    const double rho = rho0 * std::pow(1.0 + pressure / b, 1.0 / 7.0);
+    density[p] = static_cast<float>(rho);
+    position[p][3] = static_cast<float>(rho * s * s * s);
+    for(int k = 0; k < 3; k++) {
+      stress[p][k] = static_cast<float>(-pressure);
+    }
+  }
+  return size() - first;
+}
+
 void shift::core::sph::State::AddMarker(const std::array<float, 3>& x,
                                         const Material& properties,
                                         float spacing) {
@@ -282,6 +347,9 @@ float StableStep(const Settings& settings,
   float c = settings.sound_speed;
   if(!(c > 0.0f)) {
     for(const Material& m : materials) {
+      if(m.fluid) {
+        continue; // its sound speed is that of the settings
+      }
       const float g = m.youngs_modulus / (2.0f * (1.0f + m.poisson_ratio));
       const float k = m.youngs_modulus / (3.0f * (1.0f - 2.0f * m.poisson_ratio));
       c = std::max(c, std::sqrt((k + 4.0f * g / 3.0f) / m.density));
@@ -316,6 +384,18 @@ std::vector<std::array<float, 8>> MaterialTable(
   const Settings& settings, const std::vector<Material>& materials) {
   std::vector<std::array<float, 8>> table;
   for(const Material& m : materials) {
+    if(m.fluid) {
+      if(!(m.density > 0.0f) || !(settings.sound_speed > 0.0f) ||
+         m.viscosity < 0.0f || m.density_diffusion < 0.0f) {
+        throw shift::core::Exception(
+          "SPH: a liquid needs a positive density, a sound speed of the "
+          "settings, and no negative viscosity or density diffusion");
+      }
+      const float c = settings.sound_speed;
+      table.push_back({m.density, 0.0f, m.density * c * c / 7.0f, c, 0.0f,
+                       m.density_diffusion, m.viscosity, 1.0f});
+      continue;
+    }
     if(!(m.density > 0.0f) || !(m.youngs_modulus > 0.0f) ||
        !(m.poisson_ratio >= 0.0f && m.poisson_ratio < 0.5f) ||
        !(m.friction_angle >= 0.0f && m.friction_angle < 1.5f) ||

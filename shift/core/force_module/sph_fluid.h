@@ -1,0 +1,244 @@
+#ifndef SHIFT_CORE_FORCE_MODULE_SPH_FLUID_H_
+#define SHIFT_CORE_FORCE_MODULE_SPH_FLUID_H_
+
+#include <array>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "ksl/vec3.h"
+#include "shift/core/force_module/base.h"
+#include "shift/core/parameter/array.h"
+#include "shift/core/sph/sph.h"
+
+namespace shift {
+namespace core {
+namespace gpu {
+class Device;
+}
+namespace body {
+class Base;
+}
+namespace collision_geometry {
+class Base;
+}
+namespace force_module {
+
+/*! \brief a liquid of an SPH fluid, see SphFluid */
+class SphFluidMaterial : public parameter::List {
+public:
+  SphFluidMaterial() {
+    DeclareParameters();
+  }
+  virtual ~SphFluidMaterial() {}
+
+  static const std::string get_array_key() {
+    return "materials";
+  }
+
+  std::string name;
+  double density = 1000.0;
+  double viscosity = 0.0;
+  double density_diffusion = 0.1;
+
+protected:
+  virtual void DeclareParameters() override;
+};
+
+/*! \brief a box of liquid, see SphFluid */
+class SphFluidFill : public parameter::List {
+public:
+  SphFluidFill() {
+    DeclareParameters();
+  }
+  virtual ~SphFluidFill() {}
+
+  static const std::string get_array_key() {
+    return "fill";
+  }
+
+  std::string material;
+  ksl_vec3_t min = {{0.0, 0.0, 0.0}};
+  ksl_vec3_t max = {{0.0, 0.0, 0.0}};
+
+protected:
+  virtual void DeclareParameters() override;
+};
+
+/*! \brief a body that holds or meets the liquid, see SphFluid */
+class SphFluidBody : public parameter::List {
+public:
+  SphFluidBody() {
+    DeclareParameters();
+  }
+  virtual ~SphFluidBody() {}
+
+  static const std::string get_array_key() {
+    return "bodies";
+  }
+
+  std::string body;
+  std::vector<std::string> geometry;
+
+protected:
+  virtual void DeclareParameters() override;
+};
+
+/*!
+@brief a liquid as SPH particles (sph::Solver), in containers and around
+bodies that move
+
+The liquid is weakly compressible, with Tait's equation of state, its
+viscosity and delta-SPH's diffusion of the density (sph::Material). Each fill
+places particles on a lattice of spacing, at the centres of its cells, in a
+box of the inertial frame, at rest and at the pressure of the liquid above
+them (the hydrostatic pressure from the top of the fill, along gravity).
+
+The bodies are markers (sph::AddBodyMarkers): layers spacings deep under the
+surface of their collision geometry of the names in geometry. A tank is a body
+of boxes, its walls and floor, the liquid filled inside them. The markers take
+the pressure of the liquid around them, with gravity less their acceleration
+(Adami et al. 2012), and push on the liquid as walls; the force of the liquid
+on them is the load on the body.
+
+The particles move in substeps no longer than cfl smoothing_ratio spacing /
+sound_speed; sound_speed must be given, about ten times the fastest flow
+(for sloshing in a tank of depth d, some ten times \f$\sqrt{g d}\f$). After
+each accepted step of the integrator (AcceptStep), the particles advance to
+the time of the step in equal substeps, the bodies following their poses from
+the step before by cubic Hermite interpolation (sph::Interpolate); the mean
+force of the liquid over those substeps acts on each body over the next step,
+as with the SPH soil (terrain::Sph) and DEM (Dem): the coupling is explicit,
+the liquid's load a step behind the bodies.
+
+The solver runs on the GPU (device "gpu", see Context::GetGpuDevice) or the
+CPU ("cpu", single threaded, for a few thousand particles).
+
+\code
+{"type": "sph_fluid", "name": "water", "device": "gpu", "spacing": 0.005,
+ "sound_speed": 20,
+ "materials": [{"name": "water", "density": 1000, "viscosity": 0.001}],
+ "fill": [{"material": "water", "min": [-0.25, -0.1, -0.1],
+           "max": [0.25, 0.1, 0]}],
+ "bodies": [{"body": "tank", "geometry": ["floor", "front", "back", "left",
+                                          "right"]}]}
+\endcode
+*/
+class SphFluid : public Base {
+public:
+  SphFluid()
+    : Base() {
+    DeclareParameters();
+  }
+  SphFluid(std::string name)
+    : Base(name) {
+    DeclareParameters();
+  }
+  virtual ~SphFluid() override;
+
+  static std::unique_ptr<SphFluid> Create();
+
+  static bool is_registered() {
+    return registered_;
+  }
+
+  void Load() override;
+  void Connect() override {}
+  void Service(const double* y, double* dy) override;
+  void AcceptStep() override;
+
+  /*! \brief the particles and markers now, read from the solver, or before
+   * the first accepted step the particles the solver will start from (with
+   * no markers); positions in the inertial frame */
+  void GetParticles(shift::core::sph::State& state);
+  /*! \brief the particles as the fill placed them, at Load */
+  const shift::core::sph::State& get_initial_particles() const {
+    return initial_state_;
+  }
+  /*! \brief the number of particles of the liquid */
+  size_t get_particle_count() const {
+    return initial_state_.size();
+  }
+  /*! \brief the settings of the solver */
+  const shift::core::sph::Settings& get_settings() const {
+    return settings_;
+  }
+  /*! \brief the liquids, in the order of materials */
+  const std::vector<shift::core::sph::Material>& get_materials() const {
+    return materials_;
+  }
+  /*! \brief the substep (s) */
+  double get_step() const {
+    return step_;
+  }
+  /*! \brief the time the particles have reached */
+  double get_time() const {
+    return time_;
+  }
+  /*! \brief the load of the liquid on body b of bodies over the last
+   * accepted step, in the inertial frame about its origin; zero before */
+  const ksl_coscrew_t& get_body_load(size_t b) const {
+    return body_loads_[b];
+  }
+  /*! \brief the impulse of the liquid on body b since the first step, in
+   * the inertial frame about its origin (N s, N m s) */
+  const ksl_coscrew_t& get_body_impulse(size_t b) const {
+    return body_impulses_[b];
+  }
+  /*! \brief the number of markers of body b, from the first step */
+  size_t get_body_marker_count(size_t b) const {
+    return b + 1 < body_offsets_.size()
+             ? body_offsets_[b + 1] - body_offsets_[b]
+             : 0;
+  }
+
+protected:
+  virtual void DeclareParameters() override;
+
+private:
+  /*! \brief the poses of the bodies now, in the inertial frame */
+  void BodyPoses(std::vector<shift::core::sph::BodyPose>& poses);
+  /*! \brief the solver, with the bodies' markers, at the first accepted
+   * step */
+  void Start();
+  /*! \brief the bodies' loads from the impulses over duration */
+  void UpdateBodyLoads(double duration);
+
+  std::string device_ = "gpu";
+  double spacing_ = 0.01;
+  double smoothing_ratio_ = 1.3;
+  double artificial_viscosity_ = 0.0;
+  double cfl_ = 0.25;
+  double sound_speed_ = 0.0;
+  int marker_layers_ = 3;
+  parameter::Array<SphFluidMaterial> materials_parameter_;
+  parameter::Array<SphFluidFill> fill_parameter_;
+  parameter::Array<SphFluidBody> bodies_parameter_;
+
+  shift::core::sph::Settings settings_;
+  std::vector<shift::core::sph::Material> materials_;
+  shift::core::sph::State initial_state_; //!< as the fill placed them
+  /* the device outlives the solver on it, which is destroyed first */
+  std::shared_ptr<shift::core::gpu::Device> device_ptr_;
+  std::unique_ptr<shift::core::sph::Solver> solver_;
+  double step_ = 0.0;      //!< the stable substep
+  double time_ = 0.0;      //!< reached by the particles
+  double last_time_ = 0.0; //!< of the last accepted step
+  bool started_ = false;
+
+  std::vector<body::Base*> bodies_;
+  std::vector<std::vector<collision_geometry::Base*>> body_geometry_;
+  std::vector<uint32_t> body_offsets_;
+  std::vector<int> load_indices_;
+  std::vector<ksl_coscrew_t> body_loads_;
+  std::vector<ksl_coscrew_t> body_impulses_;
+  std::vector<shift::core::sph::BodyPose> last_poses_;
+
+  static bool registered_;
+};
+
+} // namespace force_module
+} // namespace core
+} // namespace shift
+
+#endif

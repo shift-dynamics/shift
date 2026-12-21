@@ -74,7 +74,40 @@ particles; the GPU (GpuSolver) and the CPU (CpuSolver, a reference for
 small problems and tests) do the same arithmetic in the same order.
 */
 
-/*! \brief a material of the particles */
+/*!
+@brief a material of the particles: soil, or a liquid if fluid
+
+A liquid is weakly compressible (Monaghan 1994): its pressure follows the
+density by Tait's equation,
+
+\f[
+p = B \left[ \left( \frac{\rho}{\rho_0} \right)^\gamma - 1 \right], \quad
+B = \frac{\rho_0 c^2}{\gamma}, \quad \gamma = 7
+\f]
+
+with the sound speed c of the settings, which must be given: some ten times
+the fastest flow keeps the density within about one percent of
+\f$\rho_0\f$. Its stress is \f$-p \mathbf I + 2 \mu \dot{\mathbf e}\f$,
+with the dynamic viscosity \f$\mu\f$ and the deviatoric strain rate. The
+density is no less than \f$\rho_0\f$, so the pressure is never negative
+(a free surface does not pull particles to it), and the continuity equation
+has the diffusive term of delta-SPH (Molteni and Colagrossi 2009), less the
+difference of the hydrostatic densities (Fourtakas et al. 2019),
+
+\f[
+\delta h c \sum_j 2 \left( \rho_j - \rho_i - \rho^H_{ji} \right)
+\frac{\underline{r}_{ji} \cdot \nabla_i W_{ij}}{r_{ij}^2} \frac{m_j}{\rho_j},
+\quad
+\rho^H_{ji} = \rho_0 \left[ \left( 1 + \frac{\rho_0 \underline{g} \cdot
+\underline{r}_{ji}}{B} \right)^{1/\gamma} - 1 \right]
+\f]
+
+over the particles of the liquid, with \f$\underline{r}_{ji} = \underline{x}_j
+- \underline{x}_i\f$: it smooths the noise of the pressure and leaves water at
+rest at rest.
+A liquid's youngs_modulus, poisson_ratio, friction_angle, dilatancy_angle
+and cohesion are not used.
+*/
 struct Material {
   float density = 1700.0f;       //!< kg/m^3, at rest
   float youngs_modulus = 1.0e6f; //!< Pa
@@ -82,6 +115,9 @@ struct Material {
   float friction_angle = 0.6f;  //!< radians
   float dilatancy_angle = 0.0f; //!< radians
   float cohesion = 0.0f;        //!< Pa
+  bool fluid = false;           //!< a liquid, see above
+  float viscosity = 0.0f;       //!< of a liquid, \f$\mu\f$, Pa s
+  float density_diffusion = 0.1f; //!< of a liquid, \f$\delta\f$
 };
 
 struct Settings {
@@ -132,6 +168,17 @@ struct State {
    * the material and the mass of a cube of spacing) */
   void AddParticle(const std::array<float, 3>& x, uint32_t material,
                    const Material& properties, float spacing);
+  /*! \brief add particles of the liquid material (settings' sound speed
+   * and gravity, Material) on a lattice of the settings' spacing, at the
+   * centres of the cells of the box from min to max, at rest at the
+   * hydrostatic pressure from its top: p = rho0 |g| d at a depth d along
+   * gravity below half a spacing above the top particles, of density
+   * rho0 (1 + p / B)^(1/7) by Tait's equation and mass rho spacing^3.
+   * Returns the number of particles; throws if the box is thinner than the
+   * spacing */
+  size_t AddLiquidBox(const std::array<double, 3>& min,
+                      const std::array<double, 3>& max, uint32_t material,
+                      const Material& properties, const Settings& settings);
   /*! \brief add a fixed wall marker at x */
   void AddMarker(const std::array<float, 3>& x, const Material& properties,
                  float spacing);
@@ -155,12 +202,17 @@ struct BodyPose {
   std::array<double, 3> t = {0.0, 0.0, 0.0};
   std::array<double, 3> v = {0.0, 0.0, 0.0};
   std::array<double, 3> w = {0.0, 0.0, 0.0};
+  /*! the acceleration of the origin and the angular acceleration, of a pose
+   * on a path (Interpolate); the markers' pressure takes them (Adami et al.
+   * 2012) */
+  std::array<double, 3> a = {0.0, 0.0, 0.0};
+  std::array<double, 3> alpha = {0.0, 0.0, 0.0};
 };
 
 /*! \brief the pose of a body at s from 0 to 1 of an interval of duration
  * from a to b: cubic Hermite in the position and in the rotation vector of
- * R_b R_a^T, from their values and rates at the ends; s outside 0 to 1
- * extrapolates */
+ * R_b R_a^T, from their values and rates at the ends, with the accelerations
+ * of the cubics; s outside 0 to 1 extrapolates */
 BodyPose Interpolate(const BodyPose& a, const BodyPose& b, double duration,
                      double s);
 
@@ -183,7 +235,8 @@ uint32_t HashTableSize(size_t count);
 
 /*! \brief the constants of each material as the solvers use them: density,
  * shear modulus G, bulk modulus K, sound speed c, then alpha_phi, k_c,
- * alpha_psi of the Drucker-Prager cone and 0 */
+ * alpha_psi of the Drucker-Prager cone and 0; of a liquid, density, 0, Tait's
+ * B, c, then 0, delta, the viscosity mu and 1 */
 std::vector<std::array<float, 8>> MaterialTable(
   const Settings& settings, const std::vector<Material>& materials);
 

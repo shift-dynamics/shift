@@ -10,7 +10,7 @@ layout(push_constant) uniform Constants {
   uint count;      // particles and markers
   uint mask;       // hash table size - 1
   float viscosity; // Monaghan's alpha
-  uint unused0;
+  uint placed;     // 1 if the bodies' poses of the batch are placed
   uint unused1;
   vec4 gravity;
   // the bodies: the id of their first marker, the number of their markers,

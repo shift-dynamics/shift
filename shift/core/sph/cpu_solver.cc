@@ -134,7 +134,9 @@ void shift::core::sph::CpuSolver::Sort() {
 }
 
 /* the markers' stresses, from the particles around them (Adami et al.
-2012): sigma_w = (sum sigma_f W - I (g . sum rho_f (x_w - x_f) W)) / sum W */
+2012): sigma_w = (sum sigma_f W - I ((g - a_w) . sum rho_f (x_w - x_f) W)) /
+sum W, with the acceleration a_w of a body's marker, from its body's
+(Interpolate): a + alpha x r + w x (w x r) */
 void shift::core::sph::CpuSolver::Markers() {
   const State& s = sorted_;
   const std::array<float, 3>& g = settings_.gravity;
@@ -144,6 +146,33 @@ void shift::core::sph::CpuSolver::Markers() {
       continue;
     }
     const std::array<float, 4>& xi = s.position[i];
+    float g_w[3] = {g[0], g[1], g[2]};
+    const uint32_t body = s.kind[i] & ~State::kMarker;
+    if(body != 0 && !poses_.empty()) {
+      const BodyPose& pose = poses_[body - 1];
+      float r[3], wr[3], a[3];
+      for(int k = 0; k < 3; k++) {
+        r[k] = xi[k] - static_cast<float>(pose.t[k]);
+      }
+      const float w[3] = {static_cast<float>(pose.w[0]),
+                          static_cast<float>(pose.w[1]),
+                          static_cast<float>(pose.w[2])};
+      const float al[3] = {static_cast<float>(pose.alpha[0]),
+                           static_cast<float>(pose.alpha[1]),
+                           static_cast<float>(pose.alpha[2])};
+      wr[0] = w[1] * r[2] - w[2] * r[1];
+      wr[1] = w[2] * r[0] - w[0] * r[2];
+      wr[2] = w[0] * r[1] - w[1] * r[0];
+      a[0] = static_cast<float>(pose.a[0]) + (al[1] * r[2] - al[2] * r[1]) +
+             (w[1] * wr[2] - w[2] * wr[1]);
+      a[1] = static_cast<float>(pose.a[1]) + (al[2] * r[0] - al[0] * r[2]) +
+             (w[2] * wr[0] - w[0] * wr[2]);
+      a[2] = static_cast<float>(pose.a[2]) + (al[0] * r[1] - al[1] * r[0]) +
+             (w[0] * wr[1] - w[1] * wr[0]);
+      for(int k = 0; k < 3; k++) {
+        g_w[k] -= a[k];
+      }
+    }
     float weight = 0.0f, head = 0.0f, apex = 0.0f;
     bool cone = true;
     float sigma[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
@@ -165,9 +194,11 @@ void shift::core::sph::CpuSolver::Markers() {
         for(int k = 0; k < 6; k++) {
           sigma[k] += s.stress[j][k] * w;
         }
-        head += s.density[j] * (g[0] * dx + g[1] * dy + g[2] * dz) * w;
+        head += s.density[j] * (g_w[0] * dx + g_w[1] * dy + g_w[2] * dz) * w;
         const std::array<float, 8>& m = table_[s.kind[j]];
-        if(m[4] > 0.0f) {
+        if(m[7] > 0.0f) {
+          /* a liquid: its apex is zero mean stress, no tension */
+        } else if(m[4] > 0.0f) {
           apex += m[5] / m[4] / 3.0f * w;
         } else {
           cone = false;
@@ -213,8 +244,10 @@ void shift::core::sph::CpuSolver::Rates(float dt) {
     }
     const std::array<float, 4>& xi = s.position[i];
     const std::array<float, 4>& vi = s.velocity[i];
-    float drho = 0.0f;
+    float drho = 0.0f, diffusion = 0.0f;
     float l[3][3] = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    const std::array<float, 8>& m = table_[s.kind[i]];
+    const bool fluid = m[7] > 0.0f;
     const int cells = NeighborCells(xi, hashes);
     for(int c = 0; c < cells; c++) {
       for(uint32_t j = start_[hashes[c]]; j < start_[hashes[c] + 1]; j++) {
@@ -242,9 +275,40 @@ void shift::core::sph::CpuSolver::Rates(float dt) {
             l[a][b] -= volume * dv[a] * grad[b];
           }
         }
+        /* delta-SPH: psi_ij . grad_i W V_j, psi_ij = 2 (rho_j - rho_i -
+        rho^H_ji) (x_j - x_i) / r^2, among the liquid's particles, less the
+        difference of the hydrostatic densities, rho^H_ji = rho0 ((1 + rho0
+        g . (x_j - x_i) / B)^(1/7) - 1), so that the diffusion leaves water
+        at rest at rest (Fourtakas et al. 2019) */
+        if(fluid && s.kind[j] == s.kind[i]) {
+          const std::array<float, 3>& g = settings_.gravity;
+          const float head = -(g[0] * dx + g[1] * dy + g[2] * dz);
+          const float hydrostatic =
+            m[0] * (std::pow(1.0f + m[0] * head / m[2], 1.0f / 7.0f) - 1.0f);
+          diffusion -=
+            2.0f * (s.density[j] - s.density[i] - hydrostatic) * f * volume;
+        }
       }
     }
-    const std::array<float, 8>& m = table_[s.kind[i]];
+    if(fluid) {
+      /* Tait's pressure of the new density, and the viscous stress of the
+      deviatoric strain rate */
+      const float rho0 = m[0], delta = m[5], mu = m[6];
+      const float rho =
+        std::max(s.density[i] + dt * (drho + delta * h_ * m[3] * diffusion),
+                 rho0);
+      const float ratio = rho / rho0, r2 = ratio * ratio;
+      const float p = m[2] * (r2 * r2 * r2 * ratio - 1.0f);
+      const float d[6] = {l[0][0], l[1][1], l[2][2], 0.5f * (l[0][1] + l[1][0]),
+                          0.5f * (l[1][2] + l[2][1]), 0.5f * (l[2][0] + l[0][2])};
+      const float third = (d[0] + d[1] + d[2]) / 3.0f;
+      for(int k = 0; k < 3; k++) {
+        state_.stress[i][k] = -p + 2.0f * mu * (d[k] - third);
+        state_.stress[i][3 + k] = 2.0f * mu * d[3 + k];
+      }
+      state_.density[i] = rho;
+      continue;
+    }
     const float shear = m[1], bulk = m[2], alpha = m[4], k_c = m[5],
                 beta = m[6];
     /* strain rate and spin */
