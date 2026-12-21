@@ -2151,6 +2151,10 @@ void shift::gui::Workspace::set_output_scale(float scale) {
   viewport_->set_output_scale(scale);
 }
 
+void shift::gui::Workspace::set_liquid_particles(bool liquid) {
+  viewport_->set_liquid_particles(liquid);
+}
+
 void shift::gui::Workspace::set_ray_reconstruction(bool enabled) {
   settings_.set_ray_reconstruction_enabled(enabled);
   viewport_->set_ray_reconstruction_enabled(enabled);

@@ -198,6 +198,10 @@ public:
    * settings (Settings::is_ray_reconstruction_enabled), and for images and
    * videos too (Viewport::set_dlss_offscreen) */
   void set_ray_reconstruction(bool enabled);
+  /*! \brief draw SPH particles as a clear liquid (water) in this session,
+   * see Viewport::set_liquid_particles. Temporary: for --liquid-particles,
+   * to be removed when the scene has liquids. */
+  void set_liquid_particles(bool liquid);
   /*! \brief the motion blur for this session, over the settings
    * (Settings::get_motion_blur), see Viewport::set_motion_blur */
   void set_motion_blur(Viewport::MotionBlur blur);

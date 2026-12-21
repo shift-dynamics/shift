@@ -10,6 +10,7 @@
 #include "shift/core/terrain/basic.h"
 
 #include "shift/gui/environment.h"
+#include "shift/gui/liquid_optics.h"
 #include "shift/gui/simulation.h"
 
 #include <QExposeEvent>
@@ -99,7 +100,16 @@ struct FluidUniforms {
   float particles[4];     // radius, pixels per unit length at unit depth
   float filter_params[4]; // blur radius, its range in depth beyond a slant,
                           // its largest radius in pixels
+  float section[4];    // as in FrameUniforms
+  float liquid[4];     // 1 for a liquid, the roughness of its surface
+  float indices[4];    // a liquid's refractive indices of the channels
+  float absorption[4]; // a liquid's absorption coefficients (1/m)
 };
+
+/*! the roughness of the surface of a liquid: a liquid at rest is smooth
+ * to well below the wavelength of light; the least roughness the raster
+ * shading uses (mesh.frag clamps to it) keeps the sun a small highlight */
+static constexpr float kLiquidRoughness = 0.05f;
 
 /*! the surface over SPH particles: the blur's radius and its range in
  * depth beyond that of a slant, in radii of the particles drawn; the
@@ -1146,6 +1156,22 @@ void shift::gui::Viewport::set_particle_surface(bool surface) {
   update();
 }
 
+void shift::gui::Viewport::set_liquid_particles(bool liquid) {
+  liquid_particles_ = liquid;
+  update();
+}
+
+bool shift::gui::Viewport::is_liquid() const {
+  if(liquid_particles_) {
+    return true;
+  }
+  if(!simulation_) {
+    return false;
+  }
+  const Scene& scene = simulation_->get_scene();
+  return !scene.particles.empty() && scene.particles[0].liquid;
+}
+
 /* the tone curve as the shaders take it (tonemap.glsl) */
 static float ToneCurveValue(shift::gui::Viewport::ToneCurve curve) {
   return curve == shift::gui::Viewport::ToneCurve::kAces ? 1.f : 0.f;
@@ -2039,7 +2065,10 @@ void shift::gui::Viewport::InitializeRhi() {
   if(scene_in_texture_) {
     SHIFT_INFO("Drawing the scene into a texture: the device has lazily "
                "allocated memory, which does not keep the depth buffer");
-    // made here, before the pipeline worker uses the device
+  }
+  {
+    // made here, before the pipeline worker uses the device; also used
+    // while a liquid is drawn (UpdateSceneTarget)
     present_sampler_.reset(rhi_->newSampler(
       QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None,
       QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
@@ -2057,13 +2086,22 @@ void shift::gui::Viewport::InitializeRhi() {
 }
 
 bool shift::gui::Viewport::UpdateSceneTarget() {
-  if(!scene_in_texture_) {
+  // a liquid reads the scene drawn behind it, which the swap chain's images
+  // do not allow: the scene is drawn into textures then
+  if(!scene_in_texture_ && !is_liquid()) {
+    if(scene_target_) {
+      ReleaseLiquidResume();
+      scene_target_.reset();
+      scene_color_.reset();
+      scene_depth_.reset();
+    }
     return true;
   }
   const QSize size = swapchain_->currentPixelSize();
   if(scene_target_ && scene_color_->pixelSize() == size) {
     return true;
   }
+  ReleaseLiquidResume();
   scene_target_.reset();
   scene_color_.reset(rhi_->newTexture(QRhiTexture::RGBA8, size, 1,
                                       QRhiTexture::RenderTarget));
@@ -2157,6 +2195,7 @@ void shift::gui::Viewport::PrintGpuProfile() {
 
 void shift::gui::Viewport::ReleaseRhi() {
   FinishPipelineCompile(true);
+  ReleaseLiquidResume();
   offscreen_target_.reset();
   offscreen_render_pass_.reset();
   offscreen_depth_.reset();
@@ -2219,8 +2258,9 @@ bool shift::gui::Viewport::BeginOffscreen(const QSize& size, QString& error) {
   QRhiTextureRenderTargetDescription description(
     QRhiColorAttachment(offscreen_texture_.get()));
   bool depth_made = false;
-  if(scene_in_texture_) {
-    // as the scene's target: a depth buffer the device keeps
+  if(scene_in_texture_ || is_liquid()) {
+    // as the scene's target: a depth buffer the device keeps, and that a
+    // liquid reads
     offscreen_depth_texture_.reset(rhi_->newTexture(
       QRhiTexture::D32F, size, 1, QRhiTexture::RenderTarget));
     depth_made = offscreen_depth_texture_->create();
@@ -2331,6 +2371,7 @@ void shift::gui::Viewport::EndOffscreen() {
     return;
   }
   PrintGpuProfile();
+  ReleaseLiquidResume();
   offscreen_target_.reset();
   offscreen_render_pass_.reset();
   offscreen_depth_.reset();
@@ -2510,6 +2551,20 @@ void shift::gui::Viewport::ReleaseAll() {
   fluid_depth_[1].reset();
   fluid_level_ubo_.reset();
   fluid_ubo_.reset();
+  ReleaseLiquidResume();
+  liquid_pipeline_.reset();
+  liquid_copy_pipeline_.reset();
+  liquid_thickness_pipeline_.reset();
+  liquid_bindings_.reset();
+  liquid_copy_bindings_.reset();
+  liquid_thickness_bindings_.reset();
+  liquid_copy_target_.reset();
+  liquid_copy_render_pass_.reset();
+  liquid_thickness_target_.reset();
+  liquid_thickness_render_pass_.reset();
+  liquid_color_.reset();
+  liquid_distance_.reset();
+  liquid_thickness_.reset();
   dust_volume_.Release();
   particle_pipeline_.reset();
   gpu_particles_.clear();
@@ -2991,6 +3046,134 @@ void shift::gui::Viewport::CreateFluidTargets() {
       fluid_blur_render_pass_.get());
     fluid_blur_target_[k]->create();
   }
+
+  // a liquid's: the scene behind it, and its thickness
+  liquid_color_.reset(
+    rhi_->newTexture(QRhiTexture::RGBA8, size, 1, QRhiTexture::RenderTarget));
+  liquid_distance_.reset(
+    rhi_->newTexture(QRhiTexture::R32F, size, 1, QRhiTexture::RenderTarget));
+  // the thickness is smooth over a particle's radius (liquid_thickness.frag):
+  // at half the resolution, a quarter of the cost
+  liquid_thickness_.reset(rhi_->newTexture(
+    QRhiTexture::R16F,
+    QSize((size.width() + 1) / 2, (size.height() + 1) / 2), 1,
+    QRhiTexture::RenderTarget));
+  liquid_color_->create();
+  liquid_distance_->create();
+  liquid_thickness_->create();
+  QRhiTextureRenderTargetDescription copy;
+  copy.setColorAttachments({QRhiColorAttachment(liquid_color_.get()),
+                            QRhiColorAttachment(liquid_distance_.get())});
+  liquid_copy_target_.reset(rhi_->newTextureRenderTarget(copy));
+  liquid_copy_render_pass_.reset(
+    liquid_copy_target_->newCompatibleRenderPassDescriptor());
+  liquid_copy_target_->setRenderPassDescriptor(liquid_copy_render_pass_.get());
+  liquid_copy_target_->create();
+  liquid_thickness_target_.reset(rhi_->newTextureRenderTarget(
+    QRhiTextureRenderTargetDescription(
+      QRhiColorAttachment(liquid_thickness_.get()))));
+  liquid_thickness_render_pass_.reset(
+    liquid_thickness_target_->newCompatibleRenderPassDescriptor());
+  liquid_thickness_target_->setRenderPassDescriptor(
+    liquid_thickness_render_pass_.get());
+  liquid_thickness_target_->create();
+}
+
+void shift::gui::Viewport::get_target_textures(QRhiTexture*& color,
+                                               QRhiTexture*& depth) const {
+  color = depth = nullptr;
+  if(offscreen_target_) {
+    color = offscreen_texture_.get();
+    depth = offscreen_depth_texture_.get();
+  } else if(scene_target_) {
+    color = scene_color_.get();
+    depth = scene_depth_.get();
+  }
+  if(!depth) {
+    color = nullptr;
+  }
+}
+
+void shift::gui::Viewport::ReleaseLiquidResume() {
+  liquid_resume_target_.reset();
+  liquid_resume_render_pass_.reset();
+  liquid_resume_color_ = nullptr;
+}
+
+bool shift::gui::Viewport::UpdateLiquidResume() {
+  QRhiTexture* color = nullptr;
+  QRhiTexture* depth = nullptr;
+  get_target_textures(color, depth);
+  if(!color || !liquid_copy_bindings_ || !liquid_copy_target_) {
+    return false;
+  }
+  if(liquid_resume_target_ && liquid_resume_color_ == color) {
+    return true;
+  }
+  ReleaseLiquidResume();
+  QRhiTextureRenderTargetDescription description{QRhiColorAttachment(color)};
+  description.setDepthTexture(depth);
+  liquid_resume_target_.reset(rhi_->newTextureRenderTarget(
+    description, QRhiTextureRenderTarget::PreserveColorContents |
+                   QRhiTextureRenderTarget::PreserveDepthStencilContents));
+  liquid_resume_render_pass_.reset(
+    liquid_resume_target_->newCompatibleRenderPassDescriptor());
+  liquid_resume_target_->setRenderPassDescriptor(
+    liquid_resume_render_pass_.get());
+  if(!liquid_resume_target_->create()) {
+    ReleaseLiquidResume();
+    return false;
+  }
+  liquid_resume_color_ = color;
+  // the copy reads the target's textures, the layout as made in
+  // CreatePipelines
+  liquid_copy_bindings_->setBindings(
+    {QRhiShaderResourceBinding::sampledTexture(
+       0, QRhiShaderResourceBinding::FragmentStage, color, sampler_.get()),
+     QRhiShaderResourceBinding::sampledTexture(
+       1, QRhiShaderResourceBinding::FragmentStage, depth, sampler_.get()),
+     QRhiShaderResourceBinding::uniformBuffer(
+       2, QRhiShaderResourceBinding::FragmentStage, fluid_ubo_.get())});
+  liquid_copy_bindings_->create();
+  return true;
+}
+
+void shift::gui::Viewport::RenderLiquid(QRhiCommandBuffer* cb,
+                                        const QRhiViewport& viewport) {
+  cb->endPass();
+  cb->beginPass(liquid_copy_target_.get(), QColor(0, 0, 0, 0), {1.0f, 0});
+  cb->setGraphicsPipeline(liquid_copy_pipeline_.get());
+  cb->setViewport(viewport);
+  cb->setShaderResources(liquid_copy_bindings_.get());
+  cb->draw(6);
+  cb->endPass();
+
+  cb->beginPass(liquid_thickness_target_.get(), QColor(0, 0, 0, 0),
+                {1.0f, 0});
+  cb->setGraphicsPipeline(liquid_thickness_pipeline_.get());
+  const QSize half = liquid_thickness_->pixelSize();
+  cb->setViewport(
+    QRhiViewport(0, 0, float(half.width()), float(half.height())));
+  cb->setShaderResources(liquid_thickness_bindings_.get());
+  for(const auto& gpu : gpu_particles_) {
+    if(gpu.count == 0 || !gpu.centers ||
+       !is_particles_shown(gpu.particles_index)) {
+      continue;
+    }
+    const QRhiCommandBuffer::VertexInput input(gpu.centers.get(), 0);
+    cb->setVertexInput(0, 1, &input);
+    cb->draw(6, gpu.count);
+  }
+  cb->endPass();
+
+  cb->beginPass(liquid_resume_target_.get(), QColor(0, 0, 0), {1.0f, 0});
+  const Scene& scene = simulation_->get_scene();
+  const QRhiCommandBuffer::DynamicOffset offset(
+    1, quint32(scene.particles[0].mesh_index) * material_stride_);
+  cb->setGraphicsPipeline(liquid_pipeline_.get());
+  cb->setViewport(viewport);
+  cb->setShaderResources(liquid_bindings_.get(), 1, &offset);
+  cb->draw(6);
 }
 
 void shift::gui::Viewport::CreatePipelines() {
@@ -3226,9 +3409,10 @@ void shift::gui::Viewport::CreatePipelines() {
     CreatePipeline(fluid_blur_pipeline_[k].get());
   }
 
-  fluid_bindings_.reset(rhi_->newShaderResourceBindings());
-  fluid_bindings_->setBindings(
-    {dust_bindings[0], dust_bindings[1], dust_bindings[2],
+  // fluid.frag is mesh.frag, which also declares the ground, the sky and
+  // the water: every binding it declares must be in the layout (MoltenVK
+  // does not compile the pipeline otherwise)
+  const std::vector<QRhiShaderResourceBinding> fluid_list = {dust_bindings[0], dust_bindings[1], dust_bindings[2],
      QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
      QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
        1, vertex_fragment, material_ubo_.get(), sizeof(MaterialUniforms)),
@@ -3248,9 +3432,6 @@ void shift::gui::Viewport::CreatePipelines() {
      QRhiShaderResourceBinding::sampledTexture(10, QRhiShaderResourceBinding::FragmentStage,
                              fluid_depth_[0].get(), sampler_.get()),
      QRhiShaderResourceBinding::uniformBuffer(11, QRhiShaderResourceBinding::FragmentStage, fluid_ubo_.get()),
-     // fluid.frag is mesh.frag, which also declares the ground, the sky and
-     // the water: every binding it declares must be in the layout (MoltenVK
-     // does not compile the pipeline otherwise)
      QRhiShaderResourceBinding::bufferLoad(17, QRhiShaderResourceBinding::FragmentStage, ground_buffer_.get()),
      QRhiShaderResourceBinding::sampledTexture(18, QRhiShaderResourceBinding::FragmentStage,
                              environment_radiance_.get(),
@@ -3259,11 +3440,83 @@ void shift::gui::Viewport::CreatePipelines() {
                              waves_sampler_.get()),
      QRhiShaderResourceBinding::sampledTexture(21, QRhiShaderResourceBinding::FragmentStage,
                              large_texture_array_.get(),
-                             texture_sampler_.get())});
+                             texture_sampler_.get())};
+  fluid_bindings_.reset(rhi_->newShaderResourceBindings());
+  fluid_bindings_->setBindings(fluid_list.begin(), fluid_list.end());
   fluid_bindings_->create();
   fluid_pipeline_.reset(make_pipeline("fullscreen.vert.qsb", "fluid.frag.qsb",
                                       fluid_bindings_.get(), true));
   CreatePipeline(fluid_pipeline_.get());
+
+  // a liquid's: the copy of the scene, its thickness, and its surface
+  // (liquid.frag is mesh.frag too, with the copy and the thickness); the
+  // copy reads the render target's textures (UpdateLiquidResume), here
+  // stand-ins of the same kinds for the layout
+  liquid_copy_bindings_.reset(rhi_->newShaderResourceBindings());
+  liquid_copy_bindings_->setBindings(
+    {QRhiShaderResourceBinding::sampledTexture(
+       0, QRhiShaderResourceBinding::FragmentStage, liquid_color_.get(),
+       sampler_.get()),
+     QRhiShaderResourceBinding::sampledTexture(
+       1, QRhiShaderResourceBinding::FragmentStage, liquid_distance_.get(),
+       sampler_.get()),
+     QRhiShaderResourceBinding::uniformBuffer(
+       2, QRhiShaderResourceBinding::FragmentStage, fluid_ubo_.get())});
+  liquid_copy_bindings_->create();
+  ReleaseLiquidResume(); // the copy's bindings are set again for the target
+  liquid_copy_pipeline_.reset(rhi_->newGraphicsPipeline());
+  liquid_copy_pipeline_->setShaderStages(
+    {{QRhiShaderStage::Vertex, LoadShader("fullscreen.vert.qsb")},
+     {QRhiShaderStage::Fragment, LoadShader("liquid_copy.frag.qsb")}});
+  liquid_copy_pipeline_->setShaderResourceBindings(
+    liquid_copy_bindings_.get());
+  liquid_copy_pipeline_->setRenderPassDescriptor(
+    liquid_copy_render_pass_.get());
+  liquid_copy_pipeline_->setCullMode(QRhiGraphicsPipeline::None);
+  liquid_copy_pipeline_->setTargetBlends(
+    {QRhiGraphicsPipeline::TargetBlend(), QRhiGraphicsPipeline::TargetBlend()});
+  CreatePipeline(liquid_copy_pipeline_.get());
+
+  liquid_thickness_bindings_.reset(rhi_->newShaderResourceBindings());
+  liquid_thickness_bindings_->setBindings(
+    {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment,
+                                              fluid_ubo_.get()),
+     QRhiShaderResourceBinding::sampledTexture(
+       1, QRhiShaderResourceBinding::FragmentStage, liquid_distance_.get(),
+       sampler_.get())});
+  liquid_thickness_bindings_->create();
+  liquid_thickness_pipeline_.reset(rhi_->newGraphicsPipeline());
+  liquid_thickness_pipeline_->setShaderStages(
+    {{QRhiShaderStage::Vertex, LoadShader("liquid_thickness.vert.qsb")},
+     {QRhiShaderStage::Fragment, LoadShader("liquid_thickness.frag.qsb")}});
+  liquid_thickness_pipeline_->setShaderResourceBindings(
+    liquid_thickness_bindings_.get());
+  liquid_thickness_pipeline_->setRenderPassDescriptor(
+    liquid_thickness_render_pass_.get());
+  liquid_thickness_pipeline_->setCullMode(QRhiGraphicsPipeline::None);
+  QRhiGraphicsPipeline::TargetBlend sum;
+  sum.enable = true;
+  sum.srcColor = sum.dstColor = QRhiGraphicsPipeline::One;
+  sum.srcAlpha = sum.dstAlpha = QRhiGraphicsPipeline::One;
+  liquid_thickness_pipeline_->setTargetBlends({sum});
+  liquid_thickness_pipeline_->setVertexInputLayout(center_layout);
+  CreatePipeline(liquid_thickness_pipeline_.get());
+
+  std::vector<QRhiShaderResourceBinding> liquid_list = fluid_list;
+  int binding = 12;
+  for(QRhiTexture* texture : {liquid_color_.get(), liquid_distance_.get(),
+                              liquid_thickness_.get()}) {
+    liquid_list.push_back(QRhiShaderResourceBinding::sampledTexture(
+      binding++, QRhiShaderResourceBinding::FragmentStage, texture,
+      linear_sampler_.get()));
+  }
+  liquid_bindings_.reset(rhi_->newShaderResourceBindings());
+  liquid_bindings_->setBindings(liquid_list.begin(), liquid_list.end());
+  liquid_bindings_->create();
+  liquid_pipeline_.reset(make_pipeline("fullscreen.vert.qsb",
+                                       "liquid.frag.qsb",
+                                       liquid_bindings_.get(), true));
+  CreatePipeline(liquid_pipeline_.get());
 
   sky_pipeline_.reset(make_pipeline("fullscreen.vert.qsb", "sky.frag.qsb",
                                     raster_bindings_.get(), false));
@@ -5670,6 +5923,9 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
   const bool particle_surface =
     have_poses && particle_surface_ && fluid_pipeline_ &&
     RenderFluidDepth(cb, batch, view_projection, aspect);
+  // a liquid over the whole opaque scene, where it can read the scene
+  const bool liquid = particle_surface && is_liquid() && liquid_pipeline_ &&
+                      UpdateLiquidResume();
 
   batch = UploadOverlay(batch);
   batch = UploadStars(batch, view_projection, size, false);
@@ -5763,7 +6019,9 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     draw_meshes(false);
   }
 
-  if(particle_surface) {
+  if(liquid) {
+    // drawn over the opaque scene, below
+  } else if(particle_surface) {
     // with the material of the first particles' sphere
     const Scene& scene = simulation_->get_scene();
     const int mesh_index = scene.particles[0].mesh_index;
@@ -5890,6 +6148,9 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     cb->setShaderResources(raster_bindings_.get(), 1, &zero_offset);
     cb->draw(6);
   }
+  if(liquid) {
+    RenderLiquid(cb, viewport);
+  }
   if(have_poses) {
     draw_meshes(true);
   }
@@ -5927,6 +6188,22 @@ bool shift::gui::Viewport::RenderFluidDepth(
   u.filter_params[0] = kFluidBlurRadius * radius;
   u.filter_params[1] = kFluidBlurRange * radius;
   u.filter_params[2] = kFluidBlurMaxPixels;
+  SectionUniforms(u.section);
+  if(is_liquid()) {
+    // the first particles' optics, or water's (SceneParticles' defaults)
+    const SceneParticles liquid = liquid_particles_ && !scene.particles[0].liquid
+                                    ? SceneParticles()
+                                    : scene.particles[0];
+    const ksl_vec3f_t indices = LiquidOptics::ChannelIndices(
+      liquid.refractive_index, liquid.abbe_number);
+    u.liquid[0] = 1.f;
+    u.liquid[1] = kLiquidRoughness;
+    for(int k = 0; k < 3; k++) {
+      u.indices[k] = indices.at[k];
+      u.absorption[k] = liquid.absorption.at[k];
+    }
+    u.indices[3] = liquid.refractive_index;
+  }
   batch->updateDynamicBuffer(fluid_ubo_.get(), 0, sizeof(u), &u);
   for(int k = 0; k < kFluidBlurLevels; k++) {
     const float level[4] = {float(kFluidBlurStrides[k]), 0.f, 0.f, 0.f};

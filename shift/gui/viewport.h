@@ -187,6 +187,12 @@ public:
    * found in screen space: the depths of the spheres seen, smoothed by a
    * bilateral filter, are shaded as a surface. */
   void set_particle_surface(bool surface);
+  /*! \brief draw the surface over the particles of SPH soils as that of a
+   * clear liquid, with the optical properties of water
+   * (SceneParticles::liquid and its defaults), as the particles of a liquid
+   * are drawn. Temporary: for the viewer's --liquid-particles option, until
+   * the scene has liquids; to be removed then. */
+  void set_liquid_particles(bool liquid);
   /*! \brief place the floor: a point on it and its normal, up (out of the
    * solid), in the inertial frame */
   void set_floor(const ksl_vec3f_t& point, const ksl_vec3f_t& normal);
@@ -988,6 +994,7 @@ private:
   std::vector<DustParcel> dust_parcels_;
   double dust_time_ = 0.0;
   bool particle_surface_ = true;
+  bool liquid_particles_ = false; /*!< set_liquid_particles */
   /*! smooth_terrain_ when the ray tracer's terrains were shaped */
   bool rt_terrain_smooth_ = true;
   bool scene_dirty_ = false;
@@ -1192,6 +1199,47 @@ private:
   /*! the blur from fluid_depth_[k] */
   std::unique_ptr<QRhiGraphicsPipeline> fluid_blur_pipeline_[2];
   std::unique_ptr<QRhiGraphicsPipeline> fluid_pipeline_;
+  /* the surface of a liquid (SceneParticles::liquid): after the opaque
+   * scene the render pass ends; liquid_copy_target_ takes the scene's
+   * color and the distance to it (liquid_copy.frag), liquid_thickness_
+   * the length of each line of sight in the liquid (liquid_thickness.frag),
+   * and the pass goes on in liquid_resume_target_, the render target's own
+   * textures kept, where liquid_pipeline_ draws the liquid over them
+   * (mesh.frag compiled with LIQUID) */
+  std::unique_ptr<QRhiTexture> liquid_color_;     /*!< RGBA8, as drawn */
+  std::unique_ptr<QRhiTexture> liquid_distance_;  /*!< R32F, 1e30: none */
+  std::unique_ptr<QRhiTexture> liquid_thickness_; /*!< R16F, half size */
+  std::unique_ptr<QRhiTextureRenderTarget> liquid_copy_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> liquid_copy_render_pass_;
+  std::unique_ptr<QRhiTextureRenderTarget> liquid_thickness_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> liquid_thickness_render_pass_;
+  /*! the render target's textures, kept at the start of the pass; made for
+   * the target (liquid_resume_color_) when it is first needed, and released
+   * with the target */
+  std::unique_ptr<QRhiTextureRenderTarget> liquid_resume_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> liquid_resume_render_pass_;
+  QRhiTexture* liquid_resume_color_ = nullptr;
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_copy_bindings_;
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_thickness_bindings_;
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_bindings_;
+  std::unique_ptr<QRhiGraphicsPipeline> liquid_copy_pipeline_;
+  std::unique_ptr<QRhiGraphicsPipeline> liquid_thickness_pipeline_;
+  std::unique_ptr<QRhiGraphicsPipeline> liquid_pipeline_;
+  /*! \brief whether the particles are drawn as a liquid: those of the
+   * first SPH soil or liquid (SceneParticles::liquid, set_liquid_particles) */
+  bool is_liquid() const;
+  /*! \brief the render target's color and depth textures, null if it has
+   * none (the swap chain) */
+  void get_target_textures(QRhiTexture*& color, QRhiTexture*& depth) const;
+  /*! \brief liquid_resume_target_ and liquid_copy_bindings_ for the render
+   * target; false if it has no textures to read */
+  bool UpdateLiquidResume();
+  /*! \brief releases liquid_resume_target_, before the textures it holds */
+  void ReleaseLiquidResume();
+  /*! \brief the liquid, drawn over the opaque scene: ends the render pass,
+   * copies the scene, sums the thickness, and draws the surface in the
+   * resumed pass, which stays open */
+  void RenderLiquid(QRhiCommandBuffer* cb, const QRhiViewport& viewport);
   /*! \brief the textures and targets of the surface, at output_size_ */
   void CreateFluidTargets();
   /*! \brief the passes of the surface before the render pass: the spheres'
