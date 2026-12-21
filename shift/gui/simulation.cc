@@ -10,6 +10,7 @@
 #include "shift/core/force_module/dem.h"
 #include "shift/core/controller/schedule.h"
 #include "shift/core/force_module/soil_contact.h"
+#include "shift/core/force_module/sph_fluid.h"
 #include "shift/core/force_module/tire/base.h"
 #include "shift/core/geometry/cad.h"
 #include "shift/core/geometry/mesh.h"
@@ -1377,16 +1378,18 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
   return static_cast<int>(scene.terrains.size()) - 1;
 }
 
-/* the particles of an SPH soil: a sphere of the particles' volume, s^3,
-of the color of earth, darker than the terrain's so that the particles show */
-static int AddParticles(const shift::core::terrain::Sph& sph,
-                        shift::gui::Scene& scene) {
+/* the particles of an SPH soil or liquid of spacing s: a sphere of the
+particles' volume, s^3; of a soil, of the color of earth, darker than the
+terrain's so that the particles show; of a liquid, water's (SceneParticles'
+defaults), pale blue where it is drawn opaque */
+static int AddParticles(double spacing, bool liquid, shift::gui::Scene& scene) {
   shift::gui::SceneParticles particles;
-  particles.radius =
-    float(sph.get_settings().spacing * std::cbrt(3.0 / (4.0 * M_PI)));
+  particles.radius = float(spacing * std::cbrt(3.0 / (4.0 * M_PI)));
+  particles.liquid = liquid;
   shift::gui::SceneMesh mesh;
-  mesh.albedo = ksl_vec3f(0.36f, 0.31f, 0.25f);
-  mesh.roughness = 0.95f;
+  mesh.albedo = liquid ? ksl_vec3f(0.55f, 0.7f, 0.85f)
+                       : ksl_vec3f(0.36f, 0.31f, 0.25f);
+  mesh.roughness = liquid ? 0.05f : 0.95f;
   /* an icosphere, subdivided twice: 320 triangles */
   const float g = (1.f + std::sqrt(5.f)) / 2.f;
   std::vector<ksl_vec3f_t> points = {
@@ -1893,9 +1896,10 @@ void shift::gui::Simulation::LoadModel(
     if(auto sph = dynamic_cast<shift::core::terrain::Sph*>(terrain)) {
       SphView view;
       view.sph = sph;
-      view.particles = AddParticles(*sph, scene_);
+      view.particles =
+        AddParticles(sph->get_settings().spacing, false, scene_);
       particles_indices_[terrain] = view.particles;
-      Snapshot(*sph, view.initial);
+      Snapshot(view, view.initial);
       sph_views_.push_back(std::move(view));
       continue;
     }
@@ -1910,6 +1914,17 @@ void shift::gui::Simulation::LoadModel(
     auto scm = dynamic_cast<shift::core::terrain::Scm*>(basic);
     if(scm && index >= 0) {
       AddScmView(*scm, index);
+    }
+  }
+  /* the SPH liquids */
+  for(auto module : context_->get_active_force_modules()) {
+    if(auto fluid = dynamic_cast<shift::core::force_module::SphFluid*>(module)) {
+      SphView view;
+      view.fluid = fluid;
+      view.particles =
+        AddParticles(fluid->get_settings().spacing, true, scene_);
+      Snapshot(view, view.initial);
+      sph_views_.push_back(std::move(view));
     }
   }
   /* lights, on the bodies of their frames */
@@ -2086,7 +2101,7 @@ void shift::gui::Simulation::Observe(double time,
     if(view.knots.size() < times_.size()) {
       view.knots.emplace_back();
     }
-    Snapshot(*view.sph, view.knots.back());
+    Snapshot(view, view.knots.back());
   }
   // the levels changed, with the knot point just recorded (or the last one,
   // at a repeated time)
@@ -2131,8 +2146,12 @@ void shift::gui::Simulation::Reset() {
   RestartTerrains(true);
   RestartParticles(true);
   for(SphView& view : sph_views_) {
-    view.sph->Restart();
-    Snapshot(*view.sph, view.initial);
+    if(view.sph) {
+      view.sph->Restart();
+    } else {
+      view.fluid->Restart();
+    }
+    Snapshot(view, view.initial);
   }
   ClearResults();
   std::memcpy(context_->get_q().data(), initial_state_.data(),
@@ -3927,6 +3946,26 @@ void shift::gui::Simulation::Snapshot(const shift::core::terrain::Sph& sph,
   }
 }
 
+void shift::gui::Simulation::Snapshot(SphView& view,
+                                      std::vector<qfloat16>& positions) {
+  if(view.sph) {
+    Snapshot(*view.sph, positions);
+    return;
+  }
+  shift::core::sph::State state;
+  view.fluid->GetParticles(state);
+  positions.clear();
+  positions.reserve(3 * view.fluid->get_particle_count());
+  for(size_t k = 0; k < state.size(); k++) {
+    if(state.kind[k] & shift::core::sph::State::kMarker) {
+      continue;
+    }
+    for(int c = 0; c < 3; c++) {
+      positions.push_back(qfloat16(state.position[k][c]));
+    }
+  }
+}
+
 void shift::gui::Simulation::ShowParticles(long knot) {
   // GUI thread, mutex_ held
   for(SphView& view : sph_views_) {
@@ -3949,7 +3988,8 @@ void shift::gui::Simulation::TakeParticleUpdates(
     view.changed = false;
     const std::vector<qfloat16>& positions =
       view.shown >= 0 ? view.knots[size_t(view.shown)] : view.initial;
-    const ksl_SE3f_t frame = ToPose(view.sph->get_particle_frame());
+    const ksl_SE3f_t frame =
+      view.sph ? ToPose(view.sph->get_particle_frame()) : Identity();
     ParticleUpdate update;
     update.particles = view.particles;
     update.centers.resize(positions.size() / 3 * 4);

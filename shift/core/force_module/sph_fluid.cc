@@ -305,6 +305,15 @@ void shift::core::force_module::SphFluid::Service(const double*, double*) {
   }
 }
 
+void shift::core::force_module::SphFluid::Restart() {
+  solver_.reset();
+  device_ptr_.reset();
+  started_ = false;
+  time_ = last_time_ = 0.0;
+  body_loads_.assign(bodies_.size(), ksl_coscrew_t{});
+  body_impulses_.assign(bodies_.size(), ksl_coscrew_t{});
+}
+
 void shift::core::force_module::SphFluid::GetParticles(
   shift::core::sph::State& state) {
   if(solver_) {

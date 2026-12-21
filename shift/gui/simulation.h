@@ -38,6 +38,7 @@ class Flex;
 }
 namespace force_module {
 class Dem;
+class SphFluid;
 }
 namespace light {
 class Base;
@@ -409,9 +410,10 @@ private:
   /*! \brief the states of a view not folded into its peak yet (update's
    * peak_samples), if its peak is drawn */
   void FlexPeakSamples(FlexView& view, FlexUpdate& update);
-  /*! an SPH soil drawn as Scene::particles[particles] */
+  /*! an SPH soil, or an SPH liquid, drawn as Scene::particles[particles] */
   struct SphView {
     shift::core::terrain::Sph* sph = nullptr;
+    shift::core::force_module::SphFluid* fluid = nullptr; //!< or the liquid
     int particles = 0;
     /*! the particles' positions in their frame (Sph::get_particle_frame),
      * x, y, z each: at the start, and at each knot point (worker thread,
@@ -424,6 +426,9 @@ private:
   /*! \brief the particles' positions of an SPH soil now */
   static void Snapshot(const shift::core::terrain::Sph& sph,
                        std::vector<qfloat16>& positions);
+  /*! \brief the particles' positions of an SPH soil or liquid now, in
+   * the frame of the particles (the inertial frame for a liquid) */
+  static void Snapshot(SphView& view, std::vector<qfloat16>& positions);
   /*! \brief show knot (-1 for the start) of each SPH soil */
   void ShowParticles(long knot);
 

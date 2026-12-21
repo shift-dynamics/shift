@@ -146,6 +146,11 @@ public:
   void Connect() override {}
   void Service(const double* y, double* dy) override;
   void AcceptStep() override;
+  /*! \brief start the liquid over from the fill at the next simulation
+   * (Context::Simulate, which starts from time 0): the solver is made again
+   * at the first accepted step, and the loads and impulses on the bodies
+   * start from zero */
+  void Restart();
 
   /*! \brief the particles and markers now, read from the solver, or before
    * the first accepted step the particles the solver will start from (with
