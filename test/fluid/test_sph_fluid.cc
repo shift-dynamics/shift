@@ -212,8 +212,8 @@ TEST_F(SphFluidTest, GpuMatchesCpu) {
 
 /* water 10 cm deep in a tank 20 cm long, nudged 5 mm along its length,
 sloshes at the frequency of the first mode of linear water waves in a
-rectangular tank, omega^2 = g k tanh(k d), k = pi / L (Lamb 1932, Art.
-257): 1.892 Hz. The tank is 2.5 cm wide, so that the test is short; the
+rectangular tank, omega^2 = g k tanh(k d), k = pi / L (Ibrahim 2005,
+Liquid Sloshing Dynamics): 1.892 Hz. The tank is 2.5 cm wide, so that the test is short; the
 waves run along x. Without artificial viscosity: Monaghan's, a kinematic
 viscosity of about alpha h c / 10, raises the frequency (by 1.4 % at
 alpha = 0.01) and damps the sloshing */

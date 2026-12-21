@@ -26,9 +26,10 @@ joint coordinates. Where a force changes abruptly (a span going slack, a
 relief valve opening, first touch in a contact), the change is made smooth
 over a small band. The variable step integrators then see no jumps, and the
 results do not depend on the step size.
-The exceptions are the SPH soil and the particles of ``dem``, models of their
-own that advance after each accepted step of the integrator, in substeps, and
-act on the bodies over the next step (see :doc:`dem`).
+The exceptions are the SPH soil, the particles of ``dem`` and the liquid of
+``sph_fluid``, models of their own that advance after each accepted step of
+the integrator, in substeps, and act on the bodies over the next step (see
+:doc:`dem` and :doc:`sph-fluid`).
 
 **Outputs.** A force module may publish output values, such as the
 pressures of a cylinder or the tensions of a belt, for other components to
@@ -71,6 +72,7 @@ Keys of every force module:
    soil
    soil-tool
    dem
+   sph-fluid
    track
    bushing
    spring-damper
@@ -106,6 +108,8 @@ Keys of every force module:
      - the force of the soil on a blade cutting it, and the pile it pushes
    * - :doc:`dem <dem>`
      - particles as rigid spheres and clumps (the discrete element method), on the GPU, pushing on bodies
+   * - :doc:`sph_fluid <sph-fluid>`
+     - a liquid as SPH particles, on the GPU, in tanks and around bodies that move
    * - :doc:`bushing <bushing>`
      - a compliant joint: 6×6 stiffness and damping between frames on bodies, as at the pivots of a control arm or a steering link
    * - :doc:`spring_damper <spring-damper>`
