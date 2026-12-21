@@ -278,6 +278,10 @@ int main(int argc, char* argv[]) {
     {"no-smooth-terrain",
      "with --image: draw deformable terrain bilinearly between its nodes, as "
      "the soil models see it"},
+    // temporary, until the scene has liquids: to be removed then
+    {"liquid-particles",
+     "draw SPH soil as a clear liquid with the optics of water (refraction, "
+     "dispersion, absorption); temporary, for testing the liquid's drawing"},
     {"particle-spheres",
      "with --image: draw SPH soil as its particles, not as a surface over "
      "them"},
@@ -466,6 +470,9 @@ int main(int argc, char* argv[]) {
       return 1;
     }
     window.set_output_scale(float(scale));
+  }
+  if(parser.isSet("liquid-particles")) { // temporary, see above
+    window.set_liquid_particles(true);
   }
   if(parser.isSet("denoiser")) {
     const QString denoiser = parser.value("denoiser");

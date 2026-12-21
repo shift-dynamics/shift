@@ -13,18 +13,32 @@ layout(location = 1) flat out vec3 center;
 
 #define FLUID_BINDING 0
 #include "fluid_common.glsl"
+#ifdef THICKNESS
+// compiled as liquid_thickness.vert: the square covers the particle's
+// Gaussian to 3 standard deviations (liquid_thickness.frag)
+const float kThicknessReach = 3.0;
+#endif
 
 void main() {
   const vec2 corners[6] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0),
                                  vec2(-1.0, 1.0), vec2(-1.0, 1.0),
                                  vec2(1.0, -1.0), vec2(1.0, 1.0));
   vec2 corner = corners[gl_VertexIndex];
-  float r = fluid.particles.x;
+#ifdef THICKNESS
+  // the reach of the particle's Gaussian (liquid_thickness.frag): 3 sigma
+  float r = kThicknessReach * fluid.particles.x;
+#else
+  // where the section cuts the particles, the cut face reaches as far as
+  // their cells (fluid_depth.frag)
+  float r = (FluidSectioned() ? kFluidCellReach : 1.0) * fluid.particles.x;
+#endif
   vec3 to = in_center.xyz - fluid.camera_position.xyz;
   float distance = length(to);
   center = in_center.xyz;
-  if(distance <= 1.01 * r) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // the camera is inside: clipped
+  // clipped: a sphere the camera is in, or one wholly beyond the section
+  if(distance <= 1.01 * r ||
+     dot(fluid.section.xyz, center) - fluid.section.w > r) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     world_position = center;
     return;
   }

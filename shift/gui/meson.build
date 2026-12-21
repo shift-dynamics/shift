@@ -83,6 +83,7 @@ rcc = find_program(qt_tool_candidates['rcc'] + ['rcc6', 'rcc'])
 shader_bundles = []
 foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                   'fluid_depth.vert', 'fluid_depth.frag', 'fluid_blur.frag',
+                  'liquid_copy.frag', 'liquid_thickness.frag',
                   'fullscreen.vert', 'sky.frag', 'stars.vert', 'stars.frag',
                   'floor.vert', 'floor.frag', 'blit.frag', 'upscale.frag',
                   'raytrace.comp',
@@ -122,6 +123,28 @@ shader_bundles += custom_target(
   output: 'fluid.frag.qsb',
   command: [qsb, '--glsl', '310 es,430', '-DFLUID', '-o', '@OUTPUT@',
             '@INPUT@'],
+  depend_files: files('shaders/lights.glsl', 'shaders/fluid_common.glsl',
+                      'shaders/dust.glsl',
+                      'shaders/hex_tiling.glsl', 'shaders/tonemap.glsl'),
+)
+
+# the surface of a clear liquid over SPH particles: liquid.frag is mesh.frag
+# shading it; liquid_thickness.vert is fluid_depth.vert over the reach of
+# the particles' Gaussians
+shader_bundles += custom_target(
+  'liquid_thickness_vert_qsb',
+  input: 'shaders/fluid_depth.vert',
+  output: 'liquid_thickness.vert.qsb',
+  command: [qsb, '--glsl', '310 es,430', '-DTHICKNESS', '-o', '@OUTPUT@',
+            '@INPUT@'],
+  depend_files: files('shaders/fluid_common.glsl'),
+)
+shader_bundles += custom_target(
+  'liquid_frag_qsb',
+  input: 'shaders/mesh.frag',
+  output: 'liquid.frag.qsb',
+  command: [qsb, '--glsl', '310 es,430', '-DFLUID', '-DLIQUID', '-o',
+            '@OUTPUT@', '@INPUT@'],
   depend_files: files('shaders/lights.glsl', 'shaders/fluid_common.glsl',
                       'shaders/dust.glsl',
                       'shaders/hex_tiling.glsl', 'shaders/tonemap.glsl'),
@@ -286,6 +309,7 @@ shift_gui_lib = static_library(
   'environment.cc',
   'flex_gpu.cc',
   'hardware_ray_tracing.cc',
+  'liquid_optics.cc',
   'mode_window.cc',
   'opacity_micromap.cc',
   'overlay_layer.cc',

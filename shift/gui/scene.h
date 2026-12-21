@@ -271,14 +271,19 @@ struct SceneParticles {
    * that refracts, disperses and absorbs light, in place of the opaque
    * surface of a soil */
   bool liquid = false;
-  /*! of a liquid: the refractive index at 589 nm (the sodium D line) */
+  /*! of a liquid: the refractive index at the d line, 587.6 nm (at the
+   * sodium D lines, 589.3 nm, it is the same to 1e-4) */
   float refractive_index = 1.333f;
   /*! of a liquid: the Abbe number, (n_d - 1) / (n_F - n_C), of its
    * dispersion */
   float abbe_number = 55.7f;
-  /*! of a liquid: its absorption coefficients of red, green and blue light
-   * (1/m), of pure water after Pope and Fry (1997) */
-  ksl_vec3f_t absorption = ksl_vec3f(0.45f, 0.064f, 0.0145f);
+  /*! of a liquid: its absorption coefficients (1/m) of red, green and blue
+   * light, at the wavelengths of the channels (LiquidOptics); here those of
+   * pure water at 611.3, 549.1 and 464.3 nm, interpolated in the table of
+   * R. M. Pope and E. S. Fry, Absorption spectrum (380-700 nm) of pure
+   * water. II. Integrating cavity measurements, Applied Optics 36(33),
+   * 8710-8723 (1997) */
+  ksl_vec3f_t absorption = ksl_vec3f(0.2655f, 0.0555f, 0.01009f);
 };
 
 /*! \brief a material of the ground (shift::core::environment::
