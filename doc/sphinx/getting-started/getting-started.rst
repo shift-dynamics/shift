@@ -396,7 +396,9 @@ of length; the plane holds the points :math:`\underline{p}` with
 picks the side of the plane the model is looked at from: with *+*, the
 half on the side :math:`\underline{n}` points to is cut away, and with
 *-*, the other half. A solid cut shows a flat face along the plane, lit as
-a face of the plane would be. The floor, the sky and the water are not
+a face of the plane would be. A liquid (see :doc:`../force-modules/sph-fluid`)
+is cut too: its cut face, a face of clear water, shows the height of its
+surface along the plane and, refracted, what lies behind it. The floor, the sky and the water are not
 cut, and the ray traced view traces its rays only through the half kept,
 so its shadows and reflections are those of the cut models.
 ``--section PLANE,SIDE,OFFSET[,AXIS,ANGLE]`` sets the same for an image or a

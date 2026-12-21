@@ -98,6 +98,30 @@ liquid feels.
 The substep is ``cfl`` :math:`h / c`; the particles of 5 mm in the example,
 at 20 m/s, take 81 μs substeps.
 
+Drawing
+-------
+
+The viewer draws the liquid as clear water, of refractive index 1.333 at the
+d line (587.6 nm) and Abbe number 55.7, which bends red, green and blue
+light by slightly different angles (dispersion), and of the absorption of
+pure water :cite:`pope1997`, which tints deep water blue. Its
+surface reflects by the Fresnel equations. The rasterizer finds the surface
+and the thickness of the water in screen space and refracts the scene behind
+it as through a slab of that thickness. The ray tracer finds the surface in
+a grid of the smoothed density of the particles, follows each ray through
+it by Snell's law, one of red, green or blue at a time, and traces light
+from the sun through the water onto the surfaces under it, where it focuses
+into caustics. The *Section* box (see :doc:`../getting-started/getting-started`)
+cuts the liquid as it cuts solids. A pattern behind the water, such as the
+grid on the tank of the example, shows the refraction.
+
+.. code:: bash
+
+   # the tank of the example after 6 s, cut along its length, ray traced
+   build/shift/main/shift examples/fluid/tank_slosh.json --image slosh.png \
+     --time 6 --samples 256 --view 90,15 --frame 0,0,-0.08,0.12 \
+     --section z-x,+,0
+
 Parameters
 ----------
 
