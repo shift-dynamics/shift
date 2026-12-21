@@ -5,6 +5,7 @@
 #include "shift/gui/camera.h"
 #include "shift/gui/dlss.h"
 #include "shift/gui/drone.h"
+#include "shift/gui/dust_volume.h"
 #include "shift/gui/flex_gpu.h"
 #include "shift/gui/hardware_ray_tracing.h"
 #include "shift/gui/ocean_waves.h"
@@ -172,6 +173,15 @@ public:
    * beside sharp ruts, rather than bilinearly between them as the physics
    * does, which shows the facets of the grid (default true) */
   void set_smooth_terrain(bool smooth);
+  /*! \brief whether the dust that tires and impacts raise is drawn
+   * (default), see Dust */
+  void set_dust_enabled(bool enabled);
+  bool is_dust_enabled() const {
+    return dust_enabled_;
+  }
+  /*! \brief whether the flames of the bangs in an exhaust are drawn
+   * (default), see Flames */
+  void set_flames_enabled(bool enabled);
   /*! \brief draw the particles of SPH soils as one surface over them, as
    * the soil looks, rather than as spheres (default true). The surface is
    * found in screen space: the depths of the spheres seen, smoothed by a
@@ -970,6 +980,13 @@ private:
   float exposure_ = 0.f; /*!< stops, see set_exposure */
   ToneCurve tone_curve_ = ToneCurve::kReinhard;
   bool smooth_terrain_ = true;
+  /*! \brief the dust at the time shown, for the frame */
+  void UpdateDust(QRhiResourceUpdateBatch* batch);
+  bool dust_enabled_ = true;
+  bool flames_enabled_ = true;
+  DustVolume dust_volume_;
+  std::vector<DustParcel> dust_parcels_;
+  double dust_time_ = 0.0;
   bool particle_surface_ = true;
   /*! smooth_terrain_ when the ray tracer's terrains were shaped */
   bool rt_terrain_smooth_ = true;

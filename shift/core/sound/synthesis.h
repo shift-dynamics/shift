@@ -93,8 +93,15 @@ struct EngineVoice {
   /*! a cylinder whose ignition is cut (an ignition cut, as in the flat
    * shift of a dog box) does not fire: its charge, fuel still injected, goes
    * into the hot exhaust, where it burns as a bang with this probability
-   * (with anti-lag, which keeps the exhaust hot, twice it) */
+   * (with anti-lag, which keeps the exhaust hot, twice it); a cut in which
+   * none did bangs as the ignition comes back and lights what is left */
   double misfire_pop = 0.3;
+};
+
+/*! \brief a bang of fuel burnt in the exhaust */
+struct Bang {
+  size_t sample = 0; //!< of the samples rendered
+  double size = 0.0; //!< a share of pop_level, up to 1
 };
 
 /*! \brief the sound of an engine from its speed and load, a physically
@@ -125,10 +132,18 @@ public:
   void Render(size_t n, const double* speed, const double* load, float* out,
               const double* ignition = nullptr);
 
+  /*! \brief the bangs that began in the samples of the last Render */
+  const std::vector<Bang>& get_bangs() const {
+    return bangs_;
+  }
+
   /*! \brief the rate of the cylinders' firings (Hz) at the speed (rad/s) */
   double FiringFrequency(double speed) const;
 
 private:
+  /*! \brief a bang of the size (a share of pop_level) from sample i on */
+  void StartBang(size_t i, double size);
+
   EngineVoice voice_;
   double sample_rate_ = 48000.0;
   Random random_;
@@ -146,6 +161,10 @@ private:
   double last_load_ = 0.0;
   double anti_lag_left_ = 0.0; //!< time of bangs left (s)
   double pop_age_ = 1e9, pop_size_ = 0.0;
+  std::vector<Bang> bangs_;
+  bool cut_ = false;        //!< the ignition is cut
+  bool cut_banged_ = false; //!< with a bang since it was
+  double cut_load_ = 0.0;   //!< the largest load since it was
 };
 
 /*! \brief the parameters of a tire's sound (TireSynthesizer) */
@@ -169,13 +188,30 @@ struct TireVoice {
   double cavity_frequency = 230.0;
   double cavity_q = 8.0;
   double cavity_share = 0.5;
+  /*! on loose stones (stones of Render), in place of the rolling noise and
+   * the squeal of a hard surface: the crunch of stones pressed and pushed
+   * aside, at 50 km/h (Pa at 1 m), rising as the speed squared, the scrub of
+   * stones under a sliding tread at 5 m/s, and the stones thrown against the
+   * wheel arch and the floor, the size of their hits and how many a metre of
+   * rolling throws up. Estimates, not from measurements */
+  double stone_level = 0.45;
+  double scrub_level = 0.9;
+  double hit_level = 2.5;
+  double hits_per_metre = 0.5;
 };
 
 /*! \brief the sound of a tire rolling: the noise of its tread on the
  * texture of the surface (rolling noise), its squeal as it slides, and its
  * impacts on the surface's profile (bumps, joints, pavement markers and their
  * recesses), from the vertical acceleration of the tread as it follows the
- * profile, with the ring of the tire's air cavity */
+ * profile, with the ring of the tire's air cavity.
+ *
+ * On loose stones the sound is that of many small collisions, after Cook's
+ * physically informed stochastic event modeling (PhISEM, Computer Music
+ * Journal 21:3, 1997): stones meet at random times, as often as the tread
+ * rolls over and slides on them, each a short burst that rings in bands of
+ * its own size; below them the rumble of the uneven ground, and above, now
+ * and then, a stone against the wheel arch */
 class TireSynthesizer {
 public:
   TireSynthesizer() {}
@@ -188,10 +224,12 @@ public:
 
   /*! \brief n samples (Pa at 1 m) for, at each sample, the rolling speed
    * (m/s), the load's share of the tire's static load (0 off the ground),
-   * the sliding speed of the tread (m/s) and the vertical acceleration of
-   * the tread (m/s^2) */
+   * the sliding speed of the tread (m/s), the vertical acceleration of
+   * the tread (m/s^2) and the share of loose stones in the surface (0, paved,
+   * to 1, gravel; 0 if null) */
   void Render(size_t n, const double* speed, const double* load,
-              const double* slip, const double* acceleration, float* out);
+              const double* slip, const double* acceleration, float* out,
+              const double* stones = nullptr);
 
 private:
   TireVoice voice_;
@@ -199,6 +237,18 @@ private:
   Random random_;
   Biquad rolling_, rolling2_, squeal_, cavity_, impact_high_;
   double squeal_phase_ = 0.0;
+
+  /*! \brief the sound of the stones at a sample */
+  double Stones(double speed, double contact, double slip);
+  Random stone_random_; //!< apart, so that a paved surface sounds as without
+  Biquad crunch_[3], rumble_, scrub_;
+  double burst_ = 0.0; //!< of the stones' collisions, decaying
+  double unevenness_ = 0.0;
+  struct Hit {
+    double phase = 0.0, frequency = 0.0, level = 0.0, decay = 1.0;
+  };
+  Hit hits_[4];
+  size_t next_hit_ = 0;
 };
 
 /*! \brief writes a mono WAV file of 32-bit floats as samples come, the

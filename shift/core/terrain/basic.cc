@@ -841,6 +841,33 @@ shift::core::terrain::Basic::LocalSoil(double x, double y) const {
   return index >= 0 ? &soils_[index] : nullptr;
 }
 
+const shift::core::environment::SurfaceMaterial*
+shift::core::terrain::Basic::SurfaceMaterialAt(const ksl_vec3_t& point) const {
+  const MaterialMap* map = get_material_map();
+  if(!frame_ || !map) {
+    return nullptr;
+  }
+  double x, y, z;
+  ToLocal(point, x, y, z);
+  const int index = map->MaterialIndex(x, y);
+  return index >= 0 ? map->get_materials()[size_t(index)] : nullptr;
+}
+
+const std::string&
+shift::core::terrain::Basic::SoilNameAt(const ksl_vec3_t& point) const {
+  if(frame_) {
+    double x, y, z;
+    ToLocal(point, x, y, z);
+    if(auto region = dynamic_cast<const Basic*>(RegionAt(x, y))) {
+      const std::string& name = region->SoilNameAt(point);
+      if(!name.empty()) {
+        return name;
+      }
+    }
+  }
+  return get_soil_name();
+}
+
 const shift::core::force_module::SoilProperties*
 shift::core::terrain::Basic::SoilAt(const ksl_vec3_t& point) const {
   if(!frame_) {

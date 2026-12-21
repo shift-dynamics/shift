@@ -214,6 +214,37 @@ TEST(Bushing, TorsionOpposesTheRotation) {
   EXPECT_NEAR(load.lin.x, 0.0, 1e-12);
 }
 
+/* a controller changes the damping as the model runs: a body spinning about z
+keeps its speed while the damping is 0, and from 0.5 s slows as
+exp(-c t / Izz) */
+TEST(Bushing, ControllerSetsTheDamping) {
+  shift::core::Context context;
+  LoadModel(context, "bushing_controlled", "",
+            std::string(R"({"name": "rotor", )") + kInertia + "}",
+            R"({"name": "spin", "type": "revolute",
+                "parent": [["fixed"], "origin"],
+                "child": [["rotor"], "origin"], "axis": [0, 0, 1],
+                "initial_velocity": 2.0})",
+            R"({"type": "bushing", "name": "drag",
+                "frames": [["fixed", "origin"], ["rotor", "origin"]],
+                "damping": [0, 0, 0, 0, 0, 0]}],
+               "controllers": [{"type": "schedule", "name": "c",
+                 "interpolation": "step", "points": [0, 0, 0.5, 0.6],
+                 "targets": ["force_modules/drag/damping/5"]})",
+            R"({"type": "rk4", "time_span": 1.0, "time_step": 0.01})");
+  double before = 0.0, after = 0.0;
+  const size_t q_count = context.get_q_count();
+  context.set_state_observer([&](double t, const std::vector<double>& y) {
+    if(t < 0.495) {
+      before = y[q_count];
+    }
+    after = y[q_count];
+  });
+  context.Simulate();
+  EXPECT_NEAR(before, 2.0, 1e-9);
+  EXPECT_NEAR(after, 2.0 * std::exp(-0.6 * 0.5 / 0.3), 0.02);
+}
+
 /* a body on a vertical slider, hanging on a damped bushing from the fixed
 body: it settles where the bushing carries its weight, z = m g / k */
 TEST(Bushing, HangingBodySettlesUnderItsWeight) {

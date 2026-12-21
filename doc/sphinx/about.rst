@@ -104,6 +104,21 @@ brake calipers; the suspension, steering and driveline are added.
 
 .. raw:: html
 
+    <video src="_static/rally_stage_dust.webm" width="640" controls>
+    </video>
+
+
+A rally driver controller drives the Polo along a gravel forest stage,
+sliding the car through each bend with its heading turned into the bend past
+its direction of travel. For each bend it finds the steady drift of the car
+at the bend's curvature, then steers about that equilibrium to hold the
+target sideslip angle and damp the yaw rate, after the autonomous drifting
+controller of Hindiyeh and Gerdes :cite:`hindiyeh2014`. The dust raised by
+the wheels, the flames from the exhaust on upshifts and the sound of the
+engine and of the tires on loose stones all follow from the simulation.
+
+.. raw:: html
+
     <video src="_static/raptor.webm" width="640" controls>
     </video>
 
@@ -257,6 +272,44 @@ deformable soil model that sinks and shears under the shoes, so the tracks
 leave ruts.
 
 
+Terrain
+*******
+
+.. raw:: html
+
+    <video src="_static/boulder_impact.webm" width="640" controls>
+    </video>
+
+
+Terrain is built from elevation maps, such as survey data of real places, as a
+smooth surface that tires, tracks and other bodies act on. A map of materials
+gives each area of the ground its look and its soil:
+
+* **Appearance.** Each material has a texture, with optional normal,
+  roughness and height maps. The height map drives parallax occlusion mapping,
+  which gives stones and ruts visible depth, and decides which material shows
+  where two meet. Aerial images can be laid over the materials.
+* **Soil and contact properties.** Each soil has its own resistance to
+  sinkage (Bekker), cohesion, internal friction and shear stiffness (Janosi
+  and Hanamoto), which set the support and traction of tires, tracks and tools
+  in contact with the ground. Soils are chosen by name from a table or given
+  by their measured properties.
+* **Deformable soil (SCM).** The soil contact model lowers and raises a grid
+  of nodes under the bodies that press on it. The soil sinks, compacts, shears
+  and is pushed aside into rims, leaving ruts and craters.
+* **Soil as a continuum (SPH).** Smoothed particle hydrodynamics models soil
+  that flows, piles up and is carried by a tool, on the GPU. An SPH soil can
+  fill a region of an SCM terrain, so that its higher cost is spent only where
+  the soil is worked.
+
+In the video, a 320 kg basalt boulder strikes a bed of dry sand at 20 m/s,
+30 degrees below the horizontal, skips off it and comes to rest, leaving a
+crater in the SCM soil at each strike. The viewer draws the sand thrown out
+and the dust raised from the speed and direction of each strike; neither
+affects the motion. The video runs at half speed. See :ref:`soil` and
+:ref:`model-file` for the soils and the terrain types.
+
+
 Granular materials on the GPU
 *****************************
 
@@ -278,6 +331,18 @@ element method computes the contacts between the rocks with Vulkan compute
 shaders on the GPU, and couples the rocks to the bodies of the model: the
 forces of the DEM particles in contact with the probe are transmitted to the
 probe. See :ref:`examples` for the models.
+
+.. raw:: html
+
+    <video src="_static/gravity_cloud.webm" width="640" controls>
+    </video>
+
+
+A ragged cloud of 100,000 rocks collapses under its own gravity over about
+24 hours of simulated time, gathering into a few compact bodies surrounded by
+loose rocks. The gravity between the rocks is summed with a tree on the GPU,
+in which distant groups of rocks act as one, and the discrete element method
+computes the contacts as the rocks collide and settle.
 
 
 Mobility analysis and interactive positioning

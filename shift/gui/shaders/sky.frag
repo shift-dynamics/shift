@@ -49,6 +49,9 @@ vec3 Sky(vec3 d) {
   return color;
 }
 
+#define DUST_BINDING 24
+#include "dust.glsl"
+
 void main() {
   vec4 p = frame.inverse_view_projection * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
   vec3 d = normalize(p.xyz / p.w - frame.camera_position.xyz);
@@ -65,6 +68,8 @@ void main() {
     color = Aerial(c, crossing, color, frame.fog_params, frame.fog_color,
                    WaterSky(HorizonDirection(d)));
   }
+  vec4 dusty = DustBetween(c + d * 1e5);
+  color = color * dusty.a + dusty.rgb;
   color = ToneMap(color, frame.sky_zenith.w, frame.sky_horizon.w);
   out_color = vec4(pow(max(color, vec3(0.0)), vec3(1.0 / 2.2)), 1.0);
 }

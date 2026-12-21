@@ -7,6 +7,7 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "shift/core/parameter/list.h"
@@ -46,7 +47,11 @@ time, so a node with four lower neighbors does not overshoot; a height of
 less than 1e-6 spacing above it is taken as settled. The patches are a wall
 to the erosion: the soil on the rim slides outward, away from the bodies,
 and none slides back under them or into the gaps between their parts until
-they have left. Only the nodes near those changed take part: the patches and
+they have left. Nor does soil rise into a body above the surface, such as the
+side of a wheel or a boulder over the wall of its crater (AddCeiling): it
+flows only into the room under the body, and what a rim has no room for goes
+to the nodes next further out. Otherwise the body would cut away the soil that
+slid into it at each step, and that soil would slide back, without end. Only the nodes near those changed take part: the patches and
 their rims, and the nodes the last pass of erosion moved soil between,
 widened by erosion_iterations nodes; so erosion goes on every interval until
 the slopes settle, also once bodies have left.
@@ -348,6 +353,17 @@ public:
   /*! \brief drop the trials of the previous evaluation, at the start of an
    * evaluation of the forces */
   void ClearTrials();
+
+  /*!
+  @brief a body over node (i, j), at level of it (down from the undisturbed
+  surface, as Node::level), in the evaluation of the forces: the soil that
+  bulldozing moves does not rise above it there. Where several bodies are over
+  a node, the lowest counts. Cleared by ClearTrials; that of the last
+  evaluation before AcceptStep holds until the next
+  */
+  void AddCeiling(long i, long j, double level) {
+    trial_ceilings_.push_back({Key(i, j), level});
+  }
   /*! \brief number of nodes that have changed (not undisturbed) */
   size_t get_changed_node_count() const;
   /*! \brief incremented by each AcceptStep that changes a node, so that a
@@ -414,6 +430,8 @@ private:
     int32_t pressed_slot[kTileSize];
     uint32_t scratch_stamp[kTileSize] = {};
     int32_t scratch_slot[kTileSize];
+    uint32_t ceiling_stamp[kTileSize] = {};
+    double ceiling[kTileSize];
     uint8_t flags[kTileSize] = {};
   };
 
@@ -493,6 +511,9 @@ private:
   /* the nodes in contact since the last bulldozing, and how far each was
   pressed down */
   uint32_t pressed_generation_ = 1;
+  /*! AddCeiling's, of the evaluation in progress and of the accepted step */
+  std::vector<std::pair<long long, double>> trial_ceilings_, ceilings_;
+  uint32_t ceiling_generation_ = 1;
   std::vector<long long> pressed_keys_;
   std::vector<double> pressed_heights_;
   std::vector<double> pressed_sinkages_;
@@ -516,6 +537,9 @@ private:
     bulldoze_visited_, bulldoze_on_rim_, bulldoze_fixed_;
   std::vector<long> bulldoze_window_, bulldoze_next_x_, bulldoze_next_y_;
   std::vector<double> bulldoze_level_, bulldoze_delta_, bulldoze_rise_;
+  std::vector<double> bulldoze_ceiling_;
+  /*! the rings around a patch that soil without room is spread over */
+  static constexpr int kMostRings = 64;
   std::vector<Node*> bulldoze_node_of_;
   /* the undisturbed z and the index of the soil (-1 for none) of each node,
   x fastest; empty for a very large grid */

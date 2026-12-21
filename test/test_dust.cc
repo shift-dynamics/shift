@@ -1,0 +1,260 @@
+/* the dust raised by wheels and impacts (shift::gui::Dust): its amount, the
+ejection speeds of impacts, and its motion */
+
+#include <cmath>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "shift/gui/dust.h"
+
+namespace shift {
+namespace test {
+
+static shift::gui::DustWheel RollingWheel(float speed, float slip) {
+  shift::gui::DustWheel wheel;
+  wheel.contact = true;
+  wheel.normal = ksl_vec3f(0.f, 0.f, -1.f);
+  wheel.axle = ksl_vec3f(0.f, 1.f, 0.f);
+  wheel.velocity = ksl_vec3f(speed, 0.f, 0.f);
+  wheel.slip = ksl_vec3f(-slip, 0.f, 0.f);
+  wheel.load = 3000.f;
+  EXPECT_TRUE(shift::gui::DustGround::Find("gravel", wheel.ground));
+  return wheel;
+}
+
+/* the mass seen: the integral of the extinction of each parcel over its
+particles' area per mass, of fine dust (1/(2650 10e-6 / 3)) */
+static double Extinction(const std::vector<shift::gui::DustParcel>& parcels) {
+  double total = 0.0;
+  for(const auto& p : parcels) {
+    total += p.extinction * std::pow(2.0 * M_PI, 1.5) * std::pow(p.sigma, 3);
+  }
+  return total;
+}
+
+TEST(Dust, Grounds) {
+  shift::gui::DustGround ground;
+  EXPECT_TRUE(shift::gui::DustGround::Find("Wet_Gravel", ground));
+  EXPECT_EQ(ground.silt, 0.f);
+  EXPECT_TRUE(shift::gui::DustGround::Find("asphalt.jpg", ground));
+  EXPECT_EQ(ground.silt, 0.f);
+  EXPECT_TRUE(shift::gui::DustGround::Find("dry_sand", ground));
+  const float sand = ground.silt;
+  EXPECT_TRUE(shift::gui::DustGround::Find("sandy_loam", ground));
+  EXPECT_GT(ground.silt, sand);
+  EXPECT_FALSE(shift::gui::DustGround::Find("checkerboard", ground));
+}
+
+/* AP-42, 13.2.2, equation 1b at 30 mph and 12 percent silt: 6 lb per
+vehicle mile, 1691 g per km, of which a wheel raises a quarter */
+TEST(Dust, RateOfARollingWheel) {
+  auto wheel = RollingWheel(30.f * 0.44704f, 0.f);
+  wheel.ground.silt = 12.f;
+  EXPECT_NEAR(shift::gui::Dust::WheelRate(wheel) / wheel.velocity.x,
+              6.0 * 281.9e-6 / 4.0, 1e-6);
+  /* sliding raises more, off the ground nothing */
+  const float rolling = shift::gui::Dust::WheelRate(wheel);
+  wheel.slip = ksl_vec3f(0.f, 6.f, 0.f);
+  EXPECT_GT(shift::gui::Dust::WheelRate(wheel), 2.f * rolling);
+  wheel.contact = false;
+  EXPECT_EQ(shift::gui::Dust::WheelRate(wheel), 0.f);
+}
+
+/* the same dust however the run is cut into output times, shown in any
+order, and no dust before it is raised */
+TEST(Dust, ShownInAnyOrder) {
+  shift::gui::Dust coarse, fine;
+  coarse.Clear();
+  fine.Clear();
+  for(int k = 0; k <= 400; k++) {
+    auto wheel = RollingWheel(15.f, 2.f);
+    const double t = 0.005 * k;
+    wheel.position = ksl_vec3f(float(15.0 * t), 0.f, 0.f);
+    fine.AddWheel(0, t, wheel);
+    if(k % 4 == 0) {
+      coarse.AddWheel(0, t, wheel);
+    }
+  }
+  EXPECT_NEAR(coarse.get_mass(), fine.get_mass(), 1e-3 * fine.get_mass());
+  std::vector<shift::gui::DustParcel> a, b;
+  fine.At(0.0, a);
+  EXPECT_TRUE(a.empty());
+  fine.At(2.0, a);
+  ASSERT_FALSE(a.empty());
+  fine.At(1.0, b);
+  fine.At(2.0, b);
+  ASSERT_EQ(a.size(), b.size());
+  for(size_t k = 0; k < a.size(); k++) {
+    EXPECT_EQ(a[k].position[0], b[k].position[0]);
+    EXPECT_EQ(a[k].extinction, b[k].extinction);
+    EXPECT_TRUE(std::isfinite(a[k].extinction) && a[k].sigma > 0.f);
+    /* up is -z */
+    EXPECT_LT(a[k].position[2], 2.f * a[k].sigma);
+  }
+  /* parcels left out as the dust spreads leave its amount the same */
+  const double at_stop = Extinction(a);
+  fine.At(6.0, b);
+  EXPECT_LT(b.size(), a.size());
+  EXPECT_GT(Extinction(b), 0.1 * at_stop);
+  EXPECT_LT(Extinction(b), at_stop);
+  fine.At(100.0, b);
+  EXPECT_TRUE(b.empty());
+}
+
+TEST(Dust, EjectaOfAnImpact) {
+  using shift::gui::Dust;
+  /* the crater grows as U^(2 mu / (2 + mu)), mu = 0.45 */
+  const float r1 = Dust::CraterRadius(0.2f, 5.f, 9.81f);
+  const float r2 = Dust::CraterRadius(0.2f, 10.f, 9.81f);
+  EXPECT_NEAR(std::log2(r2 / r1), 0.9 / 2.45, 1e-4);
+  EXPECT_GT(r1, 0.2f);
+  /* fastest at the body, nothing at the rim */
+  EXPECT_GT(Dust::EjectionSpeed(0.2f, 0.2f, 5.f, r1),
+            Dust::EjectionSpeed(0.5f * (0.2f + r1), 0.2f, 5.f, r1));
+  EXPECT_EQ(Dust::EjectionSpeed(r1, 0.2f, 5.f, r1), 0.f);
+
+  shift::gui::DustImpact impact;
+  impact.normal = ksl_vec3f(0.f, 0.f, -1.f);
+  impact.radius = 0.2f;
+  impact.volume = 0.01f;
+  impact.work = 2000.f;
+  EXPECT_TRUE(shift::gui::DustGround::Find("dry_sand", impact.ground));
+  auto highest = [&](float speed, double t) {
+    Dust dust;
+    dust.Clear();
+    impact.speed = speed;
+    dust.AddImpact(0.0, 0.01, impact);
+    std::vector<shift::gui::DustParcel> parcels;
+    dust.At(t, parcels);
+    float top = 0.f;
+    for(const auto& p : parcels) {
+      top = std::max(top, -p.position[2]);
+    }
+    return top;
+  };
+  EXPECT_GT(highest(10.f, 0.2), 1.5f * highest(4.f, 0.2));
+  /* pressed down slowly, the soil is not thrown */
+  EXPECT_LT(Dust::CraterRadius(0.2f, 0.1f, 9.81f), 0.2f);
+}
+
+/* a body that comes at an angle throws more ahead, and farther; straight
+down, as much to each side */
+TEST(Dust, ObliqueImpactThrowsAhead) {
+  using shift::gui::Dust;
+  shift::gui::DustImpact impact;
+  impact.normal = ksl_vec3f(0.f, 0.f, -1.f);
+  impact.radius = 0.2f;
+  impact.volume = 0.03f;
+  impact.work = 2000.f;
+  impact.speed = 10.f;
+  EXPECT_TRUE(shift::gui::DustGround::Find("dry_sand", impact.ground));
+  struct Sides {
+    double ahead = 0.0, behind = 0.0;
+  };
+  auto thrown = [&](const ksl_vec3f_t& velocity) {
+    Dust dust;
+    dust.Clear();
+    impact.velocity = velocity;
+    dust.AddImpact(0.0, 0.01, impact);
+    std::vector<shift::gui::DustParcel> parcels;
+    dust.At(0.15, parcels);
+    Sides sides;
+    for(const auto& p : parcels) {
+      const double amount = p.extinction * std::pow(double(p.sigma), 3);
+      (p.position[1] > 0.f ? sides.ahead : sides.behind) += amount;
+    }
+    return sides;
+  };
+  const Sides straight = thrown(ksl_vec3f(0.f, 0.f, 10.f));
+  EXPECT_NEAR(straight.ahead / straight.behind, 1.0, 0.15);
+  const Sides oblique = thrown(ksl_vec3f(0.f, 17.3f, 10.f));
+  EXPECT_GT(oblique.ahead / oblique.behind, 3.0);
+}
+
+/* more dust than is drawn at once is thinned evenly: the oldest is not left
+out, and the amount does not jump as the number of parcels passes the limit */
+TEST(Dust, ManyParcelsKeepTheAmount) {
+  shift::gui::DustImpact impact;
+  impact.normal = ksl_vec3f(0.f, 0.f, -1.f);
+  impact.radius = 0.3f;
+  impact.volume = 0.1f;
+  impact.work = 2000.f;
+  impact.speed = 8.f;
+  EXPECT_TRUE(shift::gui::DustGround::Find("dry_sand", impact.ground));
+  auto amount = [&impact](int impacts, size_t& count) {
+    shift::gui::Dust dust;
+    dust.Clear();
+    for(int k = 0; k < impacts; k++) {
+      impact.position = ksl_vec3f(100.f * float(k), 0.f, 0.f);
+      dust.AddImpact(0.01 * k, 0.01 * (k + 1), impact);
+    }
+    std::vector<shift::gui::DustParcel> parcels;
+    dust.At(0.01 * impacts + 0.2, parcels);
+    count = parcels.size();
+    float nearest = 1e9f;
+    for(const auto& p : parcels) {
+      nearest = std::min(nearest, std::fabs(p.origin[0]));
+    }
+    EXPECT_LT(nearest, 10.f); /* of the first impact */
+    return Extinction(parcels) / double(impacts);
+  };
+  size_t few = 0, many = 0;
+  const double one = amount(10, few);
+  const double each = amount(60, many);
+  EXPECT_LT(many, size_t(shift::gui::Dust::kMostParcels) + 1);
+  EXPECT_GT(many, size_t(shift::gui::Dust::kMostParcels) / 4);
+  EXPECT_NEAR(each, one, 0.3 * one);
+}
+
+/* settling speeds of quartz in air: Stokes' law for 10 um, about 8 mm/s;
+about 1 m/s for 150 um */
+TEST(Dust, SettlingSpeeds) {
+  EXPECT_NEAR(shift::gui::Dust::SettlingSpeed(10e-6f, 9.81f), 0.008, 0.001);
+  EXPECT_NEAR(shift::gui::Dust::SettlingSpeed(150e-6f, 9.81f), 1.0, 0.2);
+}
+
+/* the eddies neither gather nor spread the dust */
+TEST(Dust, EddiesHaveNoDivergence) {
+  using shift::gui::Dust;
+  const float h = 1e-2f;
+  for(int k = 0; k < 20; k++) {
+    const ksl_vec3f_t p =
+      ksl_vec3f(0.37f * float(k), 1.f - 0.21f * float(k), 0.13f * float(k));
+    float divergence = 0.f, gradient = 0.f;
+    for(int i = 0; i < 3; i++) {
+      ksl_vec3f_t a = p, b = p;
+      a.at[i] -= h;
+      b.at[i] += h;
+      const ksl_vec3f_t u = Dust::Eddies(a), v = Dust::Eddies(b);
+      divergence += (v.at[i] - u.at[i]) / (2.f * h);
+      for(int j = 0; j < 3; j++) {
+        gradient += std::fabs(v.at[j] - u.at[j]) / (2.f * h);
+      }
+    }
+    EXPECT_LT(std::fabs(divergence), 0.01f * gradient + 1e-3f);
+  }
+}
+
+/* the shell of a box holds the box, and cuts its corners nowhere */
+TEST(Dust, ShellHoldsTheBody) {
+  shift::gui::DustShell shell;
+  for(int k = 0; k < 8; k++) {
+    shell.Include(ksl_vec3f(k & 1 ? 2.f : -2.f, k & 2 ? 1.f : -1.f,
+                            k & 4 ? 0.f : -1.5f));
+  }
+  const auto outside = [&](const ksl_vec3f_t& p) {
+    float out = -1e30f;
+    for(int k = 0; k < shift::gui::DustShell::kAxes; k++) {
+      const float c = ksl_dot_vvf(&shift::gui::DustShell::Axis(k), &p);
+      out = std::max(out, std::max(shell.low[k] - c, c - shell.high[k]));
+    }
+    return out;
+  };
+  EXPECT_LT(outside(ksl_vec3f(0.f, 0.f, -0.7f)), -0.5f);
+  EXPECT_NEAR(outside(ksl_vec3f(2.f, 1.f, 0.f)), 0.f, 1e-5f);
+  EXPECT_GT(outside(ksl_vec3f(2.2f, 0.f, -0.7f)), 0.19f);
+}
+
+} // namespace test
+} // namespace shift

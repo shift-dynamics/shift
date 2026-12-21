@@ -391,6 +391,9 @@ bool FluidDifference(ivec2 p, ivec2 step, vec2 size, vec3 x, out vec3 dx) {
 }
 #endif
 
+#define DUST_BINDING 24
+#include "dust.glsl"
+
 void main() {
 #ifdef FLUID
   {
@@ -717,7 +720,8 @@ void main() {
   float n_dot_v = max(dot(n, v), 1e-4);
   vec3 f0 = mix(vec3(0.04), albedo, metallic);
 
-  vec3 sun = frame.sun_color.rgb * frame.sun_direction.w;
+  vec3 sun = frame.sun_color.rgb * frame.sun_direction.w *
+             DustSunlight(world_position);
   vec3 color = DirectLight(n, v, frame.sun_direction.xyz, albedo, metallic,
                            roughness, sun, sun);
   for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
@@ -804,6 +808,8 @@ void main() {
                  frame.fog_params, frame.fog_color,
                  WaterSky(HorizonDirection(world_position -
                                            frame.camera_position.xyz)));
+  vec4 dusty = DustBetween(world_position);
+  color = color * dusty.a + dusty.rgb;
   color = ToneMap(color, frame.sky_zenith.w, frame.sky_horizon.w);
   out_color = vec4(pow(max(color, vec3(0.0)), vec3(1.0 / 2.2)),
                    tint.w > 0.0 ? tint.w : mesh.variation.w);

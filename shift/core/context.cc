@@ -4223,13 +4223,19 @@ void shift::core::Context::CheckElasticBodies() const {
 }
 
 ksl_screw_t shift::core::Context::GetBodyVelocity(int load_index) const {
+  return GetBodyVelocity(load_index, dhva_);
+}
+
+ksl_screw_t
+shift::core::Context::GetBodyVelocity(int load_index,
+                                      const topology::DHVA& dhva) const {
   if(load_index < 0) {
     return ksl_screw(0, 0, 0, 0, 0, 0);
   }
   if(load_index >= static_cast<int>(non_rigid_joint_count_)) {
-    return dhva_.free.v[load_index - non_rigid_joint_count_];
+    return dhva.free.v[load_index - non_rigid_joint_count_];
   }
-  return dhva_.v[load_index];
+  return dhva.v[load_index];
 }
 
 void shift::core::Context::AddBodyLoad(int load_index,

@@ -410,6 +410,9 @@ struct SceneLight {
   float cone_angle = 0.f;       /*!< spot: half angle (rad) */
   float inner_cone_angle = 0.f; /*!< spot: half angle of full light */
   int ies_profile = -1;         /*!< IES: index in Scene::ies_profiles */
+  /*! the light of the flames at a tailpipe (Flames), not of the model: left
+   * out while none burns */
+  bool flame = false;
 };
 
 /*! \brief a mesh drawn with the pose of a body */

@@ -1,0 +1,91 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// the dust along the view (after Wronski, 2014, and Hillaire, 2015): a
+// volume of cells that fans out from the camera, deeper with the distance,
+// each with the light scattered toward the camera between it and the far
+// side of the cell, and the share of light from beyond that passes
+
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "dust_common.glsl"
+layout(rgba16f, binding = 4) uniform writeonly image3D view_cells;
+layout(binding = 5) uniform sampler3D light;
+
+const float kPi = 3.14159265;
+
+float HenyeyGreenstein(float cosine, float g) {
+  float d = 1.0 + g * g - 2.0 * g * cosine;
+  return (1.0 - g * g) / (4.0 * kPi * d * sqrt(d));
+}
+
+// the phase function of irregular mineral dust: most of the light goes on
+// forward (g = 0.7), some comes back
+float Phase(float cosine, float sharpness) {
+  return mix(HenyeyGreenstein(cosine, -0.2 * sharpness),
+             HenyeyGreenstein(cosine, 0.7 * sharpness), 0.85);
+}
+
+void main() {
+  ivec2 column = ivec2(gl_GlobalInvocationID.xy);
+  vec2 ndc = (vec2(column) + 0.5) / vec2(kViewCells.xy) * 2.0 - 1.0;
+  vec3 ray = dust.forward.xyz + ndc.x * dust.right.w * dust.right.xyz +
+             ndc.y * dust.up.w * dust.up.xyz; // 1 along the view
+  float stretch = length(ray);
+  float cosine = dot(ray / stretch, dust.sun.xyz);
+  ivec2 tile = column / kClusterCells;
+  vec3 scattered = vec3(0.0);
+  float through = 1.0;
+  float near = dust.forward.w;
+  for(int k = 0; k < kViewCells.z; k++) {
+    float far = dust.forward.w *
+                exp(dust.depth.x * float(k + 1) / float(kViewCells.z));
+    int z = k / kClusterCells;
+    uvec2 cluster = clusters[tile.x + kViewClusters.x *
+                                        (tile.y + kViewClusters.y * z)];
+    if(cluster.y > 0u && through > 0.002) {
+      float middle = 0.5 * (near + far);
+      vec3 p = dust.camera.xyz + middle * ray;
+      float cell = middle * 2.0 * dust.right.w / float(kViewCells.x);
+      vec3 ground;
+      vec4 d = Density(p, cluster, cell, ground);
+      if(d.w > 0.0) {
+        vec3 c = vec3(dot(dust.light_u.xyz, p) + dust.light_u.w,
+                      dot(dust.light_v.xyz, p) + dust.light_v.w,
+                      dot(dust.light_w.xyz, p) + dust.light_w.w);
+        float above =
+          any(lessThan(c, vec3(0.0))) || any(greaterThan(c, vec3(1.0)))
+            ? 0.0
+            : textureLod(light, c, 0.0).x;
+        // light scattered many times, as orders that each reach deeper and
+        // scatter more evenly than the last (Wrenninge et al., 2013); each
+        // scattering keeps the single-scattering albedo d.rgb of the light,
+        // so that the color of thick dust is deeper than that of a particle
+        vec3 sun = vec3(0.0);
+        vec3 sky = vec3(0.0);
+        vec3 share = d.rgb;
+        float reach = 1.0;
+        float sharpness = 1.0;
+        for(int order = 0; order < 4; order++) {
+          sun += share * Phase(cosine, sharpness) * exp(-reach * above);
+          sky += share;
+          share *= 0.6 * d.rgb;
+          reach *= 0.4;
+          sharpness *= 0.5;
+        }
+        // the light of the sky from above and of the ground from below,
+        // each half of the directions, scattered as often (the orders sum
+        // to 2.176 for dust that absorbs nothing); the ground's is that of
+        // the ground the dust rose from
+        vec3 around = 0.5 * (dust.sky_light.rgb + ground * dust.ground_light.rgb);
+        vec3 source = dust.sun_light.rgb * sun +
+                      around * (sky / 2.176) *
+                        (0.35 + 0.65 * exp(-0.5 * above));
+        float passed = exp(-d.w * (far - near) * stretch);
+        scattered += through * (1.0 - passed) * source;
+        through *= passed;
+      }
+    }
+    imageStore(view_cells, ivec3(column, k), vec4(scattered, through));
+    near = far;
+  }
+}

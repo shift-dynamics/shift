@@ -8,9 +8,13 @@
 #include "shift/core/exception.h"
 #include "shift/core/body/base.h"
 #include "shift/core/force_module/dem.h"
+#include "shift/core/controller/schedule.h"
+#include "shift/core/force_module/soil_contact.h"
+#include "shift/core/force_module/tire/base.h"
 #include "shift/core/geometry/cad.h"
 #include "shift/core/geometry/mesh.h"
 #include "shift/core/integrator/base.h"
+#include "shift/core/sensor/sound.h"
 #include "shift/core/log.h"
 #include "shift/core/light/ies.h"
 #include "shift/core/light/spot.h"
@@ -28,6 +32,7 @@
 #include "ksl/vec3.h"
 
 #include <H5Cpp.h>
+#include <QImage>
 
 #include <algorithm>
 #include <array>
@@ -1911,6 +1916,7 @@ void shift::gui::Simulation::LoadModel(
   for(auto light : context_->get_active_lights()) {
     AddLight(*light, bodies_, scene_, light_sources_);
   }
+  AddFlames();
   scene_.environment = MakeEnvironment(context_->get_environment());
   AddReadouts();
   /* the meshes that glow with the lights */
@@ -1953,7 +1959,7 @@ void shift::gui::Simulation::LoadModel(
       AddDemView(*dem, textures);
     }
   }
-  shown_lights_.assign(light_sources_.size(), 0.f);
+  shown_lights_.assign(scene_.lights.size(), 0.f);
   for(size_t k = 0; k < light_sources_.size(); k++) {
     shown_lights_[k] = scene_.lights[k].intensity;
   }
@@ -1964,6 +1970,7 @@ void shift::gui::Simulation::LoadModel(
   interpolated_.assign(state_size_, 0.0);
   other_dhva_ = context_->get_dhva();
   other_state_.assign(state_size_, 0.0);
+  StartDust();
 
   sound_tracks_.Reset(context_.get());
   context_->set_state_observer(
@@ -2030,6 +2037,9 @@ void shift::gui::Simulation::Observe(double time,
   {
     std::lock_guard<std::mutex> lock(mutex_);
     knot = times_.empty() || time > times_.back();
+    if(knot) {
+      RecordFlames();
+    }
   }
   /* the particles, read from the solver (from the GPU) without the lock; the
   worker alone adds knot points */
@@ -2090,6 +2100,10 @@ void shift::gui::Simulation::Observe(double time,
       }
     }
   }
+  if(knot) {
+    const size_t k = times_.size() - 1;
+    RaiseDust(times_[k > 0 ? k - 1 : 0], time, y.data(), knot_deltas_[k]);
+  }
   const double wall = WallTime() - wall_start_;
   real_time_factor_ = wall > 0.0 ? time / wall : 0.0;
 }
@@ -2141,6 +2155,11 @@ void shift::gui::Simulation::ClearResults() {
   deltas_.clear();
   knot_deltas_.clear();
   particles_.clear();
+  flames_.Clear();
+  if(context_) {
+    dust_.Clear(float(ksl_vec3_l2norm(context_->get_model_parameters()
+                                        .get_gravity())));
+  }
   shown_i0_ = 1;
   shown_i1_ = 0;
   base_delta_ = partial_begin_ = partial_end_ = 0;
@@ -2248,6 +2267,10 @@ void shift::gui::Simulation::ShowTime(double t) {
         shown_lights_[k] = a + float(p) * (b - a);
       }
     }
+    for(size_t k = 0; k < flame_engines_.size(); k++) {
+      shown_lights_[size_t(flame_engines_[k].light)] =
+        flames_.Light(int(k), t);
+    }
     ShowOverlay(t);
     // the particles: those of the knot at or before t
     ShowParticles(long(p >= 1.0 ? i1 : i0));
@@ -2321,6 +2344,410 @@ bool shift::gui::Simulation::BodyPosesAt(double t,
     }
   }
   return true;
+}
+
+// ---------------------------------------------------------------- dust
+
+void shift::gui::Simulation::StartDust() {
+  dust_tires_.clear();
+  dust_bodies_.clear();
+  double mass = 0.0;
+  for(auto* body : bodies_) {
+    if(body != context_->get_fixed_body()) {
+      mass += body->get_inertia().m;
+    }
+  }
+  const double gravity =
+    ksl_vec3_l2norm(context_->get_model_parameters().get_gravity());
+  for(auto module : context_->get_active_force_modules()) {
+    auto tire = dynamic_cast<shift::core::force_module::tire::Base*>(module);
+    if(tire && tire->get_model() && tire->get_wheel_body()) {
+      dust_tires_.push_back(
+        {tire, context_->GetBodyLoadIndex(tire->get_wheel_body()), 0.0});
+      dust_bodies_.push_back({tire->get_wheel_body(),
+                              context_->GetBodyLoadIndex(
+                                tire->get_wheel_body())});
+    }
+    if(auto soil =
+         dynamic_cast<shift::core::force_module::SoilContact*>(module)) {
+      for(auto* body : soil->get_contact_bodies()) {
+        dust_bodies_.push_back({body, context_->GetBodyLoadIndex(body)});
+      }
+    }
+  }
+  for(auto& tire : dust_tires_) {
+    tire.load = mass * gravity / double(dust_tires_.size());
+  }
+  dust_dhva_ = context_->get_dhva();
+  dust_.Clear(float(gravity));
+  FindDustShells();
+}
+
+void shift::gui::Simulation::FindDustShells() {
+  dust_shells_.clear();
+  if(dust_tires_.empty()) {
+    return;
+  }
+  std::map<int, DustShell> shells;
+  for(const auto& instance : scene_.instances) {
+    const SceneMesh& mesh = scene_.meshes[size_t(instance.mesh_index)];
+    if(instance.body_index >= int(bodies_.size()) || mesh.terrain >= 0 ||
+       mesh.deformable ||
+       bodies_[size_t(instance.body_index)] == context_->get_fixed_body()) {
+      continue;
+    }
+    DustShell& shell = shells[instance.body_index];
+    shell.body_index = instance.body_index;
+    for(const auto& vertex : mesh.vertices) {
+      ksl_vec3f_t scaled = {{vertex.position[0], vertex.position[1],
+                             vertex.position[2]}};
+      ksl_vec3f_scale(&scaled, instance.scale);
+      ksl_vec3f_t point;
+      ksl_product_dvf(&instance.placement, &scaled, &point);
+      shell.Include(point);
+    }
+  }
+  /* the body of a car: as high as a seated person, over two wheels or more.
+  Not an axle or a wheel, nor a frame that the dust blows through */
+  for(const auto& [index, shell] : shells) {
+    if(shell.high[2] - shell.low[2] < 0.8f) {
+      continue;
+    }
+    const ksl_SE3_t pose =
+      context_->get_body_origin_pose(bodies_[size_t(index)], dust_dhva_);
+    int wheels = 0;
+    for(const auto& tire : dust_tires_) {
+      if(tire.tire->get_wheel_body() == bodies_[size_t(index)]) {
+        continue;
+      }
+      ksl_vec3_t hub;
+      ksl_product_dinvv(
+        &pose, &dust_dhva_.d[tire.tire->get_wheel_frame_index()].t, &hub);
+      if(hub.x > shell.low[0] - 0.2 && hub.x < shell.high[0] + 0.2 &&
+         hub.y > shell.low[1] - 0.2 && hub.y < shell.high[1] + 0.2) {
+        wheels++;
+      }
+    }
+    if(wheels >= 2) {
+      dust_shells_.push_back(shell);
+    }
+  }
+}
+
+void shift::gui::Simulation::DustShellsAt(
+  const std::vector<ksl_SE3f_t>& bodies,
+  std::vector<std::pair<DustShell, ksl_SE3f_t>>& shells) {
+  for(const auto& shell : dust_shells_) {
+    if(shell.body_index < int(bodies.size())) {
+      shells.push_back({shell, bodies[size_t(shell.body_index)]});
+    }
+  }
+}
+
+// -------------------------------------------------------------- flames
+
+void shift::gui::Simulation::AddFlames() {
+  flame_engines_.clear();
+  for(auto sensor : context_->get_active_sensors()) {
+    auto sound = dynamic_cast<shift::core::sensor::EngineSound*>(sensor);
+    if(!sound || !sound->get_body() || !sound->get_frame()) {
+      continue;
+    }
+    const auto body =
+      std::find(bodies_.begin(), bodies_.end(), sound->get_body());
+    if(body == bodies_.end()) {
+      continue;
+    }
+    FlameEngine engine;
+    engine.sound = sound;
+    engine.body_index = int(body - bodies_.begin());
+    /* the gas leaves backward, along -x of the frame */
+    const ksl_SE3f_t frame = ToPose(*sound->get_frame()->get_d_wrt_origin());
+    engine.pipe = frame.t;
+    engine.axis = frame.R.v0;
+    ksl_vec3f_scale(&engine.axis, -1.f);
+    engine.light = int(scene_.lights.size());
+    SceneLight light;
+    light.flame = true;
+    light.body_index = engine.body_index;
+    light.frame = frame;
+    ksl_axpy_vvf(0.3f, &engine.axis, &light.frame.t);
+    light.diffuse = ksl_vec3f(1.f, 0.5f, 0.16f);
+    light.specular = light.diffuse;
+    light.intensity = 0.f;
+    light.attenuation = ksl_vec3f(0.1f, 0.f, 1.f);
+    scene_.lights.push_back(light);
+    flame_engines_.push_back(engine);
+  }
+}
+
+void shift::gui::Simulation::RecordFlames() {
+  for(size_t k = 0; k < flame_engines_.size(); k++) {
+    for(const auto& bang : flame_engines_[k].sound->get_bangs()) {
+      flames_.Add(int(k), bang.time, bang.size);
+    }
+  }
+}
+
+void shift::gui::Simulation::FlamesAt(double t,
+                                      const std::vector<ksl_SE3f_t>& bodies,
+                                      std::vector<Flame>& flames) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for(size_t k = 0; k < flame_engines_.size(); k++) {
+    const FlameEngine& engine = flame_engines_[k];
+    if(engine.body_index >= int(bodies.size())) {
+      continue;
+    }
+    const ksl_SE3f_t& pose = bodies[size_t(engine.body_index)];
+    ksl_vec3f_t pipe, axis;
+    ksl_product_dvf(&pose, &engine.pipe, &pipe);
+    ksl_product_drvf(&pose.R, &engine.axis, &axis);
+    flames_.At(int(k), t, pipe, axis, flames);
+  }
+}
+
+void shift::gui::Simulation::DustAt(double t,
+                                    std::vector<DustParcel>& parcels) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  dust_.At(t, parcels);
+}
+
+void shift::gui::Simulation::SetReflectance(const std::string& texture,
+                                            const ksl_vec3_t& color,
+                                            DustGround& ground) const {
+  if(texture.empty()) {
+    return;
+  }
+  std::optional<ksl_vec3f_t> mean;
+  {
+    std::lock_guard<std::mutex> lock(texture_means_mutex_);
+    auto it = texture_means_.find(texture);
+    if(it == texture_means_.end()) {
+      /* qrc:/textures/... is built into the viewer, which Qt names
+      :/textures/... */
+      const bool resource = texture.rfind("qrc:/", 0) == 0;
+      QImage image(QString::fromStdString(resource ? texture.substr(3)
+                                                   : texture));
+      if(!image.isNull()) {
+        image = image
+                  .scaled(64, 64, Qt::IgnoreAspectRatio,
+                          Qt::SmoothTransformation)
+                  .convertToFormat(QImage::Format_RGB888);
+        double sum[3] = {0.0, 0.0, 0.0};
+        for(int y = 0; y < image.height(); y++) {
+          const uchar* row = image.constScanLine(y);
+          for(int x = 0; x < image.width(); x++) {
+            for(int k = 0; k < 3; k++) {
+              const double c = row[3 * x + k] / 255.0;
+              sum[k] += c <= 0.04045 ? c / 12.92
+                                     : std::pow((c + 0.055) / 1.055, 2.4);
+            }
+          }
+        }
+        const double n = double(image.width()) * double(image.height());
+        mean = ksl_vec3f(float(sum[0] / n), float(sum[1] / n),
+                         float(sum[2] / n));
+      }
+      it = texture_means_.emplace(texture, mean).first;
+    }
+    mean = it->second;
+  }
+  if(!mean) {
+    return;
+  }
+  for(int k = 0; k < 3; k++) {
+    ground.reflectance.at[k] = mean->at[k] * float(color.at[k]);
+  }
+  ground.color = DustGround::Albedo(ground.reflectance);
+}
+
+shift::gui::DustGround
+shift::gui::Simulation::GroundAt(const ksl_vec3_t& point) const {
+  DustGround ground;
+  for(auto* top : context_->get_active_terrain()) {
+    auto terrain = dynamic_cast<const shift::core::terrain::Basic*>(top);
+    if(!terrain || !terrain->SurfaceMaterialAt(point)) {
+      if(terrain && (DustGround::Find(terrain->SoilNameAt(point), ground) ||
+                     DustGround::Find(std::filesystem::path(
+                                        terrain->get_texture_path())
+                                        .filename()
+                                        .string(),
+                                      ground))) {
+        SetReflectance(terrain->get_texture_path(), ksl_vec3(1.0, 1.0, 1.0),
+                       ground);
+        return ground;
+      }
+      continue;
+    }
+    const auto* material = terrain->SurfaceMaterialAt(point);
+    if(DustGround::Find(material->get_name(), ground) ||
+       DustGround::Find(material->get_label(), ground)) {
+      SetReflectance(material->get_texture_path(), material->get_color(),
+                     ground);
+      return ground;
+    }
+    return DustGround();
+  }
+  return ground;
+}
+
+void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
+                                       size_t first) {
+  const auto to_float = [](const ksl_vec3_t& v) {
+    return ksl_vec3f(float(v.x), float(v.y), float(v.z));
+  };
+  if(!dust_bodies_.empty()) {
+    context_->UpdateDHVA(dust_dhva_, y, y + context_->get_q_count());
+    context_->UpdateFreeDV(dust_dhva_, y + context_->get_free_state_offset());
+  }
+  for(size_t i = 0; i < dust_tires_.size(); i++) {
+    const DustTire& tire = dust_tires_[i];
+    DustWheel wheel;
+    const ksl_SE3_t hub = dust_dhva_.d[tire.tire->get_wheel_frame_index()];
+    const double radius = tire.tire->get_model()->get_unloaded_radius();
+    /* the ground under the wheel: that the context's terrains hold now, the
+    ruts of a deformable one only while it is computed */
+    ksl_vec3_t surface, down;
+    bool found = false;
+    for(auto terrain : context_->get_active_terrain()) {
+      if((found = terrain->Query(hub.t, surface, down))) {
+        break;
+      }
+    }
+    if(found) {
+      ksl_vec3_t to_hub;
+      ksl_subtract_vv(&hub.t, &surface, &to_hub);
+      const double height = -ksl_dot_vv(&to_hub, &down);
+      wheel.contact = height < radius && height > 0.0;
+      ksl_vec3_t contact = hub.t;
+      ksl_axpy_vv(height, &down, &contact);
+      const ksl_screw_t twist =
+        context_->GetBodyVelocity(tire.load_index, dust_dhva_);
+      ksl_vec3_t velocity, tread;
+      ksl_cross_vv(&twist.ang, &hub.t, &velocity);
+      ksl_axpy_vv(1.0, &twist.lin, &velocity);
+      ksl_cross_vv(&twist.ang, &contact, &tread);
+      ksl_axpy_vv(1.0, &twist.lin, &tread);
+      /* along the ground */
+      ksl_axpy_vv(-ksl_dot_vv(&tread, &down), &down, &tread);
+      wheel.position = to_float(contact);
+      wheel.normal = to_float(down);
+      ksl_vec3f_scale(&wheel.normal, -1.f);
+      wheel.axle = to_float(hub.R.v1);
+      wheel.velocity = to_float(velocity);
+      wheel.slip = to_float(tread);
+      const double half = tire.tire->get_model()->get_half_width();
+      wheel.width = half > 0.0 ? float(2.0 * half) : 0.2f;
+      wheel.load = float(tire.load);
+      if(wheel.contact) {
+        wheel.ground = GroundAt(contact);
+      }
+    }
+    dust_.AddWheel(int(i), t, wheel);
+  }
+
+  /* the soil of deformable terrains pressed down, in patches of nodes next
+  to each other */
+  if(!(t > t0) || first >= deltas_.size()) {
+    return;
+  }
+  for(size_t v = 0; v < scm_views_.size(); v++) {
+    const ScmView& view = scm_views_[v];
+    const auto& scm = *view.scm;
+    std::map<int32_t, std::pair<float, float>> pressed;
+    for(size_t k = first; k < deltas_.size(); k++) {
+      const LevelDelta& d = deltas_[k];
+      if(size_t(d.view) == v && d.after > std::max(d.before, 0.f)) {
+        pressed[d.index] = {std::max(d.before, 0.f), d.after};
+      }
+    }
+    const double cell = scm.get_spacing() * scm.get_spacing();
+    /* a node's level is where its soil springs back to: the body pressed
+    it deeper */
+    const double spring =
+      1.0 / std::max(1.0 - 1.0 / scm.get_unloading_ratio(), 1e-3);
+    while(!pressed.empty()) {
+      std::vector<int32_t> open = {pressed.begin()->first};
+      std::vector<std::pair<int32_t, std::pair<float, float>>> patch = {
+        *pressed.begin()};
+      pressed.erase(pressed.begin());
+      while(!open.empty()) {
+        const long n = open.back();
+        open.pop_back();
+        const long i = n % view.nx, j = n / view.nx;
+        for(long dj = -1; dj <= 1; dj++) {
+          for(long di = -1; di <= 1; di++) {
+            if(!scm.is_node(i + di, j + dj)) {
+              continue;
+            }
+            const auto next =
+              pressed.find(int32_t((j + dj) * view.nx + i + di));
+            if(next != pressed.end()) {
+              open.push_back(next->first);
+              patch.push_back(*next);
+              pressed.erase(next);
+            }
+          }
+        }
+      }
+      DustImpact impact;
+      const double area = cell * double(patch.size());
+      const double radius = std::sqrt(area / M_PI);
+      double volume = 0.0, work = 0.0;
+      ksl_vec3_t middle = {{0.0, 0.0, 0.0}};
+      for(const auto& [index, levels] : patch) {
+        const long i = index % view.nx, j = index / view.nx;
+        const double sink = spring * (levels.second - levels.first);
+        volume += sink * cell;
+        if(const auto* soil = scm.NodeSoil(i, j)) {
+          work += soil->Pressure(2.0 * radius, spring * levels.second) *
+                  sink * cell;
+        }
+        const ksl_vec3_t node = {
+          {scm.NodeX(i), scm.NodeY(j), scm.UndisturbedZ(i, j)}};
+        ksl_axpy_vv(1.0 / double(patch.size()), &node, &middle);
+      }
+      ksl_vec3_t point, up;
+      ksl_product_dv(&scm.get_pose(), &middle, &point);
+      const ksl_vec3_t axis = {{0.0, 0.0, -1.0}}; /* z down */
+      ksl_product_drv(&scm.get_pose().R, &axis, &up);
+      impact.position = to_float(point);
+      impact.normal = to_float(up);
+      impact.radius = float(radius);
+      /* the mean over the patch: a node that the body slides onto goes to its
+      depth at once, however slowly the body sinks */
+      const double sinking = volume / (area * (t - t0));
+      /* but no faster than the nearest body moves into the soil: soil that
+      slides back under a body at rest (bulldozing) is pressed down again at
+      each step, which throws nothing */
+      double nearest = 1e30, pressing = 0.0;
+      ksl_vec3_t striking = {{0.0, 0.0, 0.0}};
+      for(const auto& [body, load_index] : dust_bodies_) {
+        const ksl_SE3_t pose =
+          context_->get_body_origin_pose(body, dust_dhva_);
+        ksl_vec3_t apart = pose.t;
+        ksl_axpy_vv(-1.0, &point, &apart);
+        const double distance = ksl_vec3_l2norm(&apart);
+        if(distance < nearest) {
+          nearest = distance;
+          const ksl_screw_t twist =
+            context_->GetBodyVelocity(load_index, dust_dhva_);
+          ksl_vec3_t velocity;
+          ksl_cross_vv(&twist.ang, &point, &velocity);
+          ksl_axpy_vv(1.0, &twist.lin, &velocity);
+          pressing = std::max(-ksl_dot_vv(&velocity, &up), 0.0);
+          striking = velocity;
+        }
+      }
+      const double share = std::min(pressing / std::max(sinking, 1e-9), 1.0);
+      impact.speed = float(share * sinking);
+      impact.volume = float(share * volume);
+      impact.work = float(share * work);
+      impact.velocity = to_float(striking);
+      impact.ground = GroundAt(point);
+      dust_.AddImpact(t0, t, impact);
+    }
+  }
 }
 
 static shift::gui::OverlayText
@@ -2406,6 +2833,9 @@ void shift::gui::Simulation::ShowOverlay(double t) {
 void shift::gui::Simulation::ShowContextState() {
   for(size_t k = 0; k < light_sources_.size(); k++) {
     shown_lights_[k] = float(light_sources_[k]->get_intensity());
+  }
+  for(const auto& engine : flame_engines_) {
+    shown_lights_[size_t(engine.light)] = 0.f;
   }
   /* the readouts of the outputs as the context last computed them */
   double time = 0.0, delta_t = 0.0;
@@ -3918,6 +4348,97 @@ static hsize_t Rows(const H5::DataSet& dataset) {
   return dims[0];
 }
 
+void shift::gui::Simulation::RecordLogSounds(
+  H5::H5File& file, const std::vector<double>& times,
+  const std::vector<double>& states) {
+  std::vector<shift::core::sensor::Sound*> sounds;
+  for(auto sensor : context_->get_active_sensors()) {
+    if(auto sound = dynamic_cast<shift::core::sensor::Sound*>(sensor)) {
+      sounds.push_back(sound);
+    }
+  }
+  const size_t rows = times.size();
+  if(sounds.empty() || rows < 2) {
+    return;
+  }
+  /* the outputs the sounds read, each the column the log has of it and its
+  value at the row */
+  struct Column {
+    std::vector<double> values;
+    double value = 0.0;
+  };
+  std::map<std::string, Column> columns;
+  size_t row = 0;
+  const auto find = [&](const std::string& kind, const std::string& component,
+                        const std::string& output) -> const double* {
+    const std::string group = "/" + kind + "/" + component;
+    const std::string path = group + "/" + output;
+    auto column = columns.find(path);
+    if(column == columns.end()) {
+      column = columns.emplace(path, Column()).first;
+      if(file.nameExists("/" + kind) && file.nameExists(group) &&
+         file.nameExists(path)) {
+        H5::DataSet dataset = file.openDataSet(path);
+        std::vector<double> values(Rows(dataset));
+        if(values.size() >= rows) {
+          dataset.read(values.data(), H5::PredType::NATIVE_DOUBLE);
+          column->second.values = std::move(values);
+          column->second.value = column->second.values[row];
+        }
+      }
+    }
+    return column->second.values.empty() ? nullptr : &column->second.value;
+  };
+  std::vector<shift::core::force_module::tire::Base*> tires;
+  for(auto module : context_->get_active_force_modules()) {
+    if(auto tire =
+         dynamic_cast<shift::core::force_module::tire::Base*>(module)) {
+      tires.push_back(tire);
+    }
+  }
+  for(auto sound : sounds) {
+    sound->set_output_finder(find);
+  }
+  try {
+    for(size_t r = 0; r < rows; r++) {
+      if(r > 0 && !(times[r] > times[r - 1])) {
+        continue;
+      }
+      if(r % 64 == 0) {
+        ReportLoad("Making the sound", int(r), int(rows));
+      }
+      row = r;
+      for(auto& [path, column] : columns) {
+        if(!column.values.empty()) {
+          column.value = column.values[r];
+        }
+      }
+      std::copy_n(states.begin() + long(r * state_size_), state_size_,
+                  context_->get_q().data());
+      context_->UpdateDHVA();
+      for(auto tire : tires) {
+        tire->FindContact();
+      }
+      for(auto sound : sounds) {
+        sound->UpdateOutputs(times[r], states.data() + r * state_size_);
+      }
+      sound_tracks_.Append(times[r]);
+      std::lock_guard<std::mutex> lock(mutex_);
+      RecordFlames();
+    }
+  } catch(const shift::core::Exception& e) {
+    /* a log without what a sound needs plays without sound */
+    SHIFT_WARNING("Log " + filename_ + ": no sound: " + e.what());
+    sound_tracks_.Clear();
+  }
+  for(auto sound : sounds) {
+    sound->set_output_finder({});
+  }
+  std::copy(initial_state_.begin(), initial_state_.end(),
+            context_->get_q().data());
+  context_->UpdateDHVA();
+}
+
 void shift::gui::Simulation::LoadLog(const std::string& filename) {
   ReportLoad("Unpacking the log");
   std::string error_prefix = "Log " + filename + ": ";
@@ -4156,6 +4677,32 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       }
     }
 
+    /* the intensity of each light that a schedule or a map sets, which is
+    the controller's value; empty for one that stays as the model has it */
+    std::vector<std::vector<double>> light_columns(light_sources_.size());
+    for(auto controller : context_->get_active_controllers()) {
+      auto schedule =
+        dynamic_cast<const shift::core::controller::Schedule*>(controller);
+      if(!schedule) {
+        continue;
+      }
+      const std::string group =
+        "/controllers/" + schedule->FullyQualifiedName(schedule->get_name());
+      for(size_t k = 0; k < light_sources_.size(); k++) {
+        if(!schedule->Sets(light_sources_[k]->get_intensity_input()) ||
+           !file.nameExists("/controllers") || !file.nameExists(group) ||
+           !file.nameExists(group + "/value")) {
+          continue;
+        }
+        H5::DataSet dataset = file.openDataSet(group + "/value");
+        std::vector<double> column(Rows(dataset));
+        if(column.size() >= rows && rows > 0) {
+          dataset.read(column.data(), H5::PredType::NATIVE_DOUBLE);
+          light_columns[k] = std::move(column);
+        }
+      }
+    }
+
     /* the particles of the DEMs, row by row; a log older than their logging
     holds none, and they are shown as the model placed them */
     struct DemRows {
@@ -4217,6 +4764,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       dataset.read(values, type, memory_space, file_space);
     };
 
+    RecordLogSounds(file, times, states);
     if(logged_particles) {
       ReportLoad("Reading the particles");
     }
@@ -4257,9 +4805,11 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       states_.insert(states_.end(), states.begin() + r * state_size_,
                      states.begin() + (r + 1) * state_size_);
       knot_deltas_.push_back(deltas_.size());
-      // a log holds no lights: they stay as the model starts them
+      // the lights as their controllers set them, else as the model has them
       for(size_t k = 0; k < light_sources_.size(); k++) {
-        light_values_.push_back(scene_.lights[k].intensity);
+        light_values_.push_back(light_columns[k].empty()
+                                  ? scene_.lights[k].intensity
+                                  : float(light_columns[k][r]));
       }
       // the outputs of the readouts, as the log recorded them
       for(size_t k = 0; k < overlay_value_count_; k++) {
@@ -4286,6 +4836,9 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
           }
         }
       }
+      const size_t k = times_.size() - 1;
+      RaiseDust(times_[k > 0 ? k - 1 : 0], times_[k],
+                states_.data() + k * state_size_, knot_deltas_[k]);
     }
   } catch(H5::Exception& e) {
     throw shift::core::Exception(error_prefix + e.getDetailMsg());

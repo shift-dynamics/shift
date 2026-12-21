@@ -133,3 +133,49 @@ TEST(Sound, TireImpactRings) {
   EXPECT_GT(early, 0.1);
   EXPECT_LT(late, 1e-3 * early);
 }
+
+/* a cut too short for a misfire to burn bangs as the ignition comes back, so
+that every shift up of a dog box is heard, and the bangs are told */
+TEST(Sound, EveryIgnitionCutBangs) {
+  shift::core::sound::EngineVoice voice;
+  voice.misfire_pop = 0.0;
+  const size_t n = 4000;
+  std::vector<double> w(n, 400.0), full(n, 1.0), ignition(n, 1.0);
+  for(size_t i = 1600; i < 2100; i++) {
+    ignition[i] = 0.0;
+  }
+  std::vector<float> a(n);
+  shift::core::sound::EngineSynthesizer engine(voice, 16000.0);
+  engine.Render(n, w.data(), full.data(), a.data(), ignition.data());
+  ASSERT_EQ(engine.get_bangs().size(), 1u);
+  EXPECT_EQ(engine.get_bangs()[0].sample, 2100u);
+  EXPECT_GT(engine.get_bangs()[0].size, 0.5);
+  /* and none without fuel */
+  std::vector<double> none(n, 0.0);
+  engine.Configure(voice, 16000.0);
+  engine.Render(n, w.data(), none.data(), a.data(), ignition.data());
+  EXPECT_TRUE(engine.get_bangs().empty());
+}
+
+/* gravel is louder than a paved road, louder still as the tire slides, and
+silent under a tire that is in the air or at rest */
+TEST(Sound, TireOnGravel) {
+  shift::core::sound::TireVoice voice;
+  const size_t n = 16000;
+  const auto level = [&](double v, double contact, double sliding,
+                         double stones) {
+    std::vector<double> speed(n, v), load(n, contact), slip(n, sliding),
+      none(n, 0.0), share(n, stones);
+    std::vector<float> out(n);
+    shift::core::sound::TireSynthesizer tire(voice, 32000.0);
+    tire.Render(n, speed.data(), load.data(), slip.data(), none.data(),
+                out.data(), share.data());
+    return Rms(out, 1000);
+  };
+  const double gravel = level(20.0, 1.0, 0.0, 1.0);
+  EXPECT_GT(gravel, 2.0 * level(20.0, 1.0, 0.0, 0.0));
+  EXPECT_GT(level(20.0, 1.0, 5.0, 1.0), 1.15 * gravel);
+  EXPECT_LT(gravel, 5.0);
+  EXPECT_LT(level(20.0, 0.0, 0.0, 1.0), 1e-6);
+  EXPECT_LT(level(0.0, 1.0, 0.0, 1.0), 1e-6);
+}

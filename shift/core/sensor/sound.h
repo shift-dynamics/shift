@@ -2,6 +2,7 @@
 #define SHIFT_SENSOR_SOUND_H_
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -79,6 +80,20 @@ public:
   double get_sample_rate() const {
     return sample_rate_;
   }
+
+  /*! \brief where the output of a component is kept (its kind, its name as
+   * the loggers write it, and the output), null if nowhere */
+  using OutputFinder = std::function<const double*(
+    const std::string& kind, const std::string& component,
+    const std::string& output)>;
+  /*! \brief read the outputs of other components where find has them
+   * instead of in the model: the sound of a recorded run, whose outputs are
+   * read from its log. Nothing is written to file then. An empty find goes
+   * back to the model; either way the sound starts again */
+  void set_output_finder(OutputFinder find) {
+    find_ = std::move(find);
+    started_ = false;
+  }
   const ksl_vec3_t& get_position() const {
     return position_;
   }
@@ -107,9 +122,13 @@ protected:
 
   /*! \brief where the output key of the component (a force module, a
    * controller or a sensor, by name as the loggers find it) is kept; throws
-   * if there is none. what names the parameter, for the message */
+   * if there is none. what names the parameter, for the message. With
+   * set_output_finder, null for an output the recording does not hold */
   const double* FindOutput(const std::vector<std::string>& pair,
                            const std::string& what) const;
+  bool has_output_finder() const {
+    return bool(find_);
+  }
 
   /*! \brief the prefix of the sensor's messages */
   std::string Prefix() const {
@@ -119,11 +138,13 @@ protected:
   double sample_rate_ = 32000.0;
   std::vector<float> samples_;
 
+  body::Base* body_ = nullptr;
+  shift::core::Frame* frame_ = nullptr;
+
 private:
   std::vector<std::string> body_frame_pair_;
   std::string file_;
-  body::Base* body_ = nullptr;
-  shift::core::Frame* frame_ = nullptr;
+  OutputFinder find_;
   int64_t first_sample_ = 0;
   int64_t next_sample_ = 0;
   double last_time_ = 0.0;
@@ -170,6 +191,24 @@ public:
 
   void Connect() override;
 
+  /*! \brief a bang in the exhaust (sound::Bang) */
+  struct Bang {
+    double time = 0.0; //!< s
+    double size = 0.0; //!< a share of pop_level, up to 1
+  };
+  /*! \brief the bangs since the last output: the viewer draws the flames
+   * of the fuel at the tailpipe by them */
+  const std::vector<Bang>& get_bangs() const {
+    return bangs_;
+  }
+  /*! \brief the body and the frame the sound comes from, the tailpipe */
+  body::Base* get_body() const {
+    return body_;
+  }
+  const shift::core::Frame* get_frame() const {
+    return frame_;
+  }
+
 protected:
   void DeclareParameters() override;
   void Synthesize(double t0, double t1, int64_t first_sample,
@@ -177,6 +216,7 @@ protected:
   void Restart(double t) override;
 
 private:
+  std::vector<Bang> bangs_;
   std::vector<std::string> speed_pair_, load_pair_, ignition_pair_,
     cut_time_pair_;
   const double* speed_ = nullptr;

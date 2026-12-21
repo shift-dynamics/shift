@@ -41,7 +41,8 @@ void shift::core::force_module::Bushing::DeclareParameters() {
                    "6 m numbers (diagonal) or (6 m)^2 (full matrix, row by "
                    "row); optional, default zero",
                    false)
-    .set_row_dim(-1);
+    .set_row_dim(-1)
+    .set_runtime();
   DeclareParameter("stiffness_file", &stiffness_file_,
                    "text file of the full stiffness matrix, row by row; in "
                    "place of stiffness",
@@ -233,8 +234,16 @@ void shift::core::force_module::Bushing::UpdateOutputs(double t,
 
 void shift::core::force_module::Bushing::Compute(const double* y, double* dy) {
   Measure();
-  /* f = -K x - C v + preload */
   const size_t n = 6 * pairs_.size();
+  /* the damping as given, which a controller may change as the model runs */
+  if(damping_values_.size() == n) {
+    for(size_t k = 0; k < n; k++) {
+      damping_[k * n + k] = damping_values_[k];
+    }
+  } else if(damping_values_.size() == n * n) {
+    damping_ = damping_values_;
+  }
+  /* f = -K x - C v + preload */
   for(size_t r = 0; r < n; r++) {
     double sum = preload_[r];
     const double* k_row = stiffness_.data() + r * n;

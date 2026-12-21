@@ -391,6 +391,12 @@ void shift::gui::Workspace::InitializeMenus() {
   smooth_terrain_action_ = toggle(true);
   connect(smooth_terrain_action_, &QAction::toggled, viewport_,
           &Viewport::set_smooth_terrain);
+  dust_action_ = toggle(true);
+  connect(dust_action_, &QAction::toggled, viewport_,
+          &Viewport::set_dust_enabled);
+  flames_action_ = toggle(true);
+  connect(flames_action_, &QAction::toggled, viewport_,
+          &Viewport::set_flames_enabled);
   particle_surface_action_ = toggle(true);
   connect(particle_surface_action_, &QAction::toggled, viewport_,
           &Viewport::set_particle_surface);
@@ -2151,6 +2157,14 @@ void shift::gui::Workspace::set_ray_reconstruction(bool enabled) {
   viewport_->set_dlss_offscreen(true);
 }
 
+void shift::gui::Workspace::set_dust_shown(bool shown) {
+  dust_action_->setChecked(shown);
+}
+
+void shift::gui::Workspace::set_flames_shown(bool shown) {
+  flames_action_->setChecked(shown);
+}
+
 void shift::gui::Workspace::set_motion_blur(Viewport::MotionBlur blur) {
   settings_.set_motion_blur(int(blur));
   viewport_->set_motion_blur(blur);
@@ -3136,6 +3150,8 @@ void shift::gui::Workspace::ApplySettings() {
     static_cast<Viewport::MotionBlur>(settings_.get_motion_blur()));
   viewport_->set_shutter_angle(float(settings_.get_shutter_angle()));
   smooth_terrain_action_->setChecked(settings_.is_smooth_terrain());
+  dust_action_->setChecked(settings_.is_dust_shown());
+  flames_action_->setChecked(settings_.is_flames_shown());
   particle_surface_action_->setChecked(settings_.is_soil_surface());
 }
 
@@ -3294,6 +3310,17 @@ void shift::gui::Workspace::SettingsDialog() {
                              "through its nodes; unchecked, bilinear between "
                              "them as the soil models see it");
   scene->addRow(smooth_terrain);
+  auto* dust = new QCheckBox("Dust");
+  dust->setChecked(dust_action_->isChecked());
+  dust->setToolTip("draw the dust that tires raise on loose ground, and "
+                   "bodies that strike deformable terrain; it does not act "
+                   "on the bodies");
+  scene->addRow(dust);
+  auto* flames = new QCheckBox("Exhaust flames");
+  flames->setChecked(flames_action_->isChecked());
+  flames->setToolTip("draw the flames of the bangs in the exhaust of an "
+                     "engine with a sound (engine_sound)");
+  scene->addRow(flames);
   auto* soil_surface = new QCheckBox("SPH soil as a surface");
   soil_surface->setChecked(particle_surface_action_->isChecked());
   soil_surface->setToolTip("draw SPH soil as one surface over its "
@@ -3632,7 +3659,7 @@ void shift::gui::Workspace::SettingsDialog() {
   auto preview = [this, frame_scale, joint_thickness, lod_tolerance,
                   render_scale, output_scale, &joint_color, dlss, dlss_mode,
                   denoiser, tone, exposure, motion_blur, shutter_angle,
-                  smooth_terrain, soil_surface] {
+                  smooth_terrain, dust, flames, soil_surface] {
     viewport_->set_frame_axes_scale(float(frame_scale->value()));
     viewport_->set_joint_thickness(float(joint_thickness->value()));
     viewport_->set_lod_tolerance(float(lod_tolerance->value()));
@@ -3656,6 +3683,8 @@ void shift::gui::Workspace::SettingsDialog() {
       static_cast<Viewport::MotionBlur>(motion_blur->currentData().toInt()));
     viewport_->set_shutter_angle(float(shutter_angle->value()));
     smooth_terrain_action_->setChecked(smooth_terrain->isChecked());
+    dust_action_->setChecked(dust->isChecked());
+    flames_action_->setChecked(flames->isChecked());
     particle_surface_action_->setChecked(soil_surface->isChecked());
   };
   connect(frame_scale, &QDoubleSpinBox::valueChanged, &dialog, preview);
@@ -3672,6 +3701,8 @@ void shift::gui::Workspace::SettingsDialog() {
   connect(motion_blur, &QComboBox::currentIndexChanged, &dialog, preview);
   connect(shutter_angle, &QDoubleSpinBox::valueChanged, &dialog, preview);
   connect(smooth_terrain, &QCheckBox::toggled, &dialog, preview);
+  connect(dust, &QCheckBox::toggled, &dialog, preview);
+  connect(flames, &QCheckBox::toggled, &dialog, preview);
   connect(soil_surface, &QCheckBox::toggled, &dialog, preview);
   connect(color_button, &QPushButton::clicked, &dialog, [&] {
     const QColor color =
@@ -3774,6 +3805,8 @@ void shift::gui::Workspace::SettingsDialog() {
   settings_.set_motion_blur(motion_blur->currentData().toInt());
   settings_.set_shutter_angle(shutter_angle->value());
   settings_.set_smooth_terrain(smooth_terrain->isChecked());
+  settings_.set_dust_shown(dust->isChecked());
+  settings_.set_flames_shown(flames->isChecked());
   settings_.set_soil_surface(soil_surface->isChecked());
   settings_.set_deformation_scale(deformation->value());
   settings_.set_flex_mesh_surface(flex_toggles[0].box->isChecked());

@@ -314,12 +314,16 @@ bool shift::gui::Settings::Load(const std::string& path, std::string* error) {
     return true;
   };
   bool smooth_terrain = true;
+  bool dust = true;
+  bool flames = true;
   bool soil_surface = true;
   bool flex_mesh_surface = false;
   bool flex_element_edges = false;
   bool flex_constrained_nodes = false;
   bool flex_stresses = false;
   if(!boolean("smooth_terrain", smooth_terrain) ||
+     !boolean("dust", dust) ||
+     !boolean("flames", flames) ||
      !boolean("soil_surface", soil_surface) ||
      !boolean("mesh_surface", flex_mesh_surface) ||
      !boolean("element_edges", flex_element_edges) ||
@@ -344,6 +348,8 @@ bool shift::gui::Settings::Load(const std::string& path, std::string* error) {
   motion_blur_ = motion_blur;
   shutter_angle_ = shutter_angle;
   smooth_terrain_ = smooth_terrain;
+  dust_ = dust;
+  flames_ = flames;
   soil_surface_ = soil_surface;
   flex_mesh_surface_ = flex_mesh_surface;
   flex_element_edges_ = flex_element_edges;
@@ -410,6 +416,8 @@ bool shift::gui::Settings::Save(const std::string& path,
                                          : "shutter");
   put("shutter_angle", shutter_angle_);
   put("smooth_terrain", smooth_terrain_);
+  put("dust", dust_);
+  put("flames", flames_);
   put("soil_surface", soil_surface_);
   put("deformation_scale", deformation_scale_);
   put("mesh_surface", flex_mesh_surface_);

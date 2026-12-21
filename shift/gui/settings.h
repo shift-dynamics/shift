@@ -275,6 +275,22 @@ public:
   void set_smooth_terrain(bool smooth) {
     smooth_terrain_ = smooth;
   }
+
+  /*! \brief whether dust is drawn (default true); "dust" in the file */
+  bool is_dust_shown() const {
+    return dust_;
+  }
+  void set_dust_shown(bool shown) {
+    dust_ = shown;
+  }
+  /*! \brief whether exhaust flames are drawn (default true); "flames" in
+   * the file */
+  bool is_flames_shown() const {
+    return flames_;
+  }
+  void set_flames_shown(bool shown) {
+    flames_ = shown;
+  }
   /*! \brief whether SPH soil is drawn as one surface over its particles
    * (default true); "soil_surface" in the file */
   bool is_soil_surface() const {
@@ -338,6 +354,8 @@ private:
   int motion_blur_ = 0;
   double shutter_angle_ = 180.0;
   bool smooth_terrain_ = true;
+  bool dust_ = true;
+  bool flames_ = true;
   bool soil_surface_ = true;
   double lod_tolerance_ = kDefaultLodTolerance;
   double export_lod_tolerance_ = kDefaultExportLodTolerance;

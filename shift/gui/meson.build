@@ -96,7 +96,7 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                   'mesh_points.vert', 'mesh_points.frag', 'spider.frag',
                   'flex_deform.comp', 'flex_normals.comp', 'flex_peak.comp',
                   'flex_refit.comp',
-                  'flex_field.comp']
+                  'flex_field.comp', 'dust_light.comp', 'dust_view.comp']
   shader_bundles += custom_target(
     shader.replace('.', '_') + '_qsb',
     input: 'shaders' / shader,
@@ -104,6 +104,7 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
     command: [qsb, '--glsl', '310 es,430', '-o', '@OUTPUT@', '@INPUT@'],
     depend_files: files('shaders/lights.glsl', 'shaders/cad_common.glsl',
                         'shaders/surfaces.glsl', 'shaders/environment.glsl',
+                        'shaders/dust.glsl', 'shaders/dust_common.glsl',
                         'shaders/ground.glsl', 'shaders/water.glsl',
                         'shaders/fluid_common.glsl',
                         'shaders/hex_tiling.glsl',
@@ -122,6 +123,7 @@ shader_bundles += custom_target(
   command: [qsb, '--glsl', '310 es,430', '-DFLUID', '-o', '@OUTPUT@',
             '@INPUT@'],
   depend_files: files('shaders/lights.glsl', 'shaders/fluid_common.glsl',
+                      'shaders/dust.glsl',
                       'shaders/hex_tiling.glsl', 'shaders/tonemap.glsl'),
 )
 
@@ -169,6 +171,7 @@ shader_bundles += custom_target(
   command: [qsb, '-DTERRAIN', '-o', '@OUTPUT@', '@INPUT@'],
   depend_files: files('shaders/terrain_common.glsl', 'shaders/lights.glsl',
                       'shaders/surfaces.glsl', 'shaders/environment.glsl',
+                        'shaders/dust.glsl', 'shaders/dust_common.glsl',
                       'shaders/ground.glsl', 'shaders/water.glsl',
                       'shaders/hex_tiling.glsl', 'shaders/tonemap.glsl'),
 )
@@ -179,6 +182,7 @@ shader_bundles += custom_target(
   command: [qsb, '-DCAD', '-o', '@OUTPUT@', '@INPUT@'],
   depend_files: files('shaders/cad_common.glsl', 'shaders/lights.glsl',
                       'shaders/surfaces.glsl', 'shaders/environment.glsl',
+                        'shaders/dust.glsl', 'shaders/dust_common.glsl',
                       'shaders/ground.glsl', 'shaders/water.glsl',
                       'shaders/hex_tiling.glsl', 'shaders/tonemap.glsl'),
 )
@@ -197,6 +201,7 @@ if glslc.found()
               '-o', '@OUTPUT@', '@INPUT@'],
     depend_files: files('shaders/lights.glsl', 'shaders/cad_common.glsl',
                         'shaders/surfaces.glsl', 'shaders/environment.glsl',
+                        'shaders/dust.glsl', 'shaders/dust_common.glsl',
                         'shaders/ground.glsl', 'shaders/water.glsl',
                         'shaders/flex_common.glsl',
                         'shaders/camera_lod.glsl'),
@@ -275,6 +280,9 @@ shift_gui_lib = static_library(
   'camera.cc',
   'dlss.cc',
   'drone.cc',
+  'dust.cc',
+  'dust_volume.cc',
+  'flames.cc',
   'environment.cc',
   'flex_gpu.cc',
   'hardware_ray_tracing.cc',

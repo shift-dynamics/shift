@@ -12,6 +12,10 @@
      caption: "A Volkswagen Polo R WRC on Glendora Mountain Road, its " +
               "sound synthesized from the simulation (model by " +
               "amogusstrikesback2, CC-BY-4.0)"},
+    {src: "_static/rally_stage_dust.webm",
+     caption: "A Volkswagen Polo R WRC sliding through the bends of a " +
+              "gravel forest stage, raising dust (model by " +
+              "amogusstrikesback2, CC-BY-4.0)"},
     {src: "_static/klann_walker.webm",
      caption: "A walker on eight Klann legs, driven by one controller"},
     {src: "_static/strandbeest.webm",
@@ -37,11 +41,17 @@
     {src: "_static/excavator_drive.webm",
      caption: "A tracked excavator driving over soft sand, its tracks " +
               "leaving ruts in the soil"},
+    {src: "_static/boulder_impact.webm",
+     caption: "A 320 kg boulder striking dry sand at 20 m/s and skipping " +
+              "off it, at half speed"},
     {src: "_static/asteroid_impact_section.webm",
      caption: "A probe striking a bed of 93,742 rocks like the regolith of " +
               "the asteroid Bennu, in section, simulated on the GPU"},
     {src: "_static/asteroid_impact_speed.webm",
-     caption: "The same impact, the rocks colored by their speed"}
+     caption: "The same impact, the rocks colored by their speed"},
+    {src: "_static/gravity_cloud.webm",
+     caption: "A cloud of 100,000 rocks drawn together by their own " +
+              "gravity, simulated on the GPU"}
   ];
 
   var figure = document.querySelector(".showreel");

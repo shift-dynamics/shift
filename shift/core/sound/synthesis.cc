@@ -108,6 +108,15 @@ void shift::core::sound::EngineSynthesizer::Configure(const EngineVoice& voice,
   anti_lag_left_ = 0.0;
   pop_age_ = 1e9;
   pop_size_ = 0.0;
+  bangs_.clear();
+  cut_ = cut_banged_ = false;
+  cut_load_ = 0.0;
+}
+
+void shift::core::sound::EngineSynthesizer::StartBang(size_t i, double size) {
+  pop_age_ = 0.0;
+  pop_size_ = voice_.pop_level * voice_.level * size;
+  bangs_.push_back({i, size});
 }
 
 double shift::core::sound::EngineSynthesizer::FiringFrequency(
@@ -130,9 +139,23 @@ void shift::core::sound::EngineSynthesizer::Render(size_t n,
   const double intake_scale = BandScale(sample_rate_, 450.0, 1.2);
   const double valve_scale = BandScale(sample_rate_, 3500.0, 2.0);
   const double pop_scale = BandScale(sample_rate_, 700.0, 0.7);
+  bangs_.clear();
   for(size_t i = 0; i < n; i++) {
     const double w = std::fabs(speed[i]);
     const double l = std::clamp(load[i], 0.0, 1.0);
+
+    /* an ignition cut: the fuel of a cut without a bang burns as the
+    ignition comes back */
+    const bool cut = ignition && ignition[i] < 0.5;
+    if(cut) {
+      cut_load_ = cut_ ? std::max(cut_load_, l) : l;
+    } else if(cut_) {
+      if(!cut_banged_ && cut_load_ > 0.05) {
+        StartBang(i, cut_load_ * (0.7 + 0.3 * random_.Uniform()));
+      }
+      cut_banged_ = false;
+    }
+    cut_ = cut;
 
     /* the firings, each a little early or late and larger or smaller than
     the last */
@@ -161,9 +184,8 @@ void shift::core::sound::EngineSynthesizer::Render(size_t n,
         const double chance =
           std::min(voice_.misfire_pop * (voice_.anti_lag ? 2.0 : 1.0), 1.0);
         if(l > 0.05 && random_.Uniform() < chance) {
-          pop_age_ = 0.0;
-          pop_size_ =
-            voice_.pop_level * level * l * (0.4 + 0.6 * random_.Uniform());
+          StartBang(i, l * (0.4 + 0.6 * random_.Uniform()));
+          cut_banged_ = cut;
         }
       }
     }
@@ -189,12 +211,10 @@ void shift::core::sound::EngineSynthesizer::Render(size_t n,
         voice_.pop_rate * std::min(w / std::max(voice_.anti_lag_speed, 1.0),
                                    1.5);
       if(random_.Uniform() < rate * dt) {
-        pop_age_ = 0.0;
         /* half the size of a misfire's bang: the runs of anti-lag's
         bangs stand about 10 dB over its late firing, as in a recording of
         a car with a crackle map (klankbeeld, Freesound 873008) */
-        pop_size_ =
-          0.5 * voice_.pop_level * level * (0.4 + 0.6 * random_.Uniform());
+        StartBang(i, 0.5 * (0.4 + 0.6 * random_.Uniform()));
       }
     }
     double pop = 0.0;
@@ -255,6 +275,12 @@ void shift::core::sound::EngineSynthesizer::Render(size_t n,
 
 // -------------------------------------------------------------------- tire
 
+/* the bands of the stones (Hz): the crunch of large and small stones, the
+rumble and the scrub */
+static constexpr double kCrunch[3] = {700.0, 1900.0, 4300.0};
+static constexpr double kRumble = 110.0;
+static constexpr double kScrub = 1400.0;
+
 void shift::core::sound::TireSynthesizer::Configure(const TireVoice& voice,
                                                     double sample_rate,
                                                     uint64_t seed) {
@@ -274,6 +300,83 @@ void shift::core::sound::TireSynthesizer::Configure(const TireVoice& voice,
   cavity_.BandPass(sample_rate, voice.cavity_frequency, voice.cavity_q);
   impact_high_.HighPass(sample_rate, 60.0);
   squeal_phase_ = 0.0;
+  stone_random_ = Random(seed + 0x5bd1e995u);
+  for(int k = 0; k < 3; k++) {
+    crunch_[k].BandPass(sample_rate, kCrunch[k], 1.0);
+  }
+  rumble_.BandPass(sample_rate, kRumble, 0.8);
+  scrub_.BandPass(sample_rate, kScrub, 0.6);
+  burst_ = unevenness_ = 0.0;
+  for(auto& hit : hits_) {
+    hit = Hit();
+  }
+  next_hit_ = 0;
+}
+
+double shift::core::sound::TireSynthesizer::Stones(double v, double contact,
+                                                   double slip) {
+  const double dt = 1.0 / sample_rate_;
+  const double unit = std::sqrt(3.0);
+  auto& random = stone_random_;
+  /* the collisions: 40 a metre the tread rolls or slides, each a burst of
+  noise of 1.5 ms; a few large, most small */
+  const double path = v + 2.0 * slip;
+  const double rate = 40.0 * path;
+  const double decay = 1.5e-3;
+  if(random.Uniform() < rate * dt) {
+    const double size = random.Uniform();
+    burst_ += 0.3 + 2.2 * size * size * size;
+  }
+  const double collisions = burst_ * unit * random.Signed();
+  burst_ *= std::exp(-dt / decay);
+  /* of unit rms whatever the rate: the mean square of the bursts is rate
+  decay / 2 times that of their sizes, 1.03, and the square of their mean */
+  const double mean = 0.85 * rate * decay;
+  const double even =
+    1.0 / std::sqrt(std::max(0.515 * rate * decay + mean * mean, 0.02));
+  static const double weights[3] = {0.65, 0.6, 0.35};
+  double p = 0.0;
+  for(int k = 0; k < 3; k++) {
+    p += weights[k] * BandScale(sample_rate_, kCrunch[k], 1.0) *
+         crunch_[k].Process(even * collisions);
+  }
+  const double share = v / (50.0 / 3.6);
+  p *= voice_.stone_level * contact * share * share /
+       (1.0 + 0.15 * share * share);
+  /* the rumble, its level wandering with the ground under the tire */
+  unevenness_ += (random.Signed() - unevenness_) *
+                 (1.0 - std::exp(-2.0 * M_PI * std::min(0.5 * v, 15.0) * dt));
+  p += 0.8 * voice_.stone_level * contact * std::pow(share, 1.5) *
+       (1.0 + std::clamp(40.0 * unevenness_, -0.6, 0.6)) *
+       BandScale(sample_rate_, kRumble, 0.8) *
+       rumble_.Process(unit * random.Signed());
+  /* stones that slide under the tread, as large as their bursts */
+  const double scrub = std::min(slip / 5.0, 2.0);
+  p += voice_.scrub_level * contact * scrub *
+       BandScale(sample_rate_, kScrub, 0.6) *
+       scrub_.Process(0.5 * even * collisions + 0.85 * unit * random.Signed());
+  /* a stone against the wheel arch or the floor: a short ring of the panel,
+  harder the faster the tread throws it */
+  if(contact > 0.0 &&
+     random.Uniform() < voice_.hits_per_metre * (v + 3.0 * slip) * dt) {
+    Hit& hit = hits_[next_hit_];
+    next_hit_ = (next_hit_ + 1) % 4;
+    const double u = random.Uniform();
+    hit.phase = 0.0;
+    hit.frequency = 350.0 * std::pow(6.0, random.Uniform());
+    hit.decay = 0.004 + 0.012 * random.Uniform();
+    hit.level = voice_.hit_level * (0.1 + 0.9 * u * u * u) *
+                std::min((v + slip) / 20.0, 1.5);
+  }
+  for(auto& hit : hits_) {
+    if(hit.level > 1e-4) {
+      p += hit.level * (0.7 * std::sin(2.0 * M_PI * hit.phase) +
+                        0.3 * std::sin(2.0 * M_PI * 2.76 * hit.phase));
+      hit.phase += hit.frequency * dt;
+      hit.level *= std::exp(-dt / hit.decay);
+    }
+  }
+  return p;
 }
 
 void shift::core::sound::TireSynthesizer::Render(size_t n,
@@ -281,7 +384,8 @@ void shift::core::sound::TireSynthesizer::Render(size_t n,
                                                  const double* load,
                                                  const double* slip,
                                                  const double* acceleration,
-                                                 float* out) {
+                                                 float* out,
+                                                 const double* stones) {
   const double dt = 1.0 / sample_rate_;
   const double unit = std::sqrt(3.0);
   const double rolling_scale =
@@ -294,8 +398,10 @@ void shift::core::sound::TireSynthesizer::Render(size_t n,
     const double v = std::fabs(speed[i]);
     const double l = std::max(load[i], 0.0);
     const double contact = std::sqrt(l);
+    const double loose = stones ? std::clamp(stones[i], 0.0, 1.0) : 0.0;
+    const double hard = 1.0 - loose;
     /* rolling noise, the power of the speed over that at 100 km/h */
-    const double rolling = voice_.rolling_level * contact *
+    const double rolling = hard * voice_.rolling_level * contact *
                            std::pow(v / (100.0 / 3.6), voice_.rolling_power);
     const double noise = unit * random_.Signed();
     /* the two bands share the noise: weights whose sum has unit rms */
@@ -311,11 +417,16 @@ void shift::core::sound::TireSynthesizer::Render(size_t n,
       const double f = voice_.squeal_frequency * (1.0 + 0.12 * share) *
                        (1.0 + 0.01 * random_.Signed());
       squeal_phase_ = std::fmod(squeal_phase_ + f * dt, 1.0);
-      p += voice_.squeal_level * share * contact *
+      p += hard * voice_.squeal_level * share * contact *
            (0.6 * band + 0.5 * std::sin(2.0 * M_PI * squeal_phase_));
     }
-    /* the impacts of the tread on the profile, and the ring of the cavity */
-    const double a = voice_.impact_gain * acceleration[i];
+    if(loose > 0.0) {
+      p += loose * Stones(v, contact, std::fabs(slip[i]));
+    }
+    /* the impacts of the tread on the profile, which loose stones soften,
+    and the ring of the cavity */
+    const double a =
+      (1.0 - 0.6 * loose) * voice_.impact_gain * acceleration[i];
     p += (1.0 - voice_.cavity_share) * impact_high_.Process(a) +
          voice_.cavity_share * voice_.cavity_q * cavity_.Process(a);
     out[i] = static_cast<float>(p);

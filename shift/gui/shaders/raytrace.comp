@@ -120,6 +120,8 @@ layout(std140, binding = 1) uniform Uniforms {
 // the radiance of the sky, equirectangular (see environment.glsl)
 layout(binding = 18) uniform sampler2D sky_radiance;
 #include "environment.glsl"
+#define DUST_BINDING 29
+#include "dust.glsl"
 
 layout(std430, binding = 2) readonly buffer Triangles {
   RtTriangle triangles[];
@@ -1569,7 +1571,8 @@ vec3 SunLight(Surface s, vec3 v, float epsilon) {
   float passed =
     LightPassed(s.position + s.normal * epsilon, l, kInfinity);
   ray_halo_share = 0.0;
-  vec3 sun = u.sun_color.rgb * u.sun_direction.w;
+  vec3 sun = u.sun_color.rgb * u.sun_direction.w *
+             DustSunlight(s.position);
   if(split) {
     // the light as if unshadowed, which the shadow's penumbra may let in
     sun_split = Brdf(s, v, l, sun, sun);
@@ -1723,6 +1726,13 @@ vec3 Shade(Surface s, vec3 direction, float t, out vec3 direct) {
   return color;
 }
 
+// the dust between the camera and p added to the air and the fog (Haze)
+void Dusty(vec3 p, inout vec3 clear, inout vec3 haze) {
+  vec4 dusty = DustBetween(p);
+  clear *= dusty.a;
+  haze = haze * dusty.a + dusty.rgb;
+}
+
 // radical inverse of i in base b
 float Halton(uint i, uint b) {
   float f = 1.0;
@@ -1830,6 +1840,7 @@ void main() {
       vec3 haze;
       vec3 clear = Haze(origin, crossing, u.fog_params, u.fog_color, horizon,
                         haze);
+      Dusty(crossing, clear, haze);
       water_reflected = clear * reflected + f * haze;
       vec3 refracted = refract(direction, m, 1.0 / 1.33);
       if(dot(refracted, refracted) > 0.0) {
@@ -1853,6 +1864,7 @@ void main() {
       vec3 haze;
       vec3 clear = Haze(u.camera_position.xyz, crossing, u.fog_params,
                         u.fog_color, horizon, haze);
+      Dusty(crossing, clear, haze);
       direct += water_reflected +
                 through * water_through * (clear * WaterInscatter() + haze);
       albedo += through;
@@ -1870,7 +1882,15 @@ void main() {
       break;
     }
     if(!in_water && !found) {
-      color += through * Sky(direction, true);
+      // the dust's light is smooth, and so not denoised; but a pixel of the
+      // sky shows its color alone, which is not denoised there (composite)
+      vec4 dusty = DustBetween(u.camera_position.xyz + direction * 1e5);
+      color += through * dusty.a * Sky(direction, true);
+      if(layer == 0) {
+        color += through * dusty.rgb;
+      } else {
+        direct += through * dusty.rgb;
+      }
       albedo += through;
       through = 0.0;
       if(layer == 0) {
@@ -1906,6 +1926,7 @@ void main() {
       vec3 haze;
       vec3 clear = Haze(u.camera_position.xyz, crossing, u.fog_params,
                         u.fog_color, horizon, haze);
+      Dusty(crossing, clear, haze);
       direct += (1.0 - foam) * sheet * water_reflected +
                 weight * clear *
                   ((1.0 - foam) * sheet * water_through * WaterInscatter() *
@@ -1918,6 +1939,7 @@ void main() {
     vec3 haze;
     vec3 clear = Haze(u.camera_position.xyz, s.position, u.fog_params,
                       u.fog_color, horizon, haze);
+    Dusty(s.position, clear, haze);
     color += weight * clear * tint * surface_color;
     if(layer == 0 && !in_water) {
       first_sun = vec4(weight * clear * tint * sun_split, sun_blocker);

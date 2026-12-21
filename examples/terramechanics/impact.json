@@ -1,0 +1,219 @@
+{
+  "model_parameters": {
+    "version": "0.2",
+    "units": {
+      "angle": "radians",
+      "length": "meters",
+      "mass": "kilograms",
+      "time": "seconds"
+    },
+    "gravity": [
+      0.0,
+      0.0,
+      9.81
+    ],
+    "solvers": [
+      {
+        "type": "rnca"
+      }
+    ],
+    "integrators": [
+      {
+        "type": "ode113",
+        "time_span": 6.0,
+        "time_step": 0.005,
+        "relative_error": 1e-06,
+        "absolute_error": 1e-08
+      }
+    ]
+  },
+  "environment": {
+    "sky": {
+      "type": "physical",
+      "turbidity": 3.0
+    },
+    "sun": {
+      "azimuth": 130.0,
+      "elevation": 28.0
+    }
+  },
+  "frames": [
+    {
+      "name": "terrain",
+      "T": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "terrain": [
+    {
+      "type": "scm",
+      "name": "sand",
+      "parent": [
+        [
+          "fixed"
+        ],
+        "terrain"
+      ],
+      "x": [
+        -10.0,
+        22.0
+      ],
+      "y": [
+        -6.0,
+        6.0
+      ],
+      "spacing": 0.04,
+      "max_sinkage": 1.0,
+      "damping": 0.1,
+      "unloading_ratio": 10.0,
+      "texture_filename": "qrc:/textures/dry_sand.jpg",
+      "normal_map_filename": "qrc:/textures/dry_sand_normal.jpg",
+      "texture_scale": 2.0,
+      "soil": {
+        "name": "dry_sand",
+        "max_unit_weight": 17500.0
+      },
+      "bulldozing": {
+        "enable": true,
+        "erosion_angle": 0.55
+      }
+    }
+  ],
+  "assemblies": [
+    {
+      "name": "impact",
+      "bodies": [
+        {
+          "name": "boulder",
+          "center_of_mass": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "inertia": {
+            "mass": 320.1,
+            "Ixx": 11.524,
+            "Iyy": 11.524,
+            "Izz": 11.524,
+            "Ixy": 0.0,
+            "Iyz": 0.0,
+            "Izx": 0.0
+          },
+          "geometry": [
+            {
+              "name": "boulder",
+              "type": "mesh",
+              "filename": [
+                "boulder.obj",
+                "boulder.mtl"
+              ],
+              "texture_mapping": "triplanar",
+              "texture_scale": 0.8
+            }
+          ],
+          "collision_geometry": [
+            {
+              "name": "boulder",
+              "type": "sphere",
+              "radius": 0.3
+            }
+          ]
+        }
+      ],
+      "joints": [
+        {
+          "name": "float",
+          "type": "float",
+          "parent": [
+            [
+              "fixed"
+            ],
+            "origin"
+          ],
+          "child": [
+            [
+              "boulder"
+            ],
+            "origin"
+          ],
+          "initial_displacement": {
+            "T": [
+              -8.66,
+              0.0,
+              -4.074
+            ]
+          },
+          "initial_velocity": [
+            17.321,
+            0.0,
+            5.095,
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "force_modules": [
+        {
+          "type": "soil_contact",
+          "name": "soil_contact",
+          "bodies": [
+            "boulder"
+          ]
+        },
+        {
+          "type": "bushing",
+          "name": "rolling_resistance",
+          "frames": [
+            [
+              "fixed",
+              "origin"
+            ],
+            [
+              "boulder",
+              "origin"
+            ]
+          ],
+          "stiffness": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "damping": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "controllers": [
+        {
+          "type": "map",
+          "name": "rolling_resistance_in_soil",
+          "component": "soil_contact",
+          "output": "normal_force",
+          "points": [
+            0.0,
+            0.0,
+            3140.2,
+            300.0
+          ],
+          "targets": [
+            "force_modules/rolling_resistance/damping/3",
+            "force_modules/rolling_resistance/damping/4",
+            "force_modules/rolling_resistance/damping/5"
+          ]
+        }
+      ]
+    }
+  ]
+}

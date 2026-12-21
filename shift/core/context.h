@@ -879,6 +879,9 @@ public:
    * evaluated from the displacements in dhva (by default the context's own),
    * for a free body from dhva.free */
   ksl_SE3_t get_body_origin_pose(body::Base* body);
+  /*! \brief the velocity of a body (GetBodyVelocity) in dhva */
+  ksl_screw_t GetBodyVelocity(int load_index,
+                              const topology::DHVA& dhva) const;
   ksl_SE3_t get_body_origin_pose(body::Base* body,
                                  const topology::DHVA& dhva);
 

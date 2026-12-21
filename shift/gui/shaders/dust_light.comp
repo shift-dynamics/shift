@@ -1,0 +1,39 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// the dust between each point and the sun: a volume aligned with the sun,
+// each cell the optical depth from its middle to the sun's side
+
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "dust_common.glsl"
+layout(rgba16f, binding = 4) uniform writeonly image3D light;
+
+void main() {
+  ivec2 column = ivec2(gl_GlobalInvocationID.xy);
+  // the rows of the world to the volume, whose axes are at right angles
+  vec3 u = dust.light_u.xyz / dot(dust.light_u.xyz, dust.light_u.xyz);
+  vec3 v = dust.light_v.xyz / dot(dust.light_v.xyz, dust.light_v.xyz);
+  vec3 w = dust.light_w.xyz / dot(dust.light_w.xyz, dust.light_w.xyz);
+  vec2 c = (vec2(column) + 0.5) / vec2(kLightCells.xy);
+  float cell = max(length(u) / float(kLightCells.x),
+                   length(v) / float(kLightCells.y));
+  int first = kViewClusters.x * kViewClusters.y * kViewClusters.z;
+  ivec2 tile = column / kClusterCells;
+  float depth = 0.0;
+  for(int k = kLightCells.z - 1; k >= 0; k--) {
+    int z = k / kClusterCells;
+    uvec2 cluster =
+      clusters[first + tile.x +
+               kLightClusters.x * (tile.y + kLightClusters.y * z)];
+    float half_cell = 0.0;
+    if(cluster.y > 0u) {
+      float cw = (float(k) + 0.5) / float(kLightCells.z);
+      vec3 p = (c.x - dust.light_u.w) * u + (c.y - dust.light_v.w) * v +
+               (cw - dust.light_w.w) * w;
+      half_cell = 0.5 * dust.sun.w * Density(p, cluster, cell).w;
+    }
+    depth += half_cell;
+    imageStore(light, ivec3(column, k), vec4(depth, 0.0, 0.0, 0.0));
+    depth += half_cell;
+  }
+}

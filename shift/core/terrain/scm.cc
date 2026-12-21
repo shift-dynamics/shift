@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
@@ -190,6 +191,9 @@ void shift::core::terrain::Scm::Clear() {
   pressed_heights_.clear();
   pressed_sinkages_.clear();
   trial_generation_ = pressed_generation_ = scratch_generation_ = 1;
+  ceiling_generation_ = 1;
+  trial_ceilings_.clear();
+  ceilings_.clear();
   next_bulldozing_ = std::nan("");
   contacts_.clear();
   dirty_.clear();
@@ -346,6 +350,7 @@ shift::core::terrain::Scm::FindTrial(long i, long j) const {
 
 void shift::core::terrain::Scm::ClearTrials() {
   trial_keys_.clear();
+  trial_ceilings_.clear();
   NextGeneration(trial_generation_, &Tile::trial_stamp);
 }
 
@@ -363,6 +368,8 @@ void shift::core::terrain::Scm::AcceptStep() {
   /* the state accepted is that of the last evaluation of the forces */
   accepted_time_ = context_->get_force_time();
   const bool bulldozing = bulldozing_.is_enabled();
+  ceilings_.swap(trial_ceilings_);
+  trial_ceilings_.clear();
   if(trial_keys_.empty() && contacts_.empty()) {
     if(bulldozing && !(pressed_keys_.empty() && unsettled_.empty()) &&
        BulldozeDue() && Bulldoze()) {
@@ -566,6 +573,26 @@ bool shift::core::terrain::Scm::Bulldoze() {
     MarkDirty(key);
   };
 
+  /* the bodies over the nodes */
+  NextGeneration(ceiling_generation_, &Tile::ceiling_stamp);
+  for(const auto& [key, ceiling] : ceilings_) {
+    const long i = KeyI(key), j = KeyJ(key);
+    Tile& tile = GetTile(i, j);
+    const size_t k = InTile(i, j);
+    tile.ceiling[k] = tile.ceiling_stamp[k] == ceiling_generation_
+                        ? std::max(tile.ceiling[k], ceiling)
+                        : ceiling;
+    tile.ceiling_stamp[k] = ceiling_generation_;
+  }
+  /* the level above which soil does not rise at a node (levels are down) */
+  auto ceiling_of = [&](long i, long j) {
+    const Tile* tile = FindTile(i, j);
+    const size_t k = InTile(i, j);
+    return tile && tile->ceiling_stamp[k] == ceiling_generation_
+             ? tile->ceiling[k]
+             : -std::numeric_limits<double>::infinity();
+  };
+
   /* each patch: the nodes in contact joined along x and y, with the gaps
   between them up to closing_distance wide closed (the cracks between the
   shoes of a track, between grousers); the soil it pressed down that did not
@@ -734,9 +761,54 @@ bool shift::core::terrain::Scm::Bulldoze() {
         continue; // nothing pressed, or a patch over the whole grid
       }
       const double height = volume / double(rim.size());
+      bool room = true;
       for(long long key : rim) {
-        raise(key, height);
-        active.push_back(key);
+        const long i = KeyI(key), j = KeyJ(key);
+        room = room && Level(i, j) - height >= ceiling_of(i, j);
+      }
+      if(room) {
+        for(long long key : rim) {
+          raise(key, height);
+          active.push_back(key);
+        }
+        continue;
+      }
+      /* bodies over the rim: as much as there is room for under them, and
+      the rest to the nodes around the rim, ring by ring */
+      std::unordered_set<long long> reached(rim.begin(), rim.end());
+      std::vector<long long> ring = rim, next;
+      for(int count = 0; volume > 0.0 && !ring.empty(); count++) {
+        next.clear();
+        for(long long key : ring) {
+          const long i = KeyI(key), j = KeyJ(key);
+          for(long dj = -1; dj <= 1; dj++) {
+            for(long di = -1; di <= 1; di++) {
+              if(is_node(i + di, j + dj) && !in_patch(i + di, j + dj) &&
+                 reached.insert(Key(i + di, j + dj)).second) {
+                next.push_back(Key(i + di, j + dj));
+              }
+            }
+          }
+        }
+        /* the last ring takes what is left, room or not */
+        const bool last = next.empty() || count == kMostRings;
+        const double share = volume / double(ring.size());
+        for(long long key : ring) {
+          const long i = KeyI(key), j = KeyJ(key);
+          const double taken =
+            last ? share
+                 : std::min(share,
+                            std::max(0.0, Level(i, j) - ceiling_of(i, j)));
+          if(taken > 0.0) {
+            raise(key, taken);
+            active.push_back(key);
+            volume -= taken;
+          }
+        }
+        if(last || volume <= 1e-12 * height) {
+          break;
+        }
+        ring.swap(next);
       }
     }
   }
@@ -815,6 +887,8 @@ bool shift::core::terrain::Scm::Bulldoze() {
   std::vector<double>& delta = bulldoze_delta_;
   std::vector<double>& rise = bulldoze_rise_; // the most a neighbor may be higher
   std::vector<char>& fixed = bulldoze_fixed_;
+  std::vector<double>& ceilings = bulldoze_ceiling_;
+  ceilings.resize(count);
   /* the neighbors along +x and +y in the set, -1 for none */
   std::vector<long>& next_x = bulldoze_next_x_;
   std::vector<long>& next_y = bulldoze_next_y_;
@@ -832,6 +906,7 @@ bool shift::core::terrain::Scm::Bulldoze() {
     const long i = KeyI(nodes[k]), j = KeyJ(nodes[k]);
     level[k] = node_of[k]->level;
     fixed[k] = in_patch(i, j) ? 1 : 0;
+    ceilings[k] = ceiling_of(i, j);
     double angle = given;
     if(std::isnan(angle)) {
       const auto* soil = NodeSoil(i, j);
@@ -867,9 +942,14 @@ bool shift::core::terrain::Scm::Bulldoze() {
         if(!(excess > settled)) {
           continue;
         }
-        const double flow = 0.25 * excess;
         const size_t high = difference > 0.0 ? b : a;
         const size_t low = difference > 0.0 ? a : b;
+        /* a quarter of the room under a body, as from four neighbors */
+        const double room = level[low] - ceilings[low];
+        if(!(room > settled)) {
+          continue;
+        }
+        const double flow = 0.25 * std::min(excess, room);
         delta[high] += flow;
         delta[low] -= flow;
         any = true;

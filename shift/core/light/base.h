@@ -95,6 +95,10 @@ public:
   double get_intensity() const {
     return intensity_;
   }
+  /*! \brief where the controllers set it (controller::Schedule::Sets) */
+  const double* get_intensity_input() const {
+    return &intensity_;
+  }
   /*! \brief names of the geometries of the parent body that glow with the
    * light */
   const std::vector<std::string>& get_glow() const {

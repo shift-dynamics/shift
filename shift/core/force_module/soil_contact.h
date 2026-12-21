@@ -146,6 +146,11 @@ public:
     return body_names_;
   }
 
+  /*! \brief the bodies that press on the soil */
+  const std::vector<body::Base*>& get_contact_bodies() const {
+    return bodies_;
+  }
+
 protected:
   void DeclareParameters() override;
 

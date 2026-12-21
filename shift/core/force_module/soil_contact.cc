@@ -131,6 +131,10 @@ void shift::core::force_module::SoilContact::Evaluate(bool apply,
   const ksl_vec3_t up = {{-e_z.x, -e_z.y, -e_z.z}};
   const double h = scm.get_spacing();
   const double reach = scm.get_max_sinkage();
+  /* with bulldozing, also the bodies this far above the surface, into which
+  soil that slides must not rise (Scm::AddCeiling) */
+  const double cover =
+    apply && scm.get_bulldozing().is_enabled() ? 4.0 * h : 0.0;
   const long nx = scm.get_node_count_x(), ny = scm.get_node_count_y();
   /* the range of nodes under each geometry, from its support points along
   the axes of the terrain frame: its lowest point (z down) and its extent in
@@ -214,7 +218,7 @@ void shift::core::force_module::SoilContact::Evaluate(bool apply,
       grid.step_j.at[c] = e_y.at[c] * h;
     }
     grid.direction = up;
-    grid.reach = reach;
+    grid.reach = reach + cover;
     offsets.assign(static_cast<size_t>(grid.count_i * grid.count_j), NAN);
     distances.resize(offsets.size());
     bool any = false;
@@ -227,7 +231,7 @@ void shift::core::force_module::SoilContact::Evaluate(bool apply,
           continue;
         }
         const double surface = scm.NodeZ(i, j);
-        if(range.bottom > surface) {
+        if(range.bottom > surface - cover) {
           offsets[(i - range.i0) + (j - range.j0) * grid.count_i] =
             surface + reach;
           any = true;
@@ -248,6 +252,12 @@ void shift::core::force_module::SoilContact::Evaluate(bool apply,
         }
         const double start = offsets[k];
         const double z = start - t;
+        if(cover > 0.0) {
+          scm.AddCeiling(i, j, z - scm.UndisturbedZ(i, j));
+          if(t > reach) {
+            continue; // above the surface
+          }
+        }
         int& cell = *cell_of(i, j);
         if(cell < 0) {
           cell = static_cast<int>(hits.size());

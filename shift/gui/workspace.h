@@ -184,6 +184,10 @@ public:
   void set_tone_curve(Viewport::ToneCurve curve);
   /*! \brief the exposure of the image in stops, as View > Exposure */
   void set_exposure(float stops);
+  /*! \brief whether dust is drawn in this session, as Settings > Dust */
+  void set_dust_shown(bool shown);
+  /*! \brief whether exhaust flames are drawn, as Settings > Flames */
+  void set_flames_shown(bool shown);
   /*! \brief see Viewport::set_gpu_profile; before the window is shown */
   void set_gpu_profile(bool profile);
   /*! \brief DLSS on in a mode, or off, for this session, over the
@@ -716,6 +720,8 @@ private:
   QAction* overlay_action_ = nullptr; /*!< View > Overlay */
   /*! View > Smooth deformable terrain */
   QAction* smooth_terrain_action_ = nullptr;
+  QAction* dust_action_ = nullptr;
+  QAction* flames_action_ = nullptr;
   QAction* particle_surface_action_ = nullptr;
   QAction* flex_mesh_surface_action_ = nullptr; /*!< View menu */
   QAction* shell_facets_action_ = nullptr;      /*!< Edit > Settings */

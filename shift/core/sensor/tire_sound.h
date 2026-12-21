@@ -39,7 +39,11 @@ force module, any tire_type) at the output times the sensor gives:
   what is shorter), drives the impacts and the ring of the tire's cavity at
   the samples of the sound. The sensor
   needs nothing of what is on the surface: the tick of a tire over a
-  marker, or the thud of a pothole, comes from the profile alone.
+  marker, or the thud of a pothole, comes from the profile alone;
+- loose stones, in place of the rolling noise and the squeal, where the
+  ground under the tire is gravel, and to a share where it is dirt or sand:
+  by the name of the surface material there, else of the soil, else of the
+  terrain's texture.
 
 JSON:
 \code
@@ -82,8 +86,11 @@ private:
     double speed = 0.0;                      //!< rolling (m/s)
     double load = 0.0;                       //!< share of reference_load
     double slip = 0.0;                       //!< sliding speed (m/s)
+    double stones = 0.0; //!< share of loose stones in the ground
   };
   State Measure() const;
+  /*! \brief the share of loose stones in the ground at a point, 0 to 1 */
+  double StonesAt(const ksl_vec3_t& point) const;
   /*! \brief the height (m, up) of the terrain's surface under point; false
    * where no terrain has a surface */
   bool Height(const ksl_vec3_t& point, double* height) const;
@@ -93,6 +100,9 @@ private:
 
   std::string tire_name_;
   const force_module::tire::Base* tire_ = nullptr;
+  /*! of a recorded run (set_output_finder), the load of the tire in its
+   * log, null if it holds none */
+  const double* recorded_load_ = nullptr;
   double reference_load_ = 3500.0;
   double profile_spacing_ = 0.004;
   double patch_length_ = 0.12;
@@ -110,7 +120,7 @@ private:
   double distance_ = 0.0;     //!< arc length of the path so far (m)
   double next_station_ = 0.0; //!< arc length of the next station
   std::vector<double> profile_s_, profile_h_;
-  std::vector<double> speeds_, loads_, slips_, accelerations_;
+  std::vector<double> speeds_, loads_, slips_, accelerations_, stones_;
   std::vector<double> table_s_; //!< arc length at even shares of the interval
   static bool registered_;
 };
