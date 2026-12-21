@@ -85,6 +85,12 @@ void shift::core::force_module::SphFluid::DeclareParameters() {
   DeclareParameter("fill", &fill_parameter_, "boxes of liquid", true);
   DeclareParameter("bodies", &bodies_parameter_,
                    "bodies that hold or meet the liquid", false);
+  DeclareOutput("center_x", &center_x_,
+                "x of the centre of mass of the liquid, inertial frame (m)");
+  DeclareOutput("center_y", &center_y_,
+                "y of the centre of mass of the liquid (m)");
+  DeclareOutput("center_z", &center_z_,
+                "z of the centre of mass of the liquid (m)");
 }
 
 void shift::core::force_module::SphFluid::Load() {
@@ -302,6 +308,27 @@ void shift::core::force_module::SphFluid::Service(const double*, double*) {
       load_indices_[b] = context_->GetBodyLoadIndex(bodies_[b]);
     }
     context_->AddBodyLoad(load_indices_[b], body_loads_[b]);
+  }
+}
+
+void shift::core::force_module::SphFluid::UpdateOutputs(double, const double*) {
+  shift::core::sph::State state;
+  GetParticles(state);
+  double mass = 0.0, moment[3] = {0.0, 0.0, 0.0};
+  for(size_t k = 0; k < state.size(); k++) {
+    if(state.kind[k] & shift::core::sph::State::kMarker) {
+      continue;
+    }
+    const std::array<float, 4>& p = state.position[k];
+    mass += p[3];
+    for(int c = 0; c < 3; c++) {
+      moment[c] += p[3] * p[c];
+    }
+  }
+  if(mass > 0.0) {
+    center_x_ = moment[0] / mass;
+    center_y_ = moment[1] / mass;
+    center_z_ = moment[2] / mass;
   }
 }
 

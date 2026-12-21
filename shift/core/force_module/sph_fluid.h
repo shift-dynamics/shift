@@ -146,6 +146,8 @@ public:
   void Connect() override {}
   void Service(const double* y, double* dy) override;
   void AcceptStep() override;
+  /*! \brief the centre of mass of the liquid, read from the solver */
+  void UpdateOutputs(double t, const double* y) override;
   /*! \brief start the liquid over from the fill at the next simulation
    * (Context::Simulate, which starts from time 0): the solver is made again
    * at the first accepted step, and the loads and impulses on the bodies
@@ -230,6 +232,7 @@ private:
   double time_ = 0.0;      //!< reached by the particles
   double last_time_ = 0.0; //!< of the last accepted step
   bool started_ = false;
+  double center_x_ = 0.0, center_y_ = 0.0, center_z_ = 0.0; //!< outputs
 
   std::vector<body::Base*> bodies_;
   std::vector<std::vector<collision_geometry::Base*>> body_geometry_;

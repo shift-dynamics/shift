@@ -8,7 +8,14 @@
     "include_directories": ["."],
     "solvers": [{"type": "rnca"}],
     "integrators": [{"type": "ode113", "time_span": 8.0, "time_step": 0.01,
-                     "hmax": 0.001}]
+                     "hmax": 0.001}],
+    // the centre of mass of the water, the tank's position and the drive's
+    // force
+    "loggers": [{"type": "csv", "csv_logfile": "tank_slosh.csv",
+                 "timestamp_logfile": false,
+                 "force_modules": [{"name": "water"}],
+                 "sensors": [{"name": "slide_position"}],
+                 "controllers": [{"name": "hold", "outputs": ["effort"]}]}]
   },
   "frames": [
     {"name": "start", "T": [0, 0, 0]}
