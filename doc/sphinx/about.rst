@@ -338,11 +338,9 @@ probe. See :ref:`examples` for the models.
     </video>
 
 
-A ragged cloud of 100,000 rocks collapses under its own gravity over about
-24 hours of simulated time, gathering into a few compact bodies surrounded by
-loose rocks. The gravity between the rocks is summed with a tree on the GPU,
-in which distant groups of rocks act as one, and the discrete element method
-computes the contacts as the rocks collide and settle.
+A cloud of 100,000 rocks modeled as convex hulls collapses under its own
+gravity over about 24 hours of simulated time. Gravity and contact dynamics
+are computed on the GPU.
 
 
 Mobility analysis and interactive positioning
