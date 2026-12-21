@@ -26,7 +26,10 @@
        // the tank's origin is the centre of its inner floor; its floor and
        // walls are 2 cm thick, deep enough for three layers of markers
        {"name": "tank", "center_of_mass": [0, 0, -0.06],
-        "geometry": [{"type": "mesh", "filename": ["tank.obj"]}],
+        // a grid of 1 cm on its walls and floor, to show the
+        // refraction of the water
+        "geometry": [{"type": "mesh", "filename": ["tank.obj"],
+                      "texture_mapping": "triplanar", "texture_scale": 0.1}],
         "collision_geometry": [
           {"name": "floor", "type": "box", "half_extents": [0.27, 0.12, 0.01],
            "contact": false, "pose": {"T": [0, 0, 0.01]}},
