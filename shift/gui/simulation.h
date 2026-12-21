@@ -4,6 +4,8 @@
 #include "shift/core/dem/dem.h"
 #include "shift/core/parameter/include.h"
 #include "shift/core/topology.h"
+#include "shift/gui/dust.h"
+#include "shift/gui/flames.h"
 #include "shift/gui/scene.h"
 #include "shift/gui/sound_tracks.h"
 
@@ -17,9 +19,14 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace H5 {
+class H5File;
+}
 
 namespace shift {
 namespace core {
@@ -37,6 +44,14 @@ class Base;
 }
 namespace overlay {
 class Readout;
+}
+namespace sensor {
+class EngineSound;
+}
+namespace force_module {
+namespace tire {
+class Base;
+}
 }
 namespace terrain {
 class Base;
@@ -207,6 +222,18 @@ public:
    * viewport takes the poses at the opening and the closing of the
    * shutter from it (Viewport::set_motion_blur) */
   bool BodyPosesAt(double t, std::vector<ksl_SE3f_t>& bodies, double& time);
+
+  /*! \brief the dust (see Dust) that the tires and the bodies on
+   * deformable terrain raised, as it is at time \p t */
+  void DustAt(double t, std::vector<DustParcel>& parcels);
+  /*! \brief the closed bodies of vehicles, which the dust does not enter,
+   * in the poses \p bodies (Poses::bodies) */
+  void DustShellsAt(const std::vector<ksl_SE3f_t>& bodies,
+                    std::vector<std::pair<DustShell, ksl_SE3f_t>>& shells);
+  /*! \brief the flames at the tailpipes at time \p t, of the engines whose
+   * sound the model has (sensor::EngineSound), in the poses \p bodies */
+  void FlamesAt(double t, const std::vector<ksl_SE3f_t>& bodies,
+                std::vector<Flame>& flames);
 
   // ------------------------------------------------------- editing q
 
@@ -468,6 +495,39 @@ private:
   void ShowLevels(size_t base, size_t partial_begin, size_t partial_end,
                   double p);
 
+  /*! a tire that raises dust */
+  struct DustTire {
+    const shift::core::force_module::tire::Base* tire = nullptr;
+    int load_index = -1; /*!< Context::GetBodyLoadIndex of its wheel */
+    double load = 0.0;   /*!< N, its share of the weight of the model */
+  };
+  /*! \brief the tires of the context, and no dust */
+  void StartDust();
+  /*! \brief the dust raised up to time \p t by the tires, in the state y (q
+   * and dq), and by the levels changed, the deltas_ from \p first on, since
+   * the time \p t0; on the thread that records the knot point, mutex_ held */
+  void RaiseDust(double t0, double t, const double* y, size_t first);
+  /*! \brief the closed bodies on wheels, as dust_shells_ */
+  void FindDustShells();
+
+  /*! \brief the engines that flame, each with its light in the scene */
+  void AddFlames();
+  /*! \brief the bangs the engines' sounds made in their last output;
+   * mutex_ held */
+  void RecordFlames();
+  /*! \brief the sounds of a log's run, made again from the outputs it
+   * recorded; after its states are read */
+  void RecordLogSounds(H5::H5File& file, const std::vector<double>& times,
+                       const std::vector<double>& states);
+
+  /*! \brief the ground of the active terrains at a point: of its surface
+   * material, soil or texture, the first with a name that tells */
+  DustGround GroundAt(const ksl_vec3_t& point) const;
+  /*! \brief the ground's reflectance in place of its table's where it has
+   * a texture: the texture's mean (linear RGB) times color */
+  void SetReflectance(const std::string& texture, const ksl_vec3_t& color,
+                      DustGround& ground) const;
+
   struct StopRequested {};
 
   /*! \brief load the model file path, with Context::set_file_map; from
@@ -583,6 +643,26 @@ private:
   size_t shown_i0_ = 1, shown_i1_ = 0;
   double shown_p_ = 0.0;
   std::vector<SphView> sph_views_;
+  Dust dust_; /*!< mutex_ */
+  std::vector<DustTire> dust_tires_;
+  /*! the bodies that press on deformable terrain, and their load indices */
+  std::vector<std::pair<shift::core::body::Base*, int>> dust_bodies_;
+  shift::core::topology::DHVA dust_dhva_; /*!< RaiseDust's */
+  std::vector<DustShell> dust_shells_;
+  /*! the mean (linear RGB) of each texture of the ground, by path; null
+   * where it can't be read */
+  mutable std::map<std::string, std::optional<ksl_vec3f_t>> texture_means_;
+  mutable std::mutex texture_means_mutex_;
+  /*! an engine whose bangs flame at its tailpipe */
+  struct FlameEngine {
+    const shift::core::sensor::EngineSound* sound = nullptr;
+    int body_index = 0;
+    ksl_vec3f_t pipe; /*!< in the body's coordinates */
+    ksl_vec3f_t axis; /*!< the way the gas goes */
+    int light = -1;   /*!< in Scene::lights */
+  };
+  std::vector<FlameEngine> flame_engines_;
+  Flames flames_; /*!< mutex_ */
   /*! see get_terrain_index */
   std::map<const shift::core::terrain::Base*, int> terrain_indices_;
   /*! see get_particles_index */

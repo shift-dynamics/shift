@@ -1,0 +1,7 @@
+# the boulder of impact.json
+newmtl rock
+Kd 0.45 0.43 0.42
+Pm 0.0
+Pr 0.9
+map_Kd qrc:/textures/rock.jpg
+norm qrc:/textures/rock_normal.jpg

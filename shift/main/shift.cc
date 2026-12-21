@@ -289,6 +289,14 @@ int main(int argc, char* argv[]) {
      "brightness of the image in stops (default 0): each stop doubles the "
      "light before the tone curve",
      "stops"},
+    {"dust",
+     "the dust that tires and impacts raise on loose ground: on or off, in "
+     "place of the setting",
+     "on|off"},
+    {"flames",
+     "the flames of the bangs in an exhaust: on or off, in place of the "
+     "setting",
+     "on|off"},
     {"tone-map",
      "the curve from the light of the scene to the colors of the screen: "
      "reinhard (default) or aces (filmic)",
@@ -410,6 +418,22 @@ int main(int argc, char* argv[]) {
       return 1;
     }
     window.set_exposure(float(stops));
+  }
+  if(parser.isSet("dust")) {
+    const QString dust = parser.value("dust");
+    if(dust != "on" && dust != "off") {
+      std::fprintf(stderr, "shift: --dust takes on or off\n");
+      return 1;
+    }
+    window.set_dust_shown(dust == "on");
+  }
+  if(parser.isSet("flames")) {
+    const QString flames = parser.value("flames");
+    if(flames != "on" && flames != "off") {
+      std::fprintf(stderr, "shift: --flames takes on or off\n");
+      return 1;
+    }
+    window.set_flames_shown(flames == "on");
   }
   if(parser.isSet("tone-map")) {
     const QString curve = parser.value("tone-map");

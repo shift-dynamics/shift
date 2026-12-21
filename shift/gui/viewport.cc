@@ -14,11 +14,13 @@
 
 #include <QExposeEvent>
 #include <QFile>
+#include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPlatformSurfaceEvent>
 #include <QVulkanFunctions>
 #include <QVulkanInstance>
 #include <QWheelEvent>
+#include <qpa/qplatformwindow.h>
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 #include <rhi/qshader.h>
@@ -990,11 +992,12 @@ static void TransformBox(const ksl_SE3f_t& pose, const ksl_vec3f_t& box_min,
   out_min[3] = out_max[3] = 0.f;
 }
 
-/*! the lights of a scene in the given body poses; returns their number */
+/*! the lights of a scene in the given body poses; returns the number of
+ * those of the model (the light of flames does not stand for the sun) */
 static int FillLights(const shift::gui::Scene& scene,
                       const shift::gui::Poses& poses, LightUniforms& out) {
   out = LightUniforms{};
-  int count = 0;
+  int count = 0, model_count = 0;
   ksl_vec3f_t ambient = ksl_vec3f(0.f, 0.f, 0.f);
   for(size_t i = 0; i < scene.lights.size(); i++) {
     const auto& light = scene.lights[i];
@@ -1004,9 +1007,11 @@ static int FillLights(const shift::gui::Scene& scene,
     // as bright as at the time shown (a controller may switch it)
     const float intensity =
       i < poses.lights.size() ? poses.lights[i] : light.intensity;
-    if(light.body_index >= int(poses.bodies.size())) {
+    if(light.body_index >= int(poses.bodies.size()) ||
+       (light.flame && !(intensity > 0.f))) {
       continue;
     }
+    model_count += light.flame ? 0 : 1;
     ksl_SE3f_t frame;
     ksl_product_ddf(&poses.bodies[light.body_index], &light.frame, &frame);
     LightData& d = out.lights[count++];
@@ -1029,7 +1034,7 @@ static int FillLights(const shift::gui::Scene& scene,
   out.count[0] = count;
   out.count[1] = int(scene.ies_profiles.size());
   CopyVector(ambient, 0.f, out.ambient);
-  return count;
+  return model_count;
 }
 
 shift::gui::Viewport::Viewport(QWindow* parent)
@@ -2354,6 +2359,20 @@ void shift::gui::Viewport::exposeEvent(QExposeEvent*) {
     // Animation's transaction commit), and a frame drawn then waits for a
     // swap chain image that is only released once the commit ends
     update();
+    // On Wayland, Qt (6.12) takes a window covered by another one as hidden,
+    // and an update requested before is neither delivered nor dropped once
+    // the window shows again: every later request waits for it, and the view
+    // stands still for good. Delivered here
+    if(QGuiApplication::platformName().startsWith("wayland")) {
+      QMetaObject::invokeMethod(
+        this,
+        [this]() {
+          if(isExposed() && handle() && handle()->hasPendingUpdateRequest()) {
+            handle()->deliverUpdateRequest();
+          }
+        },
+        Qt::QueuedConnection);
+    }
   }
 }
 
@@ -2491,6 +2510,7 @@ void shift::gui::Viewport::ReleaseAll() {
   fluid_depth_[1].reset();
   fluid_level_ubo_.reset();
   fluid_ubo_.reset();
+  dust_volume_.Release();
   particle_pipeline_.reset();
   gpu_particles_.clear();
   ies_texture_.reset();
@@ -2647,6 +2667,7 @@ void shift::gui::Viewport::CreateDeviceResources() {
     QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
     fluid_level_stride_ * quint32(kFluidBlurLevels)));
   fluid_level_ubo_->create();
+  dust_volume_.Create(rhi_.get());
   // placeholder until a scene with IES lights is loaded
   ies_texture_.reset(rhi_->newTexture(QRhiTexture::R16F, QSize(1, 1)));
   ies_texture_->create();
@@ -2991,8 +3012,11 @@ void shift::gui::Viewport::CreatePipelines() {
   } done{creating_pipelines_};
   const auto vertex_fragment = QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage;
 
+  const auto dust_bindings =
+    dust_volume_.Bindings(24, QRhiShaderResourceBinding::FragmentStage);
   raster_bindings_->setBindings(
-    {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
+    {dust_bindings[0], dust_bindings[1], dust_bindings[2],
+     QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
      QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
        1, vertex_fragment, material_ubo_.get(), sizeof(MaterialUniforms)),
      QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
@@ -3204,7 +3228,8 @@ void shift::gui::Viewport::CreatePipelines() {
 
   fluid_bindings_.reset(rhi_->newShaderResourceBindings());
   fluid_bindings_->setBindings(
-    {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
+    {dust_bindings[0], dust_bindings[1], dust_bindings[2],
+     QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
      QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
        1, vertex_fragment, material_ubo_.get(), sizeof(MaterialUniforms)),
      QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
@@ -3334,7 +3359,8 @@ void shift::gui::Viewport::CreatePipelines() {
     for(auto& gpu : gpu_terrains_) {
       gpu.bindings.reset(rhi_->newShaderResourceBindings());
       gpu.bindings->setBindings(
-        {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment | tessellation,
+        {dust_bindings[0], dust_bindings[1], dust_bindings[2],
+         QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment | tessellation,
                                 frame_ubo_.get()),
          QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
            1, vertex_fragment, material_ubo_.get(), sizeof(MaterialUniforms)),
@@ -3410,7 +3436,8 @@ void shift::gui::Viewport::CreatePipelines() {
     for(auto& gpu : gpu_cads_) {
       gpu.bindings.reset(rhi_->newShaderResourceBindings());
       gpu.bindings->setBindings(
-        {QRhiShaderResourceBinding::uniformBuffer(0, all, frame_ubo_.get()),
+        {dust_bindings[0], dust_bindings[1], dust_bindings[2],
+         QRhiShaderResourceBinding::uniformBuffer(0, all, frame_ubo_.get()),
          QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
            1, vertex_fragment, material_ubo_.get(), sizeof(MaterialUniforms)),
          QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
@@ -3511,6 +3538,7 @@ void shift::gui::Viewport::CreatePipelines() {
   const QRhiShaderResourceBinding instances =
     QRhiShaderResourceBinding::bufferLoad(1, compute, rt_instance_buffer_.get());
 
+  const auto rt_dust = dust_volume_.Bindings(29, compute);
   // parity p writes set p of the G-buffer and the history, reading set q
   for(int p = 0; p < 2; p++) {
     const int q = 1 - p;
@@ -3545,7 +3573,8 @@ void shift::gui::Viewport::CreatePipelines() {
        store(24, rt_motion_),
        QRhiShaderResourceBinding::bufferLoad(25, compute, rt_camera_lod_buffer_.get()),
        QRhiShaderResourceBinding::bufferLoad(26, compute, rt_visibility_buffer_.get()),
-       store(27, rr_diffuse_), store(28, rr_specular_)});
+       store(27, rr_diffuse_), store(28, rr_specular_),
+       rt_dust[0], rt_dust[1], rt_dust[2]});
     sun_shadow_bindings_[p] = make_bindings(
       {denoise_uniforms, load(1, rt_position_[p]), load(2, rt_normal_[p]),
        load(3, rt_sun_),
@@ -5220,6 +5249,9 @@ void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
     }
   }
 
+  UpdateDust(batch);
+  batch = dust_volume_.Fill(cb, batch);
+
   if(render_mode_ == RenderMode::kRayTraced && ray_tracing_supported_) {
     RenderRayTraced(cb, batch);
   } else {
@@ -5234,6 +5266,62 @@ void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
   if(accumulating) {
     update();
   }
+}
+
+void shift::gui::Viewport::UpdateDust(QRhiResourceUpdateBatch* batch) {
+  const bool had_dust = !dust_parcels_.empty();
+  dust_parcels_.clear();
+  if(dust_enabled_ && simulation_ && !poses_.bodies.empty()) {
+    simulation_->DustAt(poses_.time, dust_parcels_);
+  }
+  DustVolume::View view;
+  view.camera = &camera_;
+  const QSize size = get_render_target()->pixelSize();
+  view.aspect = float(size.width()) / float(std::max(size.height(), 1));
+  view.sun_direction = sun_direction_;
+  LightUniforms lights{};
+  const bool lights_on =
+    !poses_.bodies.empty() && simulation_ &&
+    FillLights(simulation_->get_scene(), poses_, lights) > 0;
+  float direction[4], color[4];
+  SunUniforms(lights_on, direction, color);
+  view.sun_light = ksl_vec3f(color[0] * direction[3], color[1] * direction[3],
+                             color[2] * direction[3]);
+  for(int k = 0; k < 3; k++) {
+    view.sky_light.at[k] = 0.5f * (sky_zenith_.at[k] + sky_horizon_.at[k]);
+    /* as floor.frag lights the ground, whose normal is -z */
+    view.ground_light.at[k] =
+      view.sun_light.at[k] * std::max(-sun_direction_.z, 0.f) /
+        3.14159265f +
+      sky_zenith_.at[k];
+  }
+  if(simulation_ && !poses_.bodies.empty()) {
+    if(!dust_parcels_.empty()) {
+      simulation_->DustShellsAt(poses_.bodies, view.shells);
+    }
+    if(flames_enabled_) {
+      simulation_->FlamesAt(poses_.time, poses_.bodies, view.flames);
+    }
+  }
+  dust_volume_.Update(batch, view, dust_parcels_);
+  // the dust goes on moving while the bodies rest
+  if((had_dust || !dust_parcels_.empty() || !view.flames.empty()) &&
+     poses_.time != dust_time_) {
+    rt_frame_ = 0;
+  }
+  dust_time_ = poses_.time;
+}
+
+void shift::gui::Viewport::set_dust_enabled(bool enabled) {
+  dust_enabled_ = enabled;
+  rt_frame_ = 0;
+  update();
+}
+
+void shift::gui::Viewport::set_flames_enabled(bool enabled) {
+  flames_enabled_ = enabled;
+  rt_frame_ = 0;
+  update();
 }
 
 bool shift::gui::Viewport::UpdateLights(QRhiResourceUpdateBatch* batch) {

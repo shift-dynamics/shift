@@ -74,11 +74,15 @@ vec3 FloorAlbedo(vec2 p, float spacing) {
   return mix(kFloorColor, kLineColor, max(minor * 0.6, major));
 }
 
+#define DUST_BINDING 24
+#include "dust.glsl"
+
 void main() {
     vec3 albedo = FloorAlbedo(plane_position, frame.floor_params.y);
   vec3 n = frame.floor_frame[2].xyz; // up, out of the solid
   float n_dot_l = max(dot(n, frame.sun_direction.xyz), 0.0);
-  vec3 color = albedo / 3.14159265 * frame.sun_color.rgb * frame.sun_direction.w * n_dot_l +
+  vec3 color = albedo / 3.14159265 * frame.sun_color.rgb * frame.sun_direction.w * n_dot_l *
+                 DustSunlight(world_position) +
                albedo * frame.sky_zenith.rgb;
   for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
     vec3 l;
@@ -110,6 +114,8 @@ void main() {
                  frame.fog_params, frame.fog_color,
                  WaterSky(HorizonDirection(world_position -
                                            frame.camera_position.xyz)));
+  vec4 dusty = DustBetween(world_position);
+  color = color * dusty.a + dusty.rgb;
 
   color = ToneMap(color, frame.sky_zenith.w, frame.sky_horizon.w);
   out_color = vec4(pow(max(color, vec3(0.0)), vec3(1.0 / 2.2)), 1.0);

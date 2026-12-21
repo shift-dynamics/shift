@@ -1,0 +1,290 @@
+#ifndef SHIFT_GUI_DUST_H_
+#define SHIFT_GUI_DUST_H_
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "ksl/vec3.h"
+
+namespace shift {
+namespace gui {
+
+/*! \brief how dusty a ground is, see Dust */
+struct DustGround {
+  /*! the share of the absorption of the ground's particles that the fine
+   * dust keeps: about 0.88 in blue light for the rocky gravel of the forest
+   * stage, within the 0.70 to 0.96 at 370 nm and 0.85 to 0.98 at 520 nm that
+   * Di Biagio et al. (2019) measured for 19 soils, an estimate */
+  static constexpr float kFineAbsorption = 0.2f;
+  float silt = 0.f;    /*!< percent by mass finer than 75 micrometres; 0:
+                        * raises no dust */
+  /*! linear RGB, the share of the light the ground reflects as it lies: the
+   * mean of its texture times its color */
+  ksl_vec3f_t reflectance = {{0.29f, 0.22f, 0.15f}};
+  /*! linear RGB, the share of the light a particle of the fine dust scatters
+   * of that it meets (its single-scattering albedo), see Albedo */
+  ksl_vec3f_t color = Albedo(reflectance);
+  float density = 1600.f; /*!< of the soil as it lies, kg/m^3 */
+  /*! depth of the loose stones and soil on top that a tread throws (m) */
+  float loose = 0.f;
+
+  /*! \brief the single-scattering albedo of the fine dust of a ground of
+   * the reflectance \p r (per channel)
+
+  The ground is taken as a thick layer of isotropic scatterers, whose
+  reflectance gives the albedo \f$w_g\f$ of its particles (Hapke, 1981),
+
+  \f[
+  r = \frac{1 - \gamma}{1 + \gamma}, \qquad \gamma = \sqrt{1 - w_g}
+  \f]
+
+  The fine dust absorbs kFineAbsorption of the share \f$1 - w_g\f$: light
+  crosses less of each of its small particles. Iron oxides color the soil and
+  set how much the dust absorbs (Di Biagio et al., 2019), so the dust of a red
+  or yellow soil absorbs the blue. Coarse particles, as large as those of the
+  ground, keep all of it: \p absorption 1. */
+  static ksl_vec3f_t Albedo(const ksl_vec3f_t& r,
+                            float absorption = kFineAbsorption);
+
+  /*! \brief the ground of a name: the label or the name of a surface
+   * material, the name of a soil or a texture's file, by the words in it
+   * (gravel, sand, loam, ...); false for a name without such a word. Paved,
+   * grown over and wet ground is known and raises no dust */
+  static bool Find(const std::string& name, DustGround& ground);
+};
+
+/*! \brief a wheel on the ground at an output time, see Dust::AddWheel */
+struct DustWheel {
+  bool contact = false;
+  ksl_vec3f_t position = {};  /*!< the contact point */
+  ksl_vec3f_t normal = {};    /*!< of the ground, up, a unit vector */
+  ksl_vec3f_t axle = {};      /*!< a unit vector */
+  ksl_vec3f_t velocity = {};  /*!< of the hub, m/s */
+  ksl_vec3f_t slip = {};      /*!< velocity of the tread over the ground */
+  float width = 0.2f;         /*!< of the tread, m */
+  float load = 0.f;           /*!< N */
+  DustGround ground;
+};
+
+/*! \brief soil pressed down between two output times, see
+ * Dust::AddImpact */
+struct DustImpact {
+  ksl_vec3f_t position = {}; /*!< the middle of the soil pressed down */
+  ksl_vec3f_t normal = {};   /*!< of the ground, up, a unit vector */
+  float radius = 0.f;        /*!< of a circle of its area, m */
+  float volume = 0.f;        /*!< of the soil displaced, m^3 */
+  float speed = 0.f;         /*!< of the surface going down, m/s */
+  float work = 0.f;          /*!< done on the soil, J */
+  /*! m/s, of the body's surface where it meets the soil: that of a sliding
+   * body, near zero for a rolling wheel. Its part along the ground and
+   * speed give the direction and the angle of the impact */
+  ksl_vec3f_t velocity = {};
+  DustGround ground;
+};
+
+/*! \brief a parcel of dust at a time, as drawn (64 bytes, as Parcel in
+ * dust_common.glsl) */
+struct DustParcel {
+  float position[3];
+  float sigma;         /*!< standard deviation of its density, m */
+  float origin[3];     /*!< where it would be had it not moved: ties the
+                        * detail drawn in the dust to the dust */
+  float extinction;    /*!< at its middle, 1/m */
+  float color[3];      /*!< single-scattering albedo, linear RGB */
+  float unused;
+  float ground[3];     /*!< reflectance of the ground it rose from */
+  float unused_2;
+};
+static_assert(sizeof(DustParcel) == 64, "Parcel in dust_common.glsl");
+
+/*! \brief the closed shell of a body (a car's), which the dust does not
+ * enter: the solid between 13 pairs of planes about its vertices, at right
+ * angles to the axes of a cube, its edges and its corners */
+struct DustShell {
+  static constexpr int kAxes = 13;
+  int body_index = -1;
+  float low[kAxes];  /*!< in the body's coordinates, m */
+  float high[kAxes];
+
+  DustShell();
+  static const ksl_vec3f_t& Axis(int k);
+  void Include(const ksl_vec3f_t& point);
+};
+
+/*!
+@brief the dust raised by wheels and by impacts on soil, for drawing
+
+The dust has no effect on the motion of the bodies. It is made of parcels,
+each a Gaussian cloud of particles of one size, emitted as the output times
+of a run are recorded. Where a parcel is, and how far it has spread, follows
+from its emission and its age alone, so a run can be shown at any time, in
+any order, and looks the same at each.
+
+<b>Wheels.</b> A rolling wheel raises the dust of the U.S. EPA's emission
+factor of unpaved public roads (AP-42, section 13.2.2, equation 1b, PM-30),
+for a car's four wheels together, in lb per mile,
+
+\f[
+E = 6.0 \, \frac{s}{12} \left(\frac{S}{30}\right)^{0.3}
+    \left(\frac{M}{0.5}\right)^{-0.3}
+\f]
+
+with the silt content \f$s\f$ (percent), the speed \f$S\f$ (mph) and the
+moisture \f$M\f$ (percent, taken as a dry road's 0.5). It was measured with
+traffic, whose wheels hardly slip. A sliding or spinning wheel does more work
+on the ground, and the mass of dust raised by a given energy is nearly
+constant for a given dry soil (Shao et al., 1993, as reviewed by Kok et al.,
+2012, section 4.1.2): the friction's power times kEfficiency is added.
+
+<b>Impacts.</b> Soil pressed down raises dust in the same proportion to the
+work done on it. Where it is struck fast it is also thrown out, as a
+curtain. With the radius \f$a\f$ of the body, its speed \f$U\f$, and the
+radius \f$R\f$ of the crater in the gravity regime,
+
+\f[
+R = 0.7 \, a \left(\frac{4 \pi}{3}\right)^{1/3}
+    \left(\frac{4 \pi}{3}\right)^{-\mu / (3 (2 + \mu))}
+    \left(\frac{g a}{U^2}\right)^{-\mu / (2 + \mu)}
+\f]
+
+the soil at the distance \f$x\f$ from the middle, \f$a < x < R\f$, leaves at
+the speed
+
+\f[
+v = U \left(\frac{x}{a}\right)^{-1 / \mu}
+    \left(1 - \frac{x}{R}\right)^p
+\f]
+
+(Housen and Holsapple, 2011, with \f$\mu = 0.45\f$ and \f$p = 0.3\f$ of
+their slowest impact into a granular soil, as quoted by Quillen et al.,
+2022), at about 45 degrees. A slow body, \f$U^2\f$ small against
+\f$g a\f$, has \f$R < a\f$ and throws out nothing.
+
+A body that comes at an angle \f$\theta\f$ to the ground throws more soil
+ahead of it than behind. With \f$\zeta\f$ the angle about the normal from
+the way the body goes,
+
+\f[
+R(\theta, \zeta) = R \left(1 + 0.24 \left(\frac{\pi}{2} -
+                     \theta\right) \cos\zeta\right)
+\f]
+
+and the mass thrown per angle is proportional to
+\f$(1 + 0.16 \cos\theta \cos\zeta) (R^3(\theta, \zeta) - a^3)\f$: the fits
+of Quillen and Doran (2024, arXiv 2404.16677) to impacts of 104 m/s into sand,
+which threw 3 to 8 times as much ahead as behind. The soil ahead leaves faster,
+by 40 percent near the body and 20 percent farther out at
+\f$\theta\f$ = 30 degrees (Anderson, Schultz and Heineck, 2003, as quoted by
+Raducan et al., 2022), and lower (Raducan et al., who give no formula: 15
+degrees at most, an estimate). A slow body also drags soil along: next to it
+kDragged of its speed along the ground, falling as \f$a / x\f$, an estimate.
+
+<b>Motion.</b> The finest particles go with the air. The air a wheel drags
+along slows down and spreads as the wake of a body does, its speed falling as
+\f$t^{-2/3}\f$ and its width growing as \f$t^{1/3}\f$, which keeps its
+momentum; turbulence spreads the parcel further, as \f$\sqrt{2 K t}\f$, and
+eddies, a fixed field of random Fourier modes (Kraichnan, 1970), carry the
+parcels apart. Coarser particles are thrown, slowed by the drag of the air
+over their response time, and fall at their settling speed (Ferguson and
+Church, 2004).
+*/
+class Dust {
+public:
+  /*! kg of dust per J of work on gravel (kGravelSilt): about that of the
+   * emission factor for a wheel of a car at 60 km/h slipping by 3 percent,
+   * an estimate */
+  static constexpr float kEfficiency = 5e-6f;
+  /*! the share of a body's speed along the ground that it gives to the soil
+   * thrown and to the air next to it, an estimate */
+  static constexpr float kDragged = 0.3f;
+  /*! percent, the mean of the haul roads of stone quarries (AP-42, table
+   * 13.2.2-1) */
+  static constexpr float kGravelSilt = 8.3f;
+  /*! the oldest dust drawn (s) */
+  static constexpr double kLongestAge = 40.0;
+  /*! the most parcels drawn */
+  static constexpr int kMostParcels = 8192;
+
+  /*! \brief no dust; the acceleration of gravity (m/s^2) */
+  void Clear(float gravity = 9.81f);
+
+  /*! \brief wheel \p index at time \p t, after its last: raises the dust
+   * of the time between them */
+  void AddWheel(int index, double t, const DustWheel& wheel);
+
+  /*! \brief the dust of soil pressed down from \p t0 to \p t1 */
+  void AddImpact(double t0, double t1, const DustImpact& impact);
+
+  /*! \brief the parcels at time \p t, replacing \p parcels, the seen ones
+   * only: as they spread and grow thin, neighbors are drawn as one */
+  void At(double t, std::vector<DustParcel>& parcels) const;
+
+  bool is_empty() const {
+    return emissions_.empty();
+  }
+
+  /*! \brief kg of dust (the particles the air carries) raised so far */
+  double get_mass() const {
+    return mass_;
+  }
+
+  /*! \brief kg of dust a wheel raises per second */
+  static float WheelRate(const DustWheel& wheel);
+  /*! \brief the radius of the crater of a body of radius \p a at the speed
+   * \p u, and the speed of the soil that leaves at \p x from its middle */
+  static float CraterRadius(float a, float u, float gravity);
+  static float EjectionSpeed(float x, float a, float u, float crater);
+  /*! \brief the settling speed (m/s) in air of a particle of the diameter
+   * \p d (m) */
+  static float SettlingSpeed(float d, float gravity);
+  /*! \brief the velocity (about 1) of the eddies at a point, whose
+   * divergence is zero */
+  static ksl_vec3f_t Eddies(const ksl_vec3f_t& p);
+
+private:
+  /*! a parcel as it was emitted */
+  struct Emission {
+    double time;
+    ksl_vec3f_t position;
+    ksl_vec3f_t velocity;
+    ksl_vec3f_t up;
+    ksl_vec3f_t color;
+    ksl_vec3f_t ground; /*!< reflectance */
+    float mass;        /*!< kg */
+    float sigma;       /*!< m */
+    float area;        /*!< that its particles hide per mass, m^2/kg */
+    float settling;    /*!< m/s */
+    float response;    /*!< s; 0: goes with the air of the wake */
+    float rank;        /*!< in [0, 1): those of the highest are left out
+                        * first as the dust thins */
+    float thinning;    /*!< sigma over which neighbors still overlap (m) */
+  };
+  struct WheelState {
+    double time = 0.0;
+    bool known = false;
+    DustWheel wheel;
+    double parcels = 0.0; /*!< due and not yet emitted */
+  };
+
+  /*! \brief a random number in [0, 1), the same in every run */
+  float Random();
+  /*! \brief emitted in the order of their times */
+  void Emit(const Emission& emission);
+  /*! \brief the parcel of an emission at age (s); false if not seen */
+  bool Parcel(const Emission& emission, float age, float share,
+              DustParcel& parcel) const;
+
+  std::vector<Emission> emissions_;
+  std::vector<WheelState> wheels_;
+  float gravity_ = 9.81f;
+  double mass_ = 0.0;
+  uint32_t seed_ = 1;
+  uint32_t count_ = 0;
+  uint32_t thrown_count_ = 0;
+};
+
+} // namespace gui
+} // namespace shift
+
+#endif

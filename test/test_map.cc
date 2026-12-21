@@ -12,6 +12,7 @@ component and sets its targets to the value of a curve at it */
 #include "shift/core/context.h"
 #include "shift/core/controller/map.h"
 #include "shift/core/light/base.h"
+#include "shift/gui/simulation.h"
 
 /* one body on a float joint with two point lights, a schedule "pedal" that goes
 from 0 to 1 over a second (setting the light \"spare\"), and the maps of the argument */
@@ -181,4 +182,93 @@ TEST(Map, RefusesWhatItCannotRead) {
   fails(Map("", "m"), "its own output");
   fails(Map(R"(, "points": [0, 0, 1])"), "pairs");
   fails(Map(R"(, "points": [1, 0, 0, 1])"), "must increase");
+}
+
+/* a log played back shows the lights as the controllers set them in the run:
+the map's value where a map sets a light, the schedule's where a schedule does
+(it once left them as the model starts them, so that stop lamps stayed dark) */
+TEST(Map, LightsOfALogPlayedBack) {
+  const std::string h5 = testing::TempDir() + "/map_lights.h5";
+  std::string json = Model(Map(R"(, "points": [0.2, 0, 0.6, 8])"));
+  const std::string span = R"("time_span": 0.0)";
+  json.replace(json.find(span), span.size(), R"("time_span": 1.0)");
+  json.insert(json.find(R"("integrators")"),
+              R"("loggers": [{"type": "hdf5", "timestamp_logfile": false,
+                              "logfile": ")" + h5 + R"("}], )");
+  {
+    shift::core::Context context;
+    Load(context, json);
+    context.Simulate();
+  }
+  shift::gui::Simulation log;
+  log.Load(h5);
+  ASSERT_TRUE(log.has_results());
+  ASSERT_EQ(log.get_scene().lights.size(), 2u);
+  shift::gui::Poses poses;
+  for(double t : {0.1, 0.4, 0.9, 0.1}) {
+    log.ShowTime(t);
+    log.TakePoses(poses);
+    ASSERT_EQ(poses.lights.size(), 2u);
+    for(size_t k = 0; k < 2; k++) {
+      const double expected = k == 0 // the lamp, then the spare
+                                ? std::clamp((t - 0.2) / 0.4, 0.0, 1.0) * 8.0
+                                : t;
+      EXPECT_NEAR(poses.lights[k], expected, 1e-4) << "at " << t << " s";
+    }
+  }
+  std::remove(h5.c_str());
+}
+
+/* a log played back sounds, and its exhaust flames, as the engine's recorded
+speed and load have it: here those of a schedule and of a map, the load shut
+at 0.5 s, which sets off the bangs of the anti-lag */
+TEST(Map, SoundOfALogPlayedBack) {
+  const std::string h5 = testing::TempDir() + "/map_sound.h5";
+  std::string json = Model(
+    Map(R"(, "points": [0.5, 1, 0.501, 0])") + R"(],
+        "sensors": [{"type": "engine_sound", "name": "engine",
+          "frame": ["car", "origin"], "speed": ["pedal", "value"],
+          "load": ["m", "value"], "anti_lag": true, "anti_lag_speed": 0.1,
+          "pop_rate": 100})");
+  const std::string span = R"("time_span": 0.0)";
+  json.replace(json.find(span), span.size(), R"("time_span": 1.0)");
+  json.insert(json.find(R"("integrators")"),
+              R"("loggers": [{"type": "hdf5", "timestamp_logfile": false,
+                              "logfile": ")" + h5 + R"("}], )");
+  {
+    shift::core::Context context;
+    Load(context, json);
+    context.Simulate();
+  }
+  shift::gui::Simulation log;
+  log.Load(h5);
+  ASSERT_TRUE(log.has_results());
+  const auto loudness = [&](double from) {
+    std::vector<float> stereo(2 * 9600);
+    shift::gui::SoundTracks::Listener listener;
+    listener.position = ksl_vec3(0.0, 2.0, 0.0);
+    log.get_sound_tracks().Mix(from, 9600, 48000.0, listener, listener, 100.0,
+                               stereo.data());
+    double sum = 0.0;
+    for(float s : stereo) {
+      sum += double(s) * s;
+    }
+    return sum;
+  };
+  EXPECT_GT(loudness(0.1), 1e-3);
+  const auto flames = [&](double from) {
+    size_t count = 0;
+    shift::gui::Poses poses;
+    log.ShowTime(0.0);
+    log.TakePoses(poses);
+    for(double t = from; t < from + 0.4; t += 0.02) {
+      std::vector<shift::gui::Flame> list;
+      log.FlamesAt(t, poses.bodies, list);
+      count += list.size();
+    }
+    return count;
+  };
+  EXPECT_EQ(flames(0.05), 0u);
+  EXPECT_GT(flames(0.55), 5u);
+  std::remove(h5.c_str());
 }
