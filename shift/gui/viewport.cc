@@ -46,7 +46,7 @@ voxels along a brick's edge, the photons along a side of the sun's rectangle
 in a frame and the entries of the caustics' hash table (a power of 2) */
 static constexpr int kLiquidVoxels = 1 << 23;
 static constexpr int kLiquidBrick = 8;
-static constexpr int kCausticSide = 256;
+static constexpr int kCausticSide = 512;
 static constexpr int kCausticEntries = 1 << 20;
 static constexpr int kAtrousIterations = 5;  //!< steps 1, 2, 4, 8, 16
 // maximum SVGF history: short while bodies move (less ghosting), longer when
@@ -6775,14 +6775,15 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
       uniforms.liquid_bricks[3] = kLiquidBrick;
       uniforms.liquid_optics[0] = optics.refractive_index;
       uniforms.liquid_optics[1] = optics.abbe_number;
-      // the caustics' cells as wide as the spacing of the particles, which
-      // is about the finest detail of the surface that focuses the light
-      CopyVector(optics.absorption, grid.spacing, uniforms.liquid_absorption);
+      // the caustics' cells as wide as the field's voxels, half the
+      // spacing of the particles: about the finest detail of the surface
+      // that focuses the light
+      CopyVector(optics.absorption, grid.voxel, uniforms.liquid_absorption);
       // their offset, new each frame (DepositCaustic)
       const uint32_t index = uint32_t(rt_sample_) + 1u;
-      uniforms.caustic_grid[0] = Halton(index, 5u) * grid.spacing;
-      uniforms.caustic_grid[1] = Halton(index, 7u) * grid.spacing;
-      uniforms.caustic_grid[2] = Halton(index, 11u) * grid.spacing;
+      uniforms.caustic_grid[0] = Halton(index, 5u) * grid.voxel;
+      uniforms.caustic_grid[1] = Halton(index, 7u) * grid.voxel;
+      uniforms.caustic_grid[2] = Halton(index, 11u) * grid.voxel;
       uniforms.caustic_grid[3] = float(caustic_entries_);
       uniforms.liquid_control[1] =
         uniforms.sun_direction[3] > 0.f ? kCausticSide : 0;

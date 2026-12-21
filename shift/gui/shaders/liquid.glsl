@@ -79,13 +79,19 @@ bool LiquidInside(vec3 p) {
 }
 
 // the unit normal out of the liquid at p, -grad phi / |grad phi|, by
-// central differences a voxel apart, which smooth the kinks of the
-// trilinear interpolant at the faces of the voxels
+// differences a voxel apart, which smooth the kinks of the trilinear
+// interpolant at the faces of the voxels: phi at the corners k of a
+// tetrahedron about p, a voxel from it, sum_k k phi(p + e k) = 4 e grad phi
+// to second order (four samples in place of the six of central
+// differences), with e = dx / sqrt(3)
 vec3 LiquidNormal(vec3 p) {
-  float e = u.liquid_box.w;
-  vec3 g = vec3(LiquidPhi(p + vec3(e, 0, 0)) - LiquidPhi(p - vec3(e, 0, 0)),
-                LiquidPhi(p + vec3(0, e, 0)) - LiquidPhi(p - vec3(0, e, 0)),
-                LiquidPhi(p + vec3(0, 0, e)) - LiquidPhi(p - vec3(0, 0, e)));
+  float e = u.liquid_box.w * 0.57735;
+  const vec3 a = vec3(1.0, -1.0, -1.0);
+  const vec3 b = vec3(-1.0, -1.0, 1.0);
+  const vec3 c = vec3(-1.0, 1.0, -1.0);
+  const vec3 d = vec3(1.0, 1.0, 1.0);
+  vec3 g = a * LiquidPhi(p + e * a) + b * LiquidPhi(p + e * b) +
+           c * LiquidPhi(p + e * c) + d * LiquidPhi(p + e * d);
   float m = length(g);
   return m > 1e-12 ? -g / m : vec3(0.0, 0.0, -1.0);
 }
@@ -182,10 +188,12 @@ bool LiquidCrossing(vec3 o, vec3 d, float t0, float t1, bool inside,
       }
       float f = sign_inside * (LiquidPhi(p) - kLiquidLevel);
       if(f <= 0.0) {
-        // between before_t, on the ray's side of the surface, and x
+        // between before_t, on the ray's side of the surface, and x: a
+        // step of the least length, 0.05 dx, or less (a safe step does not
+        // pass the surface), bisected to 0.05 dx / 2^6
         float lo_t = before_t;
         float hi_t = x;
-        for(int k = 0; k < 14; k++) {
+        for(int k = 0; k < 6; k++) {
           float m = 0.5 * (lo_t + hi_t);
           if(sign_inside * (LiquidPhi(o + d * m) - kLiquidLevel) > 0.0) {
             lo_t = m;
@@ -330,10 +338,11 @@ bool LiquidPath(inout LiquidRay r, bool camera) {
     // the field holds the particles of the liquid only, not the markers of
     // the walls that bound it (shift/core/sph), so it falls to the level
     // about half a spacing short of a wall: a ray leaving the liquid within
-    // the kernel's support of the surface it meets is taken to meet the
-    // surface wet, as the liquid wets the walls it lies on
+    // the kernel's support (2h = 2.6 s, 5.2 voxels of half the spacing) of
+    // the surface it meets is taken to meet the surface wet, as the liquid
+    // wets the walls it lies on
     if(crossed && r.inside && found &&
-       t_surface - t < 2.6 * u.liquid_absorption.w) {
+       t_surface - t < 5.2 * u.liquid_box.w) {
       crossed = false;
     }
     if(!crossed) {
