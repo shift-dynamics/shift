@@ -162,6 +162,22 @@ void shift::core::force_module::tire::Base::Connect() {
   }
 }
 
+int shift::core::force_module::tire::Base::get_wheel_frame_index() const {
+  return wheel_origin_ ? int(wheel_origin_->get_index()) : -1;
+}
+
+void shift::core::force_module::tire::Base::FindContact() {
+  assert(context_);
+  if(!model_ || !wheel_origin_ || !wheel_body_) {
+    return; // not on rigid wheels (ancf)
+  }
+  const ksl_SE3_t hub = context_->get_dhva().d[wheel_origin_->get_index()];
+  const ksl_screw_t velocity =
+    context_->GetBodyVelocity(context_->GetBodyLoadIndex(wheel_body_));
+  UpdateContact(hub, velocity);
+  contact_.omega = ksl_dot_vv(&hub.R.v1, &velocity.ang);
+}
+
 /* port of the contact search of the original Fiala implementation, steps
 numbered as in the source */
 void shift::core::force_module::tire::Base::UpdateContact(

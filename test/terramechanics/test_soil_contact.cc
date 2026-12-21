@@ -623,6 +623,59 @@ TEST(Bulldozing, PlateCutsThroughAPile) {
   }
 }
 
+/* a ball that has sunk into the soil: the soil of the crater's wall does not
+slide into the ball, to be cut away and pushed out again at each step, but
+comes to rest with it, its volume conserved. Where the ball is over the soil,
+the soil is not above its underside. */
+TEST(Bulldozing, SoilAroundABallComesToRest) {
+  const double radius = 0.3;
+  std::string grid = Grid("scm", kBulldozing);
+  const std::string spacing = R"("spacing": 0.1)";
+  grid.replace(grid.find(spacing), spacing.size(), R"("spacing": 0.04)");
+  const char* ball = R"({"name": "ball", "type": "sphere", "radius": 0.3})";
+  std::vector<float> before, after;
+  {
+    shift::core::Context context;
+    Load(context, "soil_ball", PlateModel(grid, kSoilContact, ball, 2.0));
+    context.Simulate();
+    auto* scm = GetScm(context);
+    ASSERT_NE(scm, nullptr);
+    scm->GetLevels(before);
+  }
+  /* the same for longer: the ball is at rest */
+  shift::core::Context context;
+  Load(context, "soil_ball", PlateModel(grid, kSoilContact, ball, 2.2));
+  context.Simulate();
+  auto* scm = GetScm(context);
+  ASSERT_NE(scm, nullptr);
+  scm->GetLevels(after);
+  double moved = 0.0, rut = 0.0;
+  for(size_t k = 0; k < before.size(); k++) {
+    moved += std::abs(double(after[k]) - double(before[k]));
+    rut += std::max(double(after[k]), 0.0);
+  }
+  EXPECT_GT(rut, 0.0);
+  EXPECT_LT(moved, 1e-2 * rut);
+  EXPECT_NEAR(LevelSum(*scm), 0.0, 1e-9 * rut);
+  for(auto body : context.get_active_articulated_bodies()) {
+    if(body->get_name() != "plate") {
+      continue;
+    }
+    const double depth = context.get_body_origin_pose(body).t.z;
+    for(long j = 0; j < scm->get_node_count_y(); j++) {
+      for(long i = 0; i < scm->get_node_count_x(); i++) {
+        const double r = std::hypot(scm->NodeX(i), scm->NodeY(j));
+        const auto* node = scm->FindNode(i, j);
+        if(r < 0.9 * radius && node) {
+          const double underside =
+            depth + std::sqrt(radius * radius - r * r);
+          EXPECT_GT(node->level, underside - 0.02) << i << " " << j;
+        }
+      }
+    }
+  }
+}
+
 /* without bulldozing nothing is pushed aside */
 TEST(Bulldozing, OffByDefault) {
   shift::core::Context context;

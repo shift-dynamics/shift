@@ -177,6 +177,11 @@ public:
    * table first); throws if a property is out of range */
   void Override(SoilProperties& soil, const std::string& owner) const;
 
+  /*! \brief the name of the soil of the table, empty if given in full */
+  const std::string& get_name() const {
+    return name_;
+  }
+
   /*! \brief whether a name or any property was given */
   bool is_given() const;
 

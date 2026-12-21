@@ -92,6 +92,17 @@ public:
     return model_;
   }
 
+  /*! \brief the wheel's body, and the index of its origin frame in the
+   * displacements (topology::DHVA::d); null and -1 before Connect */
+  shift::core::body::Base* get_wheel_body() const {
+    return wheel_body_;
+  }
+  int get_wheel_frame_index() const;
+  /*! \brief find the contact (get_contact) for the displacements and
+   * velocities of the context as they are, without the forces: of a recorded
+   * run played back, whose forces are not computed */
+  void FindContact();
+
   /*! \brief the Iowa tire as its JSON gives it, before Load resolves its
    * soil and prepares it (for those that need it at Connect, before Load);
    * null if tire_type is not "iowa" */

@@ -1,6 +1,7 @@
 #ifndef SHIFT_CONTROLLER_SCHEDULE_H_
 #define SHIFT_CONTROLLER_SCHEDULE_H_
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -102,6 +103,14 @@ public:
   /*! \brief the value set at the last evaluation */
   double get_value() const {
     return value_;
+  }
+
+  /*! \brief whether the number at input is one that this sets (after
+   * Connect) */
+  bool Sets(const double* input) const {
+    return std::any_of(
+      targets_.begin(), targets_.end(),
+      [input](const Target& target) { return target.Pointer() == input; });
   }
 
 protected:

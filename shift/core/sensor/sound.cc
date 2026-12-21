@@ -72,10 +72,12 @@ const double* shift::core::sensor::Sound::FindOutput(
   }
   for(const char* kind : {"force_modules", "controllers", "sensors"}) {
     try {
+      std::string name;
       const shift::core::parameter::List* component =
-        context_->FindActiveComponent(kind, pair[0]);
+        context_->FindActiveComponent(kind, pair[0], &name);
       if(component && component->has_output(pair[1])) {
-        return component->GetOutputAddress(pair[1]);
+        return find_ ? find_(kind, name, pair[1])
+                     : component->GetOutputAddress(pair[1]);
       }
     } catch(const shift::core::Exception&) {
     }
@@ -119,7 +121,7 @@ void shift::core::sensor::Sound::UpdateOutputs(double t, const double*) {
   /* sample k is at k / sample_rate: those of (t_prev, t] */
   const int64_t end = static_cast<int64_t>(std::floor(t * sample_rate_)) + 1;
   if(!started_ || !(t > last_time_)) {
-    if(!started_ && !file_.empty()) {
+    if(!started_ && !file_.empty() && !find_) {
       wav_.Open(file_, static_cast<int>(std::lround(sample_rate_)));
     }
     started_ = true;
@@ -143,7 +145,9 @@ void shift::core::sensor::Sound::UpdateOutputs(double t, const double*) {
     sum += static_cast<double>(s) * s;
   }
   level_ = n ? std::sqrt(sum / n) : 0.0;
-  wav_.Write(samples_.data(), samples_.size());
+  if(!find_) {
+    wav_.Write(samples_.data(), samples_.size());
+  }
 }
 
 // ------------------------------------------------------------------ engine
@@ -276,16 +280,19 @@ void shift::core::sensor::EngineSound::Connect() {
 }
 
 void shift::core::sensor::EngineSound::Restart(double) {
+  speed_ = FindOutput(speed_pair_, "speed");
+  load_ = load_pair_.empty() ? nullptr : FindOutput(load_pair_, "load");
+  ignition_ = ignition_pair_.empty()
+                ? nullptr
+                : FindOutput(ignition_pair_, "ignition");
+  cut_time_ = cut_time_pair_.empty()
+                ? nullptr
+                : FindOutput(cut_time_pair_, "ignition_cut_time");
   if(!speed_) {
-    speed_ = FindOutput(speed_pair_, "speed");
-    load_ = load_pair_.empty() ? nullptr : FindOutput(load_pair_, "load");
-    ignition_ = ignition_pair_.empty()
-                  ? nullptr
-                  : FindOutput(ignition_pair_, "ignition");
-    cut_time_ = cut_time_pair_.empty()
-                  ? nullptr
-                  : FindOutput(cut_time_pair_, "ignition_cut_time");
+    throw shift::core::Exception(Prefix() + "the recording has no " +
+                                 speed_pair_[0] + " " + speed_pair_[1]);
   }
+  bangs_.clear();
   synthesizer_.Configure(voice_, sample_rate_);
   last_speed_ = *speed_;
   last_load_ = load_ ? *load_ : 1.0;
@@ -294,7 +301,8 @@ void shift::core::sensor::EngineSound::Restart(double) {
 }
 
 void shift::core::sensor::EngineSound::Synthesize(double t0, double t1,
-                                                  int64_t, size_t n) {
+                                                  int64_t first_sample,
+                                                  size_t n) {
   const double speed = *speed_;
   const double load = load_ ? *load_ : 1.0;
   const double ignition = ignition_ ? *ignition_ : 1.0;
@@ -321,6 +329,12 @@ void shift::core::sensor::EngineSound::Synthesize(double t0, double t1,
   }
   synthesizer_.Render(n, speeds_.data(), loads_.data(), samples_.data(),
                       ignitions_.data());
+  bangs_.clear();
+  for(const auto& bang : synthesizer_.get_bangs()) {
+    bangs_.push_back(
+      {double(first_sample + int64_t(bang.sample)) / get_sample_rate(),
+       bang.size});
+  }
   last_speed_ = speed;
   last_load_ = load;
   last_ignition_ = ignition;

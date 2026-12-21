@@ -73,7 +73,9 @@ JSON:
 - stiffness, damping (optional, default zero): \f$6m\f$ numbers for a diagonal
   matrix, or \f$(6m)^2\f$ numbers for the full matrix, row by row, in N/m, N m/rad,
   N s/m and N m s/rad (or the model's units); the force row of a pair times
-  its displacement column, and so on.
+  its displacement column, and so on. A controller may change the numbers of
+  damping while the model runs (controller::Schedule, "targets"), for example
+  "force_modules/cab_mount/damping/2".
 - stiffness_file, damping_file (optional): the full matrix as text, \f$(6m)^2\f$
   numbers separated by blanks, commas or line breaks, row by row, next to
   the model file or in an include directory; in place of stiffness or

@@ -1,7 +1,9 @@
 #include "shift/core/sensor/tire_sound.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <filesystem>
 
 #include "shift/core/assembly.h"
 #include "shift/core/context.h"
@@ -9,6 +11,7 @@
 #include "shift/core/factory.h"
 #include "shift/core/force_module/tire/base.h"
 #include "shift/core/terrain/base.h"
+#include "shift/core/terrain/basic.h"
 
 bool shift::core::sensor::TireSound::registered_ =
   shift::core::Factory<shift::core::sensor::Base>::get()->RegisterModule(
@@ -119,10 +122,15 @@ shift::core::sensor::TireSound::Measure() const {
   state.speed = within(std::hypot(u.x, u.y), 200.0);
   state.slip =
     within(std::hypot(c.contact_velocity_w.x, c.contact_velocity_w.y), 200.0);
-  state.load =
-    c.in_contact
-      ? within(std::fabs(tire_->get_force_w().lin.z) / reference_load_, 20.0)
-      : 0.0;
+  if(c.in_contact) {
+    /* a recording without the load: the static one */
+    const double load =
+      !has_output_finder() ? std::fabs(tire_->get_force_w().lin.z)
+      : recorded_load_     ? std::fabs(*recorded_load_)
+                           : reference_load_;
+    state.load = within(load / reference_load_, 20.0);
+    state.stones = StonesAt(state.position);
+  }
   return state;
 }
 
@@ -131,6 +139,50 @@ void shift::core::sensor::TireSound::Locate(ksl_vec3_t* position,
   const State state = Measure();
   *position = state.position;
   *velocity = state.velocity;
+}
+
+/* the share of loose stones in a ground by the words of its name; -1 for a
+name that tells nothing */
+static double StonesOf(std::string name) {
+  std::transform(name.begin(), name.end(), name.begin(),
+                 [](unsigned char c) { return char(std::tolower(c)); });
+  static const std::pair<const char*, double> known[] = {
+    {"asphalt", 0.0}, {"concrete", 0.0}, {"pave", 0.0},  {"gravel", 1.0},
+    {"loam", 0.35},   {"sand", 0.2},     {"dirt", 0.5},  {"soil", 0.35},
+    {"clay", 0.25},   {"ground", 0.35},  {"forest", 0.35}, {"grass", 0.2},
+    {"mud", 0.1},     {"snow", 0.1}};
+  for(const auto& [word, stones] : known) {
+    if(name.find(word) != std::string::npos) {
+      return stones;
+    }
+  }
+  return -1.0;
+}
+
+double
+shift::core::sensor::TireSound::StonesAt(const ksl_vec3_t& point) const {
+  for(auto* top : context_->get_active_terrain()) {
+    auto terrain = dynamic_cast<const shift::core::terrain::Basic*>(top);
+    if(!terrain) {
+      continue;
+    }
+    if(const auto* material = terrain->SurfaceMaterialAt(point)) {
+      const double stones = StonesOf(material->get_name());
+      return std::max(stones >= 0.0 ? stones : StonesOf(material->get_label()),
+                      0.0);
+    }
+    for(const std::string& name :
+        {terrain->SoilNameAt(point),
+         std::filesystem::path(terrain->get_texture_path())
+           .filename()
+           .string()}) {
+      const double stones = StonesOf(name);
+      if(stones >= 0.0) {
+        return stones;
+      }
+    }
+  }
+  return 0.0;
 }
 
 bool shift::core::sensor::TireSound::Height(const ksl_vec3_t& point,
@@ -147,6 +199,14 @@ bool shift::core::sensor::TireSound::Height(const ksl_vec3_t& point,
 
 void shift::core::sensor::TireSound::Restart(double) {
   synthesizer_.Configure(voice_, sample_rate_);
+  recorded_load_ = nullptr;
+  if(has_output_finder()) {
+    try {
+      recorded_load_ = FindOutput({tire_name_, "normal_force"}, "tire");
+    } catch(const shift::core::Exception&) {
+      // a tire type without that output
+    }
+  }
   last_ = Measure();
   const size_t m = std::max<size_t>(
     1, static_cast<size_t>(std::lround(patch_length_ / profile_spacing_)));
@@ -282,6 +342,7 @@ void shift::core::sensor::TireSound::Synthesize(double t0, double t1,
   speeds_.resize(n);
   loads_.resize(n);
   slips_.resize(n);
+  stones_.resize(n);
   accelerations_.assign(n, 0.0);
   const double rate = sample_rate_;
   const bool profiled =
@@ -293,6 +354,7 @@ void shift::core::sensor::TireSound::Synthesize(double t0, double t1,
     speeds_[i] = last_.speed + u * (now.speed - last_.speed);
     loads_[i] = last_.load + u * (now.load - last_.load);
     slips_[i] = last_.slip + u * (now.slip - last_.slip);
+    stones_[i] = last_.stones + u * (now.stones - last_.stones);
     if(!profiled) {
       continue;
     }
@@ -311,6 +373,7 @@ void shift::core::sensor::TireSound::Synthesize(double t0, double t1,
     accelerations_[i] = speeds_[i] * speeds_[i] * curvature;
   }
   synthesizer_.Render(n, speeds_.data(), loads_.data(), slips_.data(),
-                      accelerations_.data(), samples_.data());
+                      accelerations_.data(), samples_.data(),
+                      stones_.data());
   last_ = now;
 }
