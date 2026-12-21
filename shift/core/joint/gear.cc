@@ -6,6 +6,10 @@
 
 #include <math.h>
 
+namespace shift {
+namespace core {
+namespace joint {
+
 bool shift::core::joint::Gear::registered_ =
   shift::core::Factory<shift::core::joint::Base>::get()->RegisterModule(
     "gear", shift::core::joint::Gear::Create);
@@ -85,19 +89,19 @@ void shift::core::joint::Gear::JointScrews(const ksl_SE3_t* d_parent,
   ksl_product_drv(&d_parent->R, &dlin_local, &dh_dq->lin);
 }
 
-void shift::core::joint::gear_d(const shift::core::Context& context,
-                                topology::DHVA& dhva,
-                                const topology::Offsets& offsets,
-                                const double* q) {
+void gear_d(const shift::core::Context& context,
+            topology::DHVA& dhva,
+            const topology::Offsets& offsets,
+            const double* q) {
   shift::core::joint::Gear::Displace(
     &dhva.d[offsets.parent.d], &dhva.d[offsets.child.d],
     &context.get_joint_data()[offsets.data], false, q[offsets.q]);
 }
 
-void shift::core::joint::gearinv_d(const shift::core::Context& context,
-                                   topology::DHVA& dhva,
-                                   const topology::Offsets& offsets,
-                                   const double* q) {
+void gearinv_d(const shift::core::Context& context,
+               topology::DHVA& dhva,
+               const topology::Offsets& offsets,
+               const double* q) {
   shift::core::joint::Gear::Displace(
     &dhva.d[offsets.parent.d], &dhva.d[offsets.child.d],
     &context.get_joint_data()[offsets.data], true, q[offsets.q]);
@@ -116,18 +120,18 @@ static void GearDh(const shift::core::Context& context,
                                         &dhva.h[offsets.dq], dh_dq);
 }
 
-void shift::core::joint::gear_dh(const shift::core::Context& context,
-                                 topology::DHVA& dhva,
-                                 const topology::Offsets& offsets,
-                                 const double* q) {
+void gear_dh(const shift::core::Context& context,
+             topology::DHVA& dhva,
+             const topology::Offsets& offsets,
+             const double* q) {
   ksl_screw_t dh_dq;
   GearDh(context, dhva, offsets, q, false, &dh_dq);
 }
 
-void shift::core::joint::gearinv_dh(const shift::core::Context& context,
-                                    topology::DHVA& dhva,
-                                    const topology::Offsets& offsets,
-                                    const double* q) {
+void gearinv_dh(const shift::core::Context& context,
+                topology::DHVA& dhva,
+                const topology::Offsets& offsets,
+                const double* q) {
   ksl_screw_t dh_dq;
   GearDh(context, dhva, offsets, q, true, &dh_dq);
 }
@@ -159,17 +163,17 @@ static void GearDhva(const shift::core::Context& context,
   ksl_add_ss(aq_parent, &aq_sum, aq_child);
 }
 
-void shift::core::joint::gear_dhva(const shift::core::Context& context,
-                                   topology::DHVA& dhva,
-                                   const topology::Offsets& offsets,
-                                   const double* q, const double* dq) {
+void gear_dhva(const shift::core::Context& context,
+               topology::DHVA& dhva,
+               const topology::Offsets& offsets,
+               const double* q, const double* dq) {
   GearDhva(context, dhva, offsets, q, dq, false);
 }
 
-void shift::core::joint::gearinv_dhva(const shift::core::Context& context,
-                                      topology::DHVA& dhva,
-                                      const topology::Offsets& offsets,
-                                      const double* q, const double* dq) {
+void gearinv_dhva(const shift::core::Context& context,
+                  topology::DHVA& dhva,
+                  const topology::Offsets& offsets,
+                  const double* q, const double* dq) {
   GearDhva(context, dhva, offsets, q, dq, true);
 }
 
@@ -264,3 +268,7 @@ void shift::core::joint::Gear::AddTangents(const std::vector<double>& y,
     tangents.AddJointDamping(dq_index_, dq_index_, c);
   }
 }
+
+} // namespace joint
+} // namespace core
+} // namespace shift

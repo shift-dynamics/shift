@@ -12,6 +12,10 @@ r_y and r_xy at each node (see "The shell" in ancf.h) */
 #include "shift/core/frame.h"
 #include "shift/core/log.h"
 
+namespace shift {
+namespace core {
+namespace body {
+
 /* the elastic energy density of plane stress, per Young's modulus factor:
 psi = nu tr(A^-1 X)^2 + (1 - nu) tr(A^-1 X A^-1 X) for the symmetric 2 x 2
 X = (11, 22, 12) and A^-1 = (11, 22, 12); with s, the stress S = d(psi/2)/dX
@@ -1082,3 +1086,7 @@ void shift::core::body::Ancf::ShellStrainsAt(unsigned int k, double xi,
     bending[m] = b[m] - b_0[m];
   }
 }
+
+} // namespace body
+} // namespace core
+} // namespace shift

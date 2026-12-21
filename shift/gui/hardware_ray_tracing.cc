@@ -18,6 +18,9 @@
 #include <cstring>
 #include <thread>
 
+namespace shift {
+namespace gui {
+
 #ifdef SHIFT_HAVE_HARDWARE_RAY_TRACING
 static const uint32_t kRayTraceSpirv[] =
 #include "shift/gui/raytrace_hardware.comp.inc"
@@ -1549,3 +1552,6 @@ std::string shift::gui::HardwareRayTracing::TakeProfileReport(
   profile_frames_ = 0;
   return report;
 }
+
+} // namespace gui
+} // namespace shift

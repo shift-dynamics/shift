@@ -13,6 +13,10 @@
 #include "shift/core/factory.h"
 #include "shift/core/frame.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 bool shift::core::force_module::LeadScrew::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
     "lead_screw", shift::core::force_module::LeadScrew::Create);
@@ -348,3 +352,7 @@ void shift::core::force_module::LeadScrew::Compute(const double* y, double* dy,
   }
   context_->AddBodyLoad(nut_.load_index, load);
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

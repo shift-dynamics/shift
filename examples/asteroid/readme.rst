@@ -42,9 +42,9 @@ The models
 ----------
 
 ``asteroid-bed`` turns each rock at random and places the rocks apart, the
-largest first, in a column over the bed's floor (``grains.csv``,
-``shift::core::dem::PlaceGrains``). Then four models, each filled from
-the grains the one before saved:
+largest first, in a column over the bed's floor (``particles.csv``,
+``shift::core::dem::PlaceParticles``). Then four models, each filled from
+the particles the one before saved:
 
 * ``settle.json``: the rocks fall and settle in 1 m/s² for 3 s, and are
   saved to ``settled.csv``;
@@ -97,11 +97,11 @@ rocks) and ``--impact-time`` (2 s) set the impact.
 
 ``asteroid-report`` (``report_bed.cc``) tells how a bed lies: the height
 of its surface, its solid fraction by depth and how fast its rocks still
-move. It loads a model for the rocks' shapes and reports on the grains the
+move. It loads a model for the rocks' shapes and reports on the particles the
 model starts from, or on a file saved by another::
 
   ../shift/build-release/examples/asteroid/asteroid-report relax.json
-  ../shift/build-release/examples/asteroid/asteroid-report bennu.json --grains bed.csv
+  ../shift/build-release/examples/asteroid/asteroid-report bennu.json --particles bed.csv
 
 ``--fraction`` writes a smaller bed, of a fraction of the rocks on that
 fraction of the floor, as deep, to try the models quickly: 0.1 is about

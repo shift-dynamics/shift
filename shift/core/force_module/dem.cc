@@ -21,6 +21,10 @@
 #include "shift/core/log.h"
 #include "shift/core/model_parameters.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 /* the vertices and triangles of the meshes of a file, read by assimp (the
 vertices of all its meshes, welded where they coincide) */
 static void ReadTriangles(const std::string& path,
@@ -104,14 +108,14 @@ void shift::core::force_module::DemSphere::DeclareParameters() {
   DeclareParameter("material", &material, "name of the material", true);
 }
 
-void shift::core::force_module::DemGrain::DeclareParameters() {
-  DeclareParameter("name", &name, "name of the shape of grains", true);
+void shift::core::force_module::DemParticle::DeclareParameters() {
+  DeclareParameter("name", &name, "name of the shape of particles", true);
   DeclareParameter("radius", &radius,
                    "radius of a single sphere (m); not with spheres", false);
   DeclareParameter("material", &material,
                    "name of the material of a single sphere", false);
   DeclareParameter("mass", &mass,
-                   "mass of a grain (kg); of a sphere, or density", false);
+                   "mass of a particle (kg); of a sphere, or density", false);
   DeclareParameter("density", &density,
                    "density of a single sphere (kg/m^3), for its mass if "
                    "mass is not given",
@@ -124,38 +128,39 @@ void shift::core::force_module::DemGrain::DeclareParameters() {
                    "the spheres of a clump, rigid together; not with radius",
                    false);
   DeclareParameter("hull", &hull,
-                   "mesh file whose vertices' convex hull is the grain, in "
+                   "mesh file whose vertices' convex hull is the particle, in "
                    "its principal axes from its center of mass (m); with "
                    "material, mass and inertia, not with radius or spheres",
                    false);
   DeclareParameter("mesh", &mesh,
                    "mesh file drawn in the viewer in place of the spheres "
-                   "or the hull, in the grain's principal axes from its "
+                   "or the hull, in the particle's principal axes from its "
                    "center of mass (m); by default a hull is drawn as it is",
                    false);
 }
 
 void shift::core::force_module::DemFill::DeclareParameters() {
   DeclareParameter("file", &file,
-                   "grains saved by save (CSV), placed as they were saved, "
-                   "with their velocities, in place of a lattice (grain, "
+                   "particles saved by save (CSV), placed as they were saved, "
+                   "with their velocities, in place of a lattice (particle, "
                    "min, max, spacing)",
                    false);
-  DeclareParameter("grain", &grain, "name of the shape of the grains", false);
+  DeclareParameter("particle", &particle, "name of the shape of the particles",
+                   false);
   DeclareParameter("min", &min, "corner of the box, inertial frame (m)",
                    false);
   DeclareParameter("max", &max, "opposite corner of the box (m)", false);
   DeclareParameter("spacing", &spacing,
-                   "distance between the grains of the lattice (m), more "
-                   "than a grain's width",
+                   "distance between the particles of the lattice (m), more "
+                   "than a particle's width",
                    false);
   DeclareParameter("jitter", &jitter,
-                   "largest move of a grain from the lattice, in spacings, "
+                   "largest move of a particle from the lattice, in spacings, "
                    "0 to 0.5; default 0",
                    false);
   DeclareParameter("seed", &seed, "seed of the jitter; default 1", false);
   DeclareParameter("velocity", &velocity,
-                   "initial velocity of the grains (m/s); default 0", false);
+                   "initial velocity of the particles (m/s); default 0", false);
 }
 
 void shift::core::force_module::DemFrozen::DeclareParameters() {
@@ -176,7 +181,7 @@ void shift::core::force_module::DemBody::DeclareParameters() {
   DeclareParameter("body", &body, "name of the body", true);
   DeclareParameter("geometry", &geometry,
                    "names of the body's mesh geometry or convex hull "
-                   "collision geometry the grains touch",
+                   "collision geometry the particles touch",
                    true);
   DeclareParameter("material", &material, "name of the material", true);
 }
@@ -184,37 +189,38 @@ void shift::core::force_module::DemBody::DeclareParameters() {
 void shift::core::force_module::Dem::DeclareParameters() {
   shift::core::force_module::Base::DeclareParameters();
   DeclareParameter("materials", &materials_parameter_,
-                   "materials of the grains and the bodies", true);
+                   "materials of the particles and the bodies", true);
   DeclareParameter("pairs", &pairs_parameter_,
                    "properties of pairs of materials in place of the "
                    "averages of the two",
                    false);
-  DeclareParameter("grains", &grains_parameter_, "the shapes of grains",
+  DeclareParameter("particles", &particles_parameter_,
+                   "the shapes of particles",
                    true);
   DeclareParameter("fill", &fill_parameter_,
-                   "boxes filled with grains at the start", true);
+                   "boxes filled with particles at the start", true);
   DeclareParameter("frozen", &frozen_parameter_,
-                   "boxes whose grains, by their centers at the start, are "
-                   "frozen: fixed, of infinite mass to the grains that "
+                   "boxes whose particles, by their centers at the start, are "
+                   "frozen: fixed, of infinite mass to the particles that "
                    "touch them (smooth contact only)",
                    false);
   DeclareParameter("walls", &walls_parameter_,
                    "fixed planes, at most 8", false);
   DeclareParameter("bodies", &bodies_parameter_,
-                   "bodies the grains touch, by the triangles of their "
+                   "bodies the particles touch, by the triangles of their "
                    "geometry",
                    false);
   DeclareParameter("device", &device_,
                    "\"gpu\" (default) or \"cpu\" (single threaded, for few "
-                   "grains)", false, {"gpu", "cpu"});
+                   "particles)", false, {"gpu", "cpu"});
   DeclareParameter("margin", &margin_,
-                   "distance within which grains are listed as neighbors "
+                   "distance within which particles are listed as neighbors "
                    "(m); 0, the default, for a fifth of the smallest radius",
                    false);
   DeclareParameter("max_neighbors", &max_neighbors_,
                    "the most spheres within the margin of a sphere, at most "
-                   "1024: about 12 to 16 among grains of one size, more for "
-                   "a large grain among small ones; default 16",
+                   "1024: about 12 to 16 among particles of one size, more for "
+                   "a large particle among small ones; default 16",
                    false);
   DeclareParameter("max_triangles", &max_triangles_,
                    "the most triangles of bodies within the margin of a "
@@ -251,18 +257,41 @@ void shift::core::force_module::Dem::DeclareParameters() {
   DeclareParameter("recovery_speed", &recovery_speed_,
                    "NSC: the fastest overlaps are undone (m/s); default "
                    "0.01, slow so that bodies do not rebound from the "
-                   "overlap their step behind the grains leaves",
+                   "overlap their step behind the particles leaves",
                    false);
   DeclareParameter("min_bounce_speed", &min_bounce_speed_,
                    "NSC: collisions slower than this do not bounce (m/s); "
                    "default 0.15",
                    false);
+  DeclareParameter("self_gravity", &self_gravity_,
+                   "gravity between the particles, each a point mass at its "
+                   "center of mass, by a Barnes-Hut tree (opening_angle) or "
+                   "over all pairs; default false",
+                   false);
+  DeclareParameter("opening_angle", &opening_angle_,
+                   "with self_gravity: the opening angle of the Barnes-Hut "
+                   "tree, 0.3 to 1, larger for speed, smaller for "
+                   "accuracy; 0 sums every pair, exact but O(N^2); default "
+                   "0.5",
+                   false);
+  DeclareParameter("gravity_interval", &gravity_interval_,
+                   "with self_gravity: the substeps between evaluations of "
+                   "the gravity, which each substep applies; default 1",
+                   false);
+  DeclareParameter("gravitational_constant", &gravitational_constant_,
+                   "with self_gravity: the gravitational constant "
+                   "(m^3/(kg s^2)); default 6.674e-11",
+                   false);
+  DeclareParameter("softening", &softening_,
+                   "with self_gravity: the softening length (m), "
+                   "1/(r^2 + softening^2) for 1/r^2; default 0",
+                   false);
   DeclareParameter("save", &save_,
-                   "file to write the grains to (CSV), relative to the "
+                   "file to write the particles to (CSV), relative to the "
                    "model's directory, for a fill of another model",
                    false);
   DeclareParameter("save_time", &save_time_,
-                   "time to save the grains at (s); 0, the default, for the "
+                   "time to save the particles at (s); 0, the default, for the "
                    "end of the simulation",
                    false);
 }
@@ -281,7 +310,7 @@ uint32_t shift::core::force_module::Dem::MaterialIndex(
 }
 
 /*!
-The grains of the boxes of fill, the shapes, materials, pairs and walls, and
+The particles of the boxes of fill, the shapes, materials, pairs and walls, and
 the bodies by name; their triangles wait for the first step, when the
 geometry is loaded
 */
@@ -324,11 +353,11 @@ void shift::core::force_module::Dem::Load() {
     pair.rolling_resistance = static_cast<float>(p->rolling_resistance);
     settings_.pairs.push_back(pair);
   }
-  /* the shapes of grains */
+  /* the shapes of particles */
   templates_.clear();
   std::vector<std::string> names;
-  for(const auto& g : grains_parameter_.get_data()) {
-    const std::string where = prefix + "grain " + g->name + ": ";
+  for(const auto& g : particles_parameter_.get_data()) {
+    const std::string where = prefix + "particle " + g->name + ": ";
     const auto& spheres = g->spheres.get_data();
     shift::core::dem::Template t;
     auto file = [&](const std::string& name) {
@@ -406,14 +435,14 @@ void shift::core::force_module::Dem::Load() {
     templates_.push_back(t);
     names.push_back(g->name);
   }
-  /* the grains, on the lattice of each box */
-  grain_names_ = names;
+  /* the particles, on the lattice of each box */
+  particle_names_ = names;
   state_ = shift::core::dem::State();
   for(const auto& f : fill_parameter_.get_data()) {
     if(!f->file.empty()) {
-      if(!f->grain.empty() || f->spacing > 0.0) {
+      if(!f->particle.empty() || f->spacing > 0.0) {
         throw shift::core::Exception(
-          prefix + "a fill is a file or a lattice (grain, min, max, "
+          prefix + "a fill is a file or a lattice (particle, min, max, "
                    "spacing), not both");
       }
       const std::string path = context_->FindFile(f->file, get_source());
@@ -421,13 +450,14 @@ void shift::core::force_module::Dem::Load() {
         throw shift::core::Exception(prefix + "fill: file " + f->file +
                                      " not found");
       }
-      shift::core::dem::ReadGrains(path, names, state_);
+      shift::core::dem::ReadParticles(path, names, state_);
       continue;
     }
-    const auto found = std::find(names.begin(), names.end(), f->grain);
+    const auto found = std::find(names.begin(), names.end(), f->particle);
     if(found == names.end()) {
-      throw shift::core::Exception(prefix + "fill names grain '" + f->grain +
-                                   "', which is not among grains");
+      throw shift::core::Exception(prefix + "fill names particle '" +
+                                   f->particle +
+                                   "', which is not among particles");
     }
     const uint32_t shape = static_cast<uint32_t>(found - names.begin());
     if(!(f->spacing > 0.0) || !(f->jitter >= 0.0) || !(f->jitter <= 0.5)) {
@@ -453,7 +483,7 @@ void shift::core::force_module::Dem::Load() {
             p[k] = f->min.at[k] + (i[k] + 0.5) * f->spacing +
                    2.0 * f->jitter * f->spacing * random();
           }
-          state_.AddGrain(shape, p);
+          state_.AddParticle(shape, p);
           state_.velocity.back() = {static_cast<float>(f->velocity.x),
                                     static_cast<float>(f->velocity.y),
                                     static_cast<float>(f->velocity.z)};
@@ -462,9 +492,9 @@ void shift::core::force_module::Dem::Load() {
     }
   }
   if(state_.size() == 0) {
-    throw shift::core::Exception(prefix + "fill places no grains");
+    throw shift::core::Exception(prefix + "fill places no particles");
   }
-  /* the frozen grains, at rest */
+  /* the frozen particles, at rest */
   state_.frozen.resize(state_.size(), 0);
   for(const auto& box : frozen_parameter_.get_data()) {
     for(int k = 0; k < 3; k++) {
@@ -516,6 +546,11 @@ void shift::core::force_module::Dem::Load() {
   }
   settings_.max_neighbors = static_cast<uint32_t>(max_neighbors_);
   settings_.max_triangles = static_cast<uint32_t>(max_triangles_);
+  settings_.self_gravity.enabled = self_gravity_;
+  settings_.self_gravity.constant = static_cast<float>(gravitational_constant_);
+  settings_.self_gravity.softening = static_cast<float>(softening_);
+  settings_.self_gravity.opening = static_cast<float>(opening_angle_);
+  settings_.self_gravity.interval = static_cast<uint32_t>(gravity_interval_);
   /* the bodies */
   bodies_.clear();
   bodies_dem_.clear();
@@ -538,6 +573,12 @@ void shift::core::force_module::Dem::Load() {
     throw shift::core::Exception(
       prefix + "step_fraction and max_speed must be positive, step not "
                "negative");
+  }
+  if(!(gravitational_constant_ > 0.0) || !(softening_ >= 0.0) ||
+     !(opening_angle_ >= 0.0) || gravity_interval_ < 1) {
+    throw shift::core::Exception(
+      prefix + "gravitational_constant must be positive, softening and "
+               "opening_angle not negative, gravity_interval at least 1");
   }
   if(device_ != "gpu" && device_ != "cpu") {
     throw shift::core::Exception(prefix + "device is \"gpu\" or \"cpu\", not \"" +
@@ -569,7 +610,7 @@ void shift::core::force_module::Dem::Load() {
     for(size_t g = 0; g < state_.size(); g++) {
       if(state_.IsFrozen(g)) {
         throw shift::core::Exception(
-          prefix + "frozen grains take contact_method \"smc\" only");
+          prefix + "frozen particles take contact_method \"smc\" only");
       }
     }
     if(device_ == "gpu" && nsc_solver_ == "gauss_seidel") {
@@ -590,7 +631,7 @@ void shift::core::force_module::Dem::Load() {
     settings_.nsc.recovery_speed = static_cast<float>(recovery_speed_);
     settings_.nsc.min_bounce_speed = static_cast<float>(min_bounce_speed_);
     /* the step: a tenth of the smallest radius at max_speed; the margin:
-    what two grains close at max_speed in a step */
+    what two particles close at max_speed in a step */
     float smallest = std::numeric_limits<float>::infinity();
     for(const auto& t : templates_) {
       for(const auto& sphere : t.spheres) {
@@ -757,7 +798,7 @@ void shift::core::force_module::Dem::Start() {
     triangles += b.triangles.size();
   }
   SHIFT_INFO("DEM " + get_name() + ": " + std::to_string(state_.size()) +
-             " grains, " + std::to_string(bodies_.size()) + " bodies of " +
+             " particles, " + std::to_string(bodies_.size()) + " bodies of " +
              std::to_string(triangles) + " triangles, substep " +
              std::to_string(step_) + " s on the " + device_ + ", " +
              (settings_.method == shift::core::dem::ContactMethod::kNsc
@@ -782,7 +823,7 @@ void shift::core::force_module::Dem::AcceptStep() {
   pending_ += t - last_time_;
   /* whole substeps; the rest waits for the next step. The bodies follow
   their path from the last accepted step to this one; with NSC, whose steps
-  are longer than the integrator's, from where they were when the grains
+  are longer than the integrator's, from where they were when the particles
   last advanced, so that the path spans the steps */
   std::vector<shift::core::sph::BodyPose> poses;
   if(!bodies_.empty()) {
@@ -798,7 +839,7 @@ void shift::core::force_module::Dem::AcceptStep() {
       solver_->ClearImpulses();
     }
     /* NSC: to t exactly, in n equal steps, so that the bodies' load starts
-    where the grains stop and no impulse is counted twice (see dem::Nsc);
+    where the particles stop and no impulse is counted twice (see dem::Nsc);
     SMC: whole substeps, the rest carried */
     const double duration = nsc ? pending_ : n * step_;
     solver_->Steps(static_cast<float>(duration / n), n);
@@ -830,17 +871,17 @@ void shift::core::force_module::Dem::SaveIfDue(double t) {
             path)
              .string();
   }
-  SaveGrains(path);
+  SaveParticles(path);
   saved_ = true;
   SHIFT_INFO("DEM " + get_name() + ": saved " +
-             std::to_string(state_.size()) + " grains at t = " +
+             std::to_string(state_.size()) + " particles at t = " +
              std::to_string(time_) + " s to " + path);
 }
 
-void shift::core::force_module::Dem::SaveGrains(const std::string& path) {
-  shift::core::dem::State grains;
-  GetGrains(grains);
-  shift::core::dem::WriteGrains(path, grains, grain_names_);
+void shift::core::force_module::Dem::SaveParticles(const std::string& path) {
+  shift::core::dem::State particles;
+  GetParticles(particles);
+  shift::core::dem::WriteParticles(path, particles, particle_names_);
 }
 
 /*!
@@ -895,7 +936,7 @@ void shift::core::force_module::Dem::Service(const double*, double*) {
   }
 }
 
-void shift::core::force_module::Dem::GetGrains(
+void shift::core::force_module::Dem::GetParticles(
   shift::core::dem::State& state) {
   if(solver_) {
     solver_->GetState(state);
@@ -904,7 +945,7 @@ void shift::core::force_module::Dem::GetGrains(
   }
 }
 
-void shift::core::force_module::Dem::SetGrains(
+void shift::core::force_module::Dem::SetParticles(
   const shift::core::dem::State& state) {
   bool same_frozen = state.size() == initial_state_.size();
   for(size_t g = 0; same_frozen && g < state.size(); g++) {
@@ -916,7 +957,8 @@ void shift::core::force_module::Dem::SetGrains(
      state.velocity.size() != state.size() ||
      state.angular_velocity.size() != state.size()) {
     throw shift::core::Exception("DEM " + get_name() +
-                                 ": SetGrains needs the grains of the model, "
+                                 ": SetParticles needs the particles of the "
+                                 "model, "
                                  "in their order");
   }
   state_ = state;
@@ -933,3 +975,7 @@ shift::core::dem::Statistics
 shift::core::force_module::Dem::GetStatistics() const {
   return solver_ ? solver_->GetStatistics() : shift::core::dem::Statistics();
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

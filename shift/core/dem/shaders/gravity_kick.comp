@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// Each step, before the particles move: each particle's velocity gains dt times
+// its acceleration of gravity, but a frozen particle's
+
+#include "gravity_common.glsl"
+
+layout(std430, binding = 0) readonly buffer ParticleAnchor {
+  ivec4 particle_anchor[];
+};
+layout(std430, binding = 1) readonly buffer TemplateMass { vec4 template_mass[]; };
+layout(std430, binding = 2) readonly buffer Acceleration { vec4 acceleration[]; };
+layout(std430, binding = 3) buffer ParticleVelocity {
+  vec4 particle_velocity[];
+};
+layout(std430, binding = 4) readonly buffer Flags { uint flags[]; };
+
+void main() {
+  const uint g = gl_GlobalInvocationID.x;
+  if(g >= particles || (flags[1] & kOutOfRoom) != 0u ||
+     template_mass[particle_anchor[g].w].x < 0.0) {
+    return;
+  }
+  particle_velocity[g] =
+    vec4(particle_velocity[g].xyz + dt * acceleration[g].xyz, 0.0);
+}

@@ -761,38 +761,38 @@ TEST(WorkspaceTree, SectionBoxCutsTheModels) {
   EXPECT_FALSE(viewport->get_section_enabled());
 }
 
-/* the grains box of the Simulation tab is shown for a model with the grains
- * of a DEM, and colors them by their speed (Viewport::
- * set_grain_speed_colors) */
-TEST(WorkspaceTree, GrainBoxColorsGrainsBySpeed) {
+/* the particles box of the Simulation tab is shown for a model with the
+ * particles of a DEM, and colors them by their speed (Viewport::
+ * set_particle_speed_colors) */
+TEST(WorkspaceTree, ParticleBoxColorsParticlesBySpeed) {
   EnsureWorkspaceApplication();
   InBuildDirectory directory;
   shift::gui::Workspace workspace;
   QGroupBox* box = nullptr;
   for(QGroupBox* b : workspace.findChildren<QGroupBox*>()) {
-    if(b->title() == "Grains colored by speed") {
+    if(b->title() == "Particles colored by speed") {
       box = b;
     }
   }
   ASSERT_TRUE(box);
   QString error;
   ASSERT_TRUE(workspace.Open(
-    QString(SHIFT_EXAMPLES_DIR) + "/dem/grain_shapes.json", &error))
+    QString(SHIFT_EXAMPLES_DIR) + "/dem/particle_shapes.json", &error))
     << error.toStdString();
   EXPECT_FALSE(box->isHidden());
   const shift::gui::Viewport* viewport = workspace.get_viewport();
-  EXPECT_FALSE(viewport->get_grain_speed_colors());
+  EXPECT_FALSE(viewport->get_particle_speed_colors());
 
-  workspace.set_grain_speed_colors(0.2, 0.1, 0.01);
+  workspace.set_particle_speed_colors(0.2, 0.1, 0.01);
   EXPECT_TRUE(box->isChecked());
-  EXPECT_TRUE(viewport->get_grain_speed_colors());
-  EXPECT_FLOAT_EQ(viewport->get_grain_full_speed(), 0.2f);
-  EXPECT_FLOAT_EQ(viewport->get_grain_least_opacity(), 0.1f);
-  EXPECT_FLOAT_EQ(viewport->get_grain_rest_speed(), 0.01f);
+  EXPECT_TRUE(viewport->get_particle_speed_colors());
+  EXPECT_FLOAT_EQ(viewport->get_particle_full_speed(), 0.2f);
+  EXPECT_FLOAT_EQ(viewport->get_particle_least_opacity(), 0.1f);
+  EXPECT_FLOAT_EQ(viewport->get_particle_rest_speed(), 0.01f);
   box->setChecked(false);
-  EXPECT_FALSE(viewport->get_grain_speed_colors());
+  EXPECT_FALSE(viewport->get_particle_speed_colors());
 
-  // a model without grains: no box
+  // a model without particles: no box
   ASSERT_TRUE(workspace.Open(
     QString(SHIFT_EXAMPLES_DIR) + "/force_modules/gear_mesh.json", &error))
     << error.toStdString();

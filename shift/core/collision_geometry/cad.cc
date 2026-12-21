@@ -16,6 +16,9 @@
 #include "shift/core/geometry/cad.h"
 #include "shift/core/log.h"
 
+namespace shift {
+namespace core {
+namespace collision_geometry {
 
 bool shift::core::collision_geometry::Cad::registered_ =
   shift::core::Factory<shift::core::collision_geometry::Base>::get()
@@ -687,7 +690,7 @@ shift::core::collision_geometry::CadFaceField::Nearest(const ksl_vec3_t& p) cons
 }
 
 std::vector<shift::core::collision_geometry::CadFaceField>
-shift::core::collision_geometry::MakeCadFaceFields(
+MakeCadFaceFields(
   const shift::core::collision_geometry::CadContactShape& shape, double max_depth) {
   std::vector<shift::core::collision_geometry::CadFaceField> fields(shape.faces.size());
   for(size_t face = 0; face < shape.faces.size(); face++) {
@@ -754,7 +757,7 @@ shift::core::collision_geometry::MakeCadFaceFields(
 }
 
 std::shared_ptr<const shift::core::collision_geometry::CadContactShape>
-shift::core::collision_geometry::MakeCadContactShape(
+MakeCadContactShape(
   std::shared_ptr<const geometry::CadAsset> asset, double scale) {
   auto shape = std::make_shared<shift::core::collision_geometry::CadContactShape>();
   shape->asset = asset;
@@ -1072,7 +1075,7 @@ static bool Thickened(const shift::core::collision_geometry::ConvexHullData& hul
 }
 
 std::shared_ptr<const shift::core::collision_geometry::CadContactShape>
-shift::core::collision_geometry::MakeHullShape(const shift::core::collision_geometry::ConvexHullData& hull) {
+MakeHullShape(const shift::core::collision_geometry::ConvexHullData& hull) {
   if(hull.polygons.empty()) {
     shift::core::collision_geometry::ConvexHullData thick;
     return Thickened(hull, thick) ? MakeHullShape(thick) : nullptr;
@@ -1132,9 +1135,9 @@ shift::core::collision_geometry::MakeHullShape(const shift::core::collision_geom
 }
 
 std::shared_ptr<const shift::core::collision_geometry::CadContactShape>
-shift::core::collision_geometry::MakeCylinderShape(double radius,
-                                                   double half_length,
-                                                   bool caps) {
+MakeCylinderShape(double radius,
+                  double half_length,
+                  bool caps) {
   constexpr int kArcs = 4;
   auto asset = std::make_shared<geometry::CadAsset>();
   cad::Model& m = asset->model;
@@ -1362,3 +1365,7 @@ void shift::core::collision_geometry::Cad::Support(
   local = points[best];
   ksl_product_dv(&d_absolute_, &local, &global);
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

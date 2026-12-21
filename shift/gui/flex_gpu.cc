@@ -6,7 +6,10 @@
 #include <cmath>
 #include <cstring>
 
-QShader shift::gui::LoadShader(const char* name) {
+namespace shift {
+namespace gui {
+
+QShader LoadShader(const char* name) {
   QFile file(QStringLiteral(":/shaders/") + QLatin1String(name));
   if(!file.open(QIODevice::ReadOnly)) {
     qFatal("Cannot open shader resource %s", name);
@@ -811,3 +814,6 @@ float shift::gui::FlexGpu::get_stress_maximum(int index) const {
   }
   return meshes_[size_t(index)]->stress_maximum;
 }
+
+} // namespace gui
+} // namespace shift

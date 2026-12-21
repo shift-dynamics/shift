@@ -83,7 +83,7 @@ rcc = find_program(qt_tool_candidates['rcc'] + ['rcc6', 'rcc'])
 shader_bundles = []
 foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                   'fluid_depth.vert', 'fluid_depth.frag', 'fluid_blur.frag',
-                  'fullscreen.vert', 'sky.frag',
+                  'fullscreen.vert', 'sky.frag', 'stars.vert', 'stars.frag',
                   'floor.vert', 'floor.frag', 'blit.frag', 'upscale.frag',
                   'raytrace.comp',
                   'svgf_temporal.comp', 'svgf_variance.comp', 'svgf_atrous.comp',

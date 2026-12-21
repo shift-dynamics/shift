@@ -6,6 +6,10 @@
 #include "shift/config.h"
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace sph {
+
 #if SHIFT_HAVE_GPU
 static const uint32_t kCount[] =
 #include "shift/core/sph/sph_count.comp.inc"
@@ -327,3 +331,7 @@ void shift::core::sph::GpuSolver::GetState(State& state) {
   a_.id->Download(state.id.data(), n * 4);
   a_.kind->Download(state.kind.data(), n * 4);
 }
+
+} // namespace sph
+} // namespace core
+} // namespace shift

@@ -207,27 +207,27 @@ public:
   float get_section_offset() const {
     return section_offset_;
   }
-  /*! \brief color the grains of DEMs by their speed, to see a wave move
-   * through a bed: a grain at rest is drawn in the color at 0 of the
+  /*! \brief color the particles of DEMs by their speed, to see a wave move
+   * through a bed: a particle at rest is drawn in the color at 0 of the
    * color map of the stresses (set_color_map), and seen through, at
-   * least_opacity, as are the grains slower than rest_speed (which settle
-   * or creep); faster grains in the colors further along it, more opaque,
+   * least_opacity, as are the particles slower than rest_speed (which settle
+   * or creep); faster particles in the colors further along it, more opaque,
    * up to the color at 1, opaque, from full_speed on (speeds in the
-   * model's units of length per second). Grains this colors are drawn
+   * model's units of length per second). Particles this colors are drawn
    * untextured, by both the rasterizer and the ray tracer. */
-  void set_grain_speed_colors(bool enabled, float full_speed,
-                              float least_opacity, float rest_speed = 0.f);
-  bool get_grain_speed_colors() const {
-    return grain_speed_colors_;
+  void set_particle_speed_colors(bool enabled, float full_speed,
+                                 float least_opacity, float rest_speed = 0.f);
+  bool get_particle_speed_colors() const {
+    return particle_speed_colors_;
   }
-  float get_grain_full_speed() const {
-    return grain_full_speed_;
+  float get_particle_full_speed() const {
+    return particle_full_speed_;
   }
-  float get_grain_least_opacity() const {
-    return grain_least_opacity_;
+  float get_particle_least_opacity() const {
+    return particle_least_opacity_;
   }
-  float get_grain_rest_speed() const {
-    return grain_rest_speed_;
+  float get_particle_rest_speed() const {
+    return particle_rest_speed_;
   }
   /*! \brief the spacing of the floor's grid lines, a power of ten near a
    * quarter of the size of the model */
@@ -606,11 +606,11 @@ private:
     /*! indices into Scene::instances, square after square */
     std::vector<uint32_t> cell_instances;
     /*! of the instances of each level, how many of the first are drawn
-     * hiding what is behind them; the others, after them, are grains
-     * colored by their speed seen through (set_grain_speed_colors) */
+     * hiding what is behind them; the others, after them, are particles
+     * colored by their speed seen through (set_particle_speed_colors) */
     std::vector<uint32_t> level_solid;
-    /*! the mesh of grains (Scene::grain_count) */
-    bool grains = false;
+    /*! the mesh of particles (Scene::dem_particle_count) */
+    bool particles = false;
   };
 
   /*! the control points of a terrain (SceneTerrain) for the tessellation
@@ -747,6 +747,13 @@ private:
   void ReleaseAll();
 
   void UploadScene(QRhiResourceUpdateBatch* batch);
+  /*! \brief the stars' uniforms for a frame of view_projection; the
+   * stars over the ray traced image (DrawStars) where ray_traced */
+  QRhiResourceUpdateBatch* UploadStars(QRhiResourceUpdateBatch* batch,
+                                       const QMatrix4x4& view_projection,
+                                       const QSize& size, bool ray_traced);
+  /*! \brief draws the stars of the environment in the pass begun */
+  void DrawStars(QRhiCommandBuffer* cb, bool ray_traced);
   void UploadEnvironment(QRhiResourceUpdateBatch* batch);
   /*! \brief the water's waves at the time shown, when they change */
   void UploadWaves(QRhiResourceUpdateBatch* batch);
@@ -756,11 +763,11 @@ private:
   void UpdateEnvironment();
   /*! \brief the floor's axes and origin, a column major 4x4 matrix */
   void CopyFloorFrame(float out[16]) const;
-  /*! \brief the color (sRGB) and opacity of a grain colored by its speed
-   * (set_grain_speed_colors); false for any other instance, or with the
-   * grains not colored */
-  bool GrainTint(const Scene& scene, const SceneInstance& instance,
-                 float tint[4]) const;
+  /*! \brief the color (sRGB) and opacity of a particle colored by its speed
+   * (set_particle_speed_colors); false for any other instance, or with the
+   * particles not colored */
+  bool ParticleTint(const Scene& scene, const SceneInstance& instance,
+                    float tint[4]) const;
   /*! the section's normal and offset (set_section), or zeros */
   void SectionUniforms(float section[4]) const;
   /*! \brief uploads the lights of the model in the current poses; false
@@ -980,10 +987,10 @@ private:
   ksl_vec3f_t floor_normal_ = ksl_vec3f(0.f, 0.f, -1.f); // up, +z is down
   bool floor_below_model_ = false; /*!< see set_floor_below_model */
   bool section_enabled_ = false; /*!< see set_section */
-  bool grain_speed_colors_ = false; /*!< see set_grain_speed_colors */
-  float grain_full_speed_ = 0.05f;
-  float grain_least_opacity_ = 0.05f;
-  float grain_rest_speed_ = 0.f;
+  bool particle_speed_colors_ = false; /*!< see set_particle_speed_colors */
+  float particle_full_speed_ = 0.05f;
+  float particle_least_opacity_ = 0.05f;
+  float particle_rest_speed_ = 0.f;
   ksl_vec3f_t section_normal_ = ksl_vec3f(0.f, 0.f, -1.f);
   float section_offset_ = 0.f;
   float floor_spacing_ = 1.f;
@@ -1046,9 +1053,19 @@ private:
   std::unique_ptr<QRhiGraphicsPipeline> mesh_pipeline_;
   /*! mesh_pipeline_ blending the meshes that let light through */
   std::unique_ptr<QRhiGraphicsPipeline> transparent_pipeline_;
-  std::unique_ptr<QRhiGraphicsPipeline> grain_pipeline_;
+  std::unique_ptr<QRhiGraphicsPipeline> dem_particle_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> sky_pipeline_;
   std::unique_ptr<QRhiGraphicsPipeline> floor_pipeline_;
+  // the stars of the environment (stars.vert): their directions and light,
+  // per instance; the uniforms; the bindings of the raster passes and of
+  // the ray traced image of each parity, with its positions as the mask of
+  // the sky
+  std::unique_ptr<QRhiBuffer> stars_buffer_;
+  int star_count_ = 0;
+  std::unique_ptr<QRhiBuffer> stars_ubo_;
+  std::unique_ptr<QRhiShaderResourceBindings> stars_bindings_;
+  std::unique_ptr<QRhiShaderResourceBindings> rt_stars_bindings_[2];
+  std::unique_ptr<QRhiGraphicsPipeline> stars_pipeline_;
 
   // coordinate frames drawn as arrows (set_frame_axes)
   std::vector<FrameAxes> frame_axes_;

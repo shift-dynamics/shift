@@ -22,6 +22,8 @@
 #include <iostream>
 #include <memory>
 
+namespace shift::main {
+
 #ifdef __linux__
 /*! \brief Report a fatal signal on stderr, then throw so main() can print the
  * backtrace and clean up.
@@ -64,6 +66,8 @@ static struct sigaction InstallThrowingHandler(int signum,
   return previous;
 }
 #endif
+
+} // namespace shift::main
 
 int main(int argc, char* argv[]) {
   shift::core::gpu::ConfigureDriverEnvironment(); // before any Vulkan call
@@ -211,12 +215,12 @@ int main(int argc, char* argv[]) {
   SHIFT_INFO("Floating point error detection enabled");
   feenableexcept(FE_DIVBYZERO);
   const struct sigaction previous_sigfpe =
-    InstallThrowingHandler(SIGFPE, OnSigfpe);
+    shift::main::InstallThrowingHandler(SIGFPE, shift::main::OnSigfpe);
   std::shared_ptr<void> restore_sigfpe(
     nullptr, [&](void*) { sigaction(SIGFPE, &previous_sigfpe, nullptr); });
 #endif
   const struct sigaction previous_sigsegv =
-    InstallThrowingHandler(SIGSEGV, OnSigsegv);
+    shift::main::InstallThrowingHandler(SIGSEGV, shift::main::OnSigsegv);
   std::shared_ptr<void> restore_sigsegv(
     nullptr, [&](void*) { sigaction(SIGSEGV, &previous_sigsegv, nullptr); });
 #endif

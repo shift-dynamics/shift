@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cmath>
 
+namespace shift {
+namespace gui {
+
 static constexpr int kTicks = 1000;
 
 shift::gui::PlaybackSlider::PlaybackSlider(QWidget* parent)
@@ -124,3 +127,6 @@ void shift::gui::PlaybackSlider::enterEvent(QEnterEvent* event) {
   setCursor(Qt::PointingHandCursor);
   QWidget::enterEvent(event);
 }
+
+} // namespace gui
+} // namespace shift

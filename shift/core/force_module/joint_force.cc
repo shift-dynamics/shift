@@ -13,6 +13,10 @@
 #include "shift/core/joint/prismatic.h"
 #include "shift/core/joint/revolute.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 bool shift::core::force_module::JointFriction::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
     "joint_friction", shift::core::force_module::JointFriction::Create);
@@ -276,3 +280,7 @@ void shift::core::force_module::JointMap::UpdateOutputs(double,
                                                         const double* y) {
   force_ = Force(Variable(x_kind_, joint_, y), Variable(y_kind_, y_joint_, y));
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

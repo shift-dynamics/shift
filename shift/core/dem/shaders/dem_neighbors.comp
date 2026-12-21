@@ -4,7 +4,7 @@
 layout(local_size_x = 128) in;
 
 // DEM pass 6 (in a search): each sphere's neighbors, the spheres of other
-// grains within the margin, and the triangles of bodies within it, by index,
+// particles within the margin, and the triangles of bodies within it, by index,
 // each keeping the history it had in the last list; and the positions the
 // next search is measured from. The new lists of the spheres are built
 // apart from the old ones, from the starts the scan of the counts gave

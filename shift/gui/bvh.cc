@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+namespace shift {
+namespace gui {
 
 static constexpr int kBinCount = 16;
 static constexpr int kMaxLeafSize = 4;
@@ -153,10 +155,9 @@ static void BuildNode(std::vector<shift::gui::BvhNode>& nodes,
   BuildNode(nodes, info, order, mid, end, depth + 1, max_depth);
 }
 
-
 std::vector<shift::gui::BvhNode>
-shift::gui::BuildBvh(std::vector<RtTriangle>& triangles,
-                     std::vector<int32_t>* tags, int max_depth) {
+BuildBvh(std::vector<RtTriangle>& triangles,
+         std::vector<int32_t>* tags, int max_depth) {
   std::vector<BvhNode> nodes;
   if(triangles.empty()) {
     return nodes;
@@ -243,8 +244,8 @@ static void BuildBoxNode(std::vector<shift::gui::BvhNode>& nodes,
 }
 
 std::vector<shift::gui::BvhNode>
-shift::gui::BuildBoxBvh(const std::vector<float>& box_min,
-                        const std::vector<float>& box_max) {
+BuildBoxBvh(const std::vector<float>& box_min,
+            const std::vector<float>& box_max) {
   const int count = static_cast<int>(box_min.size() / 4);
   std::vector<BvhNode> nodes;
   if(count == 0) {
@@ -264,8 +265,8 @@ shift::gui::BuildBoxBvh(const std::vector<float>& box_min,
   return nodes;
 }
 
-void shift::gui::RefitBvh(const std::vector<RtTriangle>& triangles,
-                          std::vector<BvhNode>& nodes, int first, int count) {
+void RefitBvh(const std::vector<RtTriangle>& triangles,
+              std::vector<BvhNode>& nodes, int first, int count) {
   // children come after their node: from the last node back
   for(int i = first + count - 1; i >= first; i--) {
     BvhNode& node = nodes[size_t(i)];
@@ -293,3 +294,6 @@ void shift::gui::RefitBvh(const std::vector<RtTriangle>& triangles,
     }
   }
 }
+
+} // namespace gui
+} // namespace shift

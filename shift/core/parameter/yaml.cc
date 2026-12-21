@@ -17,6 +17,10 @@
 
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace parameter {
+
 static constexpr int kMaxDepth = 256;
 
 /** The line (counted from 1) of a node, for messages. */
@@ -217,7 +221,7 @@ static Json::Value Convert(const YAML::Node& node, int depth) {
   }
 }
 
-Json::Value shift::core::parameter::YamlToJson(const std::string& text) {
+Json::Value YamlToJson(const std::string& text) {
   try {
     const YAML::Node root = YAML::Load(text);
     return Convert(root, 0);
@@ -307,13 +311,11 @@ static void EmitJson(YAML::Emitter& out, const Json::Value& value) {
   }
 }
 
-std::string shift::core::parameter::JsonToYaml(const Json::Value& value) {
+std::string JsonToYaml(const Json::Value& value) {
   YAML::Emitter out;
   EmitJson(out, value);
   return std::string(out.c_str()) + "\n";
 }
-
-namespace shift::core::parameter {
 
 /** Writing a YAML document with edits made (EditYaml). */
 struct YamlWriting {
@@ -540,11 +542,9 @@ struct YamlWriting {
   }
 };
 
-}  // namespace shift::core::parameter
-
 std::string
-shift::core::parameter::EditYaml(const std::string& text,
-                                 const std::vector<YamlEdit>& edits) {
+EditYaml(const std::string& text,
+         const std::vector<YamlEdit>& edits) {
   YAML::Node root;
   try {
     root = YAML::Load(text);
@@ -582,3 +582,7 @@ shift::core::parameter::EditYaml(const std::string& text,
   }
   return heading + writing.out.c_str() + "\n";
 }
+
+} // namespace parameter
+} // namespace core
+} // namespace shift

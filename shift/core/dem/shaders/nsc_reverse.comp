@@ -5,7 +5,7 @@ layout(local_size_x = 128) in;
 
 // NSC pass 2: for each of a sphere's neighbors of lower index, the contact
 // of their pair (which the lower sphere wrote), or kNone, so that each
-// grain can sum the impulses of all its contacts itself
+// particle can sum the impulses of all its contacts itself
 
 #include "dem_common.glsl"
 #include "nsc_common.glsl"

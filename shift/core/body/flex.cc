@@ -11,6 +11,10 @@
 #include "shift/core/exception.h"
 #include "shift/core/log.h"
 
+namespace shift {
+namespace core {
+namespace body {
+
 /* a A + s (a~ b~), with a~ b~ = b a^T - (a . b) I; at[c][r] is row r of
 column c */
 static void AddSkewSkew(double s, const ksl_vec3_t& a, const ksl_vec3_t& b,
@@ -1666,3 +1670,7 @@ void shift::core::body::Flex::EvaluateNode(unsigned int k, const double* eta,
     gamma_k->ang = ksl_vec3(0.0, 0.0, 0.0);
   }
 }
+
+} // namespace body
+} // namespace core
+} // namespace shift

@@ -10,6 +10,10 @@
 #include "shift/core/joint/base.h"
 #include "shift/core/tangents.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 bool shift::core::force_module::Powertrain::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
     "powertrain", shift::core::force_module::Powertrain::Create);
@@ -1284,3 +1288,7 @@ void shift::core::force_module::Powertrain::CheckUniqueNames() {
   }
   CheckNames(names, "Brake");
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

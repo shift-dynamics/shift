@@ -8,6 +8,10 @@
 #include <random>
 #include <unordered_map>
 
+namespace shift {
+namespace core {
+namespace geometry {
+
 /* a quadric error form, a symmetric 4x4 matrix of the planes it sums, each
 weighted, with the sum of the weights: the weighted mean squared distance of
 a point x to the planes is (x^T A x + 2 b.x + c) / w */
@@ -148,7 +152,7 @@ enum class SimplifyKind : uint8_t {
   kLocked    // anything else: stays
 };
 
-std::vector<uint32_t> shift::core::geometry::SimplifyQuadric(
+std::vector<uint32_t> SimplifyQuadric(
   const std::vector<float>& positions, const std::vector<float>& attributes,
   size_t attribute_count, const std::vector<uint32_t>& faces,
   const SimplifyOptions& options, double* error) {
@@ -668,7 +672,7 @@ static std::vector<uint32_t> SimplifyCluster(const std::vector<double>& p,
   return result;
 }
 
-std::vector<uint32_t> shift::core::geometry::SimplifyGrid(
+std::vector<uint32_t> SimplifyGrid(
   const std::vector<float>& positions, const std::vector<uint32_t>& faces,
   size_t target_face_count, double* error) {
   if(error) {
@@ -714,7 +718,7 @@ static uint32_t SimplifyFind(std::vector<uint32_t>& parent, uint32_t a) {
   return a;
 }
 
-std::vector<uint32_t> shift::core::geometry::PruneComponents(
+std::vector<uint32_t> PruneComponents(
   const std::vector<float>& positions, const std::vector<uint32_t>& faces,
   double keep_fraction, uint32_t seed, std::vector<float>* scaled_positions,
   double* error) {
@@ -843,7 +847,7 @@ std::vector<uint32_t> shift::core::geometry::PruneComponents(
   return result;
 }
 
-std::vector<uint32_t> shift::core::geometry::CompactVertices(
+std::vector<uint32_t> CompactVertices(
   std::vector<uint32_t>& faces, size_t vertex_count) {
   std::vector<uint32_t> new_index(vertex_count,
                                   std::numeric_limits<uint32_t>::max());
@@ -857,3 +861,7 @@ std::vector<uint32_t> shift::core::geometry::CompactVertices(
   }
   return old_index;
 }
+
+} // namespace geometry
+} // namespace core
+} // namespace shift

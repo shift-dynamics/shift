@@ -14,6 +14,9 @@
 
 #include "ksl/matrix.h"
 
+namespace shift {
+namespace gui {
+
 /* grow the box by the corners of a body's box transformed by its pose */
 static void Grow(const ksl_SE3f_t& pose, const ksl_vec3f_t& local_min,
                  const ksl_vec3f_t& local_max, ksl_vec3f_t& box_min,
@@ -32,12 +35,12 @@ static void Grow(const ksl_SE3f_t& pose, const ksl_vec3f_t& local_min,
   }
 }
 
-void shift::gui::SceneBounds(const Scene& scene, const Poses& poses,
-                             ksl_vec3f_t& box_min, ksl_vec3f_t& box_max) {
+void SceneBounds(const Scene& scene, const Poses& poses,
+                 ksl_vec3f_t& box_min, ksl_vec3f_t& box_max) {
   SceneBounds(scene, poses, SceneModelInstances(scene), box_min, box_max);
 }
 
-std::vector<int> shift::gui::SceneModelInstances(const Scene& scene) {
+std::vector<int> SceneModelInstances(const Scene& scene) {
   std::vector<int> model;
   for(size_t i = 0; i < scene.instances.size(); i++) {
     const SceneInstance& instance = scene.instances[i];
@@ -48,9 +51,9 @@ std::vector<int> shift::gui::SceneModelInstances(const Scene& scene) {
   return model;
 }
 
-void shift::gui::SceneBounds(const Scene& scene, const Poses& poses,
-                             const std::vector<int>& model_instances,
-                             ksl_vec3f_t& box_min, ksl_vec3f_t& box_max) {
+void SceneBounds(const Scene& scene, const Poses& poses,
+                 const std::vector<int>& model_instances,
+                 ksl_vec3f_t& box_min, ksl_vec3f_t& box_max) {
   box_min = ksl_vec3f(1e30f, 1e30f, 1e30f);
   box_max = ksl_vec3f(-1e30f, -1e30f, -1e30f);
   // frame the model, not the ground and scenery about it: first its moving
@@ -113,8 +116,8 @@ void shift::gui::SceneBounds(const Scene& scene, const Poses& poses,
   }
 }
 
-void shift::gui::SceneSphere(const Scene& scene, const Poses& poses,
-                             ksl_vec3f_t& center, float& radius) {
+void SceneSphere(const Scene& scene, const Poses& poses,
+                 ksl_vec3f_t& center, float& radius) {
   ksl_vec3f_t box_min = ksl_vec3f(1e30f, 1e30f, 1e30f);
   ksl_vec3f_t box_max = ksl_vec3f(-1e30f, -1e30f, -1e30f);
   for(const auto& instance : scene.instances) {
@@ -308,7 +311,7 @@ static float Fbm(float x, float y, uint32_t seed) {
   return sum / 0.9375f;
 }
 
-float shift::gui::SurfaceNoiseLevel(int surface, double coverage) {
+float SurfaceNoiseLevel(int surface, double coverage) {
   if(coverage <= 0.0) {
     return 2.f; // above any noise: not drawn
   }
@@ -331,8 +334,8 @@ float shift::gui::SurfaceNoiseLevel(int surface, double coverage) {
   return samples[k];
 }
 
-void shift::gui::ComputeNormals(std::vector<Vertex>& vertices,
-                                const std::vector<uint32_t>& indices) {
+void ComputeNormals(std::vector<Vertex>& vertices,
+                    const std::vector<uint32_t>& indices) {
   for(auto& vertex : vertices) {
     std::fill(vertex.normal, vertex.normal + 3, 0.f);
   }
@@ -370,13 +373,13 @@ void shift::gui::ComputeNormals(std::vector<Vertex>& vertices,
   }
 }
 
-bool shift::gui::FlexStressSigned(FlexUpdate::Quantity quantity) {
+bool FlexStressSigned(FlexUpdate::Quantity quantity) {
   return quantity != FlexUpdate::Quantity::kVonMises &&
          quantity != FlexUpdate::Quantity::kTresca &&
          quantity != FlexUpdate::Quantity::kSafetyFactor;
 }
 
-void shift::gui::FlexPrincipalStresses(const float s[6], float principal[3]) {
+void FlexPrincipalStresses(const float s[6], float principal[3]) {
   /* A = q I + p B: the eigenvalues are q + 2 p cos(phi + 2 pi k / 3), phi =
   acos(det(B) / 2) / 3 */
   const float q = (s[0] + s[1] + s[2]) / 3.f;
@@ -398,8 +401,8 @@ void shift::gui::FlexPrincipalStresses(const float s[6], float principal[3]) {
   principal[1] = 3.f * q - principal[0] - principal[2];
 }
 
-float shift::gui::FlexStressValue(const float s[6],
-                                  FlexUpdate::Quantity quantity) {
+float FlexStressValue(const float s[6],
+                      FlexUpdate::Quantity quantity) {
   switch(quantity) {
   case FlexUpdate::Quantity::kTresca:
   case FlexUpdate::Quantity::kMaxPrincipal:
@@ -427,9 +430,9 @@ float shift::gui::FlexStressValue(const float s[6],
   }
 }
 
-float shift::gui::FlexStressAt(const SceneMesh& mesh,
-                               const float* coefficients, size_t count,
-                               size_t vertex, FlexUpdate::Quantity quantity) {
+float FlexStressAt(const SceneMesh& mesh,
+                   const float* coefficients, size_t count,
+                   size_t vertex, FlexUpdate::Quantity quantity) {
   const size_t columns = mesh.flex_columns;
   if(count > columns ||
      mesh.flex_stress_basis.size() != 6 * columns * mesh.vertices.size()) {
@@ -446,8 +449,8 @@ float shift::gui::FlexStressAt(const SceneMesh& mesh,
   return FlexStressValue(s, quantity);
 }
 
-float shift::gui::FlexStressMapped(const FlexUpdate& update, float value,
-                                   float largest) {
+float FlexStressMapped(const FlexUpdate& update, float value,
+                       float largest) {
   if(update.quantity == FlexUpdate::Quantity::kSafetyFactor) {
     /* the factor, its colors from the map's end at range[0] */
     const float low = update.stress_range[0], high = update.stress_range[1];
@@ -465,10 +468,10 @@ float shift::gui::FlexStressMapped(const FlexUpdate& update, float value,
                     : 0.f;
 }
 
-float shift::gui::DeformFlexMesh(const SceneMesh& mesh,
-                                 const FlexUpdate& update,
-                                 std::vector<Vertex>& vertices,
-                                 std::vector<float>* peak) {
+float DeformFlexMesh(const SceneMesh& mesh,
+                     const FlexUpdate& update,
+                     std::vector<Vertex>& vertices,
+                     std::vector<float>* peak) {
   vertices = mesh.vertices;
   const size_t columns = mesh.flex_columns;
   if(mesh.flex_direct) {
@@ -548,9 +551,9 @@ float shift::gui::DeformFlexMesh(const SceneMesh& mesh,
   return largest;
 }
 
-void shift::gui::FlexCadField(const SceneCad& cad, const SceneMesh& mesh,
-                              const FlexUpdate& update,
-                              std::vector<float>& field) {
+void FlexCadField(const SceneCad& cad, const SceneMesh& mesh,
+                  const FlexUpdate& update,
+                  std::vector<float>& field) {
   const size_t samples = cad.sample_points.size() / 4;
   const size_t columns = mesh.flex_columns;
   field.assign(4 * samples, 0.f);
@@ -590,11 +593,11 @@ static void CatmullRom(float t, float w[4], float dw[4]) {
   dw[3] = 0.5f * (-2.f * t + 3.f * t2);
 }
 
-ksl_vec3f_t shift::gui::FlexCadInterpolate(const SceneCad& cad,
-                                           const std::vector<float>& values,
-                                           int patch, float u, float v,
-                                           ksl_vec3f_t* along_u,
-                                           ksl_vec3f_t* along_v) {
+ksl_vec3f_t FlexCadInterpolate(const SceneCad& cad,
+                               const std::vector<float>& values,
+                               int patch, float u, float v,
+                               ksl_vec3f_t* along_u,
+                               ksl_vec3f_t* along_v) {
   const CadGpuSampleGrid& g = cad.sample_grids[size_t(patch)];
   const int n[2] = {g.grid[0], g.grid[1]};
   float s[2] = {(u - g.uv[0]) / (g.uv[2] - g.uv[0]) * float(n[0]),
@@ -653,8 +656,8 @@ ksl_vec3f_t shift::gui::FlexCadInterpolate(const SceneCad& cad,
   return x;
 }
 
-shift::gui::SceneMeshBvh shift::gui::BuildSceneMeshBvh(const SceneMesh& mesh,
-                                                       bool tagged) {
+shift::gui::SceneMeshBvh BuildSceneMeshBvh(const SceneMesh& mesh,
+                                           bool tagged) {
   SceneMeshBvh bvh;
   auto& triangles = bvh.triangles;
   triangles.resize(mesh.indices.size() / 3);
@@ -704,7 +707,7 @@ SceneMeshLodOf(const shift::gui::SceneMesh& mesh, std::vector<uint32_t> faces,
   return lod;
 }
 
-void shift::gui::BuildSceneMeshLods(SceneMesh& mesh) {
+void BuildSceneMeshLods(SceneMesh& mesh) {
   // meshes of fewer triangles gain nothing; each level has a quarter of
   // the triangles of the one before; levels below kFewest triangles are not
   // made
@@ -798,9 +801,9 @@ static const uchar* SceneImpostorTexel(const QImage& image, float u, float v) {
   return image.constScanLine(y) + 4 * x;
 }
 
-bool shift::gui::BakeSceneMeshImpostor(const Scene& scene,
-                                       const SceneMesh& mesh,
-                                       SceneMeshImpostor& impostor) {
+bool BakeSceneMeshImpostor(const Scene& scene,
+                           const SceneMesh& mesh,
+                           SceneMeshImpostor& impostor) {
   if(mesh.alpha_cutoff <= 0.f || mesh.base_color_layer < 0 ||
      mesh.lods.empty() || mesh.indices.empty() || mesh.triplanar) {
     return false;
@@ -1065,8 +1068,8 @@ bool shift::gui::BakeSceneMeshImpostor(const Scene& scene,
   return true;
 }
 
-void shift::gui::AddSceneMeshImpostor(Scene& scene, int mesh,
-                                      SceneMeshImpostor impostor) {
+void AddSceneMeshImpostor(Scene& scene, int mesh,
+                          SceneMeshImpostor impostor) {
   const SceneMesh& source = scene.meshes[size_t(mesh)];
   // the source's material, with the baked textures, and the cards as its
   // own geometry
@@ -1108,3 +1111,6 @@ float shift::gui::SceneTerrain::y_extent() const {
   }
   return extent;
 }
+
+} // namespace gui
+} // namespace shift

@@ -15,6 +15,10 @@
 #include "shift/core/terrain/basic.h"
 #include "shift/core/terrain/material_map.h"
 
+namespace shift {
+namespace core {
+namespace environment {
+
 void shift::core::environment::Scenery::DeclareParameters() {
   DeclareParameter("name", &name_, "name of the scenery", true);
   DeclareParameter("terrain", &terrain_,
@@ -227,3 +231,7 @@ void shift::core::environment::Scenery::Place(
     items_.push_back(item);
   }
 }
+
+} // namespace environment
+} // namespace core
+} // namespace shift

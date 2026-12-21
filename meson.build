@@ -171,10 +171,12 @@ shift_examples_dir = meson.project_source_root() / 'examples'
 # the build root, for the generated shift/config.h)
 shift_inc = include_directories('.')
 
+subdir('assets/stars')
 subdir('shift')
 
 # programs that write example models
 subdir('examples/asteroid')
+subdir('examples/dem')
 
 if get_option('tests').allowed()
   subdir('test')

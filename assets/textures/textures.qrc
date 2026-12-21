@@ -1,6 +1,8 @@
 <RCC>
   <qresource prefix="/textures">
     <file>asphalt.jpg</file>
+    <file>rock.jpg</file>
+    <file>rock_normal.jpg</file>
     <file>asphalt_normal.jpg</file>
     <file>asphalt_specular.jpg</file>
     <file>asphalt_disp.jpg</file>

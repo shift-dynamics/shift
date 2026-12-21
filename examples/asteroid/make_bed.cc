@@ -1,10 +1,10 @@
 /* asteroid-bed: writes the models of a bed of regolith like Bennu's surface,
 for a probe's low speed impact (see readme.rst): the rocks, convex hulls of
-22 sizes from 3 to 25 mm in the numbers of a power law, their grains placed
+22 sizes from 3 to 25 mm in the numbers of a power law, their particles placed
 apart in a tall column, and the models that settle them into a bed and
 relax it to the asteroid's gravity. The shapes and the placement are
 shift's (shift::core::dem::RockPointsOfAspect, Template::OfHull,
-PlaceGrains); the same seed always writes the same files. */
+PlaceParticles); the same seed always writes the same files. */
 
 #include <algorithm>
 #include <cmath>
@@ -22,10 +22,13 @@ PlaceGrains); the same seed always writes the same files. */
 #include "shift/core/exception.h"
 #include "ksl/quaternion.h"
 
+namespace shift {
+namespace examples {
+
 static const double kPi = 3.14159265358979323846;
 
 /* the size bins, 1 mm wide from 3 to 25 mm, by the diameter of the sphere
-of a grain's volume, and their numbers of grains: a volumetric power law
+of a particle's volume, and their numbers of particles: a volumetric power law
 dN/dD ~ D^-3.6 filling 11,700 cm^3 of solid, 0.52 of a bed 30 x 50 x 15 cm */
 static const int kBins = 22;
 static const double kFirstDiameter = 0.0035; // m, the mean of the first bin
@@ -115,8 +118,8 @@ struct Probe {
   double hmax;
 };
 
-/* a model of the bed's grains: gravity g (m/s^2, down), filled from fill,
-saving the grains at the end to save, frozen below the floor's frozen_depth
+/* a model of the bed's particles: gravity g (m/s^2, down), filled from fill,
+saving the particles at the end to save, frozen below the floor's frozen_depth
 if frozen, run for time_span with the fastest collisions at max_speed; with
 probe, the probe's impact, its motion logged to impact_probe.csv and the
 whole run, the rocks too, to impact.h5. The impact has no walls at the
@@ -234,7 +237,7 @@ static void WriteModel(const std::string& path, const std::string& name,
   }
   f << R"(
      ],
-     "grains": [
+     "particles": [
 )";
   for(size_t k = 0; k < rocks.size(); k++) {
     const auto& t = rocks[k];
@@ -247,7 +250,7 @@ static void WriteModel(const std::string& path, const std::string& name,
   f << R"(     ],
      "fill": [{"file": ")" << fill << R"("}],
 )";
-  /* boxes of frozen grains, min and max (z down) */
+  /* boxes of frozen particles, min and max (z down) */
   std::vector<std::array<double, 6>> boxes;
   if(frozen) {
     boxes.push_back({-half_x, -half_y, -o.frozen_depth, half_x, half_y, 0.0});
@@ -355,7 +358,7 @@ static void Write(const Options& o) {
                rocks.back());
     }
   }
-  /* the grains: the numbers of each bin, of fraction of the bed, each of a
+  /* the particles: the numbers of each bin, of fraction of the bed, each of a
   prototype at random */
   std::vector<uint32_t> shapes;
   double solid = 0.0;
@@ -377,7 +380,7 @@ static void Write(const Options& o) {
   });
   shift::core::dem::State state;
   for(uint32_t s : shapes) {
-    state.AddGrain(s, {0.0, 0.0, 0.0});
+    state.AddParticle(s, {0.0, 0.0, 0.0});
     double q[4], size = 0.0;
     for(int k = 0; k < 4; k++) {
       q[k] = normal(generator);
@@ -392,19 +395,19 @@ static void Write(const Options& o) {
   const double half_x = 0.5 * kLength * side, half_y = 0.5 * kWidth * side;
   const double area = 4.0 * half_x * half_y;
   const double height = std::max(kDepth, solid / (o.column_fraction * area));
-  const auto placed = shift::core::dem::PlaceGrains(
+  const auto placed = shift::core::dem::PlaceParticles(
     rocks, state, {-half_x, -half_y, -height}, {half_x, half_y, 0.0}, o.seed);
   for(size_t g = 0; g < state.size(); g++) {
     state.position[g] = placed[g];
   }
-  shift::core::dem::WriteGrains((fs::path(o.output) / "grains.csv").string(),
-                                state, names);
+  shift::core::dem::WriteParticles(
+    (fs::path(o.output) / "particles.csv").string(), state, names);
   /* the models: settle, then lower gravity in two steps; each step lets
   go of most of the elastic energy of the bed's weight at once, and the
   rocks are stopped after it (asteroid-rest) before the next */
   const double fall = std::sqrt(2.0 * o.settle_gravity * height);
   WriteModel((fs::path(o.output) / "settle.json").string(), "settle", o,
-             names, rocks, half_x, half_y, o.settle_gravity, "grains.csv",
+             names, rocks, half_x, half_y, o.settle_gravity, "particles.csv",
              "settled.csv", false, o.settle_time, std::max(0.1, fall));
   WriteModel((fs::path(o.output) / "relax.json").string(), "relax", o, names,
              rocks, half_x, half_y, o.relax_gravity, "settled.csv",
@@ -511,7 +514,7 @@ static void Write(const Options& o) {
   materials[0].youngs_modulus = static_cast<float>(o.youngs_modulus);
   materials[0].poisson_ratio = static_cast<float>(o.poisson_ratio);
   std::printf(
-    "%zu grains of %zu shapes, %.0f cm^3 of solid: a bed %.1f cm deep at a "
+    "%zu particles of %zu shapes, %.0f cm^3 of solid: a bed %.1f cm deep at a "
     "solid fraction of 0.52, %.1f x %.1f cm\n"
     "placed in a column %.1f cm tall (%.2f of it solid); they fall at up "
     "to %.2f m/s at %.3g m/s^2\n"
@@ -523,6 +526,9 @@ static void Write(const Options& o) {
     shift::core::dem::StableStep(rocks, materials, std::max(0.1, fall)));
 }
 
+} // namespace examples
+} // namespace shift
+
 int main(int argc, char** argv) {
   argagg::parser parser{
     {{"help", {"-h", "--help"}, "show this help message and exit", 0},
@@ -532,15 +538,15 @@ int main(int argc, char** argv) {
      {"prototypes", {"--prototypes"},
       "number of shapes of rock, each at all 22 sizes (18)", 1},
      {"fraction", {"--fraction"},
-      "fraction of the grains and of the bed's floor, 0 to 1, for a small "
+      "fraction of the particles and of the bed's floor, 0 to 1, for a small "
       "bed (1)",
       1},
      {"density", {"--density"}, "density of the rock (2200 kg/m^3)", 1},
      {"restitution", {"--restitution"},
-      "restitution of the grains (0.6)", 1},
-     {"friction", {"--friction"}, "friction of the grains (0.5)", 1},
+      "restitution of the particles (0.6)", 1},
+     {"friction", {"--friction"}, "friction of the particles (0.5)", 1},
      {"settle_gravity", {"--settle-gravity"},
-      "gravity the grains settle in (1 m/s^2)", 1},
+      "gravity the particles settle in (1 m/s^2)", 1},
      {"settle_time", {"--settle-time"}, "time to settle (3 s)", 1},
      {"relax_gravity", {"--relax-gravity"},
       "gravity of the step between settling and Bennu's (0.01 m/s^2)", 1},
@@ -560,13 +566,13 @@ int main(int argc, char** argv) {
      {"impact_time", {"--impact-time"}, "time of the impact model (2 s)",
       1},
      {"frozen_depth", {"--frozen-depth"},
-      "grains whose centers are within this of the floor are frozen, a "
+      "particles whose centers are within this of the floor are frozen, a "
       "rough floor (0.01 m)",
       1},
      {"column_fraction", {"--column-fraction"},
-      "solid fraction of the column the grains are placed in (0.2)", 1},
+      "solid fraction of the column the particles are placed in (0.2)", 1},
      {"max_neighbors", {"--max-neighbors"},
-      "the most neighbors of a grain (4096: the bounding sphere of a "
+      "the most neighbors of a particle (4096: the bounding sphere of a "
       "slender 25 mm rock holds some 300 to 500 small rocks, and over 1024 "
       "among the small rocks thrown up in an impact; on the GPU the room for "
       "them follows the neighbors found)",
@@ -581,7 +587,7 @@ int main(int argc, char** argv) {
   }
   if(args["help"] || !args["output"]) {
     std::cerr << "usage: asteroid-bed --output DIRECTORY [options]\n\n"
-                 "writes the rocks, the grains and the models settle.json, "
+                 "writes the rocks, the particles and the models settle.json, "
                  "relax.json, bennu.json and\nhold.json of a bed of "
                  "regolith, and impact.json of the probe's impact on it, to "
                  "run\nin that order with shift-cli, the rocks stopped with "
@@ -589,7 +595,7 @@ int main(int argc, char** argv) {
               << parser;
     return args["help"] ? EXIT_SUCCESS : EXIT_FAILURE;
   }
-  Options o;
+  shift::examples::Options o;
   try {
     o.output = args["output"].as<std::string>();
     o.seed = args["seed"].as<uint32_t>(o.seed);
@@ -619,7 +625,7 @@ int main(int argc, char** argv) {
         "fraction must be in (0, 1], prototypes at least 1, column_fraction "
         "in (0, 0.5)");
     }
-    Write(o);
+    shift::examples::Write(o);
   } catch(const std::exception& e) {
     std::cerr << "asteroid-bed: " << e.what() << std::endl;
     return EXIT_FAILURE;

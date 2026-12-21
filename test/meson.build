@@ -16,6 +16,7 @@ test_sources = [
   'contact/test_contact_force.cc',
   'contact/test_environment_contact.cc',
   'test_environment.cc',
+  'test_stars.cc',
   'test_free_body.cc',
   'test_mass_properties.cc',
   'contact/test_contact_geometry.cc',
@@ -110,6 +111,8 @@ test_sources = [
   'terramechanics/test_sph_terrain.cc',
   'dem/test_dem.cc',
   'dem/test_dem_model.cc',
+  'dem/test_dem_gravity.cc',
+  'dem/test_dem_aggregates.cc',
 ]
 # the compute shader of the GPU tests, as a C initializer of SPIR-V words
 if gpu_found
@@ -158,24 +161,24 @@ heavy_contact_tests = [
   'CadRound.CornerOffAnEdgeHasNoStep',
 ]
 
-# the DEM's simulations of grains settling, of a plate settling on them and
+# the DEM's simulations of particles settling, of a plate settling on them and
 # of a wedge splitting them (2 s to 45 s each in a debug build): run as the
 # benchmark dem_heavy. The regular tests keep the DEM's checks of single
 # contacts, of the GPU against the CPU over a few steps, and a short run of
-# a plate resting on grains in a model (DemModel.PlateRestsOnGrains)
+# a plate resting on particles in a model (DemModel.PlateRestsOnParticles)
 heavy_dem_tests = [
-  'Dem.GrainsSettleInBox',
-  'DemNsc.GrainsSettleInBox',
+  'Dem.ParticlesSettleInBox',
+  'DemNsc.ParticlesSettleInBox',
   'DemNsc.StackRestsWithoutOverlap',
-  'DemNsc.GpuGrainsSettleInBox',
+  'DemNsc.GpuParticlesSettleInBox',
   'DemHull.RocksSettleInBox',
-  'DemModel.PlateSettlesOnGrains',
-  'DemModel.NscPlateSettlesOnGrains',
-  'DemModel.GpuNscPlateSettlesOnGrains',
+  'DemModel.PlateSettlesOnParticles',
+  'DemModel.NscPlateSettlesOnParticles',
+  'DemModel.GpuNscPlateSettlesOnParticles',
   'DemModel.GpuMatchesCpu',
-  'DemModel.SettledGrainsStayAtRest',
-  'DemModel.WedgeHullSplitsGrains',
-  'DemModel.NscWedgeHullSplitsGrains',
+  'DemModel.SettledParticlesStayAtRest',
+  'DemModel.WedgeHullSplitsParticles',
+  'DemModel.NscWedgeHullSplitsParticles',
 ]
 
 # the SPH soil's long runs on the GPU (10 s to 75 s each, in a release
@@ -226,6 +229,10 @@ benchmark('cad_contact_speed', shift_test,
 benchmark('dem_speed', shift_test,
           args: ['--gtest_filter=DemSpeed.Gpu'], timeout: 0)
 
+# the speed of the particles' gravity on the GPU (test/dem/test_dem_gravity.cc)
+benchmark('dem_gravity', shift_test,
+          args: ['--gtest_filter=DemSpeed.GravityTree'], timeout: 0)
+
 # smooth against non-smooth contact on the CPU (test/dem/test_dem.cc)
 benchmark('dem_nsc', shift_test,
           args: ['--gtest_filter=DemSpeed.NscAgainstSmc'], timeout: 0)
@@ -234,12 +241,12 @@ benchmark('dem_nsc', shift_test,
 benchmark('dem_nsc_gpu', shift_test,
           args: ['--gtest_filter=DemSpeed.NscGpu'], timeout: 0)
 
-# a rock (the convex hull of a mesh) thrown into 186,000 grains, and a
-# million grains falling into place, on the GPU (test/dem/test_dem_model.cc)
+# a rock (the convex hull of a mesh) thrown into 186,000 particles, and a
+# million particles falling into place, on the GPU (test/dem/test_dem_model.cc)
 benchmark('dem_rock', shift_test,
-          args: ['--gtest_filter=DemSpeed.RockInGrains'], timeout: 0)
+          args: ['--gtest_filter=DemSpeed.RockInParticles'], timeout: 0)
 benchmark('dem_million', shift_test,
-          args: ['--gtest_filter=DemSpeed.MillionGrains'], timeout: 0)
+          args: ['--gtest_filter=DemSpeed.MillionParticles'], timeout: 0)
 # 100,000 convex hull rocks settling, and a block dropped on them, on the
 # GPU (test/dem/test_dem_model.cc)
 benchmark('dem_rocks', shift_test,

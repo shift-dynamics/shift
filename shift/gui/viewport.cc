@@ -35,6 +35,8 @@
 #include <map>
 #include <vector>
 
+namespace shift {
+namespace gui {
 
 static constexpr int kRtMaxFrames = 1024; //!< accumulated samples per pixel
 static constexpr int kAtrousIterations = 5;  //!< steps 1, 2, 4, 8, 16
@@ -48,11 +50,21 @@ static constexpr float kHistoryStatic = 64.f;
 static constexpr float kBlendStart = 4.f;
 static constexpr float kBlendEnd = 256.f;
 
-/*! grains colored by their speed at least this opaque hide what is behind
- * them (Viewport::set_grain_speed_colors) */
-static constexpr float kGrainSolidOpacity = 0.5f;
+/*! particles colored by their speed at least this opaque hide what is behind
+ * them (Viewport::set_particle_speed_colors) */
+static constexpr float kParticleSolidOpacity = 0.5f;
 
 // uniform and storage buffer layouts, keep in sync with the shaders
+
+/*! the stars' uniforms (stars.vert) */
+struct StarUniforms {
+  float view_projection[16];
+  float viewport[4]; // width, height (pixels), exposure (stops), tone curve
+  float params[4];   // sigma (pixels) of a faint star; 1: ray traced
+};
+
+/*! sigma of the spot of a faint star (pixels) */
+static constexpr float kStarSigma = 0.7f;
 
 struct FrameUniforms {
   float view_projection[16];
@@ -692,7 +704,7 @@ struct RtUniforms {
   float section[4]; // as in FrameUniforms
 };
 
-struct shift::gui::RtInstance {
+struct RtInstance {
   float body_to_world[16];
   float world_to_body[16];
   float box_min[4];
@@ -779,8 +791,6 @@ static float Halton(uint32_t index, uint32_t base) {
   }
   return r;
 }
-
-
 
 /*! Vulkan instance shared by all viewports, created on first use */
 static QVulkanInstance* GetVulkanInstance() {
@@ -979,7 +989,6 @@ static void TransformBox(const ksl_SE3f_t& pose, const ksl_vec3f_t& box_min,
   }
   out_min[3] = out_max[3] = 0.f;
 }
-
 
 /*! the lights of a scene in the given body poses; returns their number */
 static int FillLights(const shift::gui::Scene& scene,
@@ -1242,34 +1251,35 @@ void shift::gui::Viewport::set_floor_enabled(bool enabled) {
   update();
 }
 
-void shift::gui::Viewport::set_grain_speed_colors(bool enabled,
-                                                  float full_speed,
-                                                  float least_opacity,
-                                                  float rest_speed) {
-  grain_speed_colors_ = enabled;
-  grain_full_speed_ = std::max(full_speed, 1e-30f);
-  grain_rest_speed_ = std::clamp(rest_speed, 0.f, 0.999f * grain_full_speed_);
-  grain_least_opacity_ = std::clamp(least_opacity, 0.001f, 1.f);
-  // the ray tracer's instances hold the grains' colors
+void shift::gui::Viewport::set_particle_speed_colors(bool enabled,
+                                                     float full_speed,
+                                                     float least_opacity,
+                                                     float rest_speed) {
+  particle_speed_colors_ = enabled;
+  particle_full_speed_ = std::max(full_speed, 1e-30f);
+  particle_rest_speed_ =
+    std::clamp(rest_speed, 0.f, 0.999f * particle_full_speed_);
+  particle_least_opacity_ = std::clamp(least_opacity, 0.001f, 1.f);
+  // the ray tracer's instances hold the particles' colors
   rt_instances_dirty_ = true;
   rt_frame_ = 0;
   rt_history_valid_ = false;
   update();
 }
 
-bool shift::gui::Viewport::GrainTint(const Scene& scene,
-                                     const SceneInstance& instance,
-                                     float tint[4]) const {
+bool shift::gui::Viewport::ParticleTint(const Scene& scene,
+                                        const SceneInstance& instance,
+                                        float tint[4]) const {
   const int g = instance.body_index - scene.body_count;
-  if(!grain_speed_colors_ || g < 0) {
+  if(!particle_speed_colors_ || g < 0) {
     return false;
   }
-  const float speed = size_t(g) < poses_.grain_speeds.size()
-                        ? poses_.grain_speeds[size_t(g)]
+  const float speed = size_t(g) < poses_.particle_speeds.size()
+                        ? poses_.particle_speeds[size_t(g)]
                         : 0.f;
   const float t =
-    std::clamp((speed - grain_rest_speed_) /
-                 (grain_full_speed_ - grain_rest_speed_), 0.f, 1.f);
+    std::clamp((speed - particle_rest_speed_) /
+                 (particle_full_speed_ - particle_rest_speed_), 0.f, 1.f);
   // the color map at t, between its samples (as mesh.frag the stress's)
   ksl_vec3f_t color = ksl_vec3f(t, 0.2f, 1.f - t);
   const size_t n = color_map_.size();
@@ -1286,7 +1296,7 @@ bool shift::gui::Viewport::GrainTint(const Scene& scene,
   tint[0] = color.x;
   tint[1] = color.y;
   tint[2] = color.z;
-  tint[3] = grain_least_opacity_ + (1.f - grain_least_opacity_) * t;
+  tint[3] = particle_least_opacity_ + (1.f - particle_least_opacity_) * t;
   return true;
 }
 
@@ -2496,6 +2506,14 @@ void shift::gui::Viewport::ReleaseAll() {
   environment_specular_.reset();
   blit_pipeline_.reset();
   blit_bindings_.reset();
+  stars_pipeline_.reset();
+  stars_bindings_.reset();
+  for(auto& bindings : rt_stars_bindings_) {
+    bindings.reset();
+  }
+  stars_ubo_.reset();
+  stars_buffer_.reset();
+  star_count_ = 0;
   sampler_.reset();
   linear_clamp_sampler_.reset();
   svgf_taa_pipeline_.reset();
@@ -2588,7 +2606,7 @@ void shift::gui::Viewport::ReleaseAll() {
   points_pipeline_.reset();
   spider_pipeline_.reset();
   transparent_pipeline_.reset();
-  grain_pipeline_.reset();
+  dem_particle_pipeline_.reset();
   mesh_pipeline_.reset();
   raster_bindings_.reset();
   instance_buffer_.reset();
@@ -2609,6 +2627,10 @@ void shift::gui::Viewport::CreateDeviceResources() {
                                    QRhiBuffer::UniformBuffer,
                                    sizeof(FrameUniforms)));
   frame_ubo_->create();
+  stars_ubo_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic,
+                                   QRhiBuffer::UniformBuffer,
+                                   sizeof(StarUniforms)));
+  stars_ubo_->create();
   material_ubo_.reset(rhi_->newBuffer(
     QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, material_stride_));
   material_ubo_->create();
@@ -3104,14 +3126,14 @@ void shift::gui::Viewport::CreatePipelines() {
   transparent_pipeline_->setTargetBlends({blend});
   transparent_pipeline_->setVertexInputLayout(layout);
   transparent_pipeline_->create();
-  // the grains colored by their speed that are nearly opaque (the moving
+  // the particles colored by their speed that are nearly opaque (the moving
   // ones): blended by their opacity, but hiding what is behind them, so
-  // that they are seen in depth order (set_grain_speed_colors)
-  grain_pipeline_.reset(make_pipeline("mesh.vert.qsb", "mesh.frag.qsb",
-                                      raster_bindings_.get(), true));
-  grain_pipeline_->setTargetBlends({blend});
-  grain_pipeline_->setVertexInputLayout(layout);
-  grain_pipeline_->create();
+  // that they are seen in depth order (set_particle_speed_colors)
+  dem_particle_pipeline_.reset(make_pipeline("mesh.vert.qsb", "mesh.frag.qsb",
+                                             raster_bindings_.get(), true));
+  dem_particle_pipeline_->setTargetBlends({blend});
+  dem_particle_pipeline_->setVertexInputLayout(layout);
+  dem_particle_pipeline_->create();
 
   // particles: the meshes' vertices, and the centre of each instance
   particle_pipeline_.reset(make_pipeline("particle.vert.qsb", "mesh.frag.qsb",
@@ -3221,6 +3243,39 @@ void shift::gui::Viewport::CreatePipelines() {
   sky_pipeline_.reset(make_pipeline("fullscreen.vert.qsb", "sky.frag.qsb",
                                     raster_bindings_.get(), false));
   CreatePipeline(sky_pipeline_.get());
+
+  // the stars, added to the sky; in the raster passes the mask is not read
+  stars_bindings_.reset(rhi_->newShaderResourceBindings());
+  stars_bindings_->setBindings(
+    {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment,
+                                              stars_ubo_.get()),
+     QRhiShaderResourceBinding::sampledTexture(
+       1, QRhiShaderResourceBinding::FragmentStage, environment_brdf_.get(),
+       sampler_.get())});
+  stars_bindings_->create();
+  stars_pipeline_.reset(make_pipeline("stars.vert.qsb", "stars.frag.qsb",
+                                      stars_bindings_.get(), false));
+  {
+    QRhiGraphicsPipeline::TargetBlend add;
+    add.enable = true;
+    add.srcColor = QRhiGraphicsPipeline::One;
+    add.dstColor = QRhiGraphicsPipeline::One;
+    add.srcAlpha = QRhiGraphicsPipeline::Zero;
+    add.dstAlpha = QRhiGraphicsPipeline::One;
+    stars_pipeline_->setTargetBlends({add});
+    QRhiVertexInputLayout star_layout;
+    star_layout.setBindings({QRhiVertexInputBinding(
+      8 * sizeof(float), QRhiVertexInputBinding::PerInstance)});
+    star_layout.setAttributes(
+      {QRhiVertexInputAttribute(0, 0, QRhiVertexInputAttribute::Float4, 0),
+       QRhiVertexInputAttribute(0, 1, QRhiVertexInputAttribute::Float4,
+                                4 * sizeof(float))});
+    stars_pipeline_->setVertexInputLayout(star_layout);
+  }
+  CreatePipeline(stars_pipeline_.get(), [this]() {
+    qWarning("Cannot create the pipeline of the stars; they are not drawn");
+    stars_pipeline_.reset();
+  });
 
   floor_pipeline_.reset(make_pipeline("floor.vert.qsb", "floor.frag.qsb",
                                       raster_bindings_.get(), true));
@@ -3641,6 +3696,17 @@ void shift::gui::Viewport::CreatePipelines() {
   blit_bindings_->setBindings({QRhiShaderResourceBinding::sampledTexture(
     0, QRhiShaderResourceBinding::FragmentStage, shown, linear_clamp_sampler_.get())});
   blit_bindings_->create();
+  // the stars over the ray traced image, where the ray tracer saw the sky
+  for(int p = 0; p < 2; p++) {
+    rt_stars_bindings_[p].reset(rhi_->newShaderResourceBindings());
+    rt_stars_bindings_[p]->setBindings(
+      {QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment,
+                                                stars_ubo_.get()),
+       QRhiShaderResourceBinding::sampledTexture(
+         1, QRhiShaderResourceBinding::FragmentStage, rt_position_[p].get(),
+         sampler_.get())});
+    rt_stars_bindings_[p]->create();
+  }
   // scaled up to the window where the output is smaller (set_output_scale)
   blit_pipeline_.reset(make_pipeline("fullscreen.vert.qsb",
                                      "upscale.frag.qsb", blit_bindings_.get(),
@@ -3699,8 +3765,70 @@ void shift::gui::Viewport::UploadEnvironment(QRhiResourceUpdateBatch* batch) {
   upload(environment_specular_.get(), tables.specular);
   upload(environment_irradiance_.get(), tables.irradiance);
   upload(environment_brdf_.get(), tables.brdf);
+  // the stars: direction and light of each, per instance
+  star_count_ = int(environment_.stars.size());
+  stars_buffer_.reset();
+  if(star_count_ > 0) {
+    std::vector<float> stars;
+    stars.reserve(size_t(star_count_) * 8);
+    for(const SceneEnvironment::Star& star : environment_.stars) {
+      const float values[8] = {star.direction.x, star.direction.y,
+                               star.direction.z, 0.f,
+                               star.light.x,     star.light.y,
+                               star.light.z,     0.f};
+      stars.insert(stars.end(), values, values + 8);
+    }
+    stars_buffer_.reset(rhi_->newBuffer(
+      QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
+      quint32(stars.size() * sizeof(float))));
+    if(stars_buffer_->create()) {
+      batch->uploadStaticBuffer(stars_buffer_.get(), stars.data());
+    } else {
+      stars_buffer_.reset();
+      star_count_ = 0;
+    }
+  }
   environment_dirty_ = false;
   rt_frame_ = 0;
+}
+
+QRhiResourceUpdateBatch*
+shift::gui::Viewport::UploadStars(QRhiResourceUpdateBatch* batch,
+                                  const QMatrix4x4& view_projection,
+                                  const QSize& size, bool ray_traced) {
+  if(star_count_ == 0 || !stars_pipeline_) {
+    return batch;
+  }
+  if(!batch) {
+    batch = rhi_->nextResourceUpdateBatch();
+  }
+  StarUniforms u{};
+  CopyMatrix(view_projection, u.view_projection);
+  u.viewport[0] = float(std::max(size.width(), 1));
+  u.viewport[1] = float(std::max(size.height(), 1));
+  u.viewport[2] = exposure_;
+  u.viewport[3] = ToneCurveValue(tone_curve_);
+  u.params[0] = kStarSigma;
+  u.params[1] = ray_traced ? 1.f : 0.f;
+  batch->updateDynamicBuffer(stars_ubo_.get(), 0, sizeof(u), &u);
+  return batch;
+}
+
+void shift::gui::Viewport::DrawStars(QRhiCommandBuffer* cb, bool ray_traced) {
+  if(star_count_ == 0 || !stars_pipeline_ || !stars_buffer_) {
+    return;
+  }
+  QRhiShaderResourceBindings* bindings =
+    ray_traced ? rt_stars_bindings_[1 - rt_parity_].get()
+               : stars_bindings_.get();
+  if(!bindings) {
+    return;
+  }
+  cb->setGraphicsPipeline(stars_pipeline_.get());
+  cb->setShaderResources(bindings);
+  const QRhiCommandBuffer::VertexInput input(stars_buffer_.get(), 0);
+  cb->setVertexInput(0, 1, &input);
+  cb->draw(6, quint32(star_count_));
 }
 
 void shift::gui::Viewport::SunUniforms(bool lights_on, float direction[4],
@@ -4612,7 +4740,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
       gpu.first_instance = quint32(i);
     }
     gpu.instance_count++;
-    gpu.grains = scene.instances[i].body_index >= scene.body_count;
+    gpu.particles = scene.instances[i].body_index >= scene.body_count;
   }
   for(size_t m = 0; m < gpu_meshes_.size(); m++) {
     PlacedCells(scene, scene.meshes[m], gpu_meshes_[m]);
@@ -5285,7 +5413,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
       }
       instances.resize(first);
       // within a level, the instances that hide what is behind them first
-      // (level_solid), then the grains colored by their speed that are seen
+      // (level_solid), then the particles colored by their speed that are seen
       // through, from the end
       std::vector<uint32_t> through(gpu.level_count.size(), 0u);
       for(size_t k = 0; k < drawn_instances_.size(); k++) {
@@ -5293,9 +5421,9 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         const size_t l = size_t(drawn_levels_[k]);
         const uint32_t level_start = gpu.level_first[l] - gpu.first_instance;
         float tint[4] = {0.f, 0.f, 0.f, 0.f};
-        const bool tinted = GrainTint(scene, instance, tint);
+        const bool tinted = ParticleTint(scene, instance, tint);
         InstanceAttributes& drawn =
-          tinted && tint[3] < kGrainSolidOpacity
+          tinted && tint[3] < kParticleSolidOpacity
             ? instances[level_start + gpu.level_count[l] - 1 - through[l]++]
             : instances[level_start + gpu.level_solid[l]++];
         std::copy(tint, tint + 4, drawn.tint);
@@ -5456,6 +5584,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     RenderFluidDepth(cb, batch, view_projection, aspect);
 
   batch = UploadOverlay(batch);
+  batch = UploadStars(batch, view_projection, size, false);
   cb->beginPass(get_render_target(), QColor(0, 0, 0), {1.0f, 0}, batch);
   const QRhiViewport viewport(0, 0, float(size.width()), float(size.height()));
   const QRhiCommandBuffer::DynamicOffset zero_offset(1, 0);
@@ -5464,10 +5593,12 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
   cb->setViewport(viewport);
   cb->setShaderResources(raster_bindings_.get(), 1, &zero_offset);
   cb->draw(6);
+  // the stars over the sky, under the surfaces drawn next
+  DrawStars(cb, false);
 
   // one instanced draw per mesh, either those that hide what is behind
   // them or those that let light through (Scene::meshes opacity below 1);
-  // the grains colored by their speed (set_grain_speed_colors) in both:
+  // the particles colored by their speed (set_particle_speed_colors) in both:
   // the nearly opaque ones (level_solid) hiding what is behind them, the
   // others let through
   auto draw_meshes = [&](bool transparent) {
@@ -5477,7 +5608,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
     const Scene& scene = simulation_->get_scene();
     for(size_t i = 0; i < gpu_meshes_.size(); i++) {
       const GpuMesh& gpu = gpu_meshes_[i];
-      const bool tinted = gpu.grains && grain_speed_colors_;
+      const bool tinted = gpu.particles && particle_speed_colors_;
       if(gpu.drawn_count == 0 ||
          (tessellate && scene.meshes[i].terrain >= 0 &&
           std::any_of(gpu_terrains_.begin(), gpu_terrains_.end(),
@@ -5488,7 +5619,7 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         continue; // terrains are tessellated below
       }
       QRhiGraphicsPipeline* const wanted =
-        tinted && !transparent ? grain_pipeline_.get() : base;
+        tinted && !transparent ? dem_particle_pipeline_.get() : base;
       int bound = -1;
       if(wanted != pipeline) {
         pipeline = wanted;
@@ -5937,8 +6068,8 @@ void shift::gui::Viewport::FillInstance(int i, RtInstance& record) const {
   record.camera[3] =
     hardware_scene_ ? hardware_->structure_of_root(record.lod_roots[0]) : -1;
   float tint[4];
-  if(instance.mesh_index < mesh_count && GrainTint(scene, instance, tint)) {
-    // a grain colored by its speed: that color, untextured, and seen
+  if(instance.mesh_index < mesh_count && ParticleTint(scene, instance, tint)) {
+    // a particle colored by its speed: that color, untextured, and seen
     // through as much as it is not opaque
     for(int k = 0; k < 3; k++) {
       record.albedo[k] = SrgbToLinear(tint[k]);
@@ -6135,9 +6266,9 @@ bool shift::gui::Viewport::UploadMovingInstances(
     const bool moved = !std::equal(std::begin(previous.as_array),
                                    std::end(previous.as_array),
                                    std::begin(pose.as_array));
-    // a grain colored by its speed: its color follows its speed, moved or
-    // not (GrainTint)
-    const bool tinted = grain_speed_colors_ &&
+    // a particle colored by its speed: its color follows its speed, moved or
+    // not (ParticleTint)
+    const bool tinted = particle_speed_colors_ &&
                         instance.body_index >= scene.body_count;
     // after a frame with motion the record still holds the old previous
     // pose, so it is uploaded once more with previous = current
@@ -6577,6 +6708,7 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
 
   batch = UploadFrameAxes(batch, view_projection, true);
   batch = UploadOverlay(batch);
+  batch = UploadStars(batch, view_projection, target_size, true);
   cb->beginPass(get_render_target(), QColor(0, 0, 0), {1.0f, 0}, batch);
   const QRhiViewport viewport(0, 0, float(target_size.width()),
                               float(target_size.height()));
@@ -6584,6 +6716,8 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
   cb->setViewport(viewport);
   cb->setShaderResources(blit_bindings_.get());
   cb->draw(6);
+  // the stars, after the denoiser, where the ray tracer saw the sky
+  DrawStars(cb, true);
   DrawFrameAxes(cb, viewport);
   DrawOverlay(cb, viewport);
   cb->endPass();
@@ -7157,3 +7291,6 @@ bool shift::gui::Viewport::Pick(const QPointF& pixel, ksl_vec3f_t& point) {
   ksl_axpy_vvf(t_best, &direction, &point);
   return true;
 }
+
+} // namespace gui
+} // namespace shift

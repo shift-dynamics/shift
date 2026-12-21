@@ -15,6 +15,10 @@
 #include "shift/core/geometry/mesh.h"
 #include "shift/core/log.h"
 
+namespace shift {
+namespace core {
+namespace collision_geometry {
+
 bool shift::core::collision_geometry::Modules::is_initialized() {
   if(!shift::core::collision_geometry::ConvexHull::is_registered()) {
     return false;
@@ -231,3 +235,7 @@ void shift::core::collision_geometry::Base::UpdatePose(
   const ksl_SE3_t& body_origin_pose) {
   ksl_product_dd(&body_origin_pose, &d_wrt_body_, &d_absolute_);
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

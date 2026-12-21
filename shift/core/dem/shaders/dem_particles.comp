@@ -3,17 +3,21 @@
 
 layout(local_size_x = 128) in;
 
-// DEM pass 10: each grain's motion from the forces on its spheres, summed in
+// DEM pass 10: each particle's motion from the forces on its spheres, summed in
 // order (symplectic Euler; Euler's equations in the principal axes, with
 // the gyroscopic term; the quaternion by the exponential of the rotation)
 
 #include "dem_common.glsl"
 
-layout(std430, binding = 0) buffer GrainAnchor { ivec4 grain_anchor[]; };
-layout(std430, binding = 1) buffer GrainOffset { vec4 grain_offset[]; };
-layout(std430, binding = 2) buffer GrainVelocity { vec4 grain_velocity[]; };
-layout(std430, binding = 3) buffer GrainOmega { vec4 grain_omega[]; };
-layout(std430, binding = 4) buffer GrainQuaternion { vec4 grain_quaternion[]; };
+layout(std430, binding = 0) buffer ParticleAnchor { ivec4 particle_anchor[]; };
+layout(std430, binding = 1) buffer ParticleOffset { vec4 particle_offset[]; };
+layout(std430, binding = 2) buffer ParticleVelocity {
+  vec4 particle_velocity[];
+};
+layout(std430, binding = 3) buffer ParticleOmega { vec4 particle_omega[]; };
+layout(std430, binding = 4) buffer ParticleQuaternion {
+  vec4 particle_quaternion[];
+};
 layout(std430, binding = 5) readonly buffer FirstSphere { uint first_sphere[]; };
 layout(std430, binding = 6) readonly buffer TemplateMass { vec4 template_mass[]; };
 layout(std430, binding = 7) readonly buffer TemplateSpheres { uvec4 template_spheres[]; };
@@ -23,10 +27,10 @@ layout(std430, binding = 10) readonly buffer Flags { uint flags[]; };
 
 void main() {
   const uint g = gl_GlobalInvocationID.x;
-  if(g >= grains || (flags[1] & kOutOfRoom) != 0u) {
+  if(g >= particles || (flags[1] & kOutOfRoom) != 0u) {
     return;
   }
-  ivec4 a = grain_anchor[g];
+  ivec4 a = particle_anchor[g];
   const uint t = uint(a.w);
   const vec4 mass = template_mass[t];
   if(mass.x < 0.0) {
@@ -38,13 +42,13 @@ void main() {
     force = force + sphere_force[first + k].xyz;
     torque = torque + sphere_torque[first + k].xyz;
   }
-  vec4 q = grain_quaternion[g];
-  const vec3 v = grain_velocity[g].xyz + dt * (force / mass.x + gravity.xyz);
-  vec3 w = grain_omega[g].xyz;
+  vec4 q = particle_quaternion[g];
+  const vec3 v = particle_velocity[g].xyz + dt * (force / mass.x + gravity.xyz);
+  vec3 w = particle_omega[g].xyz;
   const vec3 moment = RotateBack(q, torque);
   w = w + dt * (moment - cross(w, mass.yzw * w)) / mass.yzw;
   /* the position, and its anchor */
-  vec3 x = grain_offset[g].xyz + dt * v;
+  vec3 x = particle_offset[g].xyz + dt * v;
   const vec3 cells = floor(x / cell);
   a.xyz = a.xyz + ivec3(cells);
   x = x - cells * cell;
@@ -54,9 +58,9 @@ void main() {
   const float scale = speed > 0.0 ? sin(half_angle) / speed : 0.5 * dt;
   q = QuaternionProduct(q, vec4(scale * w, cos(half_angle)));
   q = q / length(q);
-  grain_anchor[g] = a;
-  grain_offset[g] = vec4(x, 0.0);
-  grain_velocity[g] = vec4(v, 0.0);
-  grain_omega[g] = vec4(w, 0.0);
-  grain_quaternion[g] = q;
+  particle_anchor[g] = a;
+  particle_offset[g] = vec4(x, 0.0);
+  particle_velocity[g] = vec4(v, 0.0);
+  particle_omega[g] = vec4(w, 0.0);
+  particle_quaternion[g] = q;
 }

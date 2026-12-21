@@ -5,8 +5,13 @@
 #include <string>
 
 #include "shift/config.h"
+#include "shift/core/dem/gravity.h"
 #include "shift/core/exception.h"
 #include "shift/core/log.h"
+
+namespace shift {
+namespace core {
+namespace dem {
 
 #if SHIFT_HAVE_GPU
 static const uint32_t kSpheres[] =
@@ -36,9 +41,10 @@ static const uint32_t kFlags[] =
 static const uint32_t kForces[] =
 #include "shift/core/dem/dem_forces.comp.inc"
   ;
-static const uint32_t kGrains[] =
-#include "shift/core/dem/dem_grains.comp.inc"
+static const uint32_t kParticles[] =
+#include "shift/core/dem/dem_particles.comp.inc"
   ;
+
 static const uint32_t kTriangles[] =
 #include "shift/core/dem/dem_triangles.comp.inc"
   ;
@@ -78,8 +84,8 @@ static const uint32_t kNscControl[] =
 static const uint32_t kNscFinish[] =
 #include "shift/core/dem/nsc_finish.comp.inc"
   ;
-static const uint32_t kNscGrains[] =
-#include "shift/core/dem/nsc_grains.comp.inc"
+static const uint32_t kNscParticles[] =
+#include "shift/core/dem/nsc_particles.comp.inc"
   ;
 #endif
 
@@ -89,7 +95,7 @@ struct DemConstants {
   float cell;
   float margin;
   uint32_t spheres;
-  uint32_t grains;
+  uint32_t particles;
   uint32_t mask;
   uint32_t max_neighbors;
   uint32_t walls;
@@ -120,12 +126,12 @@ static const long kNscBatch = 4; // steps of the non-smooth method
 
 /* the words of NscControl (nsc_common.glsl), and the indirect dispatches'
 workgroup counts, 4 words each, of the contacts in groups of 128 and of
-1024, of the same while APGD tries, of the grains while it tries, and of
+1024, of the same while APGD tries, of the particles while it tries, and of
 the contacts if the iterate is the best */
 static const size_t kControlWords = 12;
 static const size_t kArgsContacts = 0, kArgsReduce = 1,
                     kArgsContactsTrying = 2, kArgsReduceTrying = 3,
-                    kArgsGrainsTrying = 4, kArgsBest = 5;
+                    kArgsParticlesTrying = 4, kArgsBest = 5;
 
 static const uint32_t kGroup = 128; // local_size_x of the shaders
 
@@ -181,12 +187,12 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
       "\"cpu\"; on the GPU, use APGD or Jacobi");
   }
   const Layout& l = layout_;
-  grains_ = static_cast<uint32_t>(state.size());
+  particles_ = static_cast<uint32_t>(state.size());
   const size_t S = l.spheres, K = settings.max_neighbors;
   table_size_ = l.mask + 1;
-  /* the grains */
-  std::vector<std::array<float, 4>> velocity(grains_), omega(grains_);
-  for(size_t g = 0; g < grains_; g++) {
+  /* the particles */
+  std::vector<std::array<float, 4>> velocity(particles_), omega(particles_);
+  for(size_t g = 0; g < particles_; g++) {
     if(state.IsFrozen(g)) {
       velocity[g] = omega[g] = {0.0f, 0.0f, 0.0f, 0.0f};
       continue;
@@ -196,11 +202,11 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
     omega[g] = {state.angular_velocity[g][0], state.angular_velocity[g][1],
                 state.angular_velocity[g][2], 0.0f};
   }
-  grain_anchor_ = Make(device, l.anchor);
-  grain_offset_ = Make(device, l.offset);
-  grain_velocity_ = Make(device, velocity);
-  grain_omega_ = Make(device, omega);
-  grain_quaternion_ = Make(device, state.orientation);
+  particle_anchor_ = Make(device, l.anchor);
+  particle_offset_ = Make(device, l.offset);
+  particle_velocity_ = Make(device, velocity);
+  particle_omega_ = Make(device, omega);
+  particle_quaternion_ = Make(device, state.orientation);
   first_sphere_ = Make(device, l.first_sphere);
   template_mass_ = Make(device, l.template_mass);
   template_spheres_ = Make(device, l.template_spheres);
@@ -299,8 +305,13 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
     std::make_unique<gpu::Kernel>(device, kFlags, sizeof(kFlags), 1, c);
   forces_ =
     std::make_unique<gpu::Kernel>(device, kForces, sizeof(kForces), 29, c);
-  grains_kernel_ =
-    std::make_unique<gpu::Kernel>(device, kGrains, sizeof(kGrains), 11, c);
+  particles_kernel_ =
+    std::make_unique<gpu::Kernel>(device, kParticles, sizeof(kParticles), 11,
+                                  c);
+  if(settings_.self_gravity.enabled) {
+    gravity_ = std::make_unique<GpuGravity>(device, settings_.self_gravity,
+                                            particles_, l.cell);
+  }
   triangles_kernel_ = std::make_unique<gpu::Kernel>(device, kTriangles,
                                                     sizeof(kTriangles), 7, c);
   triangle_count_kernel_ = std::make_unique<gpu::Kernel>(
@@ -313,11 +324,11 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
     contact_start_ = Bytes(device, (S + 1) * 4);
     contact_scan_ = std::make_unique<gpu::Scan>(device, uint32_t(S + 1));
     body_rows_ = Bytes(device, size_t(kNscBatch) * B * 5 * 16);
-    end_velocity_ = Bytes(device, size_t(grains_) * 16);
-    end_omega_ = Bytes(device, size_t(grains_) * 16);
+    end_velocity_ = Bytes(device, size_t(particles_) * 16);
+    end_omega_ = Bytes(device, size_t(particles_) * 16);
     body_delta_ = Bytes(device, B * 2 * 16);
     control_ = Bytes(device, kControlWords * 4);
-    grain_contacts_ = Bytes(device, size_t(grains_) * 4);
+    particle_contacts_ = Bytes(device, size_t(particles_) * 4);
     body_contacts_ = Bytes(device, B * 4);
     args_ = Bytes(device, 6 * 16);
     auto kernel = [&](const uint32_t* code, size_t size, int buffers) {
@@ -334,7 +345,7 @@ shift::core::dem::GpuSolver::GpuSolver(gpu::Device& device,
     nsc_reduce_ = kernel(kNscReduce, sizeof(kNscReduce), 8);
     nsc_control_ = kernel(kNscControl, sizeof(kNscControl), 5);
     nsc_finish_ = kernel(kNscFinish, sizeof(kNscFinish), 9);
-    nsc_grains_ = kernel(kNscGrains, sizeof(kNscGrains), 8);
+    nsc_particles_ = kernel(kNscParticles, sizeof(kNscParticles), 8);
   }
   commands_ = std::make_unique<gpu::Commands>(device);
   MakeRoom(S * std::min<size_t>(K, kFirstRoom));
@@ -423,7 +434,7 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
   c.cell = l.cell;
   c.margin = l.margin;
   c.spheres = l.spheres;
-  c.grains = grains_;
+  c.particles = particles_;
   c.mask = l.mask;
   c.max_neighbors = settings_.max_neighbors;
   c.walls = static_cast<uint32_t>(l.wall_normal.size());
@@ -453,8 +464,8 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
   const bool triangles = l.triangles > 0;
   commands.Dispatch(
     *spheres_kernel_,
-    {grain_anchor_.get(), grain_offset_.get(), grain_velocity_.get(),
-     grain_omega_.get(), grain_quaternion_.get(), template_mass_.get(),
+    {particle_anchor_.get(), particle_offset_.get(), particle_velocity_.get(),
+     particle_omega_.get(), particle_quaternion_.get(), template_mass_.get(),
      template_sphere_.get(), template_material_.get(), sphere_info_.get(),
      sphere_anchor_.get(), sphere_offset_.get(), sphere_arm_.get(),
      sphere_velocity_.get(), sphere_omega_.get(), reference_anchor_.get(),
@@ -526,6 +537,20 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
                      flags_.get()},
                     p, size, groups);
   commands.Dispatch(*flags_kernel_, {flags_.get()}, p, size, 1);
+  if(gravity_) {
+    /* the particles' gravity, at the positions of the start of the step, every
+    interval-th step; their sphere velocities are already set, so the kick
+    acts with the forces of the step */
+    if(gravity_steps_ % std::max<uint32_t>(1, settings_.self_gravity.interval) ==
+       0) {
+      gravity_->RecordAccelerations(commands, *particle_anchor_,
+                                    *particle_offset_,
+                                    *template_mass_, *flags_);
+    }
+    gravity_steps_++;
+    gravity_->RecordKick(commands, dt, *particle_anchor_, *template_mass_,
+                         *particle_velocity_, *flags_);
+  }
   if(nsc_) {
     RecordNsc(p);
     return;
@@ -542,17 +567,17 @@ void shift::core::dem::GpuSolver::Record(float dt, uint32_t substep) {
                      triangle_vertex_.get(), triangle_count_.get(),
                      triangle_list_.get(), triangle_history_.get(),
                      poses_.get(), impulse_.get(), sphere_info_.get(),
-                     grain_quaternion_.get(), template_hull_.get(),
+                     particle_quaternion_.get(), template_hull_.get(),
                      hull_vertex_.get(), hull_plane_.get(),
                      hull_face_.get(), flags_.get()},
                     p, size, groups);
-  commands.Dispatch(*grains_kernel_,
-                    {grain_anchor_.get(), grain_offset_.get(),
-                     grain_velocity_.get(), grain_omega_.get(),
-                     grain_quaternion_.get(), first_sphere_.get(),
+  commands.Dispatch(*particles_kernel_,
+                    {particle_anchor_.get(), particle_offset_.get(),
+                     particle_velocity_.get(), particle_omega_.get(),
+                     particle_quaternion_.get(), first_sphere_.get(),
                      template_mass_.get(), template_spheres_.get(),
                      sphere_force_.get(), sphere_torque_.get(), flags_.get()},
-                    p, size, Groups(grains_));
+                    p, size, Groups(particles_));
 }
 
 /* the non-smooth method */
@@ -568,7 +593,7 @@ void shift::core::dem::GpuSolver::Control(const void* constants,
                       &c, sizeof(c), 1);
 }
 
-/* the grains' velocities for the impulses (option, see nsc_velocities.comp),
+/* the particles' velocities for the impulses (option, see nsc_velocities.comp),
 and the bodies' changes of velocity; only while APGD tries if trying */
 void shift::core::dem::GpuSolver::Velocities(const void* constants,
                                              uint32_t option,
@@ -577,17 +602,17 @@ void shift::core::dem::GpuSolver::Velocities(const void* constants,
   DemConstants c = *static_cast<const DemConstants*>(constants);
   c.option = option;
   const std::vector<const gpu::Buffer*> buffers = {
-    grain_anchor_.get(),    grain_velocity_.get(), grain_omega_.get(),
-    grain_quaternion_.get(), first_sphere_.get(),  template_mass_.get(),
+    particle_anchor_.get(),    particle_velocity_.get(), particle_omega_.get(),
+    particle_quaternion_.get(), first_sphere_.get(),  template_mass_.get(),
     template_spheres_.get(), neighbor_list_.get(), other_contact_.get(),
     contact_start_.get(),   contacts_.get(),       &impulse,
     end_velocity_.get(),    end_omega_.get(),      control_.get()};
   if(trying) {
     commands_->DispatchIndirect(*nsc_velocities_, buffers, &c, sizeof(c),
-                                *args_, kArgsGrainsTrying * 16);
+                                *args_, kArgsParticlesTrying * 16);
   } else {
     commands_->Dispatch(*nsc_velocities_, buffers, &c, sizeof(c),
-                        Groups(grains_));
+                        Groups(particles_));
   }
   if(!massive_bodies_) {
     return;
@@ -614,7 +639,7 @@ void shift::core::dem::GpuSolver::NscGradient(const void* constants,
   c.mode = 0;
   commands_->DispatchIndirect(
     *nsc_gradient_,
-    {contacts_.get(), grain_quaternion_.get(), end_velocity_.get(),
+    {contacts_.get(), particle_quaternion_.get(), end_velocity_.get(),
      end_omega_.get(), body_delta_.get(), &z, x_next_.get(), &gradient,
      control_.get()},
     &c, sizeof(c), *args_,
@@ -664,9 +689,9 @@ void shift::core::dem::GpuSolver::RecordNsc(const void* constants) {
     triangle_count_.get(),  triangle_list_.get(),   triangle_history_.get(),
     poses_.get(),           body_rows_.get(),       contact_count_.get(),
     contact_start_.get(),   contacts_.get(),        slot_contact_.get(),
-    flags_.get(),           grain_contacts_.get(),  body_contacts_.get()};
+    flags_.get(),           particle_contacts_.get(),  body_contacts_.get()};
   commands.Fill(*contact_count_, 0u);
-  commands.Fill(*grain_contacts_, 0u);
+  commands.Fill(*particle_contacts_, 0u);
   commands.Fill(*body_contacts_, 0u);
   c.mode = 0;
   commands.Dispatch(*nsc_contacts_, contact_buffers, &c, size, groups);
@@ -681,10 +706,10 @@ void shift::core::dem::GpuSolver::RecordNsc(const void* constants) {
   c.option = apgd ? 0u : 1u;
   commands.DispatchIndirect(
     *nsc_prepare_,
-    {contacts_.get(), grain_quaternion_.get(), grain_anchor_.get(),
+    {contacts_.get(), particle_quaternion_.get(), particle_anchor_.get(),
      template_mass_.get(), body_rows_.get(), history_.get(),
      wall_history_.get(), triangle_history_.get(), x_.get(), control_.get(),
-     grain_contacts_.get(), body_contacts_.get()},
+     particle_contacts_.get(), body_contacts_.get()},
     &c, size, *args_, kArgsContacts * 16);
   const uint32_t iterations = settings_.nsc.iterations;
   if(!apgd) {
@@ -694,7 +719,7 @@ void shift::core::dem::GpuSolver::RecordNsc(const void* constants) {
       Velocities(&c, 1, *x_, false);
       commands.DispatchIndirect(
         *nsc_gradient_,
-        {contacts_.get(), grain_quaternion_.get(), end_velocity_.get(),
+        {contacts_.get(), particle_quaternion_.get(), end_velocity_.get(),
          end_omega_.get(), body_delta_.get(), x_.get(), x_next_.get(),
          g_x_.get(), control_.get()},
         &c, size, *args_, kArgsContacts * 16);
@@ -731,7 +756,7 @@ void shift::core::dem::GpuSolver::RecordNsc(const void* constants) {
     c.option = 0;
   }
   /* the velocities of the impulses found, which the contacts keep and the
-  bodies take, and the grains' motion */
+  bodies take, and the particles' motion */
   const gpu::Buffer& found = apgd ? *best_ : *x_;
   Velocities(&c, c.option, found, false);
   commands.Dispatch(*nsc_finish_,
@@ -740,12 +765,12 @@ void shift::core::dem::GpuSolver::RecordNsc(const void* constants) {
                      triangle_history_.get(), impulse_.get(), control_.get(),
                      flags_.get()},
                     &c, size, groups);
-  commands.Dispatch(*nsc_grains_,
-                    {grain_anchor_.get(), grain_offset_.get(),
-                     grain_velocity_.get(), grain_omega_.get(),
-                     grain_quaternion_.get(), end_velocity_.get(),
+  commands.Dispatch(*nsc_particles_,
+                    {particle_anchor_.get(), particle_offset_.get(),
+                     particle_velocity_.get(), particle_omega_.get(),
+                     particle_quaternion_.get(), end_velocity_.get(),
                      end_omega_.get(), flags_.get()},
-                    &c, size, Groups(grains_));
+                    &c, size, Groups(particles_));
 }
 
 void shift::core::dem::GpuSolver::CheckFlags(const uint32_t* flags) {
@@ -771,6 +796,11 @@ void shift::core::dem::GpuSolver::CheckFlags(const uint32_t* flags) {
       " contacts within the margin (NSC), more than the room for them (" +
       std::to_string(capacity_) +
       ", half the room of the neighbor lists and 1 per sphere)");
+  }
+  if((flags[1] & 32u) != 0u) {
+    throw shift::core::Exception(
+      "DEM: the walk of the tree of the particles' gravity needs more room "
+      "than it has (" + std::to_string(kGravityStackRoom) + " nodes)");
   }
   if((flags[1] & 4u) != 0u) {
     throw shift::core::Exception(
@@ -869,16 +899,16 @@ void shift::core::dem::GpuSolver::Steps(float dt, long n) {
 }
 
 void shift::core::dem::GpuSolver::GetState(State& state) {
-  std::vector<std::array<int32_t, 4>> anchor(grains_);
-  std::vector<std::array<float, 4>> offset(grains_), velocity(grains_),
-    omega(grains_);
-  grain_anchor_->Download(anchor.data(), grains_ * 16);
-  grain_offset_->Download(offset.data(), grains_ * 16);
-  grain_velocity_->Download(velocity.data(), grains_ * 16);
-  grain_omega_->Download(omega.data(), grains_ * 16);
+  std::vector<std::array<int32_t, 4>> anchor(particles_);
+  std::vector<std::array<float, 4>> offset(particles_), velocity(particles_),
+    omega(particles_);
+  particle_anchor_->Download(anchor.data(), particles_ * 16);
+  particle_offset_->Download(offset.data(), particles_ * 16);
+  particle_velocity_->Download(velocity.data(), particles_ * 16);
+  particle_omega_->Download(omega.data(), particles_ * 16);
   FromLayout(anchor, offset, state);
-  grain_quaternion_->Download(state.orientation.data(), grains_ * 16);
-  for(size_t g = 0; g < grains_; g++) {
+  particle_quaternion_->Download(state.orientation.data(), particles_ * 16);
+  for(size_t g = 0; g < particles_; g++) {
     for(int k = 0; k < 3; k++) {
       state.velocity[g][k] = velocity[g][k];
       state.angular_velocity[g][k] = omega[g][k];
@@ -909,3 +939,7 @@ void shift::core::dem::GpuSolver::GetImpulses(
     }
   }
 }
+
+} // namespace dem
+} // namespace core
+} // namespace shift

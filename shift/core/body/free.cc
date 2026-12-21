@@ -7,6 +7,10 @@
 #include "ksl/mat3x3.h"
 #include "ksl/vec3.h"
 
+namespace shift {
+namespace core {
+namespace body {
+
 bool shift::core::body::Free::registered_ =
   shift::core::Factory<shift::core::body::Base>::get()->RegisterModule(
     "free_body", shift::core::body::Free::Create);
@@ -141,3 +145,7 @@ void shift::core::body::Free::Evaluate(const ksl_SE3_t& d,
     a.lin.at[k] = f_lin.at[k] * m_inverse - alpha_c.at[k] + gravity.at[k];
   }
 }
+
+} // namespace body
+} // namespace core
+} // namespace shift

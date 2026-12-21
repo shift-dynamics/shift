@@ -21,6 +21,10 @@
 #include "shift/core/log.h"
 #include "shift/core/tangents.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 bool shift::core::force_module::Contact::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
     "contact", shift::core::force_module::Contact::Create);
@@ -1134,3 +1138,7 @@ bool shift::core::force_module::Contact::AddTangents(const double*,
   }
   return true;
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

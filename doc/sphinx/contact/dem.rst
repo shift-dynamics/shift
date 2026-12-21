@@ -5,46 +5,46 @@ Discrete Element Method
 =======================
 
 The discrete element method (DEM) models a granular material, such as sand,
-gravel, ore or seeds, as a large number of rigid grains that touch, push and
-rub on each other :cite:`cundall1979`. Each grain is a rigid body with its own
-mass and inertia; the forces between grains come from contact laws at the
+gravel, ore or seeds, as a large number of rigid particles that touch, push and
+rub on each other :cite:`cundall1979`. Each particle is a rigid body with its
+own mass and inertia; the forces between particles come from contact laws at the
 points where they touch. Unlike the SPH soil, which treats the soil as a
 continuum carried by particles (see :doc:`../force-modules/soil`), DEM
-resolves the grains themselves, so that a heap, a flow through a hopper or
+resolves the particles themselves, so that a heap, a flow through a hopper or
 the pile in front of a blade follows from the shapes and the friction of the
-grains rather than from a constitutive law of the bulk.
+particles rather than from a constitutive law of the bulk.
 
 The method follows the soft-sphere DEM of Chrono, as implemented in
 Chrono::GPU :cite:`fang2021` and Chrono DEM-Engine :cite:`zhang2024`, the GPU
-modules of Project Chrono :cite:`tasora2016`. The grains interpenetrate
+modules of Project Chrono :cite:`tasora2016`. The particles interpenetrate
 slightly at a contact, and the overlap, its rate and the history of the
-sliding at the contact give the force. The equations of motion of each grain
+sliding at the contact give the force. The equations of motion of each particle
 are then integrated explicitly with a step small enough to resolve each
-collision. Every grain is advanced independently of every other, from the
+collision. Every particle is advanced independently of every other, from the
 forces of its contacts, which is why the method maps well onto a graphics
-processor (GPU): one invocation of a compute shader per grain or per contact,
+processor (GPU): one invocation of a compute shader per particle or per contact,
 thousands at a time. Chrono runs these computations in CUDA; *Shift* runs
 them as Vulkan compute shaders, as it does the SPH soil, so that they run on
 any GPU with a Vulkan driver.
 
-The sections below describe the grains, the contact law, the equations of
+The sections below describe the particles, the contact law, the equations of
 motion and their integration, the search for contacts, how the computation
-is laid out on the GPU and how the grains exchange forces with the bodies of
+is laid out on the GPU and how the particles exchange forces with the bodies of
 a multibody model. The notation follows the :ref:`notation` page: the fixed
 inertial reference frame is :math:`f`, a superscript is the coordinate
 system of a vector, a subscript gives the frames from and to, and a value
 after a comma names a point.
 
 
-.. _dem_grains:
+.. _dem_particles:
 
-Grains
-------
+Particles
+---------
 
-A grain is a single sphere, a *clump*, a rigid union of spheres
-that may overlap each other, used to give grains angular shapes and
+A particle is a single sphere, a *clump*, a rigid union of spheres
+that may overlap each other, used to give particles angular shapes and
 interlocking :cite:`zhang2024`, or a convex hull (see
-:ref:`dem_hulls`). Grain :math:`a` has its own coordinate
+:ref:`dem_hulls`). Particle :math:`a` has its own coordinate
 system, also denoted :math:`a`, with its origin at the center of mass and
 its axes along the principal axes of inertia, so that its centroidal inertia
 :math:`\bar{I}_{aa}` is diagonal. Its state is
@@ -56,10 +56,10 @@ its axes along the principal axes of inertia, so that its centroidal inertia
   to :math:`f`,
 * the velocity :math:`\underline{v}_{fa}^{f}` of its center of mass, and
 * its angular velocity :math:`\underline{\omega}_{fa}^{a}`, in the
-  coordinates of the grain, the coordinates in which the inertia is
+  coordinates of the particle, the coordinates in which the inertia is
   constant and diagonal.
 
-Together they form the velocity screw of the grain at its center of mass,
+Together they form the velocity screw of the particle at its center of mass,
 :math:`\mathbf{\underline{v}}_{fa} = \{\underline{v}_{fa}^{f};\
 R^{fa}\underline{\omega}_{fa}^{a}\}`.
 
@@ -78,14 +78,14 @@ inertia :math:`\bar{I}_{aa}` of a clump are given with its spheres, as with
 any body of a model (see :doc:`../model-file/model-file`); the density of
 the material is only a convenience for computing them. Clump shapes are
 templates: a template holds the offsets, radii and materials of its spheres
-and the mass and inertia, and each grain refers to its template, so that
-millions of grains of a few shapes need little memory.
+and the mass and inertia, and each particle refers to its template, so that
+millions of particles of a few shapes need little memory.
 
 
 Contact Kinematics
 ------------------
 
-Two spheres :math:`s` of grain :math:`a` and :math:`t` of grain :math:`b`
+Two spheres :math:`s` of particle :math:`a` and :math:`t` of particle :math:`b`
 touch when the distance between their centers is less than the sum of their
 radii. With the vector between the centers
 :math:`\underline{r}_{ts}^{f} = \underline{r}_{fs}^{f} - \underline{r}_{ft}^{f}`, the
@@ -109,8 +109,8 @@ centers,
     \underline{r}_{fp}^{f} = \underline{r}_{ft}^{f} +
     \left(r_t - \frac{d}{2}\right)\underline{n}
 
-The velocity of the material of grain :math:`a` at :math:`p` follows from
-the velocity screw of the grain,
+The velocity of the material of particle :math:`a` at :math:`p` follows from
+the velocity screw of the particle,
 
 .. math::
     :label: eq:dem_point_velocity
@@ -168,11 +168,11 @@ effective radius, mass, Young's modulus and shear modulus
                     \frac{2(2-\nu_b)(1+\nu_b)}{e_b}
 
 with :math:`e_a`, :math:`\nu_a` the Young's modulus and Poisson's ratio of
-the material of :math:`s` (the masses are those of the whole grains, not of
+the material of :math:`s` (the masses are those of the whole particles, not of
 the spheres). For a sphere on a body, the radius and mass of the body are
 infinite, so that :math:`r^* = r_s` on a plane and :math:`m^* = m_a`. A
-frozen grain (``frozen``, see :doc:`../force-modules/dem`) is fixed, and its
-mass is infinite to the grains it touches: with :math:`b` frozen,
+frozen particle (``frozen``, see :doc:`../force-modules/dem`) is fixed, and its
+mass is infinite to the particles it touches: with :math:`b` frozen,
 :math:`m^* = m_a`, as at a wall, while :math:`r^*` keeps the radii of both.
 The radius of the circle of contact, :math:`r_c = \sqrt{r^* d}`, sets the
 stiffnesses of the contact.
@@ -210,12 +210,12 @@ Tangential force
 ****************
 
 Friction requires the contact to remember how far it has been sheared since
-the grains first touched. Without this history a grain cannot rest on a slope
-or carry a shear load, and a direct shear test of a granular sample comes
+the particles first touched. Without this history a particle cannot rest on a
+slope or carry a shear load, and a direct shear test of a granular sample comes
 out wrong :cite:`fleischmann2016`. Each contact carries the tangential
 displacement :math:`\underline{\xi}`, zero when the contact forms, and
 updated at each step of duration :math:`h` from the tangential velocity, then
-returned to the tangent plane, which turns as the grains roll:
+returned to the tangent plane, which turns as the particles roll:
 
 .. math::
     :label: eq:dem_history
@@ -255,14 +255,14 @@ that the contact slides without storing more spring than it can hold
     \underline{\xi} \leftarrow
       -\frac{\underline{f}_t + c_t\,\underline{u}_t}{k_t}
 
-The displacement is a state of the contact, not of the grains: it lives as
+The displacement is a state of the contact, not of the particles: it lives as
 long as the two spheres overlap and is dropped when they part (see
 :ref:`dem_history_mapping`).
 
 Rolling resistance
 ******************
 
-Real grains are not spheres, and a sphere on a flat surface rolls forever.
+Real particles are not spheres, and a sphere on a flat surface rolls forever.
 Rolling resistance stands in for the shape: a pair of equal and opposite
 moments that resist the rolling of :math:`a` and :math:`b` on each other.
 *Shift* uses the constant torque model of Chrono::GPU :cite:`fang2021,ai2011`,
@@ -284,7 +284,7 @@ the pair. The moment :math:`\underline{\tau}_r` acts on :math:`a` and
 :math:`-\underline{\tau}_r` on :math:`b`, so that the pair keeps its angular
 momentum, with the effective radius :math:`r^*` as the arm of the resistance
 :cite:`ai2011`; on a wall, :math:`r^*` is the radius of the sphere, as in
-Chrono. The rotation of the two grains about the normal (spinning) is not
+Chrono. The rotation of the two particles about the normal (spinning) is not
 resisted. As in Chrono, the moment is applied only once the contact has lasted
 longer than the duration of an elastic collision,
 
@@ -297,14 +297,14 @@ longer than the duration of an elastic collision,
     \qquad
     \zeta = \frac{-2\sqrt{\tfrac{5}{3} m^* e^*}\,\beta\,{r^*}^{1/4}}{2\sqrt{k\, m^*}}
 
-so that it resists sustained rolling and not the spin a grain picks up in a
+so that it resists sustained rolling and not the spin a particle picks up in a
 brief impact. (DEM-Engine instead resists the velocity at the contact point
 that the two rotations give, :math:`\tilde{\omega}_{fb}^{f}\underline{r}_{bp}^{f}
-- \tilde{\omega}_{fa}^{f}\underline{r}_{ap}^{f}`, which vanishes when two grains
-roll on each other like gears :cite:`zhang2024`.) The constant moment
-reverses with the rolling, so a grain held by it at rest rocks by a tiny angle
-each step; the elastic–plastic spring–damper model of :cite:`ai2011`, which
-carries an angular displacement like :math:`\underline{\xi}`, does not.
+- \tilde{\omega}_{fa}^{f}\underline{r}_{ap}^{f}`, which vanishes when two
+particles roll on each other like gears :cite:`zhang2024`.) The constant moment
+reverses with the rolling, so a particle held by it at rest rocks by a tiny
+angle each step; the elastic–plastic spring–damper model of :cite:`ai2011`,
+which carries an angular displacement like :math:`\underline{\xi}`, does not.
 
 Contact wrench
 **************
@@ -359,8 +359,8 @@ Each sphere keeps a tangential displacement for each wall.
 Convex hulls
 ************
 
-A grain can also be a convex polyhedron, the hull of the vertices
-:math:`\underline{x}_{i}^{a}`, in the coordinates of the grain, with the
+A particle can also be a convex polyhedron, the hull of the vertices
+:math:`\underline{x}_{i}^{a}`, in the coordinates of the particle, with the
 planes of its faces :math:`\underline{n}_k^{a}\cdot\underline{x}^{a} \le
 o_k` and the polygon of each face, its vertices counterclockwise about
 :math:`\underline{n}_k^{a}`. Its mass properties are those of the solid hull
@@ -375,7 +375,7 @@ and the margin it is the sphere of its volume :math:`V_a`,
 
     r_a = \left(\frac{3V_a}{4\pi}\right)^{1/3}
 
-Two grains :math:`a` and :math:`b`, of which at least one is a hull and the
+Two particles :math:`a` and :math:`b`, of which at least one is a hull and the
 other a hull or a sphere, overlap where the Minkowski difference of the two
 holds the origin. With :math:`\underline{c} = \underline{r}_{fa}^{f} -
 \underline{r}_{fb}^{f}` the center of :math:`a` from that of :math:`b`, the
@@ -449,7 +449,7 @@ below the face:
 
 A tilted face touches only along its lower side, where its points are
 deepest, so the point moves toward that side and the contact holds the
-grain up as a face does, not on a single corner. With no clipped point
+particle up as a face does, not on a single corner. With no clipped point
 below the face (two edges crossing, or a corner over an edge), or a sphere
 in the pair, the point is that of the portal, as in libccd's
 ``ccdMPRPenetration``: each portal vertex
@@ -478,15 +478,15 @@ The point is where the two shapes meet. The midpoint of their two deepest
 points, :math:`\tfrac{1}{2}(\underline{c} + \underline{s}_a(-\underline{n})
 + \underline{s}_b(\underline{n}))`, is not: where a face or an edge of a
 large hull is deepest, its support is any of its corners, centimeters from
-a small grain touching it, and the moment of the contact about that
-grain's center, on its small inertia, spun it up and flung it out of a
+a small particle touching it, and the moment of the contact about that
+particle's center, on its small inertia, spun it up and flung it out of a
 bed. The contact law is
 that of two spheres :eq:`eq:dem_normal`, with the radii
 :eq:`eq:dem_hull_radius` in :math:`r^*` (a sphere's own radius) and the
 arms from the centers of mass to :math:`\underline{p}`.
 
 One point carries the force of a whole patch, and the dampers at that point
-cannot resist the grain rocking about it, nor spinning about the normal,
+cannot resist the particle rocking about it, nor spinning about the normal,
 which a patch of dampers would. The damping :math:`c_n` of the normal law
 :eq:`eq:dem_normal` and, with friction, :math:`c_t` of the tangential law
 :eq:`eq:dem_tangential` are therefore spread over the patch, as dampers at
@@ -524,9 +524,9 @@ overlap is the deepest, :math:`d = \max_i\delta_i`, the point is their mean
 weighted by depth, and :math:`\rho^2` their spread about it, as in
 :eq:`eq:dem_hull_point`.
 
-Two grains whose bounding spheres overlap are evaluated as above; most such
+Two particles whose bounding spheres overlap are evaluated as above; most such
 pairs of hulls do not touch, and the refinement stops at its first support.
-Each pair is evaluated by both grains with the lower index first, as for
+Each pair is evaluated by both particles with the lower index first, as for
 spheres (see :ref:`dem_gpu_sums`), so that the forces are exactly opposite
 and the GPU repeats its runs bit for bit. Hulls have at most 32 vertices, 64
 faces and 12 vertices a face, and take the smooth method only. A hull
@@ -538,17 +538,17 @@ the clump of spheres that fills it: spheres inscribed in the hull, centered
 on a lattice of 12 along its longest side, each in turn the one that covers
 the most points of a lattice of 32 not yet covered. The clump keeps the
 hull's mass, inertia and triangles, which the viewer draws, so that the two
-kinds of grain look alike; ``RockPoints`` gives the points of a rock, on an
+kinds of particle look alike; ``RockPoints`` gives the points of a rock, on an
 ellipsoid of random semi-axes, moved in and out at random.
 
 
 Equations of Motion
 -------------------
 
-Each grain is a free rigid body. Its equations of motion are those of
+Each particle is a free rigid body. Its equations of motion are those of
 :doc:`../dynamics/spatial_equations_of_motion` for a single body at its center of mass, with the
 translation in the fixed frame and the rotation in the coordinates of the
-grain, where :math:`\bar{I}_{aa}` is constant:
+particle, where :math:`\bar{I}_{aa}` is constant:
 
 .. math::
     :label: eq:dem_eom
@@ -559,7 +559,7 @@ grain, where :math:`\bar{I}_{aa}` is constant:
       \tilde{\omega}_{fa}^{a}\,\bar{I}_{aa}\,\underline{\omega}_{fa}^{a} =
       R^{af} \sum_k \underline{\tau}_k
 
-where the sums run over the contacts :math:`k` of the grain, with
+where the sums run over the contacts :math:`k` of the particle, with
 :math:`\underline{f}_k` and :math:`\underline{\tau}_k` the force and moment
 parts of their wrenches :eq:`eq:dem_wrench`, :math:`R^{af} = R^{faT}`, and
 :math:`\underline{g}` is the acceleration of gravity
@@ -573,7 +573,7 @@ precesses and, spun about its intermediate axis, tumbles.
 Time Integration
 ----------------
 
-The grains are integrated with the semi-implicit (symplectic) Euler method,
+The particles are integrated with the semi-implicit (symplectic) Euler method,
 the *centered difference* integrator of Chrono::GPU :cite:`fang2021` and the
 method of the SPH soil. With the accelerations from the forces at step
 :math:`k`, the velocities are advanced first, and the positions and
@@ -599,8 +599,8 @@ the exponential of the pure quaternion of half the rotation vector,
 :math:`\{\hat{u}\sin\phi;\ \cos\phi\}` with
 :math:`\phi = \tfrac{h}{2}|\underline{\omega}_{fa}^{a}|` and :math:`\hat{u}`
 the unit vector along :math:`\underline{\omega}_{fa}^{a}`. It multiplies on
-the right because the angular velocity is in the coordinates of the grain, and
-the result is normalized after each step. The method is the leapfrog method
+the right because the angular velocity is in the coordinates of the particle,
+and the result is normalized after each step. The method is the leapfrog method
 with the velocities taken at the half steps; it is symplectic, which keeps the
 energy of an elastic system bounded instead of letting it drift, and it needs
 a single evaluation of the forces per step, as every explicit DEM integrator
@@ -611,7 +611,7 @@ Step size
 
 The explicit integration is stable, and each collision resolved, only if the
 step is a small fraction of the time a contact lasts. Two estimates bound it.
-The Rayleigh time is the time a surface wave takes to cross a grain
+The Rayleigh time is the time a surface wave takes to cross a particle
 :cite:`li2005`,
 
 .. math::
@@ -631,16 +631,16 @@ duration of a Hertz collision at the impact speed :math:`u_0`
 
 The step is :math:`h = c_h \min(t_R, t_c)`, with :math:`c_h` of 0.1 to 0.3,
 and :math:`u_0` the largest speed expected in the model
-(``dem::StableStep``). As in Chrono, the Young's modulus of the grains is
+(``dem::StableStep``). As in Chrono, the Young's modulus of the particles is
 commonly taken a hundred to a thousand times lower than that of the real
 material, which lengthens the step by a factor of :math:`(e/e')^{2/5}` to
 :math:`(e/e')^{1/2}` while changing the bulk behavior little as long as the
 overlaps stay well below a percent of the radius.
 
-Both estimates take the contact to push on the whole mass of the grain, which
+Both estimates take the contact to push on the whole mass of the particle, which
 holds for a sphere, whose normal passes through its center. A contact at
 :math:`\underline{r}` from the center of mass of a hull, or of a cluster of
-spheres, with normal :math:`\underline{n}`, also turns the grain, and the
+spheres, with normal :math:`\underline{n}`, also turns the particle, and the
 normal motion of the contact point meets only the mass
 
 .. math::
@@ -649,7 +649,7 @@ normal motion of the contact point meets only the mass
     m_n = \frac{m}{1 + m\,(\underline{r}\times\underline{n})^T
       \bar{I}^{-1}(\underline{r}\times\underline{n})}
 
-with :math:`\bar{I}` the inertia of the grain about its center of mass. In
+with :math:`\bar{I}` the inertia of the particle about its center of mass. In
 the principal axes, with :math:`d_i = 1/\bar{I}_i`, the largest of
 :math:`(\underline{r}\times\underline{n})^T
 \bar{I}^{-1}(\underline{r}\times\underline{n})` over unit normals is the
@@ -678,7 +678,7 @@ Contact Search
 --------------
 
 Each step needs the pairs of spheres that overlap. Testing every pair is out
-of the question for millions of grains; *Shift* finds them with a uniform
+of the question for millions of particles; *Shift* finds them with a uniform
 grid, as Chrono::GPU does with its subdomains :cite:`fang2021` and the SPH
 soil does with its cells :cite:`green2010,teschner2003`, and keeps them for
 many steps with a margin, as DEM-Engine does with its *delayed contact
@@ -708,14 +708,14 @@ radius by default :cite:`zhang2024`); *Shift* does not yet.
 Neighbors and the margin
 ************************
 
-Each sphere keeps a list of its *neighbors*: the spheres of other grains whose
-distance is less than :math:`r_s + r_t + m`, in the order of their indices,
-up to ``max_neighbors`` of them (a sphere with more is an error, rather than
-a contact silently lost), as Chrono::GPU keeps the spheres each sphere
-touches. A pair is in the lists of both its spheres. Among grains of one
-size a sphere has 12 to 16 neighbors, but a large grain among small ones has
+Each sphere keeps a list of its *neighbors*: the spheres of other particles
+whose distance is less than :math:`r_s + r_t + m`, in the order of their
+indices, up to ``max_neighbors`` of them (a sphere with more is an error, rather
+than a contact silently lost), as Chrono::GPU keeps the spheres each sphere
+touches. A pair is in the lists of both its spheres. Among particles of one
+size a sphere has 12 to 16 neighbors, but a large particle among small ones has
 as many as fit around it: a hull's sphere, its bounding sphere, 20 mm in
-radius in a bed of grains of 3 mm has some 200. The CPU solver gives each
+radius in a bed of particles of 3 mm has some 200. The CPU solver gives each
 sphere room for ``max_neighbors``, at most 8192, so the room for the largest
 sets the memory of all. The GPU solver keeps the lists of all the spheres
 in one buffer, each from its own start: a search counts each sphere's
@@ -740,7 +740,7 @@ on the GPU at each step, they are made again once
 
 the criterion of Verlet's neighbor lists :cite:`verlet1967`. The margin trades
 the cost of the search against the cost of evaluating pairs not in contact:
-DEM-Engine sizes it from the speeds of the grains, the step and the number of
+DEM-Engine sizes it from the speeds of the particles, the step and the number of
 steps between searches :cite:`zhang2024`; *Shift* takes it from the settings,
 or a fifth of the smallest radius. A pair of a list whose overlap
 :eq:`eq:dem_overlap` is not positive gives no force, and its history is set
@@ -776,7 +776,7 @@ back the flags of the search and, after the last, the bodies' impulses.
    * - pass
      - work, one invocation per
    * - spheres
-     - sphere: its center, arm, velocity and angular velocity from its grain,
+     - sphere: its center, arm, velocity and angular velocity from its particle,
        Eq. :eq:`eq:dem_sphere_center`; whether it has moved half the margin,
        Eq. :eq:`eq:dem_skin`
    * - triangles
@@ -791,12 +791,12 @@ back the flags of the search and, after the last, the bodies' impulses.
    * - flags
      - one: count the search, and clear its request
    * - forces
-     - sphere: the force on it and the moment on its grain from each
+     - sphere: the force on it and the moment on its particle from each
        neighbor, wall and triangle, Eqs. :eq:`eq:dem_overlap` to
        :eq:`eq:dem_wrench` and :eq:`eq:dem_triangle`; its impulse on each
        body, Eq. :eq:`eq:dem_body_wrench`
-   * - grains
-     - grain: the sum of the forces and moments on its spheres; its motion,
+   * - particles
+     - particle: the sum of the forces and moments on its spheres; its motion,
        Eqs. :eq:`eq:dem_eom` and :eq:`eq:dem_integration`
 
 Whether a step searches is decided on the GPU: the search passes run at every
@@ -808,14 +808,14 @@ need not wait to find out.
 Repeatable sums
 ***************
 
-Chrono adds each contact's force into its grains with atomic floating-point
+Chrono adds each contact's force into its particles with atomic floating-point
 additions. Their order varies from run to run, and floating-point addition is
 not associative, so two runs of the same model drift apart. Atomic float
 addition is also an optional feature of Vulkan. *Shift* adds no floats
 atomically. As in Chrono::GPU, each sphere evaluates its own contacts, so
 each pair is evaluated twice, once by each sphere, and each sphere adds its
-contacts in the order of its neighbors; each grain then adds the forces of its
-spheres in order. Both spheres evaluate a pair with the same arithmetic, the
+contacts in the order of its neighbors; each particle then adds the forces of
+its spheres in order. Both spheres evaluate a pair with the same arithmetic, the
 sphere of the lower index first, and take the force and moment of their own
 side: the forces are exactly opposite, so the pair keeps the momentum to the
 last bit, and both copies of its history stay the same. A run gives the same
@@ -831,7 +831,7 @@ meters from the origin, the size of the overlaps the contact law depends on.
 Double precision runs at a small fraction of the speed of single precision on
 consumer GPUs. Chrono::GPU stores positions as integers within subdomains,
 and DEM-Engine as a 64-bit voxel index with three 16-bit offsets within the
-voxel :cite:`fang2021,zhang2024`. *Shift* stores the center of each grain as
+voxel :cite:`fang2021,zhang2024`. *Shift* stores the center of each particle as
 an anchor, three 32-bit integers counting cells of the grid (of width
 :math:`w`), and a single-precision offset within the cell:
 
@@ -844,13 +844,13 @@ an anchor, three 32-bit integers counting cells of the grid (of width
       w\,(\underline{\eta}_a - \underline{\eta}_b) +
       (\underline{\delta}_s - \underline{\delta}_t)
 
-with :math:`\underline{\eta}_a` the integer anchor of grain :math:`a`,
+with :math:`\underline{\eta}_a` the integer anchor of particle :math:`a`,
 :math:`\underline{\delta}_a` its offset, and
 :math:`\underline{\delta}_s = \underline{\delta}_a + R^{fa}\underline{r}_{as}^{a}`
-the offset of sphere :math:`s` from the anchor of its grain. The difference
-of the anchors of two nearby grains is a small exact integer, so the vector
+the offset of sphere :math:`s` from the anchor of its particle. The difference
+of the anchors of two nearby particles is a small exact integer, so the vector
 between two spheres, and their overlap, keep the precision of the offsets
-wherever the grains are; an offset that leaves its cell after a step moves to
+wherever the particles are; an offset that leaves its cell after a step moves to
 the next anchor. A wall is anchored by its point nearest the origin, so the
 height of a sphere above it keeps that precision when the wall is a plane of
 the coordinates, and otherwise loses it in proportion to the distance from
@@ -870,20 +870,20 @@ friction and the rolling resistance when their coefficients are zero.
 Coupling with the Multibody Model
 ---------------------------------
 
-The ``dem`` force module couples the grains to the bodies of a model (see
-:ref:`dem_model_file`). The grains touch a body on triangles fixed in it,
+The ``dem`` force module couples the particles to the bodies of a model (see
+:ref:`dem_model_file`). The particles touch a body on triangles fixed in it,
 and push back on it with the opposite of the forces they take.
 
 Triangles
 *********
 
-Each body the grains touch is a set of triangles in the coordinates of its
+Each body the particles touch is a set of triangles in the coordinates of its
 origin: those of its mesh geometry, as they are, or the hull of its collision
 geometry of a convex hull or a box. A triangle with an edge longer than the
 width :math:`w` of a cell is divided at the midpoints of its edges into four,
 until none is, so that its box spans at most two cells along each axis and
 the triangle is in at most eight cells. At each substep the vertices of the
-triangles follow their body's pose, anchored as the grains are
+triangles follow their body's pose, anchored as the particles are
 :eq:`eq:dem_anchor`. The triangles are counted, sorted and hashed by cell in
 a grid of their own, of the same cells as the spheres', and each sphere lists
 the triangles within :math:`r_s + m` of its center in the 27 cells around its
@@ -896,7 +896,7 @@ when a sphere or a vertex of a triangle has moved half the margin
 Contact with a triangle
 ***********************
 
-Sphere :math:`s` of grain :math:`a` touches triangle :math:`t` of body
+Sphere :math:`s` of particle :math:`a` touches triangle :math:`t` of body
 :math:`b` at the point :math:`q` of the triangle nearest its center
 :cite:`ericson2005`, where it overlaps it:
 
@@ -981,7 +981,7 @@ triangles that meet at a plate's center rests at the height it rests at on
 a wall, to the last digit printed (4.99583 mm, a 0.01 m cube of glass), and
 a moving plate pushes a cube as it pushes a sphere. A hull whose center has
 passed through a triangle is pushed out the far side, as a sphere is; the
-triangles of a body should face the grains with some thickness behind them.
+triangles of a body should face the particles with some thickness behind them.
 
 Impulses and the load on a body
 *******************************
@@ -1004,11 +1004,11 @@ spheres write the same sum; after the substeps, the impulses of the spheres
 are summed in a fixed order (``gpu::SegmentSum``), so that the body's impulse,
 too, is the same on every run.
 
-The grains need a step far shorter than the multibody integrator takes, so
+The particles need a step far shorter than the multibody integrator takes, so
 they run as substeps between the integrator's accepted steps, as the SPH soil
 does (see :doc:`../force-modules/soil`) and as Chrono couples DEM-Engine to
 its vehicles :cite:`zhang2024`. After the accepted step from :math:`t_0` to
-:math:`t_1`, the grains advance by whole substeps to :math:`t_1`, the rest of
+:math:`t_1`, the particles advance by whole substeps to :math:`t_1`, the rest of
 a substep waiting for the next step. Over those substeps each body moves
 along the cubic Hermite path between its poses and velocity screws at
 :math:`t_0` and :math:`t_1` (``sph::Interpolate``). The mean of its impulse
@@ -1017,11 +1017,11 @@ of the body at :math:`t_1` to the origin of the fixed frame with
 :math:`[Ad]^*`, and the force module applies that load to the body over the
 next step.
 
-The coupling is therefore explicit: the grains' load is a step behind the
-body. For a light body on stiff grains the delay pumps energy into the
-contact, and the body rattles on the grains unless the integrator's steps are
+The coupling is therefore explicit: the particles' load is a step behind the
+body. For a light body on stiff particles the delay pumps energy into the
+contact, and the body rattles on the particles unless the integrator's steps are
 short against the period of the body on them, :math:`2\pi\sqrt{m_b/k}` for
-a body of mass :math:`m_b` on grains of contact stiffness :math:`k` in all.
+a body of mass :math:`m_b` on particles of contact stiffness :math:`k` in all.
 In practice the steps should be no longer than a few substeps, set with the
 integrator's ``hmax``: a plate of 0.1 kg on glass beads of 50 MPa, about
 :math:`k = 2\times10^5` N/m in all, comes to rest with steps of one substep
@@ -1038,24 +1038,24 @@ In a model
      "materials": [{"name": "rock", "youngs_modulus": 1e8,
                     "poisson_ratio": 0.3, "restitution": 0.4,
                     "friction": 0.6, "rolling_resistance": 0.05}],
-     "grains": [{"name": "pebble", "radius": 0.01, "material": "rock",
+     "particles": [{"name": "pebble", "radius": 0.01, "material": "rock",
                  "mass": 0.011}],
-     "fill": [{"grain": "pebble", "min": [-0.5, -0.5, -0.5],
+     "fill": [{"particle": "pebble", "min": [-0.5, -0.5, -0.5],
                "max": [0.5, 0.5, -0.02], "spacing": 0.025, "jitter": 0.1}],
      "walls": [{"normal": [0, 0, -1], "offset": 0, "material": "rock"}],
      "bodies": [{"body": "bucket", "geometry": ["bucket_mesh"],
                  "material": "rock"}]}
 
-A shape of grains is a sphere, with ``radius``, ``material`` and ``mass``
+A shape of particles is a sphere, with ``radius``, ``material`` and ``mass``
 (or ``density``), or a clump, with ``spheres`` (each with ``center``,
 ``radius`` and ``material``), ``mass`` and the principal moments of
-``inertia``. Each box of ``fill`` places grains on a lattice of ``spacing``
+``inertia``. Each box of ``fill`` places particles on a lattice of ``spacing``
 from ``min`` to ``max``, moved at random by up to ``jitter`` spacings. Walls
 are the planes ``normal`` · :math:`\underline{p}` = ``offset``. The substep is
 ``step``, or ``step_fraction`` of the shorter of :eq:`eq:dem_rayleigh` and
 :eq:`eq:dem_collision_time` at ``max_speed``; ``margin``,
 ``max_neighbors`` and ``max_triangles`` are as above, and ``device`` is
-``"gpu"`` or ``"cpu"``. ``examples/dem/plate_on_grains.json`` drops a plate
+``"gpu"`` or ``"cpu"``. ``examples/dem/plate_on_particles.json`` drops a plate
 onto beads and clumps.
 
 
@@ -1064,13 +1064,13 @@ onto beads and clumps.
 Non-smooth Contact
 ------------------
 
-The method above is the *smooth* contact method (SMC) of Chrono: the grains
+The method above is the *smooth* contact method (SMC) of Chrono: the particles
 are stiff springs and dampers, and the step must resolve each collision.
-Chrono also offers the *non-smooth* contact method (NSC), in which the grains
+Chrono also offers the *non-smooth* contact method (NSC), in which the particles
 are rigid and do not overlap, and the contact forces are impulses that keep
 them apart over a step :cite:`anitescu2006,anitescu2010`. *Shift* has both,
 chosen with ``contact_method``. NSC needs no stiffness, and its step is set
-by how far a grain may move in a step, not by the duration of a collision;
+by how far a particle may move in a step, not by the duration of a collision;
 in exchange each step solves a coupled problem over all the contacts at
 once, where SMC evaluates each contact on its own.
 
@@ -1139,14 +1139,14 @@ normal velocity at the end of the step may close the gap but no more,
 
 so that a gap closes in the step and an overlap, left by the step before,
 is pushed out at most at the recovery speed :math:`v_r` (``recovery_speed``,
-0.01 m/s). Since the grains are rigid, a collision is plastic: the grains
+0.01 m/s). Since the particles are rigid, a collision is plastic: the particles
 stop on contact. The coefficient of restitution :math:`\varepsilon` of the
 pair restores the bounce as Newton's law: where the normal velocity before
 the step, :math:`u_n^-`, is an approach faster than ``min_bounce_speed``
 :math:`v_\varepsilon` (0.15 m/s) that closes the gap within the step, the
-bias becomes :math:`\min(b,\ \varepsilon\,u_n^-)`, so that the grains part
+bias becomes :math:`\min(b,\ \varepsilon\,u_n^-)`, so that the particles part
 at :math:`-\varepsilon u_n^-`. Slower approaches stay plastic, so that a
-resting grain does not chatter.
+resting particle does not chatter.
 
 The impulses follow, as in Chrono, from Anitescu's convex relaxation of the
 complementarity conditions :cite:`anitescu2006,anitescu2010`: they minimize
@@ -1188,7 +1188,7 @@ normal impulse :cite:`tasora2013`,
 
 that stops the relative rolling :math:`\underline{w}_t` of
 :eq:`eq:dem_rolling` while it can, and resists it with the largest moment
-when it cannot. Unlike the moment of :eq:`eq:dem_rolling`, it holds a grain
+when it cannot. Unlike the moment of :eq:`eq:dem_rolling`, it holds a particle
 at rest exactly, with no delay of a collision's duration and no rocking, as
 static friction does. The spin about the normal is not resisted.
 
@@ -1196,7 +1196,7 @@ Solving for the impulses
 ************************
 
 The quadratic program :eq:`eq:dem_nsc_qp` is solved by iterations that need
-only products with :math:`N`, which are the velocity changes of the grains
+only products with :math:`N`, which are the velocity changes of the particles
 for the impulses, accumulated contact by contact. Each contact is scaled by
 :math:`\eta_k = 3/\operatorname{tr}N_{kk}`, the inverse of the mean of the
 diagonal of its own block, and its rolling impulse by :math:`\eta_{r,k} =
@@ -1213,8 +1213,8 @@ diagonal of its own block, and its rolling impulse by :math:`\eta_{r,k} =
 * ``"jacobi"``, the projected Jacobi method :cite:`anitescu2010`, the same
   update for every contact at once from the velocities of the last
   iteration, with mass splitting :cite:`tonge2012`: each contact steps as
-  if it held only its share of each grain or body it touches, the inverse
-  mass and inverse inertia of a grain of :math:`n` contacts taken
+  if it held only its share of each particle or body it touches, the inverse
+  mass and inverse inertia of a particle of :math:`n` contacts taken
   :math:`n` times in :math:`\eta_k` and :math:`\eta_{r,k}`,
 
   .. math::
@@ -1222,9 +1222,9 @@ diagonal of its own block, and its rolling impulse by :math:`\eta_{r,k} =
 
       N_{kk} = \sum_{a} n_a\,J_{ka}M_{aa}^{-1}J_{ka}^T
 
-  over the grains (and bodies) :math:`a` of contact :math:`k`, while the
+  over the particles (and bodies) :math:`a` of contact :math:`k`, while the
   impulses still change the velocities by the full masses. Neighboring
-  contacts that would otherwise each push a grain as if alone, and
+  contacts that would otherwise each push a particle as if alone, and
   together overshoot, then sum to at most one push, and the relaxation is
   :math:`\omega = 1.3`, the fastest in the tests below (without splitting,
   as a C++ setting ``Nsc::mass_splitting``, :math:`\omega = 0.2`); and
@@ -1254,12 +1254,12 @@ diagonal of its own block, and its rolling impulse by :math:`\eta_{r,k} =
   at most four tries, and each iteration it shrinks by 0.9.
 
 Gauss-Seidel and Jacobi converge slowly where the masses differ greatly,
-as a body resting on grains does, and a column of grains needs iterations in
-proportion to its height. APGD converges far faster in both: a stack of ten
+as a body resting on particles does, and a column of particles needs iterations
+in proportion to its height. APGD converges far faster in both: a stack of ten
 beads at rest moves 4e-6 mm/s after 100 iterations of APGD, 5.6 mm/s after
 100 of Gauss-Seidel and 1.7 mm/s after 100 of Jacobi (0.0013 mm/s after
 400), and 41 mm/s after 100 of Jacobi without mass splitting. Without it,
-Jacobi also diverges where many contacts load a grain at once, as where
+Jacobi also diverges where many contacts load a particle at once, as where
 clumps falling fast land on a dense pack of them, even with a relaxation of
 0.2; with it, Jacobi converges there for any relaxation from 0.2 to 1.9.
 The iterations start from the impulses of the contact at the step before
@@ -1269,14 +1269,14 @@ The iterations start from the impulses of the contact at the step before
 Bodies
 ******
 
-A body the grains touch takes part in the step as a free rigid body, of its
+A body the particles touch takes part in the step as a free rigid body, of its
 mass :math:`m_b` and inertia :math:`\bar{I}_{bb}` about its center of mass,
 transformed to the fixed frame, :math:`R^{fb}\bar{I}_{bb}^{-1}R^{bf}`: its
 velocity changes with the impulses of its contacts within the step, so that
-a rigid column of grains under it is pushed by a finite impulse, as it is
+a rigid column of particles under it is pushed by a finite impulse, as it is
 not by a body of prescribed motion. Its triangles stand where the body is at
 the start of the step and move at its velocities at the end, from the path
-of :ref:`the coupling <dem_model_file>`; the grains advance in equal steps to
+of :ref:`the coupling <dem_model_file>`; the particles advance in equal steps to
 the end of each accepted step of the integrator, and the body's impulses are
 applied to it in full over the following steps, whatever their length.
 
@@ -1297,7 +1297,7 @@ triangles), the counts are summed (a prefix sum) to where each sphere's
 contacts start, and each sphere writes its own there, into room for half
 the room of the neighbor lists and one contact per sphere. Each sphere also finds,
 for each neighbor of lower index, the contact of their pair, so that each
-grain sums the impulses of all its contacts itself, in the order the CPU
+particle sums the impulses of all its contacts itself, in the order the CPU
 adds them, and no two invocations add to the same sum. The sums over all
 contacts that APGD needs, and the impulses on each body that takes part,
 are trees over workgroups of 1024 contacts, which the CPU solver takes in
@@ -1311,16 +1311,16 @@ host, and four steps go in one submission.
 
 The GPU computes in single precision, as the CPU solver does, and differs
 from it where it fuses a multiplication and an addition. Jacobi follows
-the CPU's runs to :math:`10^{-7}` m as grains land in a box; APGD stops at
+the CPU's runs to :math:`10^{-7}` m as particles land in a box; APGD stops at
 a residual of about :math:`10^{-6}`, keeping as its best iterate one of
 those near it, so that its runs on the two differ by that much from the
 first impacts, until a collision near ``min_bounce_speed`` bounces in one
-and not the other and the runs part, as any two runs of grains do. On an
+and not the other and the runs part, as any two runs of particles do. On an
 NVIDIA RTX 5060 Ti, a step of 100 iterations of APGD takes 16 ms for 1000
-grains (53 ms on one core of the CPU), 21 ms for 8000 and 89 ms for 64 000
-grains with 214 000 contacts; Jacobi takes 3 ms for 1000, 5 ms for 8000
+particles (53 ms on one core of the CPU), 21 ms for 8000 and 89 ms for 64 000
+particles with 214 000 contacts; Jacobi takes 3 ms for 1000, 5 ms for 8000
 and 30 ms for 64 000.
-Up to some ten thousand grains the time is that of the GPU's dispatches,
+Up to some ten thousand particles the time is that of the GPU's dispatches,
 about 2700 a step for APGD; beyond, it grows with the number of contacts.
 
 Comparison with the smooth method
@@ -1370,8 +1370,8 @@ Both methods are run on the same problems in ``DemSpeed.NscAgainstSmc`` (see
       - 485 mm
 
 Without rolling resistance the methods agree on the collapse. With it, NSC
-holds the grains more firmly, since its rolling resistance acts at once and
-holds a grain still, where that of SMC waits a collision's duration and
+holds the particles more firmly, since its rolling resistance acts at once and
+holds a particle still, where that of SMC waits a collision's duration and
 rocks; more iterations do not change this. NSC packs a looser bed, as the
 dilation of the relaxation predicts, with no overlap. Pazouki et al. found
 the same for larger tests, that the two methods predict the same bulk
@@ -1383,14 +1383,14 @@ Choosing the Parameters
 -----------------------
 
 A DEM material is given by the density, Young's modulus and Poisson's ratio
-of the grains and, for each pair of materials, the coefficients of
+of the particles and, for each pair of materials, the coefficients of
 restitution :math:`\varepsilon`, friction :math:`\mu` and rolling resistance
 :math:`\mu_r`. As in DEM-Engine, each material has its own coefficients, and a
 pair takes the average of its two materials' unless it is given its own. The bulk behavior depends mostly on the friction, the rolling
-resistance and the shape of the grains, which together set the angle of
+resistance and the shape of the particles, which together set the angle of
 repose and the shear strength, and little on the stiffness once the overlaps
-are small. Grains much larger than the real ones (*coarse graining*) keep the
-number of grains manageable, at the price of fewer grains across the features
-of the bodies, which should be at least several grain diameters wide. The
-parameters are usually calibrated against simple bulk tests, such as the angle
-of repose of a heap and a direct shear test :cite:`fleischmann2016`.
+are small. Particles much larger than the real ones (*coarse graining*) keep the
+number of particles manageable, at the price of fewer particles across the
+features of the bodies, which should be at least several particle diameters
+wide. The parameters are usually calibrated against simple bulk tests, such as
+the angle of repose of a heap and a direct shear test :cite:`fleischmann2016`.

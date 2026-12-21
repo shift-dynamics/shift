@@ -14,6 +14,10 @@
 #include "shift/core/exception.h"
 #include "shift/core/geometry/mass_properties.h"
 
+namespace shift {
+namespace core {
+namespace dem {
+
 static const double kPi = 3.14159265358979323846;
 
 shift::core::dem::Template shift::core::dem::Template::SingleSphere(
@@ -335,7 +339,7 @@ shift::core::dem::Template shift::core::dem::Template::ClumpOfHull(
   return t;
 }
 
-std::vector<std::array<float, 3>> shift::core::dem::RockPoints(uint32_t seed,
+std::vector<std::array<float, 3>> RockPoints(uint32_t seed,
                                                               float size,
                                                               uint32_t count,
                                                               float jitter) {
@@ -359,7 +363,7 @@ std::vector<std::array<float, 3>> shift::core::dem::RockPoints(uint32_t seed,
   return points;
 }
 
-std::vector<std::array<float, 3>> shift::core::dem::RockPoints(
+std::vector<std::array<float, 3>> RockPoints(
   uint32_t seed, const std::array<float, 3>& semi_axes, uint32_t count,
   float jitter) {
   std::mt19937 generator(seed);
@@ -387,7 +391,7 @@ std::vector<std::array<float, 3>> shift::core::dem::RockPoints(
 /* the most draws of points RockPointsOfAspect takes for a rock */
 static const uint32_t kRockDraws = 100;
 
-std::vector<std::array<float, 3>> shift::core::dem::RockPointsOfAspect(
+std::vector<std::array<float, 3>> RockPointsOfAspect(
   uint32_t seed, float b_over_a, float c_over_a, uint32_t count, float jitter,
   float tolerance) {
   if(!(c_over_a > 0.0f) || !(c_over_a <= b_over_a) || !(b_over_a <= 1.0f)) {
@@ -425,8 +429,8 @@ std::vector<std::array<float, 3>> shift::core::dem::RockPointsOfAspect(
     std::to_string(kRockDraws) + " draws");
 }
 
-/* a grain to place: its hull's vertices and face planes in the frame of
-the box (from its center), or none for a grain placed by its bounding
+/* a particle to place: its hull's vertices and face planes in the frame of
+the box (from its center), or none for a particle placed by its bounding
 sphere */
 struct Placing {
   std::vector<std::array<double, 3>> vertices;
@@ -467,20 +471,20 @@ static bool FacesSeparate(const Placing& a, const std::array<double, 3>& pa,
   return false;
 }
 
-std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
+std::vector<std::array<double, 3>> PlaceParticles(
   const std::vector<Template>& templates, const State& state,
   const std::array<double, 3>& min, const std::array<double, 3>& max,
   uint32_t seed, uint32_t tries) {
-  /* each grain's shape in its orientation */
-  std::vector<Placing> grains(state.size());
+  /* each particle's shape in its orientation */
+  std::vector<Placing> particles(state.size());
   double largest = 0.0;
   for(size_t g = 0; g < state.size(); g++) {
     const uint32_t t = state.template_index[g];
     if(t >= templates.size()) {
-      throw shift::core::Exception("DEM: a grain to place of no template");
+      throw shift::core::Exception("DEM: a particle to place of no template");
     }
     const Template& shape = templates[t];
-    Placing& p = grains[g];
+    Placing& p = particles[g];
     const std::array<float, 4>& q = state.orientation[g];
     if(!shape.hull.vertices.empty()) {
       p.radius = shape.hull.BoundingRadius();
@@ -504,10 +508,10 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
   for(int k = 0; k < 3; k++) {
     if(!(max[k] - min[k] > 2.0 * largest)) {
       throw shift::core::Exception(
-        "DEM: a box to place grains in narrower than the largest");
+        "DEM: a box to place particles in narrower than the largest");
     }
   }
-  /* a grid of cells as wide as the largest grain: two grains that overlap
+  /* a grid of cells as wide as the largest particle: two particles that overlap
   are in the same or adjacent cells */
   const double w = 2.0 * largest;
   std::array<long, 3> cells;
@@ -524,7 +528,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
   std::uniform_real_distribution<double> uniform(0.0, 1.0);
   std::vector<std::array<double, 3>> placed(state.size());
   for(size_t g = 0; g < state.size(); g++) {
-    const Placing& a = grains[g];
+    const Placing& a = particles[g];
     bool found = false;
     std::array<double, 3> p;
     for(uint32_t attempt = 0; attempt < tries && !found; attempt++) {
@@ -541,7 +545,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
           for(long x = std::max(0L, c[0] - 1);
               found && x <= std::min(cells[0] - 1, c[0] + 1); x++) {
             for(uint32_t t : grid[(z * cells[1] + y) * cells[0] + x]) {
-              const Placing& b = grains[t];
+              const Placing& b = particles[t];
               double d = 0.0;
               for(int k = 0; k < 3; k++) {
                 d += (p[k] - placed[t][k]) * (p[k] - placed[t][k]);
@@ -551,7 +555,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
                 continue;
               }
               /* hulls apart if a face of either separates them (the
-              planes of edges are not tried: some grains apart are taken
+              planes of edges are not tried: some particles apart are taken
               for touching, none touching for apart) */
               if(a.planes.empty() || b.planes.empty() ||
                  !(FacesSeparate(a, p, b, placed[t]) ||
@@ -566,7 +570,7 @@ std::vector<std::array<double, 3>> shift::core::dem::PlaceGrains(
     }
     if(!found) {
       throw shift::core::Exception(
-        "DEM: no place for grain " + std::to_string(g) + " of " +
+        "DEM: no place for particle " + std::to_string(g) + " of " +
         std::to_string(state.size()) + " in " + std::to_string(tries) +
         " draws; give them a larger box");
     }
@@ -600,8 +604,8 @@ void shift::core::dem::State::resize(size_t n) {
   angular_velocity.resize(n);
 }
 
-void shift::core::dem::State::AddGrain(uint32_t index,
-                                       const std::array<double, 3>& x) {
+void shift::core::dem::State::AddParticle(uint32_t index,
+                                          const std::array<double, 3>& x) {
   if(frozen.size() < template_index.size()) {
     frozen.resize(template_index.size(), 0);
   }
@@ -613,33 +617,33 @@ void shift::core::dem::State::AddGrain(uint32_t index,
   angular_velocity.push_back({0.0f, 0.0f, 0.0f});
 }
 
-static const char* kGrainColumns =
-  "grain,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz";
-/* the columns with the frozen column, written when a grain is frozen */
-static const char* kFrozenGrainColumns =
-  "grain,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz,frozen";
+static const char* kParticleColumns =
+  "particle,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz";
+/* the columns with the frozen column, written when a particle is frozen */
+static const char* kFrozenParticleColumns =
+  "particle,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz,frozen";
 
-void shift::core::dem::WriteGrains(const std::string& path,
-                                   const State& state,
-                                   const std::vector<std::string>& names) {
+void WriteParticles(const std::string& path,
+                    const State& state,
+                    const std::vector<std::string>& names) {
   std::ofstream file(path);
   if(!file) {
-    throw shift::core::Exception("DEM: can't write the grains to " + path);
+    throw shift::core::Exception("DEM: can't write the particles to " + path);
   }
   bool any_frozen = false;
   for(size_t g = 0; g < state.size(); g++) {
     any_frozen = any_frozen || state.IsFrozen(g);
   }
-  file << "# grains of the DEM: shape, position (m), orientation (unit "
+  file << "# particles of the DEM: shape, position (m), orientation (unit "
           "quaternion, scalar last), velocity (m/s), angular velocity in "
           "principal axes (rad/s)"
        << (any_frozen ? ", frozen (1) or not (0)" : "") << "\n"
-       << (any_frozen ? kFrozenGrainColumns : kGrainColumns) << "\n";
+       << (any_frozen ? kFrozenParticleColumns : kParticleColumns) << "\n";
   char line[512];
   for(size_t g = 0; g < state.size(); g++) {
     const uint32_t t = state.template_index[g];
     if(t >= names.size()) {
-      throw shift::core::Exception("DEM: a grain of no shape");
+      throw shift::core::Exception("DEM: a particle of no shape");
     }
     const auto& p = state.position[g];
     const auto& q = state.orientation[g];
@@ -660,16 +664,16 @@ void shift::core::dem::WriteGrains(const std::string& path,
   }
   file.close();
   if(!file) {
-    throw shift::core::Exception("DEM: can't write the grains to " + path);
+    throw shift::core::Exception("DEM: can't write the particles to " + path);
   }
 }
 
-void shift::core::dem::ReadGrains(const std::string& path,
-                                  const std::vector<std::string>& names,
-                                  State& state) {
+void ReadParticles(const std::string& path,
+                   const std::vector<std::string>& names,
+                   State& state) {
   std::ifstream file(path);
   if(!file) {
-    throw shift::core::Exception("DEM: can't read the grains of " + path);
+    throw shift::core::Exception("DEM: can't read the particles of " + path);
   }
   std::string line;
   size_t number = 0;
@@ -683,12 +687,12 @@ void shift::core::dem::ReadGrains(const std::string& path,
       continue;
     }
     const std::string where =
-      "DEM: grains " + path + ", line " + std::to_string(number) + ": ";
+      "DEM: particles " + path + ", line " + std::to_string(number) + ": ";
     if(!header) {
-      with_frozen = line == kFrozenGrainColumns;
-      if(line != kGrainColumns && !with_frozen) {
+      with_frozen = line == kFrozenParticleColumns;
+      if(line != kParticleColumns && !with_frozen) {
         throw shift::core::Exception(where + "the columns are not " +
-                                     kGrainColumns + " (or with frozen)");
+                                     kParticleColumns + " (or with frozen)");
       }
       header = true;
       continue;
@@ -699,7 +703,7 @@ void shift::core::dem::ReadGrains(const std::string& path,
     const auto found = std::find(names.begin(), names.end(), name);
     if(found == names.end()) {
       throw shift::core::Exception(where + "shape '" + name +
-                                   "' is not among the model's grains");
+                                   "' is not among the model's particles");
     }
     const int numbers = with_frozen ? 14 : 13;
     double value[14];
@@ -716,8 +720,8 @@ void shift::core::dem::ReadGrains(const std::string& path,
     if(with_frozen && value[13] != 0.0 && value[13] != 1.0) {
       throw shift::core::Exception(where + "frozen is 1 or 0");
     }
-    state.AddGrain(static_cast<uint32_t>(found - names.begin()),
-                   {value[0], value[1], value[2]});
+    state.AddParticle(static_cast<uint32_t>(found - names.begin()),
+                      {value[0], value[1], value[2]});
     state.frozen.back() = with_frozen && value[13] == 1.0 ? 1 : 0;
     for(int k = 0; k < 4; k++) {
       state.orientation.back()[k] = static_cast<float>(value[3 + k]);
@@ -728,8 +732,8 @@ void shift::core::dem::ReadGrains(const std::string& path,
     }
   }
   if(!header) {
-    throw shift::core::Exception("DEM: grains " + path + " has no line of "
-                                 "columns " + kGrainColumns);
+    throw shift::core::Exception("DEM: particles " + path + " has no line of "
+                                 "columns " + kParticleColumns);
   }
 }
 
@@ -803,8 +807,8 @@ static double TurningFactor(const shift::core::dem::Template& t) {
   return 1.0 + mass * largest;
 }
 
-double shift::core::dem::RayleighTime(const std::vector<Template>& templates,
-                                      const std::vector<Material>& materials) {
+double RayleighTime(const std::vector<Template>& templates,
+                    const std::vector<Material>& materials) {
   double shortest = std::numeric_limits<double>::infinity();
   for(const Template& t : templates) {
     /* the density the contact meets, of the mass it meets */
@@ -820,9 +824,9 @@ double shift::core::dem::RayleighTime(const std::vector<Template>& templates,
   return shortest;
 }
 
-double shift::core::dem::CollisionTime(const std::vector<Template>& templates,
-                                       const std::vector<Material>& materials,
-                                       double speed) {
+double CollisionTime(const std::vector<Template>& templates,
+                     const std::vector<Material>& materials,
+                     double speed) {
   double shortest = std::numeric_limits<double>::infinity();
   for(const Template& ta : templates) {
     for(const Sphere& sa : ContactSpheres(ta)) {
@@ -848,14 +852,14 @@ double shift::core::dem::CollisionTime(const std::vector<Template>& templates,
   return shortest;
 }
 
-double shift::core::dem::StableStep(const std::vector<Template>& templates,
-                                    const std::vector<Material>& materials,
-                                    double speed, double fraction) {
+double StableStep(const std::vector<Template>& templates,
+                  const std::vector<Material>& materials,
+                  double speed, double fraction) {
   return fraction * std::min(RayleighTime(templates, materials),
                              CollisionTime(templates, materials, speed));
 }
 
-std::vector<std::array<float, 8>> shift::core::dem::PairTable(
+std::vector<std::array<float, 8>> PairTable(
   const Settings& settings, const std::vector<Material>& materials) {
   const size_t n = materials.size();
   std::vector<std::array<float, 8>> table(n * n);
@@ -894,8 +898,8 @@ std::vector<std::array<float, 8>> shift::core::dem::PairTable(
   return table;
 }
 
-float shift::core::dem::Margin(const Settings& settings,
-                               const std::vector<Template>& templates) {
+float Margin(const Settings& settings,
+             const std::vector<Template>& templates) {
   if(settings.margin > 0.0f) {
     return settings.margin;
   }
@@ -908,8 +912,8 @@ float shift::core::dem::Margin(const Settings& settings,
   return 0.2f * smallest;
 }
 
-float shift::core::dem::CellWidth(const Settings& settings,
-                                  const std::vector<Template>& templates) {
+float CellWidth(const Settings& settings,
+                const std::vector<Template>& templates) {
   float largest = 0.0f;
   for(const Template& t : templates) {
     for(const Sphere& s : t.spheres) {
@@ -920,8 +924,8 @@ float shift::core::dem::CellWidth(const Settings& settings,
   return 2.0f * largest + Margin(settings, templates);
 }
 
-void shift::core::dem::ToAnchor(double x, float w, int32_t& cell,
-                                float& offset) {
+void ToAnchor(double x, float w, int32_t& cell,
+              float& offset) {
   const double c = std::floor(x / w);
   if(!(std::abs(c) < 2.0e9)) {
     throw shift::core::Exception("DEM: a position too far from the origin");
@@ -935,19 +939,19 @@ void shift::core::dem::ToAnchor(double x, float w, int32_t& cell,
   }
 }
 
-double shift::core::dem::FromAnchor(int32_t cell, float offset, float w) {
+double FromAnchor(int32_t cell, float offset, float w) {
   return double(cell) * double(w) + double(offset);
 }
 
-uint32_t shift::core::dem::CellHash(const std::array<int32_t, 3>& c,
-                                    uint32_t mask) {
+uint32_t CellHash(const std::array<int32_t, 3>& c,
+                  uint32_t mask) {
   return ((static_cast<uint32_t>(c[0]) * 73856093u) ^
           (static_cast<uint32_t>(c[1]) * 19349663u) ^
           (static_cast<uint32_t>(c[2]) * 83492791u)) &
          mask;
 }
 
-uint32_t shift::core::dem::HashTableSize(size_t count) {
+uint32_t HashTableSize(size_t count) {
   uint32_t size = 1024;
   while(size < 2 * count && size < (1u << 30)) {
     size <<= 1;
@@ -955,7 +959,7 @@ uint32_t shift::core::dem::HashTableSize(size_t count) {
   return size;
 }
 
-void shift::core::dem::Subdivide(
+void Subdivide(
   const std::vector<std::array<float, 3>>& vertices,
   const std::vector<std::array<uint32_t, 3>>& triangles, float length,
   std::vector<std::array<float, 3>>& out_vertices,
@@ -1100,7 +1104,7 @@ shift::core::dem::Solver::Solver(const Settings& settings,
     throw shift::core::Exception("DEM: no materials or no templates");
   }
   if(state.size() == 0) {
-    throw shift::core::Exception("DEM: no grains");
+    throw shift::core::Exception("DEM: no particles");
   }
   if(settings.walls.size() > 8) {
     throw shift::core::Exception("DEM: more than 8 walls");
@@ -1193,9 +1197,9 @@ shift::core::dem::Solver::Solver(const Settings& settings,
   }
   if(l.hulls && settings.method != ContactMethod::kSmc) {
     throw shift::core::Exception(
-      "DEM: grains of convex hulls take the smooth method (smc) only");
+      "DEM: particles of convex hulls take the smooth method (smc) only");
   }
-  /* the twins, for frozen grains */
+  /* the twins, for frozen particles */
   l.templates = static_cast<uint32_t>(templates.size());
   for(uint32_t t = 0; t < l.templates; t++) {
     const std::array<float, 4> mass = l.template_mass[t];
@@ -1209,7 +1213,7 @@ shift::core::dem::Solver::Solver(const Settings& settings,
   for(size_t g = 0; g < state.size(); g++) {
     const uint32_t t = state.template_index[g];
     if(t >= templates.size()) {
-      throw shift::core::Exception("DEM: a grain of no template");
+      throw shift::core::Exception("DEM: a particle of no template");
     }
     std::array<int32_t, 4> anchor;
     std::array<float, 4> offset;
@@ -1218,7 +1222,7 @@ shift::core::dem::Solver::Solver(const Settings& settings,
     }
     if(state.IsFrozen(g) && settings.method != ContactMethod::kSmc) {
       throw shift::core::Exception(
-        "DEM: frozen grains take the smooth method (smc) only");
+        "DEM: frozen particles take the smooth method (smc) only");
     }
     anchor[3] = static_cast<int32_t>(state.IsFrozen(g) ? t + l.templates : t);
     offset[3] = 0.0f;
@@ -1301,3 +1305,7 @@ void shift::core::dem::Solver::FromLayout(
     }
   }
 }
+
+} // namespace dem
+} // namespace core
+} // namespace shift

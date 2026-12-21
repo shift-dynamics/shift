@@ -1,0 +1,42 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// Radix sort, a pass's scatter: each key and its value to the start of its
+// workgroup's keys of its digit (the scan of the counts) plus the number of
+// keys of the same digit before it in the workgroup, so that the sort is
+// stable and the same on every run
+
+#include "gravity_common.glsl"
+
+layout(std430, binding = 0) readonly buffer Keys { uvec2 keys[]; };
+layout(std430, binding = 1) readonly buffer Values { uint values[]; };
+layout(std430, binding = 2) readonly buffer Starts { uint starts[]; };
+layout(std430, binding = 3) writeonly buffer KeysOut { uvec2 keys_out[]; };
+layout(std430, binding = 4) writeonly buffer ValuesOut { uint values_out[]; };
+
+shared uint digits[128];
+
+void main() {
+  const uint g = gl_GlobalInvocationID.x;
+  const uint local = gl_LocalInvocationID.x;
+  uvec2 key = uvec2(0u);
+  uint digit = 16u;
+  if(g < particles) {
+    key = keys[g];
+    digit = ((shift < 32u ? key.x : key.y) >> (shift % 32u)) & 15u;
+  }
+  digits[local] = digit;
+  barrier();
+  if(g >= particles) {
+    return;
+  }
+  uint rank = 0u;
+  for(uint k = 0u; k < local; k++) {
+    rank += digits[k] == digit ? 1u : 0u;
+  }
+  const uint at = starts[digit * blocks + gl_WorkGroupID.x] + rank;
+  keys_out[at] = key;
+  values_out[at] = values[g];
+}

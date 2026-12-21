@@ -12,6 +12,8 @@
 #include <cmath>
 #include <cstdio>
 
+namespace shift::main {
+
 /*! \brief parse the command line options of the viewer into request;
  * returns false, with a message in error, if one is invalid */
 static bool ParseImageRequest(const QCommandLineParser& parser,
@@ -39,8 +41,16 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
         return false;
       }
     }
-  } else if(parser.isSet("start") || parser.isSet("settle")) {
-    error = "--start and --settle need --video";
+    if(parser.isSet("speed")) {
+      request.speed = parser.value("speed").toDouble(&ok);
+      if(!ok || !(request.speed > 0.0)) {
+        error = "--speed takes a factor greater than 0";
+        return false;
+      }
+    }
+  } else if(parser.isSet("start") || parser.isSet("settle") ||
+            parser.isSet("speed")) {
+    error = "--start, --settle and --speed need --video";
     return false;
   }
   // an image's too: the exposure of the motion blur is a share of a frame
@@ -173,6 +183,8 @@ static bool ParseImageRequest(const QCommandLineParser& parser,
   return true;
 }
 
+} // namespace shift::main
+
 int main(int argc, char* argv[]) {
   shift::core::gpu::ConfigureDriverEnvironment(); // before any Vulkan call
   QApplication app(argc, argv);
@@ -196,6 +208,10 @@ int main(int argc, char* argv[]) {
      "with --video: frames per second (default 30); with --image, those of "
      "the camera whose exposure --motion-blur takes",
      "n"},
+    {"speed",
+     "with --video: simulated seconds per second of video, as the "
+     "playback's Speed (default 1)",
+     "factor"},
     {"settle",
      "with --video and --samples: ray trace the first frame this many times "
      "before recording, as if the view had been still that long",
@@ -311,8 +327,8 @@ int main(int argc, char* argv[]) {
      "and turned by ANGLE degrees about the x, y or z AXIS, e.g. "
      "z-x,+,0.01 or x-y,-,0,x,30",
      "PLANE,SIDE,OFFSET[,AXIS,ANGLE]"},
-    {"grain-speed",
-     "color the grains of DEMs by their speed, as the Grains box of the "
+    {"particle-speed",
+     "color the particles of DEMs by their speed, as the Particles box of the "
      "Simulation tab: opaque, in the color at 1 of the color map, from "
      "FULL (model length units per second) on; at rest, and slower than "
      "REST (default 0), seen through with OPACITY (default 0.05)",
@@ -360,7 +376,8 @@ int main(int argc, char* argv[]) {
       error = parser.isSet("video") ? "--video needs a model file"
                                     : "--image needs a model file";
     }
-    if(!error.isEmpty() || !ParseImageRequest(parser, request, error)) {
+    if(!error.isEmpty() ||
+       !shift::main::ParseImageRequest(parser, request, error)) {
       std::fprintf(stderr, "shift: %s\n", error.toLocal8Bit().constData());
       return 1;
     }
@@ -481,24 +498,25 @@ int main(int argc, char* argv[]) {
     }
     window.set_section(plane, side, offset, axis, angle);
   }
-  if(parser.isSet("grain-speed")) {
-    const QStringList grain = parser.value("grain-speed").split(',');
+  if(parser.isSet("particle-speed")) {
+    const QStringList values = parser.value("particle-speed").split(',');
     bool ok_full = false, ok_opacity = true;
-    const double full = grain[0].toDouble(&ok_full);
+    const double full = values[0].toDouble(&ok_full);
     const double opacity =
-      grain.size() > 1 ? grain[1].toDouble(&ok_opacity) : 0.05;
+      values.size() > 1 ? values[1].toDouble(&ok_opacity) : 0.05;
     bool ok_rest = true;
-    const double rest = grain.size() > 2 ? grain[2].toDouble(&ok_rest) : 0.0;
-    if(grain.size() > 3 || !ok_full || !(full > 0.0) || !ok_opacity ||
+    const double rest =
+      values.size() > 2 ? values[2].toDouble(&ok_rest) : 0.0;
+    if(values.size() > 3 || !ok_full || !(full > 0.0) || !ok_opacity ||
        !(opacity > 0.0 && opacity <= 1.0) || !ok_rest ||
        !(rest >= 0.0 && rest < full)) {
-      std::fprintf(stderr, "shift: --grain-speed takes "
+      std::fprintf(stderr, "shift: --particle-speed takes "
                            "FULL[,OPACITY[,REST]]: a speed above 0, an "
                            "opacity above 0, at most 1, and a speed of rest "
                            "from 0 to below FULL, e.g. 0.02,0.05,0.001\n");
       return 1;
     }
-    window.set_grain_speed_colors(full, opacity, rest);
+    window.set_particle_speed_colors(full, opacity, rest);
   }
   window.show();
   if(!parser.positionalArguments().isEmpty()) {

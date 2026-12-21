@@ -1,9 +1,9 @@
-/* the grains of a DEM (force_module::Dem) in the viewer (gui::Simulation):
-each shape of grain is a mesh and each grain an instance of it, its pose
-after the bodies'; the grains recorded at each knot point are played back
+/* the particles of a DEM (force_module::Dem) in the viewer (gui::Simulation):
+each shape of particle is a mesh and each particle an instance of it, its pose
+after the bodies'; the particles recorded at each knot point are played back
 forward and back; Reset starts them over as the model placed them, and the
 run after it is the first again, and Run from a time shown starts them from
-the grains shown. An HDF5 log holds the grains of each row, and the viewer
+the particles shown. An HDF5 log holds the particles of each row, and the viewer
 plays them back from it without simulating them again. */
 
 #include <chrono>
@@ -38,11 +38,11 @@ static const char* kModel = R"({
                      "hmax": 4e-5}]
   },
   "assemblies": [{"name": "a",
-    "force_modules": [{"type": "dem", "name": "grains", "device": "cpu",
+    "force_modules": [{"type": "dem", "name": "particles", "device": "cpu",
       "materials": [{"name": "glass", "youngs_modulus": 5e7,
                      "poisson_ratio": 0.3, "restitution": 0.3,
                      "friction": 0.5, "rolling_resistance": 0.05}],
-      "grains": [{"name": "bead", "radius": 0.005, "material": "glass",
+      "particles": [{"name": "bead", "radius": 0.005, "material": "glass",
                   "mass": 0.0013},
                  {"name": "pair", "mass": 0.0018,
                   "inertia": [1.6e-8, 3.4e-8, 3.4e-8],
@@ -50,10 +50,10 @@ static const char* kModel = R"({
                                "material": "glass"},
                               {"center": [0.003, 0, 0], "radius": 0.004,
                                "material": "glass"}]}],
-      "fill": [{"grain": "bead", "min": [-0.022, -0.022, -0.011],
+      "fill": [{"particle": "bead", "min": [-0.022, -0.022, -0.011],
                 "max": [0.022, 0.022, 0], "spacing": 0.011, "jitter": 0.05,
                 "seed": 7},
-               {"grain": "pair", "min": [-0.022, -0.022, -0.022],
+               {"particle": "pair", "min": [-0.022, -0.022, -0.022],
                 "max": [0.022, 0.022, -0.011], "spacing": 0.011,
                 "jitter": 0.05, "seed": 8}],
       "walls": [{"normal": [0, 0, -1], "offset": 0, "material": "glass"},
@@ -103,13 +103,13 @@ protected:
     ASSERT_EQ(simulation_.get_error(), "");
   }
 
-  /* the centers of the grains drawn */
+  /* the centers of the particles drawn */
   std::vector<float> Shown() {
     shift::gui::Poses poses;
     simulation_.TakePoses(poses);
     const auto& scene = simulation_.get_scene();
     EXPECT_EQ(poses.bodies.size(),
-              size_t(scene.body_count) + size_t(scene.grain_count));
+              size_t(scene.body_count) + size_t(scene.dem_particle_count));
     std::vector<float> centers;
     for(size_t k = size_t(scene.body_count); k < poses.bodies.size(); k++) {
       for(int a = 0; a < 3; a++) {
@@ -119,21 +119,21 @@ protected:
     return centers;
   }
 
-  /* the centers of grains */
-  static std::vector<float> Centers(const shift::core::dem::State& grains) {
+  /* the centers of particles */
+  static std::vector<float> Centers(const shift::core::dem::State& particles) {
     std::vector<float> centers;
-    for(size_t g = 0; g < grains.size(); g++) {
+    for(size_t g = 0; g < particles.size(); g++) {
       for(int a = 0; a < 3; a++) {
-        centers.push_back(float(grains.position[g][a]));
+        centers.push_back(float(particles.position[g][a]));
       }
     }
     return centers;
   }
 
-  std::vector<float> Grains() {
-    shift::core::dem::State grains;
-    dem_->GetGrains(grains);
-    return Centers(grains);
+  std::vector<float> Particles() {
+    shift::core::dem::State particles;
+    dem_->GetParticles(particles);
+    return Centers(particles);
   }
 
   std::string path_;
@@ -151,11 +151,11 @@ static float MaxDifference(const std::vector<float>& a,
 }
 
 /* a mesh for each shape, its spheres' bounds, and an instance for each
-grain, with its pose */
+particle, with its pose */
 TEST_F(DemPlayback, Scene) {
   const auto& scene = simulation_.get_scene();
-  const auto& initial = dem_->get_initial_grains();
-  ASSERT_EQ(size_t(scene.grain_count), initial.size());
+  const auto& initial = dem_->get_initial_particles();
+  ASSERT_EQ(size_t(scene.dem_particle_count), initial.size());
   ASSERT_EQ(initial.size(), 32u);
   std::vector<int> instances(scene.meshes.size(), 0);
   for(const auto& instance : scene.instances) {
@@ -181,11 +181,11 @@ TEST_F(DemPlayback, Scene) {
   EXPECT_EQ(Shown(), Centers(initial));
 }
 
-/* the grains at the end of the run and at the start, forward and back */
+/* the particles at the end of the run and at the start, forward and back */
 TEST_F(DemPlayback, ForwardAndBack) {
-  const std::vector<float> start = Centers(dem_->get_initial_grains());
+  const std::vector<float> start = Centers(dem_->get_initial_particles());
   RunToEnd();
-  const std::vector<float> end = Grains();
+  const std::vector<float> end = Particles();
   ASSERT_GT(MaxDifference(end, start), 1e-3f);
   /* the last knot point, at or just past the time span */
   const double last = simulation_.get_computed_time();
@@ -205,17 +205,17 @@ TEST_F(DemPlayback, ForwardAndBack) {
   EXPECT_EQ(Shown(), end);
 }
 
-/* the grains drawn at the end of the run, turned by then, have rotations:
+/* the particles drawn at the end of the run, turned by then, have rotations:
 orthonormal, as KSL's single precision ksl_quaternionf_toMat3x3f does not
 give (it drew the beads as ellipsoids) */
-TEST_F(DemPlayback, GrainPosesAreRotations) {
+TEST_F(DemPlayback, ParticlePosesAreRotations) {
   RunToEnd();
   simulation_.ShowTime(simulation_.get_computed_time());
   shift::gui::Poses poses;
   simulation_.TakePoses(poses);
   const auto& scene = simulation_.get_scene();
   ASSERT_EQ(poses.bodies.size(),
-            size_t(scene.body_count) + size_t(scene.grain_count));
+            size_t(scene.body_count) + size_t(scene.dem_particle_count));
   float turned = 0.f;
   for(size_t k = size_t(scene.body_count); k < poses.bodies.size(); k++) {
     const ksl_mat3x3f_t& r = poses.bodies[k].R;
@@ -225,53 +225,53 @@ TEST_F(DemPlayback, GrainPosesAreRotations) {
         for(int i = 0; i < 3; i++) {
           dot += r.at[a][i] * r.at[b][i];
         }
-        EXPECT_NEAR(dot, a == b ? 1.f : 0.f, 1e-5f) << "grain " << k;
+        EXPECT_NEAR(dot, a == b ? 1.f : 0.f, 1e-5f) << "particle " << k;
       }
       turned = std::max(turned, std::fabs(r.at[a][a] - 1.f));
     }
   }
-  /* the grains have turned, so the check is not of identities */
+  /* the particles have turned, so the check is not of identities */
   EXPECT_GT(turned, 1e-3f);
 }
 
-/* Reset starts the grains over as they were placed, and the run after it is
-the first one again; the grains' impulse on the plate starts from zero */
+/* Reset starts the particles over as they were placed, and the run after it is
+the first one again; the particles' impulse on the plate starts from zero */
 TEST_F(DemPlayback, ResetRepeatsTheRun) {
   RunToEnd();
-  const std::vector<float> end = Grains();
+  const std::vector<float> end = Particles();
   const double impulse = dem_->get_body_impulse(0).lin.z;
   ASSERT_LT(impulse, 0.0);
   simulation_.Reset();
-  EXPECT_EQ(Shown(), Centers(dem_->get_initial_grains()));
-  EXPECT_EQ(Grains(), Centers(dem_->get_initial_grains()));
+  EXPECT_EQ(Shown(), Centers(dem_->get_initial_particles()));
+  EXPECT_EQ(Particles(), Centers(dem_->get_initial_particles()));
   EXPECT_EQ(dem_->get_body_impulse(0).lin.z, 0.0);
   RunToEnd();
-  EXPECT_EQ(Grains(), end);
+  EXPECT_EQ(Particles(), end);
   EXPECT_EQ(dem_->get_body_impulse(0).lin.z, impulse);
 }
 
-/* Run from a time shown starts the grains from those shown */
-TEST_F(DemPlayback, RunFromShownGrains) {
+/* Run from a time shown starts the particles from those shown */
+TEST_F(DemPlayback, RunFromShownParticles) {
   RunToEnd();
   simulation_.ShowTime(0.025);
   const std::vector<float> shown = Shown();
   ASSERT_TRUE(simulation_.AdoptShownState());
-  EXPECT_EQ(Grains(), shown);
+  EXPECT_EQ(Particles(), shown);
   RunToEnd();
   simulation_.ShowTime(0.0);
   EXPECT_EQ(Shown(), shown);
   simulation_.ShowTime(simulation_.get_computed_time());
-  EXPECT_EQ(Shown(), Grains());
+  EXPECT_EQ(Shown(), Particles());
 }
 
-/* a run logged to HDF5 is played back from the log: the grains shown at its
+/* a run logged to HDF5 is played back from the log: the particles shown at its
 first and last rows are those the run started and ended with, and between
-them the grains logged, not those the model placed */
-TEST_F(DemPlayback, PlaysBackTheGrainsOfAnHdf5Log) {
+them the particles logged, not those the model placed */
+TEST_F(DemPlayback, PlaysBackTheParticlesOfAnHdf5Log) {
   const std::filesystem::path directory =
     std::filesystem::path(testing::TempDir()) / "dem_hdf5_log";
   std::filesystem::create_directories(directory);
-  const std::string h5 = (directory / "grains.h5").string();
+  const std::string h5 = (directory / "particles.h5").string();
   Json::Value model;
   {
     std::istringstream in(kModel);
@@ -281,7 +281,7 @@ TEST_F(DemPlayback, PlaysBackTheGrainsOfAnHdf5Log) {
   logger["type"] = "hdf5";
   logger["logfile"] = h5;
   model["model_parameters"]["loggers"].append(logger);
-  const std::string path = (directory / "grains.json").string();
+  const std::string path = (directory / "particles.json").string();
   {
     std::ofstream out(path);
     out << model;
@@ -295,11 +295,11 @@ TEST_F(DemPlayback, PlaysBackTheGrainsOfAnHdf5Log) {
     }
   }
   ASSERT_NE(dem, nullptr);
-  const std::vector<float> start = Centers(dem->get_initial_grains());
+  const std::vector<float> start = Centers(dem->get_initial_particles());
   context.Simulate();
-  shift::core::dem::State grains;
-  dem->GetGrains(grains);
-  const std::vector<float> end = Centers(grains);
+  shift::core::dem::State particles;
+  dem->GetParticles(particles);
+  const std::vector<float> end = Centers(particles);
   ASSERT_GT(MaxDifference(end, start), 1e-3f);
 
   shift::gui::Simulation log;
@@ -329,14 +329,14 @@ TEST_F(DemPlayback, PlaysBackTheGrainsOfAnHdf5Log) {
 }
 
 /* the faces of a hull a few millimeters across have unit normals: the
-convex hull of rock_00.obj (examples/dem/grain_shapes.json), whose smallest
+convex hull of rock_00.obj (examples/dem/particle_shapes.json), whose smallest
 triangle has an area of 5e-6 m^2, under the 1e-5 below which
 QVector3D::normalized() gives zero and the face was drawn black */
 TEST(DemViewer, SmallHullFacesHaveNormals) {
   shift::gui::Simulation simulation;
-  simulation.Load(std::string(SHIFT_EXAMPLES_DIR) + "/dem/grain_shapes.json");
+  simulation.Load(std::string(SHIFT_EXAMPLES_DIR) + "/dem/particle_shapes.json");
   const auto& scene = simulation.get_scene();
-  ASSERT_EQ(scene.grain_count, 3);
+  ASSERT_EQ(scene.dem_particle_count, 3);
   size_t vertices = 0;
   for(const auto& instance : scene.instances) {
     if(instance.body_index < scene.body_count) {

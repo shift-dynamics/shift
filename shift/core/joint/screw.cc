@@ -6,6 +6,10 @@
 
 #include <math.h>
 
+namespace shift {
+namespace core {
+namespace joint {
+
 bool shift::core::joint::Screw::registered_ =
   shift::core::Factory<shift::core::joint::Base>::get()->RegisterModule(
     "screw", shift::core::joint::Screw::Create);
@@ -50,28 +54,28 @@ void shift::core::joint::Screw::JointScrew(const ksl_SE3_t* d_child,
   ksl_add_vv(&moment, &advance, &h->lin);
 }
 
-void shift::core::joint::screw_d(const shift::core::Context& context,
-                                 topology::DHVA& dhva,
-                                 const topology::Offsets& offsets,
-                                 const double* q) {
+void screw_d(const shift::core::Context& context,
+             topology::DHVA& dhva,
+             const topology::Offsets& offsets,
+             const double* q) {
   shift::core::joint::Screw::Displace(
     &dhva.d[offsets.parent.d], &dhva.d[offsets.child.d],
     &context.get_joint_data()[offsets.data], 1.0, q[offsets.q]);
 }
 
-void shift::core::joint::screwinv_d(const shift::core::Context& context,
-                                    topology::DHVA& dhva,
-                                    const topology::Offsets& offsets,
-                                    const double* q) {
+void screwinv_d(const shift::core::Context& context,
+                topology::DHVA& dhva,
+                const topology::Offsets& offsets,
+                const double* q) {
   shift::core::joint::Screw::Displace(
     &dhva.d[offsets.parent.d], &dhva.d[offsets.child.d],
     &context.get_joint_data()[offsets.data], -1.0, q[offsets.q]);
 }
 
-void shift::core::joint::screw_dh(const shift::core::Context& context,
-                                  topology::DHVA& dhva,
-                                  const topology::Offsets& offsets,
-                                  const double* q) {
+void screw_dh(const shift::core::Context& context,
+              topology::DHVA& dhva,
+              const topology::Offsets& offsets,
+              const double* q) {
   const double* data = &context.get_joint_data()[offsets.data];
   shift::core::joint::Screw::Displace(&dhva.d[offsets.parent.d],
                                       &dhva.d[offsets.child.d], data, 1.0,
@@ -80,10 +84,10 @@ void shift::core::joint::screw_dh(const shift::core::Context& context,
                                         &dhva.h[offsets.dq]);
 }
 
-void shift::core::joint::screwinv_dh(const shift::core::Context& context,
-                                     topology::DHVA& dhva,
-                                     const topology::Offsets& offsets,
-                                     const double* q) {
+void screwinv_dh(const shift::core::Context& context,
+                 topology::DHVA& dhva,
+                 const topology::Offsets& offsets,
+                 const double* q) {
   const double* data = &context.get_joint_data()[offsets.data];
   shift::core::joint::Screw::Displace(&dhva.d[offsets.parent.d],
                                       &dhva.d[offsets.child.d], data, -1.0,
@@ -111,18 +115,18 @@ static void ScrewVelocity(shift::core::topology::DHVA& dhva,
   ksl_add_ss(aq_parent, &aq_relative, aq_child);
 }
 
-void shift::core::joint::screw_dhva(const shift::core::Context& context,
-                                    topology::DHVA& dhva,
-                                    const topology::Offsets& offsets,
-                                    const double* q, const double* dq) {
+void screw_dhva(const shift::core::Context& context,
+                topology::DHVA& dhva,
+                const topology::Offsets& offsets,
+                const double* q, const double* dq) {
   shift::core::joint::screw_dh(context, dhva, offsets, q);
   ScrewVelocity(dhva, offsets, dq);
 }
 
-void shift::core::joint::screwinv_dhva(const shift::core::Context& context,
-                                       topology::DHVA& dhva,
-                                       const topology::Offsets& offsets,
-                                       const double* q, const double* dq) {
+void screwinv_dhva(const shift::core::Context& context,
+                   topology::DHVA& dhva,
+                   const topology::Offsets& offsets,
+                   const double* q, const double* dq) {
   shift::core::joint::screwinv_dh(context, dhva, offsets, q);
   ScrewVelocity(dhva, offsets, dq);
 }
@@ -221,3 +225,7 @@ void shift::core::joint::Screw::AddTangents(const std::vector<double>& y,
     tangents.AddJointDamping(dq_index_, dq_index_, c);
   }
 }
+
+} // namespace joint
+} // namespace core
+} // namespace shift

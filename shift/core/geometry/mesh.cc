@@ -26,6 +26,10 @@
 #include <fstream>
 #include <map>
 
+namespace shift {
+namespace core {
+namespace geometry {
+
 bool shift::core::geometry::Mesh::registered_ =
   shift::core::Factory<shift::core::geometry::Base>::get()->RegisterModule(
     "mesh", shift::core::geometry::Mesh::Create);
@@ -64,11 +68,9 @@ void shift::core::geometry::Mesh::DeclareParameters() {
     .set_row_dim(-1);
 }
 
-
 static float SrgbToLinear(float c) {
   return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
-
 
 void shift::core::geometry::Mesh::Load() {
 
@@ -583,3 +585,7 @@ void shift::core::geometry::Mesh::Import(const std::string& file,
   }
   SHIFT_INFO("Loaded mesh: " + file);
 }
+
+} // namespace geometry
+} // namespace core
+} // namespace shift

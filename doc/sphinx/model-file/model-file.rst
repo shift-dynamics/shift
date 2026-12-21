@@ -42,7 +42,7 @@ Layout
      "terrain": [...],            // elevation maps
      "surface_materials": [...],  // the materials of the ground
      "scenery": [...],            // trees, bushes, grass and rocks on the ground
-     "environment": {...},        // sky, sun, fog and water
+     "environment": {...},        // sky, sun, fog, water and stars
      "contact": {...},            // contact model of the environment
      "collision_geometry": [...], // collision geometry of the fixed body
      "overlay": [...],            // readouts drawn over the 3D view
@@ -689,7 +689,9 @@ steel (``steel_base_color.png``, ``steel_roughness.png``,
 ``steel_normal.png``), and ground surfaces (``asphalt``, ``asphalt2``,
 ``concrete``, ``concrete_wall``, ``cracked_sand``, ``grass`` and
 ``pebbles``, each a ``.jpg`` color image with ``_normal`` and
-``_specular`` maps). Terrains name them the same way, e.g.
+``_specular`` maps), and rock (``rock.jpg`` and ``rock_normal.jpg``, Poly
+Haven's *Rock Boulder Dry*, CC0), which the viewer draws the particles of a DEM
+with. Terrains name them the same way, e.g.
 ``"texture_filename": "qrc:/textures/asphalt.jpg"``. A mesh without
 texture coordinates, as many OBJ files are, takes images with
 ``"texture_mapping": "triplanar"``.
@@ -1744,6 +1746,96 @@ nothing in the dynamics acts on it yet.
 
 .. shift-parameters:: shift/core/environment/environment.cc
    :function: Water::DeclareParameters
+
+Stars
+*****
+
+``stars`` draws the stars of a catalog over the sky, as seen from an
+observer anywhere in the neighborhood of the Sun at a date. The position of
+the observer is given as space mission tools give it (the orbit ephemeris
+messages of CCSDS, NASA's SPICE and GMAT): a ``center``, a ``frame`` of the
+sky, a ``position`` relative to the center in that frame, with its
+``units``, and an ``epoch``.
+
+.. code-block:: json
+
+   "environment": {
+     "sky": {"zenith_color": [0, 0, 0], "horizon_color": [0, 0, 0],
+             "ground_color": [0, 0, 0]},
+     "stars": {"epoch": "2026-12-18",
+               "observer": {"center": "Sun", "frame": "ECLIPJ2000",
+                            "position": [1.1, 0.0, 0.0], "units": "au"},
+               "magnitude_limit": 8.0}
+   }
+
+The stars are those of the HYG database v4.0 (about 120 000 stars: the
+Hipparcos, Yale Bright Star and Gliese catalogs, by Astronexus, at
+https://www.astronexus.com/hyg, under the Creative Commons
+Attribution-ShareAlike 4.0 license). The catalog is not part of Shift's
+sources: the build downloads it once, at configure time, into
+``subprojects/packagecache`` (where the downloads of the subprojects are
+kept), checks its SHA-256 hash and unzips it into the build tree; ``meson
+install`` installs it in ``share/shift``. The meson option ``stars``
+(``auto`` by default) turns the download off (``disabled``) or makes a
+failed download an error (``enabled``). ``catalog`` gives a catalog of the
+model's own instead, a table of the HYG database or of AT-HYG (2.5 million
+stars, adding Tycho-2 and Gaia DR3), unzipped, next to the model or in an
+include directory. Without a catalog, the sky is drawn without stars.
+
+Each star is placed at its position in space at J2000, moved along its
+velocity through space to the epoch, and seen from the observer: in the
+direction from the observer to the star, at the apparent magnitude
+
+.. math::
+
+   m' = m + 5 \log_{10} \frac{d'}{d}
+
+of its magnitude :math:`m` from the Sun at its distance :math:`d'` from the
+observer instead of its distance :math:`d` from the Sun. Its color is that
+of a black body at the temperature of its color index :math:`B - V`,
+
+.. math::
+
+   T = 4600 \left( \frac{1}{0.92 (B - V) + 1.7} + \frac{1}{0.92 (B - V)
+   + 0.62} \right) \mathrm{K}
+
+(Ballesteros, *New insights into black bodies*, 2012), its chromaticity on
+the Planckian locus of Kim et al. (2002), in linear sRGB. From the solar
+system the sky is the one seen from Earth; 50 parsecs away the nearby stars
+have moved among the others, and some bright ones have faded while others
+have brightened. The stars whose distances the catalogs do not give are
+placed 100 kpc away, so their directions and magnitudes hardly change. The
+catalogs list few stars more than a few hundred parsecs away, so the sky of
+an observer far from the Sun is sparser than the real one. Stars within
+0.01 pc of the observer, such as the Sun seen from the solar system or the
+star at the ``center``, are left out: the environment's sun lights the
+scene in their place.
+
+``frame`` is the ICRS (the equator and equinox of J2000), ``ECLIPJ2000``
+(the ecliptic and equinox of J2000) or ``GALACTIC`` (the galactic frame of
+the Hipparcos catalog, x toward the galactic center), the frames of SPICE.
+``orientation`` turns the sky relative to the inertial frame of the model:
+the quaternion :math:`[x, y, z, w]` of the rotation that takes the
+coordinates of a direction in the inertial frame to its coordinates in
+``frame``. With the identity, the default, the axes of the inertial frame
+are those of ``frame``, so with +z down the north pole of ``frame`` is
+straight down.
+
+The viewer draws each star as a small round spot whose light is
+:math:`4 \cdot 10^{-0.4 m'}` times ``brightness`` at its center: a star of
+magnitude 0 a little brighter than the display's white, one of magnitude
+6.5 about a twentieth of it. A star brighter than white spreads into a
+larger spot, its total light kept. The stars are added to the sky after the
+ray tracer's denoiser, so that they stay sharp and do not flicker, and are
+not reflected by the surfaces. Their light is not in proportion to that of
+the sunlit scene: a camera exposed for a sunlit surface would not show
+them, as in the pictures of spacecraft.
+
+.. shift-parameters:: shift/core/environment/stars.cc
+   :function: Stars::DeclareParameters
+
+.. shift-parameters:: shift/core/environment/stars.cc
+   :function: Observer::DeclareParameters
 
 Contact of the environment
 --------------------------

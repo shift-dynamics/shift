@@ -3,7 +3,7 @@
 
 layout(local_size_x = 128) in;
 
-// NSC pass 4: each grain's velocity and angular velocity at the end of the
+// NSC pass 4: each particle's velocity and angular velocity at the end of the
 // step for the impulses of its contacts: those without contacts (gravity,
 // and the gyroscopic term), then, sphere by sphere, the impulses of the
 // pairs of which it is the higher sphere, by index, and those of its own
@@ -14,10 +14,18 @@ layout(local_size_x = 128) in;
 #include "dem_common.glsl"
 #include "nsc_common.glsl"
 
-layout(std430, binding = 0) readonly buffer GrainAnchor { ivec4 grain_anchor[]; };
-layout(std430, binding = 1) readonly buffer GrainVelocity { vec4 grain_velocity[]; };
-layout(std430, binding = 2) readonly buffer GrainOmega { vec4 grain_omega[]; };
-layout(std430, binding = 3) readonly buffer GrainQuaternion { vec4 grain_quaternion[]; };
+layout(std430, binding = 0) readonly buffer ParticleAnchor {
+  ivec4 particle_anchor[];
+};
+layout(std430, binding = 1) readonly buffer ParticleVelocity {
+  vec4 particle_velocity[];
+};
+layout(std430, binding = 2) readonly buffer ParticleOmega {
+  vec4 particle_omega[];
+};
+layout(std430, binding = 3) readonly buffer ParticleQuaternion {
+  vec4 particle_quaternion[];
+};
 layout(std430, binding = 4) readonly buffer FirstSphere { uint first_sphere[]; };
 layout(std430, binding = 5) readonly buffer TemplateMass { vec4 template_mass[]; };
 layout(std430, binding = 6) readonly buffer TemplateSpheres { uvec4 template_spheres[]; };
@@ -53,15 +61,15 @@ void ImpulseOf(uint c, out vec3 p, out vec3 rho) {
 
 void main() {
   const uint g = gl_GlobalInvocationID.x;
-  if(g >= grains) {
+  if(g >= particles) {
     return;
   }
-  const uint t = uint(grain_anchor[g].w);
+  const uint t = uint(particle_anchor[g].w);
   const vec4 mass = template_mass[t];
   const vec3 inertia = mass.yzw;
-  const vec4 q = grain_quaternion[g];
-  const vec3 w0 = grain_omega[g].xyz;
-  vec3 v = grain_velocity[g].xyz + dt * gravity.xyz;
+  const vec4 q = particle_quaternion[g];
+  const vec3 w0 = particle_omega[g].xyz;
+  vec3 v = particle_velocity[g].xyz + dt * gravity.xyz;
   vec3 w = w0 - dt * cross(w0, inertia * w0) / inertia;
   const uint count = control.count;
   if(option != 2u) {

@@ -7,16 +7,20 @@
 #include "shift/core/body/base.h"
 #include "shift/core/context.h"
 
+namespace shift {
+namespace core {
+namespace body {
+
 /* the slot's coordinate and rate of its sliding joint, s = sense q */
 static double SlideAt(const shift::core::topology::NodeSlot& slot,
                       const double* x) {
   return slot.slide_q >= 0 ? slot.slide_sense * x[slot.slide_q] : 0.0;
 }
 
-void shift::core::body::NodeD(const shift::core::Context& context,
-                              shift::core::topology::DHVA& dhva,
-                              const shift::core::topology::Offsets& offsets,
-                              const double* q) {
+void NodeD(const shift::core::Context& context,
+           shift::core::topology::DHVA& dhva,
+           const shift::core::topology::Offsets& offsets,
+           const double* q) {
   const auto& slot = context.get_node_slots()[offsets.data];
   ksl_SE3_t d_rk;
   if(slot.slide_q >= 0) {
@@ -30,10 +34,10 @@ void shift::core::body::NodeD(const shift::core::Context& context,
   ksl_product_dd(&dhva.d[offsets.parent.d], &d_rk, &dhva.d[offsets.child.d]);
 }
 
-void shift::core::body::NodeDh(const shift::core::Context& context,
-                               shift::core::topology::DHVA& dhva,
-                               const shift::core::topology::Offsets& offsets,
-                               const double* q) {
+void NodeDh(const shift::core::Context& context,
+            shift::core::topology::DHVA& dhva,
+            const shift::core::topology::Offsets& offsets,
+            const double* q) {
   const auto& slot = context.get_node_slots()[offsets.data];
   const unsigned int n_e = slot.body->get_elastic_count();
   ksl_screw_t* he = dhva.he.data() + slot.he_offset;
@@ -62,10 +66,10 @@ void shift::core::body::NodeDh(const shift::core::Context& context,
   }
 }
 
-void shift::core::body::NodeDhva(const shift::core::Context& context,
-                                 shift::core::topology::DHVA& dhva,
-                                 const shift::core::topology::Offsets& offsets,
-                                 const double* q, const double* dq) {
+void NodeDhva(const shift::core::Context& context,
+              shift::core::topology::DHVA& dhva,
+              const shift::core::topology::Offsets& offsets,
+              const double* q, const double* dq) {
   const auto& slot = context.get_node_slots()[offsets.data];
   const unsigned int n_e = slot.body->get_elastic_count();
   const double* eta_dot = dq + offsets.dq;
@@ -118,7 +122,7 @@ void shift::core::body::NodeDhva(const shift::core::Context& context,
   }
 }
 
-void shift::core::body::SlidingJointDh(
+void SlidingJointDh(
   const shift::core::Context& context, shift::core::topology::DHVA& dhva,
   const shift::core::topology::Offsets& offsets, const double* q) {
   const auto& slot =
@@ -127,7 +131,7 @@ void shift::core::body::SlidingJointDh(
   dhva.h[offsets.dq] = dhva.slide[size_t(slot.slide_offset)];
 }
 
-void shift::core::body::SlidingJointDhva(
+void SlidingJointDhva(
   const shift::core::Context& context, shift::core::topology::DHVA& dhva,
   const shift::core::topology::Offsets& offsets, const double* q,
   const double* dq) {
@@ -149,7 +153,7 @@ void shift::core::body::SlidingJointDhva(
   ksl_axpy_ss(q_dot, &H_dot, &aq);
 }
 
-void shift::core::body::RigidEntryD(
+void RigidEntryD(
   const shift::core::Context& context, shift::core::topology::DHVA& dhva,
   const shift::core::topology::Offsets& offsets, const double*) {
   ksl_product_dd(&dhva.d[offsets.parent.d],
@@ -157,7 +161,7 @@ void shift::core::body::RigidEntryD(
                  &dhva.d[offsets.child.d]);
 }
 
-void shift::core::body::RigidEntryDhva(
+void RigidEntryDhva(
   const shift::core::Context& context, shift::core::topology::DHVA& dhva,
   const shift::core::topology::Offsets& offsets, const double* q,
   const double*) {
@@ -165,3 +169,7 @@ void shift::core::body::RigidEntryDhva(
   dhva.v[offsets.child.v] = dhva.v[offsets.parent.v];
   dhva.aq[offsets.child.v] = dhva.aq[offsets.parent.v];
 }
+
+} // namespace body
+} // namespace core
+} // namespace shift

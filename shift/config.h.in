@@ -9,6 +9,10 @@
 #define SHIFT_ROOT_DIR "@SHIFT_ROOT_DIR@"
 #define SHIFT_BINARY_DIR "@SHIFT_BINARY_DIR@"
 #define SHIFT_EXAMPLES_DIR "@SHIFT_EXAMPLES_DIR@"
+/* the star catalog downloaded by the build (assets/stars), empty if none,
+ * and where it is installed */
+#define SHIFT_STAR_CATALOG "@SHIFT_STAR_CATALOG@"
+#define SHIFT_INSTALLED_STAR_CATALOG "@SHIFT_INSTALLED_STAR_CATALOG@"
 /* 1 when STEP CAD files can be read (STEPcode, meson option step) */
 #define SHIFT_HAVE_STEP @SHIFT_HAVE_STEP@
 /* 1 when core can run calculations on the GPU (Vulkan, meson option gpu) */

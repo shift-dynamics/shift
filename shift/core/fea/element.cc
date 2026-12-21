@@ -8,6 +8,10 @@
 
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace fea {
+
 /* the derivatives of the 10 shape functions with respect to the natural
 coordinates (xi, eta, zeta) at (L1, L2, L3) = (xi, eta, zeta), L0 = 1 - xi -
 eta - zeta: corners L_i (2 L_i - 1), mid-sides 4 L_i L_j on the edges 01, 12,
@@ -69,7 +73,7 @@ static bool Tet10Gradients(const std::array<ksl_vec3_t, 10>& nodes,
   return true;
 }
 
-std::vector<double> shift::core::fea::NodalStresses(
+std::vector<double> NodalStresses(
   const TetMesh& mesh, const Material& material, const std::vector<int>& nodes,
   const std::vector<ksl_screw_t>& shapes, size_t columns) {
   const double E = material.youngs_modulus, nu = material.poisson_ratio;
@@ -141,9 +145,9 @@ std::vector<double> shift::core::fea::NodalStresses(
   return stresses;
 }
 
-bool shift::core::fea::Tet10Stiffness(const std::array<ksl_vec3_t, 10>& nodes,
-                                      const Material& material,
-                                      double* stiffness, double* volume) {
+bool Tet10Stiffness(const std::array<ksl_vec3_t, 10>& nodes,
+                    const Material& material,
+                    double* stiffness, double* volume) {
   const double E = material.youngs_modulus, nu = material.poisson_ratio;
   const double lambda = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
   const double mu = E / (2.0 * (1.0 + nu));
@@ -217,8 +221,8 @@ bool shift::core::fea::Tet10Stiffness(const std::array<ksl_vec3_t, 10>& nodes,
   return true;
 }
 
-std::array<double, 10> shift::core::fea::Tet10LumpedMass(double volume,
-                                                         double density) {
+std::array<double, 10> Tet10LumpedMass(double volume,
+                                       double density) {
   std::array<double, 10> m;
   const double mass = density * volume;
   for(int i = 0; i < 4; i++) {
@@ -230,7 +234,7 @@ std::array<double, 10> shift::core::fea::Tet10LumpedMass(double volume,
   return m;
 }
 
-shift::core::fea::Assembled shift::core::fea::Assemble(
+shift::core::fea::Assembled Assemble(
   const TetMesh& mesh, const Material& material) {
   if(!(material.youngs_modulus > 0.0) || !(material.density > 0.0) ||
      !(material.poisson_ratio > -1.0 && material.poisson_ratio < 0.5)) {
@@ -275,3 +279,7 @@ shift::core::fea::Assembled shift::core::fea::Assemble(
   assembled.stiffness.setFromTriplets(triplets.begin(), triplets.end());
   return assembled;
 }
+
+} // namespace fea
+} // namespace core
+} // namespace shift

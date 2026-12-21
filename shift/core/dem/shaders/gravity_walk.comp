@@ -1,0 +1,226 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 64) in; // kWalkGroup
+
+// Tree 7: the accelerations of the particles of a group (gravity_groups.comp),
+// by a walk of the tree all the workgroup's invocations take together,
+// after Bonsai (Bedorf, Gaburov and Portegies Zwart 2012). Each round takes
+// up to kWalkGroup nodes off the top of a stack in shared memory, one each,
+// and judges them against the box of the group's particles: a node far from it
+// (its box apart, its center of mass beyond its distance of opening from
+// the box) goes to the list of far nodes; a near one of at most kBucket
+// particles, or a leaf, puts its particles on the list of pairs; a near larger
+// one puts its children, the left then the right, on the stack. The lists
+// and the stack take each invocation's items in its order (prefix sums, not
+// atomics), so that their order is the same on every run. Whenever a list
+// holds kWalkGroup items, they are loaded into shared memory together and
+// each invocation adds them to its particle's sum of far nodes or of pairs, in
+// the order of the list; the acceleration is the first sum plus the second
+
+#include "gravity_common.glsl"
+
+layout(std430, binding = 0) readonly buffer Values { uint values[]; };
+layout(std430, binding = 1) readonly buffer Leaves { vec4 leaves[]; };
+layout(std430, binding = 2) readonly buffer Children { uvec4 children[]; };
+layout(std430, binding = 3) readonly buffer NodeCenter { vec4 node_center[]; };
+layout(std430, binding = 4) readonly buffer NodeQuadrupole { vec4 node_quadrupole[]; };
+layout(std430, binding = 5) readonly buffer NodeLow { vec4 node_low[]; };
+layout(std430, binding = 6) readonly buffer NodeHigh { vec4 node_high[]; };
+layout(std430, binding = 7) writeonly buffer Acceleration { vec4 acceleration[]; };
+layout(std430, binding = 8) buffer Flags { uint flags[]; };
+layout(std430, binding = 9) readonly buffer Groups { uint groups[]; };
+
+const uint kStackRoom = 4096u; // kGravityStackRoom
+const uint kFarRoom = 256u;
+const uint kPairRoom = 2048u;
+
+shared uint stack_s[kStackRoom];
+shared uint far_s[kFarRoom];
+shared uint pair_s[kPairRoom];
+shared uint scan_s[kWalkGroup];
+shared uint top_s, far_head, far_tail, pair_head, pair_tail, overflow_s;
+shared vec4 tile0[kWalkGroup], tile1[kWalkGroup], tile2[kWalkGroup];
+shared uint tile_index[kWalkGroup];
+shared vec3 points[kWalkGroup];
+shared vec3 group_low, group_high;
+
+vec3 sum_far = vec3(0.0), sum_pair = vec3(0.0);
+
+// add count far nodes from the head of their list
+void FlushFar(uint count, bool mine, vec3 x) {
+  const uint local = gl_LocalInvocationID.x;
+  if(local < count) {
+    const uint c = far_s[(far_head + local) % kFarRoom];
+    tile0[local] = node_center[c];
+    tile1[local] = node_quadrupole[2u * c];
+    tile2[local] = node_quadrupole[2u * c + 1u];
+  }
+  barrier();
+  if(mine) {
+    for(uint k = 0u; k < count; k++) {
+      const vec3 d = tile0[k].xyz - x;
+      sum_far = sum_far + FarNode(x, tile0[k].xyz, tile0[k].w, tile1[k],
+                                  tile2[k], dot(d, d));
+    }
+  }
+  barrier();
+  if(local == 0u) {
+    far_head += count;
+  }
+  barrier();
+}
+
+// add count pairs from the head of their list
+void FlushPairs(uint count, bool mine, vec3 x, uint t) {
+  const uint local = gl_LocalInvocationID.x;
+  if(local < count) {
+    const uint leaf = pair_s[(pair_head + local) % kPairRoom];
+    tile0[local] = leaves[leaf];
+    tile_index[local] = leaf;
+  }
+  barrier();
+  if(mine) {
+    for(uint k = 0u; k < count; k++) {
+      if(tile_index[k] != t) {
+        sum_pair = sum_pair + LeafPair(x, tile0[k].xyz, tile0[k].w);
+      }
+    }
+  }
+  barrier();
+  if(local == 0u) {
+    pair_head += count;
+  }
+  barrier();
+}
+
+void main() {
+  const uint local = gl_LocalInvocationID.x;
+  const uint group = groups[gl_WorkGroupID.x];
+  uint first, last;
+  if((group & kLeaf) != 0u) {
+    first = group & ~kLeaf;
+    last = first;
+  } else {
+    first = children[group].z;
+    last = children[group].w;
+  }
+  const uint count = last - first + 1u;
+  const uint t = first + local;
+  const bool mine = local < count;
+  const vec3 x = mine ? leaves[t].xyz : vec3(0.0);
+  points[local] = x;
+  if(local == 0u) {
+    stack_s[0] = 0u; // the root
+    top_s = 1u;
+    far_head = far_tail = pair_head = pair_tail = 0u;
+    overflow_s = 0u;
+  }
+  barrier();
+  if(local == 0u) {
+    vec3 low = points[0], high = points[0];
+    for(uint k = 1u; k < count; k++) {
+      low = min(low, points[k]);
+      high = max(high, points[k]);
+    }
+    group_low = low;
+    group_high = high;
+  }
+  barrier();
+  const vec3 low_g = group_low, high_g = group_high;
+  while(true) {
+    const uint top = top_s;
+    if(top == 0u || overflow_s != 0u) {
+      break;
+    }
+    const uint take = min(kWalkGroup, top);
+    const uint base = top - take;
+    /* this invocation's node: far (1), opened (its 2 children), or near
+    (its leaves from from to to) */
+    uint c = kNone, far = 0u, opened = 0u, from = 1u, to = 0u;
+    if(local < take) {
+      c = stack_s[base + local];
+      if((c & kLeaf) != 0u) {
+        from = c & ~kLeaf;
+        to = from;
+      } else {
+        const vec4 center = node_center[c];
+        const vec3 low = node_low[c].xyz, high = node_high[c].xyz;
+        const vec3 apart = center.xyz - clamp(center.xyz, low_g, high_g);
+        const bool overlap = all(lessThanEqual(low, high_g)) &&
+                             all(greaterThanEqual(high, low_g));
+        if(!overlap &&
+           dot(apart, apart) > node_quadrupole[2u * c + 1u].z) {
+          far = 1u;
+        } else {
+          const uvec4 node = children[c];
+          if(node.w - node.z + 1u > kBucket) {
+            opened = 2u;
+          } else {
+            from = node.z;
+            to = node.w;
+          }
+        }
+      }
+    }
+    const uint pairs = to >= from ? to - from + 1u : 0u;
+    const uint packed = far | (opened << 8) | (pairs << 16);
+    /* the exclusive prefix sums of the counts, packed (at most 64 far, 128
+    children and 1024 pairs) */
+    scan_s[local] = packed;
+    barrier();
+    for(uint step = 1u; step < kWalkGroup; step <<= 1) {
+      const uint add = local >= step ? scan_s[local - step] : 0u;
+      barrier();
+      scan_s[local] += add;
+      barrier();
+    }
+    const uint inclusive = scan_s[local];
+    const uint total = scan_s[kWalkGroup - 1u];
+    const uint before = inclusive - packed;
+    const uint far_at = before & 0xffu, child_at = (before >> 8) & 0xffu,
+               pair_at = before >> 16;
+    const uint children_total = (total >> 8) & 0xffu;
+    if(base + children_total > kStackRoom) {
+      if(local == 0u) {
+        overflow_s = 1u;
+        atomicOr(flags[1], kGravityTooDeep);
+      }
+      barrier();
+      break;
+    }
+    if(far != 0u) {
+      far_s[(far_tail + far_at) % kFarRoom] = c;
+    }
+    if(opened != 0u) {
+      const uvec4 node = children[c];
+      stack_s[base + child_at] = node.x;
+      stack_s[base + child_at + 1u] = node.y;
+    }
+    for(uint k = 0u; k < pairs; k++) {
+      pair_s[(pair_tail + pair_at + k) % kPairRoom] = from + k;
+    }
+    barrier();
+    if(local == 0u) {
+      top_s = base + children_total;
+      far_tail += total & 0xffu;
+      pair_tail += total >> 16;
+    }
+    barrier();
+    while(far_tail - far_head >= kWalkGroup) {
+      FlushFar(kWalkGroup, mine, x);
+    }
+    while(pair_tail - pair_head >= kWalkGroup) {
+      FlushPairs(kWalkGroup, mine, x, t);
+    }
+  }
+  if(far_tail != far_head) {
+    FlushFar(far_tail - far_head, mine, x);
+  }
+  if(pair_tail != pair_head) {
+    FlushPairs(pair_tail - pair_head, mine, x, t);
+  }
+  if(mine) {
+    acceleration[values[t]] = vec4(constant * (sum_far + sum_pair), 0.0);
+  }
+}

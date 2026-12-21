@@ -36,6 +36,9 @@ SUCH DAMAGE.
 #include "shift/core/joint/rigid.h"
 #include "shift/core/joint/spherical.h"
 
+namespace shift {
+namespace core {
+
 bool shift::core::topology::MatchFullyQualifiedName(
   const std::vector<std::string>& name1,
   const std::vector<std::string>& name2) {
@@ -353,3 +356,6 @@ std::string shift::core::topology::GetValidGraphvizExtension(std::string& extens
     return std::string("");
   }
 }
+
+} // namespace core
+} // namespace shift

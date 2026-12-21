@@ -14,6 +14,10 @@ by GJK on its support function (RayCastConvex) */
 #include "shift/core/collision_geometry/plane.h"
 #include "shift/core/collision_geometry/sphere.h"
 
+namespace shift {
+namespace core {
+namespace collision_geometry {
+
 static inline ksl_vec3_t Add(const ksl_vec3_t& a, const ksl_vec3_t& b) {
   return {{a.x + b.x, a.y + b.y, a.z + b.z}};
 }
@@ -186,7 +190,7 @@ static ksl_vec3_t ClosestToOrigin(const std::vector<ksl_vec3_t>& w,
   return closest;
 }
 
-bool shift::core::collision_geometry::RayCastConvex(
+bool RayCastConvex(
   const Base& geometry, const ksl_vec3_t& origin, const ksl_vec3_t& direction,
   double max_distance, double& distance, ksl_vec3_t& normal) {
   constexpr int kMaxIterations = 100;
@@ -780,3 +784,7 @@ void shift::core::collision_geometry::Cad::RayCastGrid(const RayGrid& grid,
     }
   }
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

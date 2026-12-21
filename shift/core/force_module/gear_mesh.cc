@@ -13,6 +13,10 @@
 #include "shift/core/factory.h"
 #include "shift/core/frame.h"
 
+namespace shift {
+namespace core {
+namespace force_module {
+
 bool shift::core::force_module::GearMesh::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
     "gear_mesh", shift::core::force_module::GearMesh::Create);
@@ -499,3 +503,7 @@ void shift::core::force_module::GearMesh::Compute(const double* y, double* dy,
   }
   context_->AddBodyLoad(gear_1_.load_index, load);
 }
+
+} // namespace force_module
+} // namespace core
+} // namespace shift

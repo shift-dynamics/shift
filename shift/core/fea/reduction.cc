@@ -13,6 +13,10 @@
 #include "shift/core/exception.h"
 #include "shift/core/fea/trap_suspension.h"
 
+namespace shift {
+namespace core {
+namespace fea {
+
 /* [a]x, the matrix of the cross product a x */
 static Eigen::Matrix3d Skew(const Eigen::Vector3d& a) {
   Eigen::Matrix3d s;
@@ -101,9 +105,6 @@ static std::vector<int> AveragingPivots(const Eigen::MatrixXd& G, size_t a) {
 /* (K_oo - sigma M_oo)^-1 for Spectra's shift and invert at sigma = 0,
 held by the constraints Gh u_o = 0: K_oo^-1 - X C^-1 X^T, X = K_oo^-1 Gh^T
 and C = Gh X; its results satisfy the constraints */
-namespace shift {
-namespace core {
-namespace fea {
 class HeldInverse {
 public:
   using Scalar = double;
@@ -135,9 +136,6 @@ private:
   const Eigen::MatrixXd& X_;
   const Eigen::LDLT<Eigen::MatrixXd>& c_;
 };
-} // namespace fea
-} // namespace core
-} // namespace shift
 
 /* Reduce, keeping modes_kept or, if keep_all, every mode found */
 static shift::core::fea::Reduction ReduceModes(
@@ -514,7 +512,7 @@ static shift::core::fea::Reduction ReduceModes(
   return reduction;
 }
 
-shift::core::fea::Reduction shift::core::fea::Reduce(
+shift::core::fea::Reduction Reduce(
   const TetMesh& mesh, const Assembled& assembled,
   const std::vector<Attachment>& attachments, unsigned int reference,
   const std::vector<int>& retained_nodes, unsigned int modes_computed,
@@ -617,7 +615,7 @@ std::vector<double> shift::core::fea::HeldCompliance::Compliance(
   return out;
 }
 
-shift::core::fea::Reduction shift::core::fea::ReduceKeepingAll(
+shift::core::fea::Reduction ReduceKeepingAll(
   const TetMesh& mesh, const Assembled& assembled,
   const std::vector<Attachment>& attachments, unsigned int reference,
   const std::vector<int>& retained_nodes, unsigned int modes_computed) {
@@ -625,7 +623,7 @@ shift::core::fea::Reduction shift::core::fea::ReduceKeepingAll(
                      modes_computed, {}, true);
 }
 
-std::vector<double> shift::core::fea::ModalDamping(
+std::vector<double> ModalDamping(
   const Reduction& reduction, const std::vector<double>& ratios) {
   const Eigen::Index n = reduction.elastic_count;
   if(ratios.empty() || n == 0) {
@@ -657,3 +655,7 @@ std::vector<double> shift::core::fea::ModalDamping(
   }
   return c;
 }
+
+} // namespace fea
+} // namespace core
+} // namespace shift

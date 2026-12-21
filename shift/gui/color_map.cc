@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cstdint>
 
+namespace shift {
+namespace gui {
+
 /* the samples of a color map, evenly spaced from 0 to 1, as 0xrrggbb */
 struct ColorMapTable {
   const char* key;
@@ -36,7 +39,7 @@ static const std::vector<ColorMapTable>& Tables() {
   return tables;
 }
 
-const std::vector<shift::gui::ColorMap>& shift::gui::ColorMaps() {
+const std::vector<shift::gui::ColorMap>& ColorMaps() {
   static const std::vector<ColorMap> maps = {
     {"turbo", "Turbo"},       {"viridis", "Viridis"},
     {"jet", "Jet"},           {"rainbow", "Rainbow"},
@@ -44,12 +47,12 @@ const std::vector<shift::gui::ColorMap>& shift::gui::ColorMaps() {
   return maps;
 }
 
-const char* shift::gui::DefaultColorMap() {
+const char* DefaultColorMap() {
   return "turbo";
 }
 
-std::vector<ksl_vec3f_t> shift::gui::ColorMapSamples(const std::string& key,
-                                                     int count) {
+std::vector<ksl_vec3f_t> ColorMapSamples(const std::string& key,
+                                         int count) {
   const auto& tables = Tables();
   auto table = std::find_if(tables.begin(), tables.end(),
                             [&](const ColorMapTable& t) {
@@ -76,3 +79,6 @@ std::vector<ksl_vec3f_t> shift::gui::ColorMapSamples(const std::string& key,
   }
   return colors;
 }
+
+} // namespace gui
+} // namespace shift

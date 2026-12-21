@@ -11,6 +11,9 @@
 #include <algorithm>
 #include <cmath>
 
+namespace shift {
+namespace gui {
+
 QString shift::gui::OverlayLayer::DefaultFamily() {
   static const QString family = [] {
     QString loaded;
@@ -148,3 +151,6 @@ QImage shift::gui::OverlayLayer::Draw(const std::vector<SceneReadout>& readouts,
   painter.end();
   return image;
 }
+
+} // namespace gui
+} // namespace shift

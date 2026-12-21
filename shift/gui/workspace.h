@@ -123,6 +123,8 @@ public:
     bool video = false;
     double start = 0.0;        /*!< the time of a video's first frame */
     int frame_rate = 30;       /*!< a video's frames per second */
+    double speed = 1.0;        /*!< a video's simulated seconds per second
+                                * of video, as the playback's Speed */
     int settle = 0;            /*!< ray traced frames of the first frame's
                                 * pose before a video's first frame, as if
                                 * the view had been still that long */
@@ -208,10 +210,10 @@ public:
    * about axis 0, 1, 2 for x, y, z */
   void set_section(int plane, int side, double offset, int axis,
                    double angle);
-  /*! \brief color the grains of DEMs by their speed, as the Grains box of
-   * the Simulation tab (Viewport::set_grain_speed_colors) */
-  void set_grain_speed_colors(double full_speed, double least_opacity,
-                              double rest_speed);
+  /*! \brief color the particles of DEMs by their speed, as the Particles box of
+   * the Simulation tab (Viewport::set_particle_speed_colors) */
+  void set_particle_speed_colors(double full_speed, double least_opacity,
+                                 double rest_speed);
 
   /*! \brief write the edits made to the model's parameters to the files
    * they belong to, in place (File > Save): the model file, or the model
@@ -278,10 +280,10 @@ private:
   /*! \brief apply the camera box to the viewport */
   void UpdateFollow();
   QWidget* AddSectionBox();
-  QWidget* AddGrainBox();
-  /*! \brief apply the grain box to the viewport
-   * (Viewport::set_grain_speed_colors) */
-  void UpdateGrainColors();
+  QWidget* AddParticleBox();
+  /*! \brief apply the particle box to the viewport
+   * (Viewport::set_particle_speed_colors) */
+  void UpdateParticleColors();
   /*! \brief apply the section box to the viewport (Viewport::set_section) */
   void UpdateSection();
   QWidget* AddVideoBox();
@@ -664,14 +666,14 @@ private:
     QDoubleSpinBox* angle = nullptr; /*!< degrees */
   } section_panel_;
 
-  /* the grains of DEMs colored by their speed, shown with models that have
-   * grains */
+  /* the particles of DEMs colored by their speed, shown with models that have
+   * particles */
   struct {
     QGroupBox* group_box = nullptr; /*!< checked: colored by their speed */
     QDoubleSpinBox* full_speed = nullptr;
     QDoubleSpinBox* least_opacity = nullptr;
     QDoubleSpinBox* rest_speed = nullptr;
-  } grain_panel_;
+  } particle_panel_;
 
   struct {
     QGroupBox* group_box = nullptr;

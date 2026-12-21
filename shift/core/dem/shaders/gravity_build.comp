@@ -1,0 +1,82 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// Tree 3: the children of each internal node i of the binary radix tree of
+// the sorted keys (Karras, HPG 2012), a leaf (kLeaf | its position) or a
+// node, and the first and last of its leaves; and their parents
+// (node i at i, leaf t at particles - 1 + t); the root, node 0, has none
+// (kNone, set before)
+
+#include "gravity_common.glsl"
+
+layout(std430, binding = 0) readonly buffer Keys { uvec2 keys[]; };
+layout(std430, binding = 1) writeonly buffer Children { uvec4 children[]; }; // left, right, first, last
+layout(std430, binding = 2) writeonly buffer Parents { uint parents[]; };
+
+int CountLeadingZeros(uint v) {
+  return 31 - findMSB(v);
+}
+
+int Prefix(int i, int j) {
+  if(j < 0 || j >= int(particles)) {
+    return -1;
+  }
+  const uvec2 a = keys[i], b = keys[j];
+  if(a.y != b.y) {
+    return CountLeadingZeros(a.y ^ b.y);
+  }
+  if(a.x != b.x) {
+    return 32 + CountLeadingZeros(a.x ^ b.x);
+  }
+  return 64 + CountLeadingZeros(uint(i) ^ uint(j));
+}
+
+void main() {
+  const int i = int(gl_GlobalInvocationID.x);
+  if(i + 1 >= int(particles)) {
+    return;
+  }
+  const int d = Prefix(i, i + 1) - Prefix(i, i - 1) > 0 ? 1 : -1;
+  const int least = Prefix(i, i - d);
+  int most = 2;
+  while(Prefix(i, i + most * d) > least) {
+    most *= 2;
+  }
+  int l = 0;
+  for(int t = most / 2; t >= 1; t /= 2) {
+    if(Prefix(i, i + (l + t) * d) > least) {
+      l += t;
+    }
+  }
+  const int j = i + l * d;
+  const int prefix = Prefix(i, j);
+  int s = 0;
+  for(int t = (l + 1) / 2;; t = (t + 1) / 2) {
+    if(Prefix(i, i + (s + t) * d) > prefix) {
+      s += t;
+    }
+    if(t == 1) {
+      break;
+    }
+  }
+  const int split = i + s * d + min(d, 0);
+  const uint n1 = particles - 1u;
+  uvec4 c = uvec4(0u, 0u, uint(min(i, j)), uint(max(i, j)));
+  if(min(i, j) == split) {
+    c.x = kLeaf | uint(split);
+    parents[n1 + uint(split)] = uint(i);
+  } else {
+    c.x = uint(split);
+    parents[split] = uint(i);
+  }
+  if(max(i, j) == split + 1) {
+    c.y = kLeaf | uint(split + 1);
+    parents[n1 + uint(split + 1)] = uint(i);
+  } else {
+    c.y = uint(split + 1);
+    parents[split + 1] = uint(i);
+  }
+  children[i] = c;
+}

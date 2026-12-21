@@ -4,6 +4,10 @@
 #include <cmath>
 #include <stdexcept>
 
+namespace shift {
+namespace core {
+namespace sound {
+
 double shift::core::sound::Random::Uniform() {
   state_ ^= state_ >> 12;
   state_ ^= state_ << 25;
@@ -377,3 +381,7 @@ void shift::core::sound::WavWriter::Close() {
   std::fclose(file_);
   file_ = nullptr;
 }
+
+} // namespace sound
+} // namespace core
+} // namespace shift

@@ -12,6 +12,10 @@
 #include "shift/core/factory.h"
 #include "shift/core/parameter/value.h"
 
+namespace shift {
+namespace core {
+namespace controller {
+
 bool shift::core::controller::Schedule::registered_ =
   shift::core::Factory<shift::core::controller::Base>::get()->RegisterModule(
     "schedule", shift::core::controller::Schedule::Create);
@@ -297,3 +301,7 @@ void shift::core::controller::Schedule::Service(const double*, double*) {
   value_ = Evaluate(context_->get_force_time());
   SetTargets();
 }
+
+} // namespace controller
+} // namespace core
+} // namespace shift

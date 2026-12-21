@@ -1,0 +1,39 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// Tree 1: the least and greatest anchor cells of the particles along each
+// axis (integer minima and maxima, the same in any order), into bounds,
+// which start at the greatest and least ints
+
+#include "gravity_common.glsl"
+
+layout(std430, binding = 0) readonly buffer ParticleAnchor {
+  ivec4 particle_anchor[];
+};
+layout(std430, binding = 1) buffer Bounds { int bounds[]; };
+
+shared int lows[3], highs[3];
+
+void main() {
+  const uint g = gl_GlobalInvocationID.x;
+  const uint local = gl_LocalInvocationID.x;
+  if(local < 3u) {
+    lows[local] = 0x7fffffff;
+    highs[local] = int(0x80000000u);
+  }
+  barrier();
+  if(g < particles) {
+    const ivec4 a = particle_anchor[g];
+    for(int k = 0; k < 3; k++) {
+      atomicMin(lows[k], a[k]);
+      atomicMax(highs[k], a[k]);
+    }
+  }
+  barrier();
+  if(local < 3u) {
+    atomicMin(bounds[local], lows[local]);
+    atomicMax(bounds[3u + local], highs[local]);
+  }
+}

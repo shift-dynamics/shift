@@ -12,6 +12,10 @@
 #include "shift/core/factory.h"
 #include "shift/core/log.h"
 
+namespace shift {
+namespace core {
+namespace solver {
+
 bool shift::core::solver::DCA::registered_ =
   shift::core::Factory<shift::core::solver::Base>::get()->RegisterModule(
     "dca", shift::core::solver::DCA::Create);
@@ -1125,3 +1129,6 @@ void shift::core::solver::DCA::DisassembleNode(Node& node) {
   }
 }
 
+} // namespace solver
+} // namespace core
+} // namespace shift

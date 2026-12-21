@@ -10,6 +10,10 @@
 #include "shift/core/collision_geometry/cylinder.h"
 #include "shift/core/collision_geometry/plane.h"
 
+namespace shift {
+namespace core {
+namespace collision_geometry {
+
 /* a point of a hull's local frame in the inertial frame, R v + t */
 static ksl_vec3_t ToWorld(const ksl_SE3_t& d, const ksl_vec3_t& v) {
   ksl_vec3_t w;
@@ -399,7 +403,6 @@ static void HullHullManifold(const shift::core::collision_geometry::ConvexHull& 
   }
 }
 
-
 /*
 A cylinder or a capsule on a plane touches along a line, the lowest generator
 of the cylinder or the segment of the capsule, so a single deepest point
@@ -763,7 +766,7 @@ static void HullLineManifold(const shift::core::collision_geometry::ConvexHull& 
   }
 }
 
-void shift::core::collision_geometry::ComputeManifold(ContactPair& pair) {
+void ComputeManifold(ContactPair& pair) {
   pair.manifold.clear();
   auto plane_a = dynamic_cast<const Plane*>(pair.a);
   auto plane_b = dynamic_cast<const Plane*>(pair.b);
@@ -829,3 +832,7 @@ void shift::core::collision_geometry::ComputeManifold(ContactPair& pair) {
     pair.manifold.push_back(point);
   }
 }
+
+} // namespace collision_geometry
+} // namespace core
+} // namespace shift

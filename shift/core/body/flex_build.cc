@@ -32,6 +32,10 @@ common to Modal and Nodal, and BuildElastic */
 #include "shift/core/geometry/mesh.h"
 #endif
 
+namespace shift {
+namespace core {
+namespace body {
+
 void shift::core::body::FlexAttachment::DeclareParameters() {
   DeclareParameter("frame", &frame, "the frame of the body it ties", true);
   DeclareParameter("spider", &spider,
@@ -1202,3 +1206,7 @@ void shift::core::body::Flex::BuildElastic(Frame* reference,
   SHIFT_INFO(ss.str());
 #endif
 }
+
+} // namespace body
+} // namespace core
+} // namespace shift

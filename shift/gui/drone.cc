@@ -6,6 +6,9 @@
 
 #include "ksl/matrix.h"
 
+namespace shift {
+namespace gui {
+
 void shift::gui::Drone::Obstacles::Build(const Scene& scene,
                                          const std::vector<ksl_SE3f_t>& poses) {
   cylinders_.clear();
@@ -601,3 +604,6 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
       });
   }
 }
+
+} // namespace gui
+} // namespace shift

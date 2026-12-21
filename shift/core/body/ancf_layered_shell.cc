@@ -14,6 +14,10 @@ layered shell" in ancf.h) */
 #include "shift/core/frame.h"
 #include "shift/core/log.h"
 
+namespace shift {
+namespace core {
+namespace body {
+
 /* the in-plane Gauss points of the elastic forces and the mass, +-1/sqrt(3)
 on [-1, 1], and the two through each layer */
 static const double kLayeredGauss = 0.57735026918962576;
@@ -2133,3 +2137,7 @@ void shift::core::body::Ancf::BuildBicubicShell(
      << ", " << n << " elastic coordinates, mass " << total_mass;
   SHIFT_DEBUG(ss.str());
 }
+
+} // namespace body
+} // namespace core
+} // namespace shift

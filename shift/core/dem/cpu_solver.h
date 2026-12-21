@@ -38,12 +38,13 @@ private:
   void TriangleForces(uint32_t s, float dt, float force[3], float torque[3]);
   void HullTriangleForces(uint32_t s, float dt, float force[3],
                           float torque[3]);
-  void Grains(float dt);
+  void Particles(float dt);
+  void SelfGravity(float dt);
   /* a step of the non-smooth method */
   void NscStep(float dt);
 
-  /*! a contact of the non-smooth method: grain a, and grain b or a wall or
-   * a body; the arms from their centers of mass (from the body's origin),
+  /*! a contact of the non-smooth method: particle a, and particle b or a wall
+   * or a body; the arms from their centers of mass (from the body's origin),
    * the normal from b to a and two tangents, the arm from a body's center
    * of mass, the given velocity and angular
    * velocity of a wall or body at the contact, the bias, the coefficients,
@@ -61,10 +62,13 @@ private:
   };
   std::vector<NscContact> contacts_;
 
-  /* the grains */
+  /* the particles */
   std::vector<std::array<float, 4>> velocity_, omega_, quaternion_;
-  /* the spheres: anchor (w: grain), offset (w: radius), arm (w: material),
-  velocity (w: grain mass), angular velocity, and where they were at the
+  /* the particles' accelerations of gravity, and the steps it has taken */
+  std::vector<std::array<float, 4>> gravity_acceleration_;
+  uint64_t gravity_steps_ = 0;
+  /* the spheres: anchor (w: particle), offset (w: radius), arm (w: material),
+  velocity (w: particle mass), angular velocity, and where they were at the
   last search */
   std::vector<std::array<int32_t, 4>> sphere_anchor_, reference_anchor_;
   std::vector<std::array<float, 4>> sphere_offset_, sphere_arm_,

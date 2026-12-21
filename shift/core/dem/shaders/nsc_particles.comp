@@ -1,0 +1,48 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 128) in;
+
+// NSC pass 11: each particle moves with its new velocity and angular velocity
+// (nsc_velocities.comp of the impulses found), as in dem_particles.comp
+
+#include "dem_common.glsl"
+
+layout(std430, binding = 0) buffer ParticleAnchor { ivec4 particle_anchor[]; };
+layout(std430, binding = 1) buffer ParticleOffset { vec4 particle_offset[]; };
+layout(std430, binding = 2) writeonly buffer ParticleVelocity {
+  vec4 particle_velocity[];
+};
+layout(std430, binding = 3) writeonly buffer ParticleOmega {
+  vec4 particle_omega[];
+};
+layout(std430, binding = 4) buffer ParticleQuaternion {
+  vec4 particle_quaternion[];
+};
+layout(std430, binding = 5) readonly buffer Velocity { vec4 velocity[]; };
+layout(std430, binding = 6) readonly buffer Omega { vec4 end_omega[]; };
+layout(std430, binding = 7) readonly buffer Flags { uint flags[]; };
+
+void main() {
+  const uint g = gl_GlobalInvocationID.x;
+  if(g >= particles || (flags[1] & kOutOfRoom) != 0u) {
+    return;
+  }
+  ivec4 a = particle_anchor[g];
+  const vec3 v = velocity[g].xyz, w = end_omega[g].xyz;
+  vec3 x = particle_offset[g].xyz + dt * v;
+  const vec3 cells = floor(x / cell);
+  a.xyz = a.xyz + ivec3(cells);
+  x = x - cells * cell;
+  vec4 q = particle_quaternion[g];
+  const float speed = length(w);
+  const float half_angle = 0.5 * dt * speed;
+  const float scale = speed > 0.0 ? sin(half_angle) / speed : 0.5 * dt;
+  q = QuaternionProduct(q, vec4(scale * w, cos(half_angle)));
+  q = q / length(q);
+  particle_anchor[g] = a;
+  particle_offset[g] = vec4(x, 0.0);
+  particle_velocity[g] = vec4(v, 0.0);
+  particle_omega[g] = vec4(w, 0.0);
+  particle_quaternion[g] = q;
+}

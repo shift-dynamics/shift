@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "shift/core/dem/dem.h"
+#include "shift/core/dem/gpu_gravity.h"
 #include "shift/core/gpu/device.h"
 #include "shift/core/gpu/scan.h"
 #include "shift/core/gpu/segment_sum.h"
@@ -16,7 +17,7 @@ namespace dem {
 /*!
 @brief DEM on the GPU (see dem.h), on a gpu::Device
 
-The grains, spheres and neighbor lists stay on the device; each step is a
+The particles, spheres and neighbor lists stay on the device; each step is a
 sequence of the passes in shift/core/dem/shaders, and up to 256 steps go in
 one submission. Whether a step searches for neighbors is decided on the
 device: the search passes run every step and return at once unless a
@@ -45,7 +46,7 @@ The non-smooth method (ContactMethod::kNsc) runs with APGD or Jacobi; the
 Gauss-Seidel method, one contact after another, has no parallel form here.
 Each step lists the contacts within the margin, sphere by sphere in the
 order of the CPU solver, into room for max_neighbors / 2 + 1 per sphere
-(the counts summed by gpu::Scan), and each grain sums the impulses of its
+(the counts summed by gpu::Scan), and each particle sums the impulses of its
 own contacts in the CPU's order, so that no sum needs atomic additions.
 The sums over all contacts that APGD needs are trees over workgroups, and
 its decisions (whether a step descends, whether the momentum restarts,
@@ -95,11 +96,12 @@ private:
   void MakeRoom(size_t room);
 
   gpu::Device& device_;
-  uint32_t grains_ = 0;
+  uint32_t particles_ = 0;
   uint32_t table_size_ = 0;
-  /* the grains */
-  std::unique_ptr<gpu::Buffer> grain_anchor_, grain_offset_, grain_velocity_,
-    grain_omega_, grain_quaternion_, first_sphere_;
+  /* the particles */
+  std::unique_ptr<gpu::Buffer> particle_anchor_, particle_offset_,
+    particle_velocity_,
+    particle_omega_, particle_quaternion_, first_sphere_;
   /* the templates, walls and pairs of materials */
   std::unique_ptr<gpu::Buffer> template_mass_, template_spheres_,
     template_sphere_, template_material_, template_hull_, hull_vertex_,
@@ -138,15 +140,19 @@ private:
   std::vector<float> sums_;
   std::unique_ptr<gpu::Scan> triangle_scan_;
   std::unique_ptr<gpu::SegmentSum> impulse_sum_;
+  /* the particles' gravity, with self gravity only, and the steps it has
+  taken */
+  std::unique_ptr<GpuGravity> gravity_;
+  uint64_t gravity_steps_ = 0;
   std::unique_ptr<gpu::Kernel> spheres_kernel_, count_kernel_, scatter_,
     cell_sort_, neighbor_count_kernel_, neighbors_, neighbor_copy_kernel_,
-    flags_kernel_, forces_, grains_kernel_, triangles_kernel_,
+    flags_kernel_, forces_, particles_kernel_, triangles_kernel_,
     triangle_count_kernel_;
   std::unique_ptr<gpu::Commands> commands_;
   /* the non-smooth method: the room for contacts; the contacts of each
   sphere, counted and summed, the contacts; each sphere's contact of each
   of its pairs it is the lower sphere of, and of those it is the higher;
-  the bodies' masses and inverse inertias of a submission; the grains'
+  the bodies' masses and inverse inertias of a submission; the particles'
   velocities for the impulses, the bodies' changes of velocity, the
   partial sums of the bodies and of the reductions, the solver's state
   (NscControl) and the workgroup counts of the indirect dispatches; the
@@ -157,11 +163,11 @@ private:
   std::unique_ptr<gpu::Buffer> contact_count_, contact_start_, contacts_,
     slot_contact_, other_contact_, body_rows_, end_velocity_, end_omega_,
     body_delta_, body_partials_, partials_, control_, args_, x_, x_next_, y_,
-    best_, g_x_, g_y_, grain_contacts_, body_contacts_;
+    best_, g_x_, g_y_, particle_contacts_, body_contacts_;
   std::unique_ptr<gpu::Scan> contact_scan_;
   std::unique_ptr<gpu::Kernel> nsc_contacts_, nsc_reverse_, nsc_prepare_,
     nsc_velocities_, nsc_body_reduce_, nsc_body_sum_, nsc_gradient_,
-    nsc_update_, nsc_reduce_, nsc_control_, nsc_finish_, nsc_grains_;
+    nsc_update_, nsc_reduce_, nsc_control_, nsc_finish_, nsc_particles_;
   Statistics statistics_;
 };
 

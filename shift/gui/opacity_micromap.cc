@@ -4,6 +4,9 @@
 #include <cmath>
 #include <utility>
 
+namespace shift {
+namespace gui {
+
 shift::gui::AlphaCoverage::AlphaCoverage(const uint8_t* alpha, int size)
     : size_(size), opaque_(size_t(size + 1) * size_t(size + 1), 0),
       transparent_(size_t(size + 1) * size_t(size + 1), 0) {
@@ -122,8 +125,8 @@ static uint32_t PrefixEor(uint32_t x) {
   return x;
 }
 
-void shift::gui::MicroTriangleBarycentrics(uint32_t index, int level,
-                                           float corners[3][2]) {
+void MicroTriangleBarycentrics(uint32_t index, int level,
+                               float corners[3][2]) {
   if(level <= 0) {
     corners[0][0] = 0.f, corners[0][1] = 0.f;
     corners[1][0] = 1.f, corners[1][1] = 0.f;
@@ -153,10 +156,10 @@ void shift::gui::MicroTriangleBarycentrics(uint32_t index, int level,
   corners[2][0] = u, corners[2][1] = v + d;
 }
 
-void shift::gui::BakeOpacityMicromap(const std::vector<RtTriangle>& triangles,
-                                     int first, int count,
-                                     const AlphaCoverage& coverage,
-                                     int max_level, OpacityMicromap& out) {
+void BakeOpacityMicromap(const std::vector<RtTriangle>& triangles,
+                         int first, int count,
+                         const AlphaCoverage& coverage,
+                         int max_level, OpacityMicromap& out) {
   out = OpacityMicromap();
   out.indices.assign(size_t(std::max(count, 0)),
                      OpacityMicromap::kFullyUnknown);
@@ -254,3 +257,6 @@ void shift::gui::BakeOpacityMicromap(const std::vector<RtTriangle>& triangles,
     }
   }
 }
+
+} // namespace gui
+} // namespace shift

@@ -109,7 +109,7 @@ HDF5
      - for each deformable terrain (``"type": "scm"``), the nodes whose level
        changed at each output step (see below)
    * - ``/dem/<assembly>__<module>``
-     - for each ``dem`` force module, its grains at each output step (see
+     - for each ``dem`` force module, its particles at each output step (see
        below)
 
 The datasets grow as the simulation runs, and the file is flushed after
@@ -161,21 +161,21 @@ row ``r``, start from a grid of zeros and apply the changes of rows 0 to
        levels[nodes] = level[:end][::-1][last]
        z = g["undisturbed_z"][:] + levels.reshape(ny, nx)
 
-The grains of a ``dem`` force module are logged whole at every row, in the
-order of the module's grains, so that the viewer plays them back from the log
-without simulating them again. Each grain takes 64 bytes a row, so 100,000
-grains logged every 0.01 s for 2 s take some 1.3 GB.
+The particles of a ``dem`` force module are logged whole at every row, in the
+order of the module's particles, so that the viewer plays them back from the log
+without simulating them again. Each particle takes 64 bytes a row, so 100,000
+particles logged every 0.01 s for 2 s take some 1.3 GB.
 
 .. list-table::
    :header-rows: 1
 
    * - entry
      - contents
-   * - attribute ``grain_count``
-     - the number of grains ``n``
+   * - attribute ``particle_count``
+     - the number of particles ``n``
    * - ``template_index``
-     - ``n`` (uint32): the shape of each grain, its index among the module's
-       ``grains``, written once
+     - ``n`` (uint32): the shape of each particle, its index among the module's
+       ``particles``, written once
    * - ``position``
      - rows x ``n`` x 3 (float64): the center of mass (m)
    * - ``orientation``
@@ -183,10 +183,10 @@ grains logged every 0.01 s for 2 s take some 1.3 GB.
    * - ``velocity``
      - rows x ``n`` x 3 (float32): the velocity of the center of mass (m/s)
    * - ``angular_velocity``
-     - rows x ``n`` x 3 (float32): the angular velocity in the grain's
+     - rows x ``n`` x 3 (float32): the angular velocity in the particle's
        principal axes (rad/s)
 
-These are the columns of a file the module's ``save`` writes, so the grains
+These are the columns of a file the module's ``save`` writes, so the particles
 of any row can be written as one to start another model from:
 
 .. code:: python

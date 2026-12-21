@@ -10,12 +10,16 @@
 
 #include "shift/core/exception.h"
 
+namespace shift {
+namespace core {
+namespace fea {
+
 /* the layout of the file and the version of the analysis: change it when
 either changes (the mesher, the elements, the attachments, the reduction),
 so that caches written before are computed again */
 static const char* kFormat = "shift flex cache 5";
 
-shift::core::fea::Reduction shift::core::fea::KeepModes(
+shift::core::fea::Reduction KeepModes(
   const Reduction& full, const std::vector<unsigned int>& kept) {
   const size_t s = full.static_count;
   const size_t n_full = full.elastic_count;
@@ -61,8 +65,8 @@ shift::core::fea::Reduction shift::core::fea::KeepModes(
   return r;
 }
 
-uint64_t shift::core::fea::Fnv1a(const void* data, size_t size,
-                                 uint64_t hash) {
+uint64_t Fnv1a(const void* data, size_t size,
+               uint64_t hash) {
   const unsigned char* bytes = static_cast<const unsigned char*>(data);
   for(size_t i = 0; i < size; i++) {
     hash ^= bytes[i];
@@ -111,9 +115,9 @@ static std::string ReadString(H5::H5Object& object, const char* name) {
   return value;
 }
 
-bool shift::core::fea::WriteFlexCache(const std::string& path,
-                                      const std::string& fingerprint,
-                                      const FlexCache& cache) {
+bool WriteFlexCache(const std::string& path,
+                    const std::string& fingerprint,
+                    const FlexCache& cache) {
   /* a name of this writer's own beside the file */
   static std::atomic<unsigned int> count{0};
   const std::string temporary =
@@ -192,9 +196,9 @@ bool shift::core::fea::WriteFlexCache(const std::string& path,
   return true;
 }
 
-bool shift::core::fea::ReadFlexCache(const std::string& path,
-                                     const std::string& fingerprint,
-                                     FlexCache& cache) {
+bool ReadFlexCache(const std::string& path,
+                   const std::string& fingerprint,
+                   FlexCache& cache) {
   std::error_code error;
   if(!std::filesystem::is_regular_file(path, error)) {
     return false;
@@ -311,3 +315,7 @@ bool shift::core::fea::ReadFlexCache(const std::string& path,
   }
   return true;
 }
+
+} // namespace fea
+} // namespace core
+} // namespace shift

@@ -38,7 +38,9 @@ layout(std430, binding = 21) readonly buffer ContactStart { uint contact_start[]
 layout(std430, binding = 22) writeonly buffer Contacts { vec4 contacts[]; };
 layout(std430, binding = 23) writeonly buffer SlotContact { uint slot_contact[]; };
 layout(std430, binding = 24) buffer Flags { uint flags[]; };
-layout(std430, binding = 25) buffer GrainContacts { uint grain_contacts[]; };
+layout(std430, binding = 25) buffer ParticleContacts {
+  uint particle_contacts[];
+};
 layout(std430, binding = 26) buffer BodyContacts { uint body_contacts[]; };
 
 uint Material(uint s) {
@@ -61,12 +63,12 @@ uint Next() {
 void Write(uint c, vec3 n, float bias, float mu, float rolling, vec3 la,
            uint a, vec3 lb, uint b, vec3 lc, uint body, vec3 vb, uint sphere,
            vec3 wb, uint kept) {
-  /* the contacts of each grain and body, for mass splitting: integer
+  /* the contacts of each particle and body, for mass splitting: integer
   sums, the same in any order */
   if(splitting != 0u) {
-    atomicAdd(grain_contacts[a], 1u);
+    atomicAdd(particle_contacts[a], 1u);
     if(b != kNone) {
-      atomicAdd(grain_contacts[b], 1u);
+      atomicAdd(particle_contacts[b], 1u);
     } else if(body != kNone) {
       atomicAdd(body_contacts[body], 1u);
     }

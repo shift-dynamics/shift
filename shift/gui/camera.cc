@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 
+namespace shift {
+namespace gui {
+
 static const ksl_vec3f_t kWorldUp = {{0.f, 0.f, -1.f}}; // +z is down
 static constexpr float kElevationLimit = 1.55f;  // just short of +-pi/2
 
@@ -248,10 +251,13 @@ void shift::gui::Camera::Frame(const ksl_vec3f_t& box_min,
   radius_ = radius;
 }
 
-QMatrix4x4 shift::gui::ToQMatrix4x4(const ksl_SE3f_t& d) {
+QMatrix4x4 ToQMatrix4x4(const ksl_SE3f_t& d) {
   // QMatrix4x4 takes its values row by row; KSL's R.at[column][row]
   return QMatrix4x4(d.R.at[0][0], d.R.at[1][0], d.R.at[2][0], d.t.x,
                     d.R.at[0][1], d.R.at[1][1], d.R.at[2][1], d.t.y,
                     d.R.at[0][2], d.R.at[1][2], d.R.at[2][2], d.t.z,
                     0.f, 0.f, 0.f, 1.f);
 }
+
+} // namespace gui
+} // namespace shift

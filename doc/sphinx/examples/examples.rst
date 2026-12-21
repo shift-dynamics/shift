@@ -282,11 +282,11 @@ Geometry and terrain
      - a ratchet that winds a torsion spring one tooth at a time, its pawls
        in contact with the wheel on the exact surfaces of the STEP parts (see
        its `readme <https://github.com/shift-dynamics/mechanisms/blob/master/ratchet/readme.rst>`__)
-   * - .. image:: ../images/examples/dem_grain_shapes.jpg
+   * - .. image:: ../images/examples/dem_particle_shapes.jpg
           :width: 220px
-          :alt: dem_grain_shapes
-     - :source:`examples/dem/grain_shapes.json`
-     - :doc:`../force-modules/dem`: the three kinds of grain, a sphere, a
+          :alt: dem_particle_shapes
+     - :source:`examples/dem/particle_shapes.json`
+     - :doc:`../force-modules/dem`: the three kinds of particle, a sphere, a
        clump of spheres and a convex hull, settling on a floor
    * - .. image:: ../images/examples/cube.jpg
           :width: 220px
@@ -347,7 +347,7 @@ The first video is cut by a section plane along the probe's path; the
 second colors the rocks by their speed through the stress color map,
 translucent at rest and opaque in motion, so that the disturbance spreading
 from the probe can be seen. Both are set in the viewer's Simulation tab,
-or with ``--section`` and ``--grain-speed`` (see :ref:`getting-started`).
+or with ``--section`` and ``--particle-speed`` (see :ref:`getting-started`).
 In 3 s of simulated time, 84 minutes on an NVIDIA RTX 5060 Ti, the probe
 loses 72 % of its kinetic energy and leaves the bed after about 2 s.
 :source:`examples/asteroid/readme.rst` gives the commands and the details

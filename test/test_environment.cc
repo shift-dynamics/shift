@@ -9,6 +9,7 @@ root of the model file: "environment" (sky, sun, fog and water) and
 
 #include <gtest/gtest.h>
 
+#include "shift/config.h"
 #include "shift/core/context.h"
 #include "shift/core/environment/environment.h"
 #include "shift/core/environment/surface_material.h"
@@ -117,6 +118,59 @@ TEST(Environment, Checks) {
   EXPECT_EQ(Error(R"("environment": {"sky": {"type": "hdri",
                                              "filename": "missing.exr"}},)"),
             "");
+  /* so does a missing star catalog; a wrong frame, unit or epoch does not
+   * load */
+  EXPECT_EQ(Error(R"("environment": {"stars": {"catalog": "missing.csv"}},)"),
+            "");
+  EXPECT_NE(Error(R"("environment": {"stars": {"catalog": "missing.csv",
+                     "observer": {"frame": "B1950"}}},)")
+              .find("frame"),
+            std::string::npos);
+  EXPECT_NE(Error(R"("environment": {"stars": {"catalog": "missing.csv",
+                     "observer": {"units": "furlong"}}},)")
+              .find("units"),
+            std::string::npos);
+  EXPECT_NE(Error(R"("environment": {"stars": {"catalog": "missing.csv",
+                     "epoch": "2026-13-01"}},)")
+              .find("epoch"),
+            std::string::npos);
+}
+
+/* the stars only when given, their catalog looked for next to the model */
+TEST(Environment, Stars) {
+  shift::core::Context context;
+  Load(context, "environment_stars", R"("environment": {
+    "stars": {"catalog": "missing.csv", "epoch": "2026-12-18",
+              "observer": {"center": "Sirius", "frame": "GALACTIC",
+                           "position": [1.0, 2.0, 3.0], "units": "au"},
+              "magnitude_limit": 6.5}},)");
+  const auto* environment = context.get_environment();
+  ASSERT_NE(environment, nullptr);
+  const auto* stars = environment->get_stars();
+  ASSERT_NE(stars, nullptr);
+  EXPECT_EQ(stars->get_catalog(), "missing.csv");
+  EXPECT_EQ(stars->get_path(), ""); // not found
+  EXPECT_EQ(stars->get_observer().get_center(), "Sirius");
+  EXPECT_EQ(stars->get_observer().get_frame(), "GALACTIC");
+  EXPECT_EQ(stars->get_observer().get_position().z, 3.0);
+  EXPECT_EQ(stars->get_magnitude_limit(), 6.5);
+  EXPECT_EQ(stars->get_brightness(), 1.0); // the default
+
+  /* without a catalog of its own, the one the build downloaded */
+  shift::core::Context built;
+  Load(built, "environment_built_stars",
+       R"("environment": {"stars": {"epoch": "J2000.0"}},)");
+  const auto* default_stars = built.get_environment()->get_stars();
+  ASSERT_NE(default_stars, nullptr);
+  if(std::string(SHIFT_STAR_CATALOG).empty()) {
+    GTEST_SKIP() << "the build has no star catalog (meson option stars)";
+  }
+  EXPECT_EQ(default_stars->get_path(), SHIFT_STAR_CATALOG);
+
+  shift::core::Context none;
+  Load(none, "environment_no_stars",
+       R"("environment": {"sky": {"type": "gradient"}},)");
+  EXPECT_EQ(none.get_environment()->get_stars(), nullptr);
 }
 
 TEST(SurfaceMaterials, Values) {

@@ -4,7 +4,7 @@
 layout(local_size_x = 128) in;
 
 // DEM pass 5 (in a search): the count of each sphere's neighbors, the
-// spheres of other grains within the margin, at most max_neighbors, which
+// spheres of other particles within the margin, at most max_neighbors, which
 // the scan sums into the start of each sphere's new list; and the most
 // neighbors of any sphere
 

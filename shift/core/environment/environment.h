@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "shift/core/environment/stars.h"
 #include "shift/core/parameter/list.h"
 
 namespace shift {
@@ -267,8 +268,8 @@ private:
 
 /*!
 @brief The surroundings of a model as the viewer and the cameras see them:
-the sky, the sun, the fog and water ("environment" at the root of the model
-file)
+the sky, the sun, the fog, water and the stars ("environment" at the root of
+the model file)
 
 None of it acts on the dynamics. Without an environment, the viewer draws
 its own gradient sky and sun, and the sun gives way to the lights of the
@@ -280,7 +281,8 @@ JSON:
   "sky": {"type": "physical", "turbidity": 3.0},
   "sun": {"azimuth": 135.0, "elevation": 35.0},
   "fog": {"density": 0.002, "height_falloff": 0.05},
-  "water": {"height": -0.5}
+  "water": {"height": -0.5},
+  "stars": {"epoch": "2026-12-18"}
 }
 \endcode
 */
@@ -307,6 +309,9 @@ public:
   }
   /*! \brief the water, nullptr if none is given */
   const Water* get_water() const;
+  /*! \brief the stars, nullptr if none are given */
+  const Stars* get_stars() const;
+  Stars* get_stars();
 
 protected:
   void DeclareParameters() override;
@@ -316,6 +321,7 @@ private:
   Sun sun_;
   Fog fog_;
   Water water_;
+  Stars stars_;
 };
 
 } // namespace environment

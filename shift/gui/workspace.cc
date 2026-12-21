@@ -106,6 +106,8 @@
 #include <stdexcept>
 #include <thread>
 
+namespace shift {
+namespace gui {
 
 static constexpr int kBodyItem = QTreeWidgetItem::UserType + 1;
 static constexpr int kJointItem = QTreeWidgetItem::UserType + 2;
@@ -119,9 +121,6 @@ static constexpr int kVisibleRole = Qt::UserRole + 4;
 /* set by a click on the eye; the workspace toggles the item */
 static constexpr int kToggleRole = Qt::UserRole + 5;
 static constexpr int kEyeGap = 4; /*!< pixels between the icon and the eye */
-
-namespace shift {
-namespace gui {
 
 /*!
 @brief Draws an eye beside the icon of the items of the model tree that can
@@ -215,9 +214,6 @@ private:
   }
 };
 
-} // namespace gui
-} // namespace shift
-
 /*! gain dial 0..100 maps to a slider rate multiplier of 0.01..100 */
 static double DialGain(const QDial* dial) {
   return std::pow(10.0, (dial->value() - 50) / 25.0);
@@ -226,7 +222,6 @@ static double DialGain(const QDial* dial) {
 static QString Number(double value, int decimals = 4) {
   return QString::number(value, 'f', decimals);
 }
-
 
 shift::gui::Workspace::Workspace(QWidget* parent)
   : QMainWindow(parent) {
@@ -704,7 +699,7 @@ void shift::gui::Workspace::InitializeLeftPanel() {
   simulation_layout->addWidget(AddModelParametersBox());
   simulation_layout->addWidget(AddCameraBox());
   simulation_layout->addWidget(AddSectionBox());
-  simulation_layout->addWidget(AddGrainBox());
+  simulation_layout->addWidget(AddParticleBox());
   simulation_layout->addWidget(AddVideoBox());
   simulation_layout->addStretch();
   tab_widget_->addTab(simulation_box, QIcon(":/icons/clapper.png"),
@@ -952,15 +947,15 @@ QWidget* shift::gui::Workspace::AddSectionBox() {
   return panel.group_box;
 }
 
-QWidget* shift::gui::Workspace::AddGrainBox() {
-  auto& panel = grain_panel_;
-  panel.group_box = new QGroupBox("Grains colored by speed");
+QWidget* shift::gui::Workspace::AddParticleBox() {
+  auto& panel = particle_panel_;
+  panel.group_box = new QGroupBox("Particles colored by speed");
   panel.group_box->setCheckable(true);
   panel.group_box->setChecked(false);
   panel.group_box->setToolTip(
-    "color the grains of the DEM by their speed, to see a wave move through "
-    "a bed: grains at rest in the color at 0 of the color map of Edit > "
-    "Settings > Flexible Bodies, and seen through; faster grains in the "
+    "color the particles of the DEM by their speed, to see a wave move through "
+    "a bed: particles at rest in the color at 0 of the color map of Edit > "
+    "Settings > Flexible Bodies, and seen through; faster particles in the "
     "colors further along it, and more opaque");
   auto* layout = new QGridLayout(panel.group_box);
   layout->addWidget(new QLabel("Full at"), 0, 0);
@@ -972,7 +967,7 @@ QWidget* shift::gui::Workspace::AddGrainBox() {
   panel.full_speed->setSuffix(" /s");
   panel.full_speed->setToolTip(
     "the speed, in the model's units of length per second, from which a "
-    "grain is drawn opaque, in the color at 1 of the color map");
+    "particle is drawn opaque, in the color at 1 of the color map");
   layout->addWidget(panel.full_speed, 0, 1);
   layout->addWidget(new QLabel("At rest below"), 1, 0);
   panel.rest_speed = new QDoubleSpinBox;
@@ -982,8 +977,8 @@ QWidget* shift::gui::Workspace::AddGrainBox() {
   panel.rest_speed->setValue(0.0);
   panel.rest_speed->setSuffix(" /s");
   panel.rest_speed->setToolTip(
-    "grains slower than this speed (model length units per second) are "
-    "drawn as at rest, so that grains that settle or creep do not hide a "
+    "particles slower than this speed (model length units per second) are "
+    "drawn as at rest, so that particles that settle or creep do not hide a "
     "wave; the colors run from it to the speed of Full at");
   layout->addWidget(panel.rest_speed, 1, 1);
   layout->addWidget(new QLabel("Opacity at rest"), 2, 0);
@@ -993,39 +988,39 @@ QWidget* shift::gui::Workspace::AddGrainBox() {
   panel.least_opacity->setSingleStep(0.01);
   panel.least_opacity->setValue(0.05);
   panel.least_opacity->setToolTip(
-    "the opacity of a grain at rest: 0 hides it, 1 draws it opaque");
+    "the opacity of a particle at rest: 0 hides it, 1 draws it opaque");
   layout->addWidget(panel.least_opacity, 2, 1);
   layout->setColumnStretch(1, 1);
   connect(panel.group_box, &QGroupBox::toggled, this,
-          &Workspace::UpdateGrainColors);
+          &Workspace::UpdateParticleColors);
   for(QDoubleSpinBox* box :
       {panel.full_speed, panel.rest_speed, panel.least_opacity}) {
     connect(box, &QDoubleSpinBox::valueChanged, this,
-            &Workspace::UpdateGrainColors);
+            &Workspace::UpdateParticleColors);
   }
   panel.group_box->setVisible(false);
   return panel.group_box;
 }
 
-void shift::gui::Workspace::UpdateGrainColors() {
-  const auto& panel = grain_panel_;
-  viewport_->set_grain_speed_colors(panel.group_box->isChecked(),
-                                    float(panel.full_speed->value()),
-                                    float(panel.least_opacity->value()),
-                                    float(panel.rest_speed->value()));
+void shift::gui::Workspace::UpdateParticleColors() {
+  const auto& panel = particle_panel_;
+  viewport_->set_particle_speed_colors(panel.group_box->isChecked(),
+                                       float(panel.full_speed->value()),
+                                       float(panel.least_opacity->value()),
+                                       float(panel.rest_speed->value()));
 }
 
-void shift::gui::Workspace::set_grain_speed_colors(double full_speed,
-                                                   double least_opacity,
-                                                   double rest_speed) {
-  auto& panel = grain_panel_;
+void shift::gui::Workspace::set_particle_speed_colors(double full_speed,
+                                                      double least_opacity,
+                                                      double rest_speed) {
+  auto& panel = particle_panel_;
   panel.full_speed->setDecimals(10);
   panel.full_speed->setValue(full_speed);
   panel.rest_speed->setDecimals(10);
   panel.rest_speed->setValue(rest_speed);
   panel.least_opacity->setValue(least_opacity);
   panel.group_box->setChecked(true);
-  UpdateGrainColors();
+  UpdateParticleColors();
 }
 
 void shift::gui::Workspace::UpdateSection() {
@@ -1481,8 +1476,6 @@ void shift::gui::Workspace::InitializeLayout() {
 
 // -------------------------------------------------------------- model file
 
-namespace shift {
-namespace gui {
 /*! thrown by the load observer of Workspace::LoadInBackground to stop the
  * load when it is cancelled */
 class LoadCancelled : public std::runtime_error {
@@ -1490,8 +1483,6 @@ public:
   LoadCancelled()
     : std::runtime_error("loading cancelled") {}
 };
-} // namespace gui
-} // namespace shift
 
 std::string shift::gui::Workspace::LoadInBackground(const QString& filename,
                                                    const Json::Value* model,
@@ -1703,7 +1694,7 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
     camera_panel_.group_box->setVisible(false);
     video_panel_.group_box->setVisible(false);
     section_panel_.group_box->setVisible(false);
-    grain_panel_.group_box->setVisible(false);
+    particle_panel_.group_box->setVisible(false);
     UpdateStatus();
     return false;
   }
@@ -1743,8 +1734,9 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
   }
   section_panel_.group_box->setVisible(true);
   UpdateSection();
-  grain_panel_.group_box->setVisible(simulation_.get_scene().grain_count > 0);
-  UpdateGrainColors();
+  particle_panel_.group_box->setVisible(
+    simulation_.get_scene().dem_particle_count > 0);
+  UpdateParticleColors();
   if(!reselect.follow_body.isEmpty()) {
     const int index = camera_panel_.body->findText(reselect.follow_body);
     if(index >= 0) {
@@ -2357,7 +2349,7 @@ bool shift::gui::Workspace::AdvanceImage() {
 bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
   const ImageRequest& request = image_request_;
   const QSize size = request.size;
-  viewport_->set_motion_blur_frame(request.frame_rate, 1.0);
+  viewport_->set_motion_blur_frame(request.frame_rate, request.speed);
   std::vector<uint8_t> rgba;
   // the view as it would be had it been still this long before playing
   if(request.settle > 0 && !viewport_->RenderOffscreen(request.settle, rgba)) {
@@ -2367,8 +2359,8 @@ bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
   const QFileInfo file(request.filename);
   const bool images = file.suffix().compare("png", Qt::CaseInsensitive) == 0;
   const QString stem = file.path() + "/" + file.completeBaseName();
-  const int frames = VideoTrimmer::FrameCount(request.start, request.time, 1.0,
-                                              request.frame_rate);
+  const int frames = VideoTrimmer::FrameCount(
+    request.start, request.time, request.speed, request.frame_rate);
   VideoEncoder encoder;
   const bool sound = !images && !request.no_audio &&
                      !simulation_.get_sound_tracks().empty();
@@ -2386,7 +2378,7 @@ bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
     qint64 rendering = 0;
     for(int i = 0; i < frames; i++) {
       const double time = VideoTrimmer::FrameTime(
-        i, request.start, request.time, 1.0, request.frame_rate);
+        i, request.start, request.time, request.speed, request.frame_rate);
       simulation_.ShowTime(time);
       viewport_->UpdatePoses();
       const qint64 before = clock.nsecsElapsed();
@@ -2423,7 +2415,8 @@ bool shift::gui::Workspace::RenderRequestedVideo(QString& error) {
     }
     if(sound && frames > 0) {
       WriteVideoSound(encoder, frames - 1, request.frame_rate, last_time,
-                      last_time + 1.0 / request.frame_rate, last, last);
+                      last_time + request.speed / request.frame_rate, last,
+                      last);
     }
     if(!images) {
       encoder.Close();
@@ -5811,3 +5804,6 @@ void shift::gui::Workspace::UpdateStatus() {
       std::lround(viewport_->TakeFrameCount() / seconds)));
   }
 }
+
+} // namespace gui
+} // namespace shift

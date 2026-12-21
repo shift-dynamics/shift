@@ -5,6 +5,9 @@
 #include <deque>
 #include <unordered_map>
 
+namespace shift {
+namespace gui {
+
 /* the largest nodes are at most this m: the viewer packs a patch's size in
 4 bits, from 2^2 cells */
 static constexpr int kTopMost = 17;
@@ -360,3 +363,6 @@ void shift::gui::TerrainTree::Leaves(
     return p.m != q.m ? p.m > q.m : p.b != q.b ? p.b < q.b : p.a < q.a;
   });
 }
+
+} // namespace gui
+} // namespace shift
