@@ -256,5 +256,59 @@ TEST(Dust, ShellHoldsTheBody) {
   EXPECT_GT(outside(ksl_vec3f(2.2f, 0.f, -0.7f)), 0.19f);
 }
 
+/* a car drives over the dust of its front wheel: the fine dust goes past its
+side, not through it nor out of its back, that of the rear wheel stays behind
+it, and the times shown may come in any order */
+TEST(Dust, GoesAroundTheBody) {
+  shift::gui::DustShell shell;
+  for(int k = 0; k < 8; k++) {
+    shell.Include(ksl_vec3f(k & 1 ? 2.f : -2.f, k & 2 ? 0.9f : -0.9f,
+                            k & 4 ? -0.15f : -1.4f));
+  }
+  /* the fine dust within the body's width and length, or right behind it,
+  as a share of all of it, for a wheel at x */
+  auto run = [&](float x, bool body, double& across) {
+    shift::gui::Dust dust;
+    dust.Clear();
+    std::vector<shift::gui::DustParcel> parcels, again;
+    for(int k = 0; k <= 60; k++) {
+      const double t = 0.025 * k;
+      const float car = float(20.0 * t);
+      auto wheel = RollingWheel(20.f, 1.f);
+      wheel.position = ksl_vec3f(car + x, 0.7f, 0.f);
+      dust.AddWheel(0, t, wheel);
+      if(body) {
+        ksl_SE3f_t pose = ksl_SE3f(1.f, 0.f, 0.f, car, 0.f, 1.f, 0.f, 0.f,
+                                   0.f, 0.f, 1.f, 0.f);
+        dust.AddShell(0, t, shell, pose);
+      }
+    }
+    dust.At(1.5, parcels);
+    dust.At(0.7, again);
+    dust.At(1.5, again);
+    EXPECT_EQ(parcels.size(), again.size());
+    double all = 0.0, within = 0.0;
+    across = 0.0;
+    for(size_t k = 0; k < std::min(parcels.size(), again.size()); k++) {
+      const auto& p = parcels[k];
+      EXPECT_EQ(p.position[1], again[k].position[1]);
+      const double amount = p.extinction * std::pow(double(p.sigma), 3);
+      const float ahead = p.position[0] - 30.f;
+      if(ahead < 0.5f && ahead > -4.f) { /* behind the front wheel */
+        all += amount;
+        within += std::fabs(p.position[1]) < 0.9f ? amount : 0.0;
+        across += p.position[1] * amount;
+      }
+    }
+    across /= all;
+    return within / all;
+  };
+  double across = 0.0;
+  EXPECT_GT(run(1.3f, false, across), 0.5);
+  EXPECT_LT(run(1.3f, true, across), 0.05);
+  EXPECT_GT(across, 0.9); /* the wheel's own side */
+  EXPECT_GT(run(-1.6f, true, across), 0.5);
+}
+
 } // namespace test
 } // namespace shift
