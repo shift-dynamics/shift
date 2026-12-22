@@ -338,6 +338,11 @@ struct LiquidRay {
   bool touched; // met the liquid
 };
 
+// the wavelength a camera's ray in the liquid follows in this sample, -1:
+// chosen at random (set by raytrace.comp's main from the pixel and the
+// count of samples, cycling through the three)
+int liquid_channel = -1;
+
 // the ray meets the interface at p, of unit normal n out of the liquid:
 // reflected with the probability of the Fresnel reflectance, else
 // refracted by Snell's law (Russian roulette between them: the weight
@@ -348,9 +353,14 @@ struct LiquidRay {
 void LiquidInterface(inout LiquidRay r, vec3 p, vec3 n, bool camera) {
   if(r.channel < 0) {
     // dispersion: one wavelength from here on, its share of the light
-    // weighted by the three chances of choosing it
+    // weighted by the three chances of choosing it; a camera's ray takes
+    // the pixel's channel of the sample (liquid_channel), so that each
+    // three samples of a pixel follow each wavelength once (stratified),
+    // which averages the colours out far sooner than choosing at random
     if(u.liquid_control.w != 0) {
-      r.channel = min(int(Random() * 3.0), 2);
+      r.channel = camera && liquid_channel >= 0
+                    ? liquid_channel
+                    : min(int(Random() * 3.0), 2);
       vec3 one = vec3(0.0);
       one[r.channel] = 3.0;
       r.weight *= one;
