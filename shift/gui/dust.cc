@@ -207,7 +207,14 @@ float Dust::WheelRate(const DustWheel& wheel) {
   const float slip = tread / std::max(std::max(speed, tread), 1e-3f);
   const float excess =
     std::max(slip - kTrafficSlip, 0.f) / (1.f - kTrafficSlip);
-  const float friction = 0.6f * wheel.load * tread * excess;
+  /* the power of the tire's force against the slip, or without it that of
+  a friction of 0.6 of the load */
+  const float power =
+    wheel.forced ? std::fabs(wheel.friction_force.x * wheel.slip.x +
+                             wheel.friction_force.y * wheel.slip.y +
+                             wheel.friction_force.z * wheel.slip.z)
+                 : 0.6f * wheel.load * tread;
+  const float friction = power * excess;
   return per_metre * speed +
          kEfficiency * (wheel.ground.silt / kGravelSilt) * friction;
 }

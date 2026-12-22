@@ -515,13 +515,21 @@ private:
     const shift::core::force_module::tire::Base* tire = nullptr;
     int load_index = -1; /*!< Context::GetBodyLoadIndex of its wheel */
     double load = 0.0;   /*!< N, its share of the weight of the model */
+    /*! the tire's outputs normal_force, longitudinal_force and lateral_force
+     * (the w frame), each null for a tire without them: those of the run */
+    const double* forces[3] = {nullptr, nullptr, nullptr};
+    /*! those outputs in the rows of a recording, empty if it has none */
+    std::vector<double> recorded[3];
   };
   /*! \brief the tires of the context, and no dust */
   void StartDust();
   /*! \brief the dust raised up to time \p t by the tires, in the state y (q
    * and dq), and by the levels changed, the deltas_ from \p first on, since
-   * the time \p t0; on the thread that records the knot point, mutex_ held */
-  void RaiseDust(double t0, double t, const double* y, size_t first);
+   * the time \p t0; on the thread that records the knot point, mutex_ held.
+   * The forces of the tires are those of the run, or with a \p row of a
+   * recording, those it recorded in the row */
+  void RaiseDust(double t0, double t, const double* y, size_t first,
+                 long row = -1);
   /*! \brief the closed bodies on wheels, as dust_shells_ */
   void FindDustShells();
 
