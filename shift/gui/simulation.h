@@ -589,9 +589,15 @@ private:
   /*! \brief the ground of the active terrains at a point: of its surface
    * material, soil or texture, the first with a name that tells */
   DustGround GroundAt(const ksl_vec3_t& point) const;
-  /*! \brief whether point is in a liquid, or on ground under it: within
-   * two spacings of a particle of an SPH liquid now, or under the level of
-   * its still water (SphFluid's still_water) */
+  /*! the height (m) above the level of a liquid's still water up to which
+   * its bank is wet: the capillary fringe of a sandy to silty soil, 0.1 to
+   * 1 m, and the water the waves and the vehicles throw on it (an
+   * estimate) */
+  static constexpr double kWetBank = 0.25;
+  /*! \brief whether point is in a liquid, or on wet ground by it: within
+   * two spacings of a particle of an SPH liquid now, or less than kWetBank
+   * above the level of its still water (SphFluid's still_water), over the
+   * liquid's box too */
   bool InLiquid(const ksl_vec3_t& point) const;
   /*! \brief the ground's reflectance in place of its table's where it has
    * a texture: the texture's mean (linear RGB) times color */

@@ -219,6 +219,10 @@ float Dust::WheelRate(const DustWheel& wheel) {
          kEfficiency * (wheel.ground.silt / kGravelSilt) * friction;
 }
 
+float Dust::ReleaseSpeed(const DustWheel& wheel) {
+  return Length(Sum(wheel.velocity, -1.f, wheel.slip));
+}
+
 float Dust::Dryness(float distance) {
   return std::clamp((distance - kWetDistance) / kDryingDistance, 0.f, 1.f);
 }
@@ -306,7 +310,12 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
     const ksl_vec3f_t velocity = mix(last.velocity, wheel.velocity);
     const ksl_vec3f_t tread = mix(last.slip, wheel.slip);
     const float across = (Random() - 0.5f) * ground.width;
-    const float violence = speed + slip;
+    /* the tread lets go of the soil at the speed of its surface over the
+    ground, omega r with the slip (ReleaseSpeed) */
+    DustWheel between = ground;
+    between.velocity = velocity;
+    between.slip = tread;
+    const float release = ReleaseSpeed(between);
 
     Emission fine{};
     fine.time = t0 + double(s) * dt;
@@ -321,7 +330,9 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
       Sum(Sum(Sum(ksl_vec3f(0.f, 0.f, 0.f),
                   kWakeShare * (0.6f + 0.8f * Random()), velocity),
               0.15f, tread),
-          violence * (0.04f + 0.10f * Random()), ground.normal);
+          speed * (kWakeLift[0] +
+                   (kWakeLift[1] - kWakeLift[0]) * Random()),
+          ground.normal);
     /* spread to the sides by the air the tire presses out of its way */
     fine.velocity = Sum(fine.velocity, speed * 0.12f * (Random() - 0.5f),
                         ground.axle);
@@ -340,7 +351,9 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
       Sum(Sum(Sum(ksl_vec3f(0.f, 0.f, 0.f), 0.15f + 0.2f * Random(),
                   velocity),
               0.35f + 0.4f * Random(), tread),
-          0.5f + violence * (0.05f + 0.16f * Random()), ground.normal);
+          release * (kThrownRelease[0] +
+                     (kThrownRelease[1] - kThrownRelease[0]) * Random()),
+          ground.normal);
     thrown.velocity = Sum(thrown.velocity, speed * 0.12f * (Random() - 0.5f),
                           ground.axle);
     thrown.color = DustGround::Albedo(ground.ground.reflectance, 1.f);
@@ -367,7 +380,9 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
         Sum(Sum(Sum(ksl_vec3f(0.f, 0.f, 0.f), 0.1f + 0.3f * Random(),
                     velocity),
                 0.5f + 0.5f * Random(), tread),
-            1.f + violence * (0.08f + 0.17f * Random()), ground.normal);
+            release * (kGritRelease[0] +
+                       (kGritRelease[1] - kGritRelease[0]) * Random()),
+            ground.normal);
       grit.velocity = Sum(grit.velocity, speed * 0.15f * (Random() - 0.5f),
                           ground.axle);
       grit.mass = grit_mass;

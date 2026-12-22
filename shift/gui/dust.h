@@ -292,6 +292,25 @@ public:
 
   /*! \brief kg of dust a wheel raises per second */
   static float WheelRate(const DustWheel& wheel);
+  /*! the sines of the angles above the ground at which the tread lets go
+   * of the soil it carries, for the soil thrown (kThrown) and the stones
+   * (kGrit), each drawn evenly between the two: soil is let go of near the
+   * contact patch, low and to the rear (Gaylard, Kirwan and Lockerby 2017),
+   * about 5 to 15 degrees and 7 to 17 degrees, estimates fitted to the
+   * look of the rally stages */
+  static constexpr float kThrownRelease[2] = {0.08f, 0.24f};
+  static constexpr float kGritRelease[2] = {0.13f, 0.30f};
+  /*! the share of the hub's speed at which the wake lifts the fine dust,
+   * drawn evenly between the two, estimates: the fine dust rises with the
+   * vehicle's speed (Gillies et al. 2005) */
+  static constexpr float kWakeLift[2] = {0.04f, 0.14f};
+  /*! \brief the speed (m/s) at which a wheel's tread lets go of the soil
+   * it carries: that of the tread's surface over the ground, omega r with
+   * the slip, |v - v_t| of the hub's velocity v and the tread's v_t over
+   * the ground. The soil leaves at it at an angle kThrownRelease or
+   * kGritRelease above the ground, and flies under gravity and the drag of
+   * its size; how much the tread loosens is WheelRate's */
+  static float ReleaseSpeed(const DustWheel& wheel);
   /*! the way a wheel goes after it leaves a liquid before it raises dust
    * again (m), and the way over which its dust then rises to the full, as
    * the water on the tread and on the ground it wets dries off: estimates */

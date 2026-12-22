@@ -1,6 +1,7 @@
 /* the dust raised by wheels and impacts (shift::gui::Dust): its amount, the
 ejection speeds of impacts, and its motion */
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -136,6 +137,45 @@ TEST(Dust, RateFallsWithSpeedAndSlip) {
 
 /* the same dust however the run is cut into output times, shown in any
 order, and no dust before it is raised */
+/* the tread lets go of the soil at the speed of its surface over the
+ground, omega r with the slip (Dust::ReleaseSpeed), and the wake lifts the
+fine dust with the hub's speed: a wheel's dust rises higher the faster it
+goes and the more its tread slips, with no bound */
+static float Highest(shift::gui::DustWheel wheel, float speed) {
+  shift::gui::Dust dust;
+  dust.Clear();
+  std::vector<shift::gui::DustParcel> parcels;
+  float top = 0.f;
+  for(int k = 0; k <= 40; k++) {
+    const double t = 0.025 * k;
+    wheel.position = ksl_vec3f(float(speed * t), 0.f, 0.f);
+    dust.AddWheel(0, t, wheel);
+    if(k > 0) {
+      dust.At(t, parcels);
+      for(const auto& p : parcels) {
+        top = std::max(top, -p.position[2]); /* z down */
+      }
+    }
+  }
+  return top;
+}
+
+TEST(Dust, ThrowsHigherFasterAndSlipping) {
+  /* rolling, the tread's surface goes at the hub's speed; spinning, faster
+  by the slip */
+  EXPECT_FLOAT_EQ(shift::gui::Dust::ReleaseSpeed(RollingWheel(5.f, 0.f)),
+                  5.f);
+  EXPECT_FLOAT_EQ(shift::gui::Dust::ReleaseSpeed(RollingWheel(1.4f, 1.5f)),
+                  2.9f);
+  const float walking = Highest(RollingWheel(1.4f, 1.5f), 1.4f);
+  const float fast = Highest(RollingWheel(20.f, 1.f), 20.f);
+  EXPECT_GT(walking, 0.f);
+  EXPECT_GT(fast, 2.f * walking);
+  /* the same speed, slipping more */
+  EXPECT_GT(Highest(RollingWheel(8.f, 6.f), 8.f),
+            Highest(RollingWheel(8.f, 0.5f), 8.f));
+}
+
 TEST(Dust, ShownInAnyOrder) {
   shift::gui::Dust coarse, fine;
   coarse.Clear();
@@ -162,8 +202,9 @@ TEST(Dust, ShownInAnyOrder) {
     EXPECT_EQ(a[k].position[0], b[k].position[0]);
     EXPECT_EQ(a[k].extinction, b[k].extinction);
     EXPECT_TRUE(std::isfinite(a[k].extinction) && a[k].sigma > 0.f);
-    /* up is -z */
-    EXPECT_LT(a[k].position[2], 2.f * a[k].sigma);
+    /* up is -z; a thrown parcel back on the ground fades out within 0.15 m
+    and its spread below it (Dust::Parcel) */
+    EXPECT_LT(a[k].position[2], 0.15f + 2.f * a[k].sigma);
   }
   /* parcels left out as the dust spreads leave its amount the same */
   const double at_stop = Extinction(a);
