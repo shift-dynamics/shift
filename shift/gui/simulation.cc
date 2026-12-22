@@ -2690,14 +2690,13 @@ bool shift::gui::Simulation::InLiquid(const ksl_vec3_t& point) const {
     }
     const SceneParticles& liquid = scene_.particles[size_t(view.particles)];
     const double spacing = view.fluid->get_settings().spacing;
-    /* under the still water's level, or on its bank up to kWetBank above
-    it, where the ground is wet (the liquid moving over the box of the
+    /* under the still water's level (the liquid moving over the box of the
     particles has about the same level) */
     if(liquid.still && point.x >= liquid.still_extent[0] &&
        point.x <= liquid.still_extent[1] &&
        point.y >= liquid.still_extent[2] &&
        point.y <= liquid.still_extent[3] &&
-       point.z > double(liquid.still_level) - kWetBank) {
+       point.z > double(liquid.still_level)) {
       return true;
     }
     /* near a particle: those under it lie a spacing or so above the ground,
@@ -2833,7 +2832,7 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       }
       if(wheel.contact) {
         wheel.ground = GroundAt(contact);
-        wheel.wet = InLiquid(contact);
+        wheel.wet = wheel.ground.wet || InLiquid(contact);
       }
       if(row >= 0) {
         if(size_t(row) < tire.recorded_tread_water.size()) {
@@ -2951,6 +2950,10 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       impact.work = float(share * work);
       impact.velocity = to_float(striking);
       impact.ground = GroundAt(point);
+      /* soil pressed down under the water or wet raises none */
+      if(impact.ground.wet || InLiquid(point)) {
+        continue;
+      }
       dust_.AddImpact(t0, t, impact);
     }
   }

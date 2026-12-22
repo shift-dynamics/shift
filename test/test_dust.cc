@@ -38,12 +38,17 @@ TEST(Dust, Grounds) {
   shift::gui::DustGround ground;
   EXPECT_TRUE(shift::gui::DustGround::Find("Wet_Gravel", ground));
   EXPECT_EQ(ground.silt, 0.f);
+  EXPECT_TRUE(ground.wet);
+  EXPECT_TRUE(shift::gui::DustGround::Find("mud", ground));
+  EXPECT_TRUE(ground.wet);
   EXPECT_TRUE(shift::gui::DustGround::Find("asphalt.jpg", ground));
   EXPECT_EQ(ground.silt, 0.f);
+  EXPECT_FALSE(ground.wet);
   EXPECT_TRUE(shift::gui::DustGround::Find("dry_sand", ground));
   const float sand = ground.silt;
   EXPECT_TRUE(shift::gui::DustGround::Find("sandy_loam", ground));
   EXPECT_GT(ground.silt, sand);
+  EXPECT_FALSE(ground.wet);
   EXPECT_FALSE(shift::gui::DustGround::Find("checkerboard", ground));
 }
 

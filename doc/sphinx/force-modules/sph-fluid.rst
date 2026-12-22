@@ -217,12 +217,13 @@ that the surface reaches the walls and the corners between them. The *Section* b
 cuts the liquid as it cuts solids. A pattern behind the water, such as the
 grid on the tank of the example, shows the refraction.
 
-A tire whose contact is in the liquid (within two spacings of a particle),
-or on its bank less than 0.25 m above the still water's level, where the
-ground is wet, raises no dust (``--dust``). Leaving the liquid, a tire
+A tire whose contact is in the liquid (within two spacings of a particle,
+or under the still water's level), or on ground whose surface material is
+wet (its name or label says wet or mud), raises no dust (``--dust``), nor
+does soil a body presses down there. Leaving the liquid, a tire
 whose wheel a wetness sensor tracks raises the share :math:`1 - w` of its
 dust, :math:`w` the water on its tread (``<wheel>_tread_wetness``); any
-other raises none for the next 10 m it rolls, its dust then rising to the
+other, leaving the liquid or the wet ground, raises none for the next 10 m it rolls, its dust then rising to the
 full over another 10 m as the tread dries.
 
 A wetness sensor (:ref:`sensors`) tracks where the liquid and its spray

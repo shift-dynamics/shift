@@ -29,6 +29,9 @@ struct DustGround {
   float density = 1600.f; /*!< of the soil as it lies, kg/m^3 */
   /*! depth of the loose stones and soil on top that a tread throws (m) */
   float loose = 0.f;
+  /*! wet ground, whose name says so (wet, mud, water): it raises no dust,
+   * and a tire leaves it with a wet tread (DustWheel::wet) */
+  bool wet = false;
 
   /*! \brief the single-scattering albedo of the fine dust of a ground of
    * the reflectance \p r (per channel)

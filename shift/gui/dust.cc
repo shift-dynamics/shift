@@ -57,6 +57,7 @@ bool DustGround::Find(const std::string& name, DustGround& ground) {
     ksl_vec3f_t reflectance;
     float density;
     float loose;
+    bool wet;
   };
   /* the first word found counts. The silt of gravel and of loam and dirt is
   the mean of the EPA's samples of quarries' haul roads and of construction
@@ -65,24 +66,25 @@ bool DustGround::Find(const std::string& name, DustGround& ground) {
   depth, a millimetre of gravel or sand and less of firmer soil, is an
   estimate */
   static const Known known[] = {
-    {"wet", 0.f, {}, 1900.f, 0.f},
-    {"mud", 0.f, {}, 1900.f, 0.f},
-    {"asphalt", 0.f, {}, 2300.f, 0.f},
-    {"concrete", 0.f, {}, 2300.f, 0.f},
-    {"pave", 0.f, {}, 2300.f, 0.f},
-    {"grass", 0.f, {}, 1500.f, 0.f},
-    {"water", 0.f, {}, 1000.f, 0.f},
-    {"rock", 0.f, {}, 2600.f, 0.f},
-    {"snow", 6.f, {{0.90f, 0.92f, 0.95f}}, 300.f, 1e-3f},
-    {"gravel", Dust::kGravelSilt, {{0.29f, 0.22f, 0.15f}}, 1700.f, 1e-3f},
-    {"lunar", 20.f, {{0.12f, 0.115f, 0.11f}}, 1500.f, 0.5e-3f},
-    {"sand", 2.5f, {{0.45f, 0.36f, 0.24f}}, 1600.f, 1e-3f},
-    {"loam", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f},
-    {"clay", 12.f, {{0.33f, 0.20f, 0.12f}}, 1500.f, 0.3e-3f},
-    {"dirt", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f},
-    {"soil", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f},
-    {"ground", 4.f, {{0.25f, 0.18f, 0.12f}}, 1400.f, 0.3e-3f},
-    {"forest", 4.f, {{0.25f, 0.18f, 0.12f}}, 1400.f, 0.3e-3f},
+    {"wet", 0.f, {}, 1900.f, 0.f, true},
+    {"mud", 0.f, {}, 1900.f, 0.f, true},
+    {"asphalt", 0.f, {}, 2300.f, 0.f, false},
+    {"concrete", 0.f, {}, 2300.f, 0.f, false},
+    {"pave", 0.f, {}, 2300.f, 0.f, false},
+    {"grass", 0.f, {}, 1500.f, 0.f, false},
+    {"water", 0.f, {}, 1000.f, 0.f, true},
+    {"rock", 0.f, {}, 2600.f, 0.f, false},
+    {"snow", 6.f, {{0.90f, 0.92f, 0.95f}}, 300.f, 1e-3f, false},
+    {"gravel", Dust::kGravelSilt, {{0.29f, 0.22f, 0.15f}}, 1700.f, 1e-3f,
+     false},
+    {"lunar", 20.f, {{0.12f, 0.115f, 0.11f}}, 1500.f, 0.5e-3f, false},
+    {"sand", 2.5f, {{0.45f, 0.36f, 0.24f}}, 1600.f, 1e-3f, false},
+    {"loam", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f, false},
+    {"clay", 12.f, {{0.33f, 0.20f, 0.12f}}, 1500.f, 0.3e-3f, false},
+    {"dirt", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f, false},
+    {"soil", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f, false},
+    {"ground", 4.f, {{0.25f, 0.18f, 0.12f}}, 1400.f, 0.3e-3f, false},
+    {"forest", 4.f, {{0.25f, 0.18f, 0.12f}}, 1400.f, 0.3e-3f, false},
   };
   /* "sandy_loam" is a loam */
   const bool loam = lower.find("loam") != std::string::npos;
@@ -96,6 +98,7 @@ bool DustGround::Find(const std::string& name, DustGround& ground) {
       ground.color = Albedo(k.reflectance);
       ground.density = k.density;
       ground.loose = k.loose;
+      ground.wet = k.wet;
       return true;
     }
   }
