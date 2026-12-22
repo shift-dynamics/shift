@@ -3006,6 +3006,7 @@ void shift::gui::Workspace::ApplyStresses() {
       stresses[size_t(body)] = flex_stress_bodies_.count(name) > 0;
     }
   }
+  viewport_->set_flex_stress_bodies(stresses);
   simulation_.set_flex_stresses(std::move(stresses),
                                 settings_.is_stress_range_automatic(),
                                 settings_.get_stress_minimum(),

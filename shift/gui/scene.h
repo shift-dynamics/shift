@@ -203,6 +203,10 @@ struct SceneMesh {
   std::vector<float> flex_stress_basis;
   /*! of a deformable mesh: the point FlexUpdate::rotation turns about */
   ksl_vec3f_t flex_centroid = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! of a mesh drawn on a flexible body (not its meshed solid), deformed
+   * with the body's surface: the body, by index into the poses; it is not
+   * drawn while the body's stresses are. -1 for other meshes */
+  int flex_visual_body = -1;
 };
 
 /*! \brief an elevation map terrain for the tessellation shaders: its

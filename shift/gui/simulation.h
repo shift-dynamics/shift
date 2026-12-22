@@ -336,6 +336,8 @@ private:
     int body = 0; /*!< in bodies_ */
     int mesh = 0;
     std::vector<int> vertex_point; /*!< the point of each vertex */
+    /*! the body's other meshes, deformed with it (AddFlexVisuals) */
+    std::vector<int> visual_meshes;
     std::vector<double> eta;       /*!< the elastic coordinates shown */
     /*! the rigid motion that fits each elastic coordinate's shape best
      * over the mesh's nodes (least squares, equal weights): a translation
@@ -377,6 +379,10 @@ private:
   /*! \brief the views of the flexible bodies (in LoadModel) */
   void AddFlexViews();
   /*! \brief the views of the ANCF cables, after AddFlexViews */
+  /*! \brief the meshes drawn on flexible bodies built from a mesh
+   * (visuals: the body and Scene::meshes index of each), deformed with
+   * them: SceneMesh::flex_visual */
+  void AddFlexVisuals(const std::vector<std::pair<int, int>>& visuals);
   void AddCableViews();
   /*! \brief the view of an ANCF shell, body \p body: its two faces, at
    * half its thickness either side of its mid-surface, subdivided within

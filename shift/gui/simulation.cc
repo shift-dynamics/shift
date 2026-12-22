@@ -1686,6 +1686,8 @@ void shift::gui::Simulation::LoadModel(
   std::vector<std::vector<int>> mesh_bodies;
   std::map<const shift::core::geometry::Base*, std::vector<int>>
     geometry_meshes; // for the lights that geometries glow with
+  /* the body and the mesh of each mesh drawn on a flexible body */
+  std::vector<std::pair<int, int>> flex_visuals;
   for(size_t i = 0; i < bodies_.size(); i++) {
     ReportLoad("Preparing the meshes for drawing", int(i), int(bodies_.size()));
     for(auto& geometry : bodies_[i]->get_geometry()) {
@@ -1698,6 +1700,24 @@ void shift::gui::Simulation::LoadModel(
       auto flex = dynamic_cast<const shift::core::body::Flex*>(bodies_[i]);
       if(flex && flex->builds_model() &&
          flex->get_fe_geometry() == mesh->get_name()) {
+        continue;
+      }
+      /* any other mesh of a flexible body built from a mesh is its own,
+      deformed with the body (AddFlexVisuals), not shared */
+      if(flex && flex->builds_model() && !flex->get_mesh_boundary().empty()) {
+        textures.AddEmbedded(mesh->get_asset()->embedded_textures);
+        std::vector<int> own;
+        for(const auto& data : mesh->get_mesh_data()) {
+          if(data.faces.empty()) {
+            continue;
+          }
+          own.push_back(static_cast<int>(scene_.meshes.size()));
+          flex_visuals.emplace_back(static_cast<int>(i), own.back());
+          scene_.meshes.push_back(
+            MakeSceneMesh(data, mesh->get_material_data(), textures));
+          mesh_bodies.push_back({static_cast<int>(i)});
+        }
+        geometry_meshes[geometry.get()] = own;
         continue;
       }
       auto [it, inserted] = asset_meshes.try_emplace(mesh->get_asset());
@@ -1816,6 +1836,7 @@ void shift::gui::Simulation::LoadModel(
   }
   ReportLoad("Preparing the flexible bodies for drawing");
   AddFlexViews();
+  AddFlexVisuals(flex_visuals);
   AddCableViews();
   /* CAD geometry: one SceneCad per file read (geometry::Cad::get_asset),
   scale, color and opacity, drawn once per body */
@@ -3325,6 +3346,43 @@ static ksl_vec3_t RingOffset(const shift::core::body::Ancf& cable, double c,
   return out;
 }
 
+void shift::gui::Simulation::AddFlexVisuals(
+  const std::vector<std::pair<int, int>>& visuals) {
+  for(const auto& [body, m] : visuals) {
+    FlexView* view = nullptr;
+    for(auto& v : flex_views_) {
+      if(v.body == body) {
+        view = &v;
+      }
+    }
+    SceneMesh& mesh = scene_.meshes[size_t(m)];
+    if(!view || mesh.vertices.empty()) {
+      continue; // drawn rigid
+    }
+    ReportLoad("Flexible body '" + view->flex->get_name() +
+               "': fitting its drawn meshes to its deformation");
+    /* the shapes at each vertex: those of the closest point of the mesh's
+    surface, as at a sample of its CAD */
+    SceneCad points;
+    points.sample_points.reserve(4 * mesh.vertices.size());
+    for(const Vertex& vertex : mesh.vertices) {
+      points.sample_points.insert(points.sample_points.end(),
+                                  {vertex.position[0], vertex.position[1],
+                                   vertex.position[2], 0.f});
+    }
+    FlexSampleBasis(*view->flex, {}, points);
+    const SceneMesh& surface = scene_.meshes[size_t(view->mesh)];
+    mesh.deformable = true;
+    mesh.flex_visual_body = body;
+    mesh.flex_columns = surface.flex_columns;
+    mesh.flex_centroid = surface.flex_centroid;
+    mesh.flex_basis = std::move(points.sample_basis);
+    /* the levels of detail would be drawn undeformed */
+    mesh.lods.clear();
+    view->visual_meshes.push_back(m);
+  }
+}
+
 void shift::gui::Simulation::AddCableViews() {
   /* rings per element and vertices around a ring */
   const unsigned int per_element = 8;
@@ -4001,6 +4059,15 @@ void shift::gui::Simulation::TakeFlexUpdates(std::vector<FlexUpdate>& updates,
       view.peak_sent = 0;
     }
     FlexPeakSamples(view, update);
+    /* the meshes drawn on the body: the same deformation, no stress */
+    for(int m : view.visual_meshes) {
+      FlexUpdate visual;
+      visual.mesh = m;
+      visual.coefficients = update.coefficients;
+      visual.translation = update.translation;
+      visual.rotation = update.rotation;
+      updates.push_back(std::move(visual));
+    }
     updates.push_back(std::move(update));
   }
 }

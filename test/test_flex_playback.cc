@@ -24,7 +24,8 @@ the mesh's surface around them. */
 
 #if SHIFT_HAVE_FEA && SHIFT_HAVE_STEP
 
-static std::string WritePlate(double time_step = 0.001) {
+static std::string WritePlate(double time_step = 0.001,
+                              const std::string& extra_geometry = "") {
   const std::string path = testing::TempDir() + "/flex_playback.json";
   std::ofstream file(path);
   file << R"({"model_parameters": {"version": "0.2",
@@ -42,7 +43,8 @@ static std::string WritePlate(double time_step = 0.001) {
         "fe_geometry": "solid", "element_size": 0.02,
         "frames": [{"name": "pin", "T": [0, 0, 0.01]}],
         "geometry": [{"name": "solid", "type": "cad",
-                      "filename": "plate_hole.step"}]}],
+                      "filename": "plate_hole.step"})" << extra_geometry
+       << R"(]}],
       "joints": [{"name": "hinge", "type": "revolute",
                   "parent": [["fixed"], "origin"],
                   "child": [["plate"], "pin"], "axis": [0, 0, 1]}]}]})";
@@ -288,6 +290,114 @@ TEST(FlexPlayback, DrawsTheDeformedMeshSurface) {
 
 /* the principal stresses in closed form: of R diag(300, 100, -200) R^T,
 and of a tensor with a repeated one */
+/* a mesh drawn on the flexible body besides its meshed solid: deformed as
+the surface, each vertex with the shapes of the surface's nearest point, by
+the same updates, without the stress */
+TEST(FlexPlayback, DrawsTheBodysOtherMeshesDeformed) {
+  /* a triangle at three vertices of the meshed surface: that which moves
+  the most, far from the pin, and the next two */
+  std::vector<shift::gui::Vertex> corners;
+  {
+    shift::gui::Simulation plain;
+    plain.Load(WritePlate());
+    std::vector<shift::gui::FlexUpdate> updates;
+    plain.TakeFlexUpdates(updates, true);
+    ASSERT_EQ(updates.size(), 1u);
+    const auto& mesh = plain.get_scene().meshes[size_t(updates[0].mesh)];
+    const auto moved = Deformed(plain.get_scene(), updates[0]);
+    size_t most = 0;
+    double farthest = -1.0;
+    for(size_t v = 0; v + 2 < mesh.vertices.size(); v++) {
+      double d2 = 0.0;
+      for(int c = 0; c < 3; c++) {
+        const double d = moved[v].position[c] - mesh.vertices[v].position[c];
+        d2 += d * d;
+      }
+      if(d2 > farthest) {
+        farthest = d2;
+        most = v;
+      }
+    }
+    for(size_t v = most; v < most + 3; v++) {
+      corners.push_back(mesh.vertices[v]);
+    }
+  }
+  ASSERT_EQ(corners.size(), 3u);
+  const std::string obj = testing::TempDir() + "/flex_playback_dress.obj";
+  {
+    std::ofstream file(obj);
+    file.precision(9);
+    for(const auto& c : corners) {
+      file << "v " << c.position[0] << " " << c.position[1] << " "
+           << c.position[2] << "\n";
+    }
+    file << "f 1 2 3\n";
+  }
+  shift::gui::Simulation simulation;
+  simulation.Load(WritePlate(0.001, R"(, {"name": "dress", "type": "mesh",
+                      "filename": [")" + obj + R"("]})"));
+  const shift::gui::Scene& scene = simulation.get_scene();
+  int surface = -1, dress = -1;
+  for(size_t m = 0; m < scene.meshes.size(); m++) {
+    if(scene.meshes[m].flex_visual_body >= 0) {
+      dress = int(m);
+    } else if(scene.meshes[m].deformable) {
+      surface = int(m);
+    }
+  }
+  ASSERT_GE(surface, 0);
+  ASSERT_GE(dress, 0);
+  const shift::gui::SceneMesh& mesh = scene.meshes[size_t(dress)];
+  EXPECT_TRUE(mesh.deformable);
+  EXPECT_EQ(mesh.flex_columns, scene.meshes[size_t(surface)].flex_columns);
+  ASSERT_EQ(mesh.flex_basis.size(),
+            3 * mesh.flex_columns * mesh.vertices.size());
+
+  std::vector<shift::gui::FlexUpdate> updates;
+  simulation.TakeFlexUpdates(updates, true);
+  ASSERT_EQ(updates.size(), 2u);
+  const shift::gui::FlexUpdate* of_surface = nullptr;
+  const shift::gui::FlexUpdate* of_dress = nullptr;
+  for(const auto& u : updates) {
+    (u.mesh == dress ? of_dress : of_surface) = &u;
+  }
+  ASSERT_TRUE(of_surface && of_dress);
+  EXPECT_EQ(of_dress->coefficients, of_surface->coefficients);
+  EXPECT_EQ(of_dress->stress, shift::gui::FlexUpdate::Stress::kNone);
+  /* each corner, at a vertex of the surface, moves with it */
+  const auto moved = Deformed(scene, *of_dress);
+  const auto& surface_mesh = scene.meshes[size_t(surface)];
+  const auto surface_moved = Deformed(scene, *of_surface);
+  /* within a fiftieth of the surface's largest motion: a corner on a curved
+  face lies off the flat triangle the shapes are interpolated over */
+  const double surface_largest = LargestMove(surface_moved, surface_mesh.vertices);
+  int matched = 0;
+  for(size_t k = 0; k < 3; k++) {
+    for(size_t v = 0; v < surface_mesh.vertices.size(); v++) {
+      double d2 = 0.0;
+      for(int c = 0; c < 3; c++) {
+        const double d = surface_mesh.vertices[v].position[c] -
+                         mesh.vertices[k].position[c];
+        d2 += d * d;
+      }
+      if(d2 < 1e-12) {
+        for(int c = 0; c < 3; c++) {
+          const double d0 =
+            surface_moved[v].position[c] - surface_mesh.vertices[v].position[c];
+          const double d = moved[k].position[c] - mesh.vertices[k].position[c];
+          EXPECT_NEAR(d, d0, 0.02 * surface_largest);
+        }
+        matched++;
+        break;
+      }
+    }
+  }
+  EXPECT_EQ(matched, 3);
+  EXPECT_GT(surface_largest, 0.0);
+  EXPECT_GT(LargestMove(moved, mesh.vertices), 0.0);
+  std::remove(obj.c_str());
+}
+
 TEST(FlexStress, PrincipalStresses) {
   const double r[3][3] = {{2.0 / 3, -1.0 / 3, 2.0 / 3},
                           {2.0 / 3, 2.0 / 3, -1.0 / 3},
