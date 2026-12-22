@@ -150,6 +150,27 @@ surface are left out, so a fill box over a whole river holds water only in
 its channel. The surface is the terrain's along the inertial :math:`z`
 axis, the terrain level or nearly so.
 
+Where an SCM terrain lies in the box, such as an ``scm`` region of the
+terrain (see :doc:`../model-file/model-file`), the markers follow its
+surface as bodies deform it, so that the liquid flows into their ruts and
+over the rims and none leaks under them. After each accepted step, the columns whose centres lie
+within a node spacing of the nodes that changed are found; before the
+particles next move, each column's markers are placed under its surface
+again by the change :math:`\Delta z_s` at its centre, keeping their number,
+
+.. math::
+
+   z_k \leftarrow z_k + \Delta z_s .
+
+Where the surface rose (:math:`\Delta z_s < 0`, :math:`z` down), the rim
+of a rut, a particle of the column less than half a spacing above the new
+surface is lifted to half a spacing above it, its speed into the surface
+stopped, as the soil rising under it would lift it. On the GPU, the
+positions, ids and kinds of the particles are read and the positions
+written back (and the velocities where a column rose), at the steps the
+surface changes. A viewer playing a log back draws the markers where they
+were at the start.
+
 A stretch of a river is simulated in a box whose bed runs on past it, up
 and down stream. ``walls`` (with ``top``) closes the box: fixed markers on
 the columns of the lattice continued ``marker_layers`` rows outside each
