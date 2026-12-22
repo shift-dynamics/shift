@@ -1020,10 +1020,6 @@ void shift::gui::Workspace::set_liquid_smoothing(double factor) {
   viewport_->set_liquid_smoothing(float(factor));
 }
 
-void shift::gui::Workspace::set_drying_scale(double factor) {
-  viewport_->set_drying_scale(float(factor));
-}
-
 void shift::gui::Workspace::set_particle_speed_colors(double full_speed,
                                                       double least_opacity,
                                                       double rest_speed) {

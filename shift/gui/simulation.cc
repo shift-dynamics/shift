@@ -1,4 +1,6 @@
 #include "shift/gui/simulation.h"
+
+#include "shift/core/sensor/wetness.h"
 #include "shift/gui/terrain_tree.h"
 
 #include "shift/core/body/ancf.h"
@@ -1591,6 +1593,7 @@ void shift::gui::Simulation::Unload() {
   JoinWorker();
   scm_views_.clear();
   sph_views_.clear();
+  wet_views_.clear();
   terrain_indices_.clear();
   particles_indices_.clear();
   dem_views_.clear();
@@ -1971,6 +1974,8 @@ void shift::gui::Simulation::LoadModel(
       sph_views_.push_back(std::move(view));
     }
   }
+  /* the grids of the wetness sensors */
+  AddWetViews();
   /* lights, on the bodies of their frames */
   for(auto light : context_->get_active_lights()) {
     AddLight(*light, bodies_, scene_, light_sources_);
@@ -2162,6 +2167,7 @@ void shift::gui::Simulation::Observe(double time,
       }
     }
   }
+  RecordWetness(knot);
   if(knot) {
     const size_t k = times_.size() - 1;
     RaiseDust(times_[k > 0 ? k - 1 : 0], time, y.data(), knot_deltas_[k]);
@@ -2232,6 +2238,23 @@ void shift::gui::Simulation::ClearResults() {
   for(auto& view : scm_views_) {
     view.base = view.worker = view.shown;
   }
+  /* the wetness from dry */
+  wet_deltas_.clear();
+  knot_wet_deltas_.clear();
+  wet_clocks_.clear();
+  wet_base_ = 0;
+  for(size_t c = 0; c < wet_shown_.size(); c += 2) {
+    wet_shown_[c] = 0.f;
+    wet_shown_[c + 1] = -shift::core::sensor::Wetness::kWetNow;
+  }
+  std::fill(wet_clocks_shown_.begin(), wet_clocks_shown_.end(), 0.f);
+  for(auto& view : wet_views_) {
+    for(size_t c = 0; c < view.worker.size(); c += 2) {
+      view.worker[c] = 0.f;
+      view.worker[c + 1] = -shift::core::sensor::Wetness::kWetNow;
+    }
+  }
+  wet_changed_ = true;
   for(auto& view : sph_views_) {
     view.knots.clear();
     view.knot_boundaries.clear();
@@ -2361,6 +2384,10 @@ void shift::gui::Simulation::ShowTime(double t) {
         ShowLevels(knot_end(i1), 0, 0, 0.0);
       }
     }
+    // the wetness: the cells of the knot at or before t
+    if(!wet_views_.empty()) {
+      ShowWetness(p >= 1.0 ? i1 : i0, i0, i1, p);
+    }
     InterpolateParticles(i0, i1, p);
   }
   shown_time_ = t;
@@ -2438,6 +2465,23 @@ void shift::gui::Simulation::StartDust() {
          tire->has_output(names[2])) {
         for(int c = 0; c < 3; c++) {
           dust_tire.forces[c] = tire->GetOutputAddress(names[c]);
+        }
+      }
+      /* the water on its tread, if a wetness sensor tracks its wheel */
+      for(auto sensor : context_->get_active_sensors()) {
+        auto wetness = dynamic_cast<shift::core::sensor::Wetness*>(sensor);
+        if(!wetness) {
+          continue;
+        }
+        for(const auto& grid : wetness->get_grids()) {
+          const std::string output = grid.name + "_tread_wetness";
+          if(grid.body == tire->get_wheel_body() && grid.wheel &&
+             wetness->has_output(output)) {
+            dust_tire.tread_water = wetness->GetOutputAddress(output);
+            dust_tire.tread_water_path =
+              "/sensors/" + wetness->FullyQualifiedName(wetness->get_name()) +
+              "/" + output;
+          }
         }
       }
       dust_tires_.push_back(dust_tire);
@@ -2790,6 +2834,13 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       if(wheel.contact) {
         wheel.ground = GroundAt(contact);
         wheel.wet = InLiquid(contact);
+      }
+      if(row >= 0) {
+        if(size_t(row) < tire.recorded_tread_water.size()) {
+          wheel.tread_water = float(tire.recorded_tread_water[size_t(row)]);
+        }
+      } else if(tire.tread_water) {
+        wheel.tread_water = float(*tire.tread_water);
       }
     }
     dust_.AddWheel(int(i), t, wheel);
@@ -4251,6 +4302,132 @@ void shift::gui::Simulation::ShowLevel(ScmView& view, int32_t index,
   }
 }
 
+void shift::gui::Simulation::AddWetViews() {
+  wet_views_.clear();
+  scene_.wet_grids.clear();
+  scene_.wet_slots.clear();
+  scene_.wet_cell_count = 0;
+  for(auto sensor : context_->get_active_sensors()) {
+    auto wetness = dynamic_cast<shift::core::sensor::Wetness*>(sensor);
+    if(!wetness) {
+      continue;
+    }
+    WetView view;
+    view.sensor = wetness;
+    view.first = scene_.wet_cell_count;
+    view.first_grid = int(scene_.wet_grids.size());
+    const int64_t slot_offset = int64_t(scene_.wet_slots.size());
+    for(const auto& slot : wetness->get_slots()) {
+      scene_.wet_slots.push_back(slot < 0 ? -1 : slot + view.first);
+    }
+    for(const auto& grid : wetness->get_grids()) {
+      SceneWetGrid scene_grid;
+      const auto found = std::find(bodies_.begin(), bodies_.end(), grid.body);
+      scene_grid.body =
+        found == bodies_.end() ? -1 : int(found - bodies_.begin());
+      for(int c = 0; c < 3; c++) {
+        scene_grid.origin[c] = float(grid.origin.at[c]);
+        scene_grid.dims[c] = grid.dims[size_t(c)];
+      }
+      scene_grid.first_slot = slot_offset + grid.first_slot;
+      scene_grid.cell_size = float(wetness->get_cell_size());
+      scene_grid.runoff_time = float(wetness->get_runoff_time());
+      scene_grid.evaporation_time = float(wetness->get_evaporation_time());
+      scene_.wet_grids.push_back(scene_grid);
+    }
+    scene_.wet_cell_count += wetness->get_cell_count();
+    view.worker.resize(2 * size_t(wetness->get_cell_count()));
+    for(size_t c = 0; c < view.worker.size(); c += 2) {
+      view.worker[c] = 0.f;
+      view.worker[c + 1] = -shift::core::sensor::Wetness::kWetNow;
+    }
+    wet_views_.push_back(std::move(view));
+  }
+  wet_shown_.assign(2 * size_t(scene_.wet_cell_count), 0.f);
+  for(size_t c = 0; c < wet_shown_.size(); c += 2) {
+    wet_shown_[c + 1] = -shift::core::sensor::Wetness::kWetNow;
+  }
+  wet_clocks_shown_.assign(scene_.wet_grids.size(), 0.f);
+  wet_base_ = 0;
+  wet_changed_ = true;
+}
+
+void shift::gui::Simulation::RecordWetness(bool knot) {
+  // worker thread, under the lock
+  if(wet_views_.empty()) {
+    return;
+  }
+  if(knot) {
+    knot_wet_deltas_.push_back(wet_deltas_.size());
+    wet_clocks_.resize(wet_clocks_.size() + scene_.wet_grids.size(), 0.f);
+  }
+  if(wet_clocks_.empty()) {
+    return;
+  }
+  float* clocks =
+    wet_clocks_.data() + wet_clocks_.size() - scene_.wet_grids.size();
+  for(auto& view : wet_views_) {
+    const auto& sensor_clocks = view.sensor->get_clocks();
+    for(size_t g = 0; g < sensor_clocks.size(); g++) {
+      clocks[size_t(view.first_grid) + g] = float(sensor_clocks[g]);
+    }
+    for(const auto& change : view.sensor->get_output_changes()) {
+      float* state = view.worker.data() + 2 * size_t(change.cell);
+      if(state[0] == change.soak && state[1] == change.wet_time) {
+        continue;
+      }
+      wet_deltas_.push_back({view.first + change.cell,
+                             {state[0], state[1]},
+                             {change.soak, change.wet_time}});
+      state[0] = change.soak;
+      state[1] = change.wet_time;
+    }
+  }
+}
+
+void shift::gui::Simulation::ShowWetness(size_t k, size_t i0, size_t i1,
+                                         double p) {
+  if(knot_wet_deltas_.empty()) {
+    return;
+  }
+  k = std::min(k, knot_wet_deltas_.size() - 1);
+  const size_t base = k + 1 < knot_wet_deltas_.size()
+                        ? knot_wet_deltas_[k + 1]
+                        : wet_deltas_.size();
+  for(; wet_base_ < base; wet_base_++) {
+    const WetDelta& d = wet_deltas_[wet_base_];
+    wet_shown_[2 * size_t(d.cell)] = d.after[0];
+    wet_shown_[2 * size_t(d.cell) + 1] = d.after[1];
+    wet_changed_ = true;
+  }
+  for(; wet_base_ > base; wet_base_--) {
+    const WetDelta& d = wet_deltas_[wet_base_ - 1];
+    wet_shown_[2 * size_t(d.cell)] = d.before[0];
+    wet_shown_[2 * size_t(d.cell) + 1] = d.before[1];
+    wet_changed_ = true;
+  }
+  const size_t n = scene_.wet_grids.size();
+  if(wet_clocks_.size() >= (std::max(i0, i1) + 1) * n) {
+    for(size_t g = 0; g < n; g++) {
+      const float a = wet_clocks_[i0 * n + g];
+      const float b = wet_clocks_[i1 * n + g];
+      wet_clocks_shown_[g] = a + float(p) * (b - a);
+    }
+  }
+}
+
+bool shift::gui::Simulation::TakeWetnessUpdate(std::vector<float>& cells,
+                                               std::vector<float>& clocks,
+                                               bool all) {
+  clocks = wet_clocks_shown_;
+  if(!wet_changed_ && !all) {
+    return false;
+  }
+  cells = wet_shown_;
+  wet_changed_ = false;
+  return true;
+}
+
 void shift::gui::Simulation::ShowLevels(size_t base, size_t partial_begin,
                                         size_t partial_end, double p) {
   // the deltas shown in part before go back to their base levels
@@ -4880,6 +5057,62 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       }
     }
 
+    /* the changes of the wetness sensors' cells, row by row; a log without
+    them shows the bodies dry */
+    struct WetRows {
+      std::vector<int64_t> starts;
+      std::vector<int32_t> indices;
+      std::vector<float> soaks;
+      std::vector<float> wet_times;
+      std::vector<double> clocks; /*!< rows x grids */
+    };
+    std::vector<WetRows> wet_rows(wet_views_.size());
+    for(size_t v = 0; v < wet_views_.size(); v++) {
+      const WetView& view = wet_views_[v];
+      const std::string path =
+        "/wetness/" + view.sensor->FullyQualifiedName(view.sensor->get_name());
+      if(!file.nameExists("/wetness") || !file.nameExists(path)) {
+        SHIFT_WARNING("Log " + filename + ": it has no " + path +
+                      "; the bodies are shown dry");
+        continue;
+      }
+      H5::Group group = file.openGroup(path);
+      int64_t cells = 0;
+      group.openAttribute("cell_count")
+        .read(H5::PredType::NATIVE_INT64, &cells);
+      if(cells != view.sensor->get_cell_count()) {
+        throw shift::core::Exception(error_prefix + path +
+                                     " does not match the cells of the "
+                                     "model");
+      }
+      WetRows& w = wet_rows[v];
+      H5::DataSet starts = group.openDataSet("row_start");
+      H5::DataSet indices = group.openDataSet("index");
+      H5::DataSet soaks = group.openDataSet("soak");
+      H5::DataSet wet_times = group.openDataSet("wet_time");
+      H5::DataSet clocks = group.openDataSet("clock");
+      w.starts.resize(Rows(starts));
+      w.indices.resize(Rows(indices));
+      w.soaks.resize(Rows(soaks));
+      w.wet_times.resize(Rows(wet_times));
+      const size_t grids = view.sensor->get_grids().size();
+      w.clocks.resize(Rows(clocks) * grids);
+      if(w.starts.size() < rows || w.soaks.size() != w.indices.size() ||
+         w.wet_times.size() != w.indices.size() ||
+         w.clocks.size() < rows * grids) {
+        throw shift::core::Exception(error_prefix + path + " is incomplete");
+      }
+      starts.read(w.starts.data(), H5::PredType::NATIVE_INT64);
+      if(!w.indices.empty()) {
+        indices.read(w.indices.data(), H5::PredType::NATIVE_INT32);
+        soaks.read(w.soaks.data(), H5::PredType::NATIVE_FLOAT);
+        wet_times.read(w.wet_times.data(), H5::PredType::NATIVE_FLOAT);
+      }
+      if(!w.clocks.empty()) {
+        clocks.read(w.clocks.data(), H5::PredType::NATIVE_DOUBLE);
+      }
+    }
+
     /* the outputs of the readouts' sources, each a dataset
     /<kind>/<component>/<output> of a row each; empty for the time, NaN
     (an em dash) for one the log did not record */
@@ -5099,6 +5332,18 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
           tire.recorded[c].clear();
         }
       }
+      tire.recorded_tread_water.clear();
+      const std::string& wet_path = tire.tread_water_path;
+      if(!wet_path.empty()) {
+        const std::string wet_group = wet_path.substr(0, wet_path.rfind('/'));
+        if(file.nameExists("/sensors") && file.nameExists(wet_group) &&
+           file.nameExists(wet_path)) {
+          H5::DataSet dataset = file.openDataSet(wet_path);
+          tire.recorded_tread_water.resize(Rows(dataset));
+          dataset.read(tire.recorded_tread_water.data(),
+                       H5::PredType::NATIVE_DOUBLE);
+        }
+      }
     }
     std::lock_guard<std::mutex> lock(mutex_);
     for(size_t r = 0; r < rows; r++) {
@@ -5188,6 +5433,44 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
           if(level != after) {
             deltas_.push_back({int32_t(v), index, level, after});
             level = after;
+          }
+        }
+      }
+      if(!wet_views_.empty()) {
+        knot_wet_deltas_.push_back(wet_deltas_.size());
+        wet_clocks_.resize(wet_clocks_.size() + scene_.wet_grids.size(), 0.f);
+        float* clocks =
+          wet_clocks_.data() + wet_clocks_.size() - scene_.wet_grids.size();
+        for(size_t v = 0; v < wet_views_.size(); v++) {
+          WetView& view = wet_views_[v];
+          const WetRows& w = wet_rows[v];
+          if(w.starts.empty()) {
+            continue;
+          }
+          const size_t grids = view.sensor->get_grids().size();
+          for(size_t g = 0; g < grids; g++) {
+            clocks[size_t(view.first_grid) + g] = float(w.clocks[r * grids + g]);
+          }
+          const int64_t end = r + 1 < w.starts.size()
+                                ? w.starts[r + 1]
+                                : int64_t(w.indices.size());
+          for(int64_t c = w.starts[r]; c < end; c++) {
+            const int32_t cell = w.indices[size_t(c)];
+            if(cell < 0 || cell >= view.sensor->get_cell_count()) {
+              throw shift::core::Exception(error_prefix +
+                                           "a cell of /wetness is beyond "
+                                           "the grids");
+            }
+            float* state = view.worker.data() + 2 * size_t(cell);
+            const float soak = w.soaks[size_t(c)];
+            const float wet_time = w.wet_times[size_t(c)];
+            if(state[0] != soak || state[1] != wet_time) {
+              wet_deltas_.push_back({view.first + cell,
+                                     {state[0], state[1]},
+                                     {soak, wet_time}});
+              state[0] = soak;
+              state[1] = wet_time;
+            }
           }
         }
       }

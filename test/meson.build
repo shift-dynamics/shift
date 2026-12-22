@@ -143,7 +143,7 @@ if not is_disabler(shift_gui_dep)
                    'test_ocean_waves.cc', 'test_flex_playback.cc',
                    'test_sparse_terrain_scene.cc', 'test_terrain_tree.cc',
                    'test_flex_gpu.cc', 'test_sound_tracks.cc',
-                   'test_liquid_field.cc', 'test_wet_surfaces.cc',
+                   'test_liquid_field.cc', 'test_wetness.cc',
                    'fluid/test_sph_fluid_playback.cc']
   test_deps += [shift_gui_dep]
 endif

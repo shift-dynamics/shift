@@ -68,6 +68,12 @@ struct DustWheel {
   /*! the contact is in a liquid, or on ground under it: the tire raises
    * no dust, nor for a way after it leaves (Dust::Dryness) */
   bool wet = false;
+  /*! the water on the tread (0 dry to 1 just out of a liquid) as a wetness
+   * sensor tracks it (shift::core::sensor::Wetness, its output
+   * \<wheel\>_tread_wetness), or -1 without one: with it the tire raises
+   * the share 1 - tread_water of its dust, not the share Dryness of the way
+   * since it left the liquid */
+  float tread_water = -1.f;
   /*! the force of the ground on the tread along the ground, N, if forced:
    * the tire's own, whose work against the slip raises the dust */
   ksl_vec3f_t friction_force = {};

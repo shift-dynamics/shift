@@ -267,8 +267,12 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
     return;
   }
   const DustWheel& ground = wheel.contact ? wheel : last;
-  const float mass = 0.5f * dt * (WheelRate(last) + WheelRate(wheel)) *
-                     Dryness(float(state.dry_distance));
+  const float dryness =
+    wheel.tread_water >= 0.f && !wheel.wet
+      ? std::clamp(1.f - wheel.tread_water, 0.f, 1.f)
+      : Dryness(float(state.dry_distance));
+  const float mass =
+    0.5f * dt * (WheelRate(last) + WheelRate(wheel)) * dryness;
   if(!(mass > 0.f)) {
     return;
   }

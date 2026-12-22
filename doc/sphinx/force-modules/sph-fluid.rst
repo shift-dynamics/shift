@@ -222,21 +222,9 @@ or under the still water's level raises no dust (``--dust``), nor for the
 next 10 m it rolls, its dust then rising to the full over another 10 m as
 the tread dries.
 
-The viewer draws the bodies that the liquid or its spray reached wet, and
-dries them over time. Each moving body carries a grid of 3 cm cells over its
-meshes; a cell within a particle spacing of the liquid's particles is
-soaked, and the time since it was last wet runs faster as the body moves
-through the air. A wet surface is smoother, and an absorbent material
-(rubber, canvas, matte plastic) darkens as water fills its pores, while gloss
-paint and metal mainly gain gloss :cite:`jensen1999wet`
-:cite:`lagarde2013wet`. The water dries in two stages: a film that runs off
-in seconds, faster from steep faces, with streaks along the slope; and a
-damp layer that evaporates in minutes, first on the faces toward the sun and
-last on the undersides, in patches. ``--drying-scale FACTOR`` multiplies
-both times (default 1, as in the open air); a value such as 0.01 dries the
-vehicle of the river crossing within a few seconds for a short video.
-Playing back to an earlier time dries every body, which wets again as the
-playback runs forward.
+A wetness sensor (:ref:`sensors`) tracks where the liquid and its spray
+wet the surfaces of bodies and how they dry off; the viewer draws those
+surfaces wet, live and in playback.
 
 An HDF5 logger records the liquid's particles at each output time
 (``/sph_fluid`` of the log, see :doc:`../logging/logging`), and the viewer

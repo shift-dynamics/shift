@@ -495,6 +495,21 @@ struct OverlayText {
   }
 };
 
+/*! \brief the grid of cells over a body's surfaces of a wetness sensor
+ * (shift::core::sensor::Wetness::Grid): cell (i, j, k) spans origin + [i,
+ * i + 1) cell_size along x, and so on, in the body's coordinates; its
+ * surface cell is Scene::wet_slots[first_slot + i + dims[0] (j + dims[1] k)]
+ * (-1 none), an index of the cells' states (Simulation::TakeWetnessUpdate) */
+struct SceneWetGrid {
+  int body = 0;
+  float origin[3] = {0.f, 0.f, 0.f};
+  int dims[3] = {0, 0, 0};
+  int64_t first_slot = 0;
+  float cell_size = 0.03f;
+  float runoff_time = 20.f;
+  float evaporation_time = 900.f;
+};
+
 struct Scene {
   static constexpr int kTextureSize = 1024;
   /*! the side of the images larger than kTextureSize (large_texture_layers),
@@ -524,6 +539,11 @@ struct Scene {
   static constexpr int kMaxGroundMaterials = 64;
 
   std::vector<SceneParticles> particles;
+  /*! the grids of the wetness sensors, and the surface cell of each of
+   * their cells (SceneWetGrid) */
+  std::vector<SceneWetGrid> wet_grids;
+  std::vector<int32_t> wet_slots;
+  int wet_cell_count = 0;
   /*! CAD geometry, tessellated from its exact surfaces where the device
    * can; not drawn otherwise, nor ray traced */
   std::vector<SceneCad> cads;

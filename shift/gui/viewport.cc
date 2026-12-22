@@ -2843,7 +2843,6 @@ void shift::gui::Viewport::CreateDeviceResources() {
   // loaded
   if(rhi_->isFeatureSupported(QRhi::Compute)) {
     wet_ = std::make_unique<WetSurfaces>(rhi_.get());
-    wet_->set_drying_scale(drying_scale_);
   }
   // placeholder until a scene with IES lights is loaded
   ies_texture_.reset(rhi_->newTexture(QRhiTexture::R16F, QSize(1, 1)));
@@ -5690,13 +5689,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
   // the wetness of the bodies a liquid meets
   if(wet_) {
     wet_->Build(scene, batch);
-    for(const SceneParticles& particles : scene.particles) {
-      if(particles.liquid) {
-        wet_->set_still_water(particles.still, particles.still_level,
-                              particles.still_extent, particles.still_box);
-        break;
-      }
-    }
+    wet_cells_all_ = true;
   }
 
   CreatePipelines();
@@ -5748,7 +5741,7 @@ void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
 
   UpdateDust(batch);
   batch = dust_volume_.Fill(cb, batch);
-  batch = UpdateWetness(cb, batch);
+  UpdateWetness(batch);
 
   if(render_mode_ == RenderMode::kRayTraced && ray_tracing_supported_) {
     RenderRayTraced(cb, batch);
@@ -5766,35 +5759,15 @@ void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
   }
 }
 
-QRhiResourceUpdateBatch* shift::gui::Viewport::UpdateWetness(
-  QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* batch) {
+void shift::gui::Viewport::UpdateWetness(QRhiResourceUpdateBatch* batch) {
   if(!wet_ || wet_->empty() || !simulation_ || poses_.bodies.empty()) {
-    return batch;
+    return;
   }
-  const Scene& scene = simulation_->get_scene();
-  std::vector<WetSurfaces::Source> sources;
-  float spacing = 0.f;
-  for(const auto& gpu : gpu_particles_) {
-    if(!gpu.liquid || gpu.count == 0 || !gpu.centers ||
-       gpu.particles_index >= static_cast<int>(scene.particles.size())) {
-      continue;
-    }
-    sources.push_back({gpu.centers.get(), gpu.count});
-    // the particles' spheres hold their volume, s^3 (UpdateLiquid)
-    spacing = std::max(
-      spacing, scene.particles[size_t(gpu.particles_index)].radius /
-                 std::cbrt(3.f / (4.f * float(M_PI))));
-  }
-  return wet_->Update(cb, batch, poses_.time, poses_.bodies, sources, spacing);
-}
-
-void shift::gui::Viewport::set_drying_scale(float scale) {
-  drying_scale_ = scale;
-  if(wet_) {
-    wet_->set_drying_scale(scale);
-  }
-  rt_frame_ = 0;
-  update();
+  std::vector<float> clocks;
+  const bool changed =
+    simulation_->TakeWetnessUpdate(wet_cells_, clocks, wet_cells_all_);
+  wet_cells_all_ = false;
+  wet_->Update(batch, poses_.bodies, clocks, changed ? &wet_cells_ : nullptr);
 }
 
 void shift::gui::Viewport::UpdateDust(QRhiResourceUpdateBatch* batch) {

@@ -111,6 +111,13 @@ HDF5
    * - ``/dem/<assembly>__<module>``
      - for each ``dem`` force module, its particles at each output step (see
        below)
+   * - ``/wetness/<assembly>__<sensor>``
+     - for each ``wetness`` sensor, the surface cells whose state changed at
+       each output step, as ``/terrain/<name>`` holds its nodes: ``index``,
+       ``soak`` and ``wet_time`` (the drying time at which the cell was
+       last wet, 1e30 while it is) list the changes, ``row_start`` the
+       first of each row, and ``clock`` (rows x bodies) the drying clock of
+       each body (see :ref:`sensors`)
 
 The datasets grow as the simulation runs, and the file is flushed after
 every row, so it can be read while the simulation is still running.

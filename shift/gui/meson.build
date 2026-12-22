@@ -98,8 +98,7 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                   'mesh_points.vert', 'mesh_points.frag', 'spider.frag',
                   'flex_deform.comp', 'flex_normals.comp', 'flex_peak.comp',
                   'flex_refit.comp',
-                  'flex_field.comp', 'dust_light.comp', 'dust_view.comp',
-                  'wet_touch.comp', 'wet_update.comp']
+                  'flex_field.comp', 'dust_light.comp', 'dust_view.comp']
   shader_bundles += custom_target(
     shader.replace('.', '_') + '_qsb',
     input: 'shaders' / shader,

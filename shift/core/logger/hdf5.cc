@@ -11,6 +11,8 @@
 #include "shift/core/force_module/sph_fluid.h"
 #include "shift/core/logger/base.h"
 #include "shift/core/logger/hdf5.h"
+
+#include "shift/core/sensor/wetness.h"
 #include "shift/core/terrain/scm.h"
 #include "shift/core/utility.h"
 
@@ -214,10 +216,12 @@ void shift::core::logger::HDF5::WriteStates(const double t,
     CreateTerrainLogs();
     CreateDemLogs();
     CreateSphFluidLogs();
+    CreateWetnessLogs();
   }
   AppendTerrainLogs();
   AppendDemLogs();
   AppendSphFluidLogs();
+  AppendWetnessLogs();
   Append(time_, &t);
   for(size_t k = 0; k < states_.size(); k++) {
     Append(states_[k], y.data() + state_offsets_[k]);
@@ -358,6 +362,85 @@ void shift::core::logger::HDF5::AppendTerrainLogs() {
     AppendList(log.level, log.length, count, log.levels.data(),
                H5::PredType::NATIVE_FLOAT);
     log.length += count;
+  }
+}
+
+void shift::core::logger::HDF5::CreateWetnessLogs() {
+  wetness_logs_.clear();
+  H5::Group group;
+  for(auto sensor : context_->get_active_sensors()) {
+    auto wetness = dynamic_cast<const shift::core::sensor::Wetness*>(sensor);
+    if(!wetness) {
+      continue;
+    }
+    if(wetness_logs_.empty()) {
+      group = hdf5_file_.createGroup("/wetness");
+    }
+    H5::Group node =
+      group.createGroup(wetness->FullyQualifiedName(wetness->get_name()));
+    const int64_t cells = wetness->get_cell_count();
+    H5::Attribute a = node.createAttribute(
+      "cell_count", H5::PredType::NATIVE_INT64, H5::DataSpace(H5S_SCALAR));
+    a.write(H5::PredType::NATIVE_INT64, &cells);
+    const std::pair<const char*, double> scalars[] = {
+      {"cell_size", wetness->get_cell_size()},
+      {"runoff_time", wetness->get_runoff_time()},
+      {"evaporation_time", wetness->get_evaporation_time()},
+      {"film_thickness", wetness->get_film_thickness()}};
+    for(const auto& [name, value] : scalars) {
+      H5::Attribute b = node.createAttribute(
+        name, H5::PredType::NATIVE_DOUBLE, H5::DataSpace(H5S_SCALAR));
+      b.write(H5::PredType::NATIVE_DOUBLE, &value);
+    }
+    WetnessLog log;
+    log.sensor = wetness;
+    log.index = CreateList(node, "index", H5::PredType::NATIVE_INT32);
+    log.soak = CreateList(node, "soak", H5::PredType::NATIVE_FLOAT);
+    log.wet_time = CreateList(node, "wet_time", H5::PredType::NATIVE_FLOAT);
+    log.row_start = CreateList(node, "row_start", H5::PredType::NATIVE_INT64);
+    log.clock = CreateSeries(node, "clock",
+                             hsize_t(wetness->get_grids().size()));
+    wetness_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::AppendWetnessLogs() {
+  for(auto& log : wetness_logs_) {
+    log.indices.clear();
+    log.soaks.clear();
+    log.wet_times.clear();
+    if(rows_ == 0) {
+      /* every cell that is not dry */
+      const auto& soak = log.sensor->get_soak();
+      const auto& wet_time = log.sensor->get_wet_time();
+      for(size_t k = 0; k < soak.size(); k++) {
+        if(soak[k] != 0.0f ||
+           wet_time[k] != -shift::core::sensor::Wetness::kWetNow) {
+          log.indices.push_back(int32_t(k));
+          log.soaks.push_back(soak[k]);
+          log.wet_times.push_back(wet_time[k]);
+        }
+      }
+    } else {
+      for(const auto& change : log.sensor->get_output_changes()) {
+        log.indices.push_back(change.cell);
+        log.soaks.push_back(change.soak);
+        log.wet_times.push_back(change.wet_time);
+      }
+    }
+    const int64_t start = int64_t(log.length);
+    AppendList(log.row_start, rows_, 1, &start, H5::PredType::NATIVE_INT64);
+    const hsize_t count = log.indices.size();
+    AppendList(log.index, log.length, count, log.indices.data(),
+               H5::PredType::NATIVE_INT32);
+    AppendList(log.soak, log.length, count, log.soaks.data(),
+               H5::PredType::NATIVE_FLOAT);
+    AppendList(log.wet_time, log.length, count, log.wet_times.data(),
+               H5::PredType::NATIVE_FLOAT);
+    log.length += count;
+    if(log.clock.columns > 0) {
+      Append(log.clock, log.sensor->get_clocks().data());
+    }
   }
 }
 

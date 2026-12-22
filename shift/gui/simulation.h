@@ -48,6 +48,7 @@ class Readout;
 }
 namespace sensor {
 class EngineSound;
+class Wetness;
 }
 namespace force_module {
 namespace tire {
@@ -259,6 +260,14 @@ public:
    * call; Scene::terrains already holds them, for a viewport that uploads
    * the whole scene again */
   void TakeTerrainUpdates(std::vector<TerrainUpdate>& updates);
+  /*! \brief the states of the cells of the wetness sensors' grids shown
+   * (Scene::wet_grids), soak and the drying time at which each was last
+   * wet, two floats a cell, if they changed since the previous call (or
+   * all is true); and, always, the drying clock of each grid's body at the
+   * time shown. Returns whether cells was filled */
+  bool TakeWetnessUpdate(std::vector<float>& cells,
+                         std::vector<float>& clocks, bool all = false);
+
   /*! \brief true if a terrain, the particles of an SPH soil or a deformable
    * mesh changed since TakeTerrainUpdates, TakeParticleUpdates or
    * TakeFlexUpdates */
@@ -464,6 +473,28 @@ private:
      * x_min > x_max */
     long x_min = 0, x_max = -1, y_min = 0, y_max = -1;
   };
+  /*! the cells of a wetness sensor */
+  struct WetView {
+    shift::core::sensor::Wetness* sensor = nullptr;
+    int first = 0;      /*!< its first cell in the scene's */
+    int first_grid = 0; /*!< its first grid in Scene::wet_grids */
+    std::vector<float> worker; /*!< soak, wet time: recorded, worker */
+  };
+  /*! a cell's state recorded at a knot point */
+  struct WetDelta {
+    int32_t cell; /*!< in the scene's */
+    float before[2];
+    float after[2];
+  };
+  /*! \brief the grids of the wetness sensors in the scene */
+  void AddWetViews();
+  /*! \brief the cells as at the end of knot k's changes, the clocks
+   * between knots i0 and i1 at p (GUI thread, under the lock) */
+  void ShowWetness(size_t k, size_t i0, size_t i1, double p);
+  /*! \brief the changes and clocks of the wetness sensors at a knot point
+   * (worker thread, under the lock); knot: a new one */
+  void RecordWetness(bool knot);
+
   /*! a level recorded at a knot point */
   struct LevelDelta {
     int32_t view; /*!< in scm_views_ */
@@ -526,6 +557,12 @@ private:
     const double* forces[3] = {nullptr, nullptr, nullptr};
     /*! those outputs in the rows of a recording, empty if it has none */
     std::vector<double> recorded[3];
+    /*! the water on its tread, the output \<wheel\>_tread_wetness of a
+     * wetness sensor of its wheel (DustWheel::tread_water): of the run,
+     * null without one, and its log path and rows in a recording */
+    const double* tread_water = nullptr;
+    std::string tread_water_path;
+    std::vector<double> recorded_tread_water;
   };
   /*! \brief the tires of the context, and no dust */
   void StartDust();
@@ -676,6 +713,14 @@ private:
   size_t shown_i0_ = 1, shown_i1_ = 0;
   double shown_p_ = 0.0;
   std::vector<SphView> sph_views_;
+  std::vector<WetView> wet_views_;
+  std::vector<WetDelta> wet_deltas_;    /*!< cells changed, in order */
+  std::vector<size_t> knot_wet_deltas_; /*!< first of each knot's */
+  std::vector<float> wet_clocks_;       /*!< of each grid at each knot */
+  size_t wet_base_ = 0;                 /*!< wet_deltas_ applied to shown */
+  std::vector<float> wet_shown_;        /*!< soak, wet time (GUI thread) */
+  std::vector<float> wet_clocks_shown_; /*!< of each grid (GUI thread) */
+  bool wet_changed_ = true;
   Dust dust_; /*!< mutex_ */
   std::vector<DustTire> dust_tires_;
   /*! the bodies that press on deformable terrain, and their load indices */

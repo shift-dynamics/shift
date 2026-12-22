@@ -1,26 +1,25 @@
 // The look of a wet surface (shift::gui::WetSurfaces), for mesh.frag and
 // raytrace.comp, which define WET_GRIDS_BINDING and WET_CELLS_BINDING.
 //
-// The cells of the body's grid around the point (wet_common.glsl) give its
-// soak s and its time a since it was last in the liquid, trilinearly. The
-// water dries in two stages:
-// - the film runs off: f = s exp(-a / t_r), t_r = T_r (0.3 + 0.7 u) with
-//   u the share of the normal facing up (a vertical face drains in 0.3 of
-//   the time of a level top);
-// - the damp layer left evaporates: the point is dry once a / t_e passes a
-//   threshold that varies over the surface between 0.55 and 1.45 (value
-//   noise in the body's coordinates), so that it dries in patches from the
-//   thin; t_e = T_e (1 + d) (1 - 0.5 l), d the share of the normal facing
-//   down, l that facing the sun.
+// The surface cells of the body's grid around the point (wet_common.glsl),
+// which the wetness sensor (shift::core::sensor::Wetness) wets, give its
+// soak s and its age a, the body's drying clock less the time it was last
+// wet, trilinearly. The water dries in two stages, as the sensor has it:
+// - the film runs off: f = s exp(-a / t_r), t_r = T_r (0.3 + 0.7 u), u the
+//   share of the normal facing up;
+// - the damp layer evaporates: the point is dry once a / t_e passes a
+//   threshold between 0.55 and 1.45 that varies over the surface (value
+//   noise in the body's coordinates), so that it dries in patches;
+//   t_e = T_e (1 + d) (1 - 0.5 l), d the share of the normal facing down, l
+//   that facing the sun.
 // Wet, the surface follows Lagarde (2013, "Water drop 3b - Physically
 // based wet surfaces"), after Jensen, Legakis and Dorsey (1999, "Rendering
-// of wet materials", Eurographics Workshop on Rendering): water in the
-// pores of an absorbent material darkens it, as light reflects inside the
-// film many times and more of it is absorbed, by up to a factor 0.3 with
-// its porosity, here (1 - metallic) times how rough it is (rubber, canvas
-// and matte plastic are, gloss paint and metal are not, and only become
-// glossier); the film over it smooths it, its roughness toward 0.07. While
-// the film runs off, streaks of water along the slope bend the normal.
+// of wet materials"): water in the pores of an absorbent material darkens
+// it, by up to a factor 0.3 with its porosity, (1 - metallic) times how
+// rough it is (rubber, canvas and matte plastic are, gloss paint and metal
+// are not, and only become glossier); the film over it smooths it, its
+// roughness toward 0.07. While the film runs off, streaks of water along
+// the slope bend the normal.
 
 #include "wet_common.glsl"
 
@@ -53,7 +52,7 @@ float WetNoise(vec3 p) {
 void WetLook(int grid_plus_one, vec3 p, vec3 sun, inout vec3 albedo,
              inout float roughness, float metallic, inout vec3 n) {
   int g = grid_plus_one - 1;
-  if(g < 0 || g >= int(wet_times.z)) {
+  if(g < 0 || g >= min(wet_count.x, kWetGrids)) {
     return;
   }
   WetGrid grid = wet_grids[g];
@@ -64,8 +63,8 @@ void WetLook(int grid_plus_one, vec3 p, vec3 sun, inout vec3 albedo,
   float up = clamp(-n.z, 0.0, 1.0);
   float down = clamp(n.z, 0.0, 1.0);
   float sunward = clamp(dot(n, sun), 0.0, 1.0);
-  float run_off = wet_times.x * (0.3 + 0.7 * up);
-  float evaporation = wet_times.y * (1.0 + down) * (1.0 - 0.5 * sunward);
+  float run_off = grid.params.z * (0.3 + 0.7 * up);
+  float evaporation = grid.params.w * (1.0 + down) * (1.0 - 0.5 * sunward);
   float soak = 0.0;
   float film = 0.0;
   float dried = 0.0; // a / t_e, weighed by the soak
@@ -77,11 +76,16 @@ void WetLook(int grid_plus_one, vec3 p, vec3 sun, inout vec3 albedo,
     }
     vec3 w3 = mix(1.0 - f, f, vec3(o));
     float w = w3.x * w3.y * w3.z;
-    vec2 s = wet_cells[grid.dims.w + v.x +
-                       grid.dims.x * (v.y + grid.dims.y * v.z)];
+    int slot = wet_slots[grid.dims.w + v.x +
+                         grid.dims.x * (v.y + grid.dims.y * v.z)];
+    if(slot < 0) {
+      continue;
+    }
+    vec2 s = wet_cells[slot];
+    float age = s.y > 1e29 ? 0.0 : max(grid.params.y - s.y, 0.0);
     soak += w * s.x;
-    film += w * s.x * exp(-s.y / max(run_off, 1e-3));
-    dried += w * s.x * s.y / max(evaporation, 1e-3);
+    film += w * s.x * exp(-age / max(run_off, 1e-3));
+    dried += w * s.x * age / max(evaporation, 1e-3);
   }
   if(!(soak > 1e-3)) {
     return;
@@ -91,7 +95,7 @@ void WetLook(int grid_plus_one, vec3 p, vec3 sun, inout vec3 albedo,
   float wet = smoothstep(0.15, 0.55, soak);
   film = min(film / soak, 1.0) * wet;
   // the damp layer, dry where a / t_e passes its threshold
-  vec3 body = q * grid.params.x; // body coordinates (m), less an offset
+  vec3 body = grid.origin.xyz + (q + 0.5) * grid.params.x; // in the body
   float threshold = mix(0.55, 1.45, WetNoise(body * 6.0) * 0.7 +
                                      WetNoise(body * 23.0) * 0.3);
   float damp = wet * (1.0 - smoothstep(threshold - 0.12, threshold + 0.12,
