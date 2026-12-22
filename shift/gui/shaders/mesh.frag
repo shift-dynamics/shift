@@ -591,7 +591,16 @@ void main() {
       vec4 clip = fluid.view_projection * vec4(background + shift, 1.0);
       vec2 q = vec2(p) + 0.5;
       if(clip.w > 0.0) {
-        vec2 at = (clip.xy / clip.w * 0.5 + 0.5) * size;
+        // the copy of the scene holds nothing beyond the frame's edges:
+        // toward them the displacement is scaled down to at most half the
+        // room left between the pixel and the edge it goes toward, so that
+        // the point read stays in the frame and moves smoothly with the
+        // pixel (taking the displaced point as it is, or clamped to the
+        // frame, repeats or folds the copy's rows into stripes)
+        vec2 d = (clip.xy / clip.w * 0.5 + 0.5) * size - q;
+        vec2 room = mix(size - q, q, lessThan(d, vec2(0.0)));
+        vec2 limit = 0.5 * room / max(abs(d), vec2(1e-3));
+        vec2 at = q + d * min(1.0, min(limit.x, limit.y));
         ivec2 a = clamp(ivec2(at), ivec2(0), ivec2(size) - 1);
         // what is nearer than the liquid is not seen through it
         if(texelFetch(liquid_distance, a, 0).r > front) {
