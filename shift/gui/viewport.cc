@@ -1506,11 +1506,20 @@ void shift::gui::Viewport::set_hidden_particles(std::vector<bool> hidden) {
 }
 
 bool shift::gui::Viewport::is_mesh_shown(int mesh) const {
-  if(!simulation_ || hidden_terrains_.empty()) {
+  if(!simulation_) {
     return true;
   }
   const Scene& scene = simulation_->get_scene();
   if(mesh < 0 || mesh >= static_cast<int>(scene.meshes.size())) {
+    return true;
+  }
+  /* a mesh drawn on a flexible body, while the body shows its stresses */
+  const int body = scene.meshes[size_t(mesh)].flex_visual_body;
+  if(body >= 0 && body < static_cast<int>(flex_stress_bodies_.size()) &&
+     flex_stress_bodies_[size_t(body)]) {
+    return false;
+  }
+  if(hidden_terrains_.empty()) {
     return true;
   }
   const int terrain = scene.meshes[size_t(mesh)].terrain;
@@ -1522,6 +1531,27 @@ void shift::gui::Viewport::set_flex_mesh_surfaces(
   std::vector<bool> mesh_surface) {
   flex_mesh_surfaces_ = std::move(mesh_surface);
   // the ray tracer's instances: those of the surface drawn (Drawn)
+  rt_visibility_dirty_ = true;
+  rt_frame_ = 0;
+  update();
+}
+
+bool shift::gui::Viewport::is_flex_cad_covered(int cad, int body) const {
+  const Scene& scene = simulation_->get_scene();
+  if(cad < 0 || size_t(cad) >= scene.cads.size() ||
+     scene.cads[size_t(cad)].flex_mesh < 0 ||
+     (body >= 0 && body < static_cast<int>(flex_stress_bodies_.size()) &&
+      flex_stress_bodies_[size_t(body)])) {
+    return false;
+  }
+  return std::any_of(scene.meshes.begin(), scene.meshes.end(),
+                     [body](const SceneMesh& mesh) {
+                       return mesh.flex_visual_body == body;
+                     });
+}
+
+void shift::gui::Viewport::set_flex_stress_bodies(std::vector<bool> stresses) {
+  flex_stress_bodies_ = std::move(stresses);
   rt_visibility_dirty_ = true;
   rt_frame_ = 0;
   update();
@@ -4382,10 +4412,12 @@ bool shift::gui::Viewport::is_instance_drawn(
     return m >= gpu_meshes_.size() || !gpu_meshes_[m].has_cad ||
            is_flex_mesh_surface(instance.body_index);
   }
-  // a flexible body's CAD, unless its mesh's surface is
+  // a flexible body's CAD, unless its mesh's surface is, or the meshes
+  // drawn on the body are
   return m - meshes >= scene.cads.size() ||
          scene.cads[m - meshes].flex_mesh < 0 ||
-         !is_flex_mesh_surface(instance.body_index);
+         (!is_flex_mesh_surface(instance.body_index) &&
+          !is_flex_cad_covered(int(m - meshes), instance.body_index));
 }
 
 /* one BVH per mesh in body coordinates, shared by its instances and
@@ -5982,7 +6014,9 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
         // or a flexible body drawn by its mesh's surface)
         const bool shown =
           is_body_shown(cad.bodies[i]) &&
-          (cad.flex_mesh < 0 || !is_flex_mesh_surface(cad.bodies[i]));
+          (cad.flex_mesh < 0 ||
+           (!is_flex_mesh_surface(cad.bodies[i]) &&
+            !is_flex_cad_covered(int(gpu.cad_index), cad.bodies[i])));
         const float scale = shown ? cad.scale : 0.f;
         CopyMatrix(poses_.bodies[cad.bodies[i]], instances[i].model);
         for(int c = 0; c < 3; c++) {
@@ -6629,8 +6663,12 @@ void shift::gui::Viewport::UploadVisibility(QRhiResourceUpdateBatch* batch) {
                             (is_flex_mesh_surface(b) ? 2u : 0u);
   }
   for(size_t m = 0; m < meshes + scene.cads.size(); m++) {
-    visibility[size_t(rt_visibility_bodies_) + m] =
-      m >= meshes || is_mesh_shown(int(m)) ? 1u : 0u;
+    const bool shown =
+      m < meshes ? is_mesh_shown(int(m))
+                 : scene.cads[m - meshes].bodies.empty() ||
+                     !is_flex_cad_covered(
+                       int(m - meshes), scene.cads[m - meshes].bodies[0]);
+    visibility[size_t(rt_visibility_bodies_) + m] = shown ? 1u : 0u;
   }
   batch->uploadStaticBuffer(rt_visibility_buffer_.get(), 0,
                             quint32(visibility.size() * sizeof(uint32_t)),

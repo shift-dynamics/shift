@@ -409,6 +409,15 @@ public:
    * drawn only where the device deforms it on the GPU (tessellation and
    * compute shaders), and its mesh's surface otherwise. */
   void set_flex_mesh_surfaces(std::vector<bool> mesh_surface);
+  /*! \brief whether each flexible body, by index into the poses, shows its
+   * stresses: its other meshes (SceneMesh::flex_visual_body) are not drawn
+   * then, the stresses on its surface or CAD in their place */
+  void set_flex_stress_bodies(std::vector<bool> stresses);
+  /*! \brief whether a flexible body's CAD (cad: in Scene::cads, deformed
+   * with its mesh) gives way to the meshes drawn on the body
+   * (SceneMesh::flex_visual_body): while the body does not show its
+   * stresses, those are drawn in its place */
+  bool is_flex_cad_covered(int cad, int body) const;
   const std::vector<bool>& get_flex_mesh_surfaces() const {
     return flex_mesh_surfaces_;
   }
@@ -1159,6 +1168,7 @@ private:
            !hidden_particles_[size_t(index)];
   }
   std::vector<bool> flex_mesh_surfaces_; /*!< see set_flex_mesh_surfaces */
+  std::vector<bool> flex_stress_bodies_; /*!< see set_flex_stress_bodies */
   std::vector<bool> flex_mesh_edges_; /*!< see set_flex_mesh_edges */
   /*! see set_flex_constrained_nodes */
   std::vector<bool> flex_constrained_nodes_;
