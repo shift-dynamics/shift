@@ -109,6 +109,20 @@ TEST_F(TirePac2002, AligningMomentTurnsWheelIntoVelocity) {
   EXPECT_LT(left.ang.z, 0.0);
 }
 
+/* the slips of the last evaluation, which the tire outputs as slip and
+slip_angle: driving at 5 percent, and sliding sideways at 1 m/s at 20 m/s */
+TEST_F(TirePac2002, KeepsTheSlipsItEvaluated) {
+  shift::core::force_module::tire::Pac2002 model(coefficients_, 9.81);
+  double states[2] = {0.0, 0.0};
+  double rates[2];
+  Evaluate(model, MakeContact(20.0, 0.0, 0.05), states, rates);
+  EXPECT_GT(model.get_slip(), 0.04);
+  EXPECT_LT(model.get_slip(), 0.06);
+  EXPECT_NEAR(model.get_slip_angle(), 0.0, 1e-9);
+  Evaluate(model, MakeContact(20.0, 1.0), states, rates);
+  EXPECT_NEAR(std::fabs(model.get_slip_angle()), std::atan(1.0 / 20.1), 1e-6);
+}
+
 TEST_F(TirePac2002, LongitudinalForceFollowsSlip) {
   // driving: the wheel spins faster than it rolls, the force is forward
   EXPECT_GT(Evaluate(20.0, 0.0, 0.05).lin.x, 1000.0);

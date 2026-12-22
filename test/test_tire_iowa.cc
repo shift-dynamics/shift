@@ -434,6 +434,34 @@ TEST(IowaTireContact, ALockedWheelSlidesToAStopAtItsFriction) {
   EXPECT_NEAR(Velocity(context, state, "x"), 10.0 - 0.5 * 9.81 * 1.0, 0.02);
 }
 
+/* the Fiala tire publishes the Iowa tire's outputs: a locked wheel sliding
+at 10 m/s, its slip -1, its forces those it applies in the contact frame */
+TEST(TireOutputs, FialaPublishesTheForcesItApplies) {
+  shift::core::Context context;
+  LoadWheel(context,
+            R"("u_max": 0.5, "u_min": 0.5, "rolling_resistance": 0,
+               "x_relaxation_length": 0.05)",
+            "", 0.0, -0.285, 10.0, 0.2, "fiala");
+  Simulate(context);
+  auto tire = Find(context);
+  const auto output = [tire](const char* name) {
+    const double* value = tire->GetOutputAddress(name);
+    EXPECT_NE(value, nullptr) << name;
+    return value ? *value : 0.0;
+  };
+  const ksl_coscrew_t& f = tire->get_force_w();
+  EXPECT_EQ(output("normal_force"), -f.lin.z);
+  EXPECT_EQ(output("longitudinal_force"), f.lin.x);
+  EXPECT_EQ(output("lateral_force"), f.lin.y);
+  EXPECT_EQ(output("aligning_moment"), f.ang.z);
+  EXPECT_EQ(output("deflection"), tire->get_contact().depth);
+  EXPECT_NEAR(output("normal_force"), 299.0 * 9.81, 0.05 * 299.0 * 9.81);
+  EXPECT_NEAR(output("longitudinal_force"), -0.5 * output("normal_force"),
+              0.02 * output("normal_force"));
+  EXPECT_NEAR(output("slip"), -1.0, 0.02);
+  EXPECT_NEAR(output("slip_angle"), 0.0, 1e-6);
+}
+
 TEST(IowaTireContact, OnASlopeTheNormalIsThatOfTheSlope) {
   // the surface z = -0.1 x rises along x
   shift::core::Context context;

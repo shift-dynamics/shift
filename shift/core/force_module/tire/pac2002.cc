@@ -660,6 +660,8 @@ void shift::core::force_module::tire::Pac2002::Evaluate(
     kappa = std::clamp(states[2], -1.0, 1.0);
     alpha = std::clamp(std::atan(states[3]), -M_PI_2 + 0.01, M_PI_2 - 0.01);
   }
+  slip_ = kappa;
+  slip_angle_ = alpha;
 
   double Fx = 0, Fy = 0, Mx = 0, My = 0, Mz = 0;
   switch(p_.use_mode) {
