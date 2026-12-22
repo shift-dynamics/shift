@@ -387,12 +387,15 @@ void shift::core::force_module::SphFluid::AcceptStep() {
     solver_->set_time(t);
     return;
   }
-  if(!(t > last_time_)) {
+  /* to t in equal substeps no longer than the stable step; the bodies'
+  markers follow them from the last time the liquid reached to this one. An
+  accepted step shorter than a substep leaves the liquid, and its loads, as
+  they are until the steps since add up to a substep, so that short steps
+  of the integrator cost no more of the liquid than long ones */
+  const double duration = t - last_time_;
+  if(!(duration >= (1.0 - 1e-6) * step_)) {
     return;
   }
-  /* to t in equal substeps no longer than the stable step; the bodies'
-  markers follow them from the last accepted step to this one */
-  const double duration = t - last_time_;
   std::vector<shift::core::sph::BodyPose> poses;
   if(!bodies_.empty()) {
     BodyPoses(poses);

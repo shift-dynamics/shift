@@ -1,6 +1,7 @@
-/* the filter of an SPH liquid's loads on its bodies (SphFluid's
-load_time_constant): after a window much longer than the time constant,
-the filtered load is the mean load of the liquid's impulse over it. */
+/* the coupling of an SPH liquid to its bodies over the integrator's steps:
+the filter of its loads (SphFluid's load_time_constant), after a window
+much longer than the time constant the mean load of the liquid's impulse
+over it; and steps shorter than a substep, which the liquid waits out. */
 
 #include <cmath>
 #include <filesystem>
@@ -20,7 +21,8 @@ namespace test {
 
 /* water 3 cm deep in a tank 6 cm square on the CPU, the tank held still on
 a slide along x, with the filter's time constant */
-static std::string TankModel(double time_span, double time_constant) {
+static std::string TankModel(double time_span, double time_constant,
+                             double hmax = 0.002) {
   std::ostringstream text;
   text << R"({
   "model_parameters": {
@@ -29,7 +31,8 @@ static std::string TankModel(double time_span, double time_constant) {
               "time": "seconds"},
     "gravity": [0.0, 0.0, 9.81],
     "solvers": [{"type": "rnca"}],
-    "integrators": [{"type": "ode113", "time_step": 0.01, "hmax": 0.002,
+    "integrators": [{"type": "ode113", "time_step": 0.01,
+                     "hmax": )" << hmax << R"(,
                      "time_span": )" << time_span << R"(}]
   },
   "assemblies": [{"name": "a",
@@ -101,6 +104,44 @@ TEST(SphFluidLoadFilter, FilteredLoadIsTheMeanLoad) {
   std::printf("filtered load %.4f N, mean load %.4f N\n", load_1, mean);
   EXPECT_GT(mean, 0.1);
   EXPECT_NEAR(load_1, mean, 0.15 * mean);
+}
+
+/* the integrator's steps no longer than a third of a substep: the liquid
+advances by whole substeps, waiting out the steps between, and ends within
+a substep of the integrator, its impulse on the tank about the same as with
+long steps */
+TEST(SphFluidLoadFilter, ShortStepsWaitForASubstep) {
+  const std::filesystem::path directory =
+    std::filesystem::path(testing::TempDir()) / "sph_fluid_short_steps";
+  std::filesystem::create_directories(directory);
+  double impulse[2];
+  for(int k = 0; k < 2; k++) {
+    const std::string path = (directory / "tank.json").string();
+    {
+      std::ofstream out(path);
+      out << TankModel(0.02, 0.0, k == 0 ? 0.002 : 1e-4);
+    }
+    shift::core::Context context;
+    context.LoadJSON(path);
+    shift::core::force_module::SphFluid* water = nullptr;
+    for(auto module : context.get_active_force_modules()) {
+      if(auto w =
+           dynamic_cast<shift::core::force_module::SphFluid*>(module)) {
+        water = w;
+      }
+    }
+    ASSERT_NE(water, nullptr);
+    context.Simulate();
+    ASSERT_LT(water->get_step(), 1e-3);
+    EXPECT_LE(water->get_time(), 0.02 + 1e-9);
+    EXPECT_GT(water->get_time(), 0.02 - water->get_step());
+    impulse[k] = water->get_body_impulse(0).lin.at[2];
+  }
+  std::printf("impulse on the tank %.6f N s with long steps, %.6f N s with "
+              "short\n", impulse[0], impulse[1]);
+  EXPECT_GT(impulse[0], 0.0);
+  EXPECT_NEAR(impulse[1], impulse[0], 0.1 * impulse[0]);
+  std::filesystem::remove_all(directory);
 }
 
 } // namespace test

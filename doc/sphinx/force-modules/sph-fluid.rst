@@ -95,10 +95,12 @@ those substeps acts on each body over the next step. Keep the integrator's
 steps short (``hmax``) next to the periods of the bodies' motion that the
 liquid feels.
 
-Each accepted step of the integrator advances the liquid by at least one
-substep, however short the step. The mean force of the particles over a
-short step is noisy, and a load that jumps from step to step shortens the
-steps of a variable step integrator further. ``load_time_constant``
+The liquid advances by whole substeps: an accepted step of the integrator
+shorter than a substep leaves the liquid and its loads as they are until the
+steps since add up to a substep, so that the integrator's short steps cost
+no more of the liquid than its long ones. The mean force of the particles
+over a few substeps is noisy, and a load that jumps from step to step
+shortens the steps of a variable step integrator. ``load_time_constant``
 :math:`\tau` (s, default 0, none) passes each body's load through a first
 order filter,
 
@@ -215,7 +217,9 @@ Examples and tests
   the first sloshing mode of the water.
 * :source:`test/fluid/test_sph_fluid_load_filter.cc`: the filtered load on
   a tank, after ten time constants, is the mean load of the water's impulse
-  over them.
+  over them; with the integrator's steps a third of a substep, the water
+  waits them out, ends within a substep of the integrator and puts about
+  the same impulse on the tank as with long steps.
 * :source:`test/fluid/test_sph_fluid_terrain.cc`: the markers under a cliff
   reach under its foot; the fill under a slope is left out; water in a pool
   of a basic terrain, filled from a box over all of it, stays in the pool at
