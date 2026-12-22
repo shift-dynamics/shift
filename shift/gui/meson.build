@@ -98,7 +98,8 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                   'mesh_points.vert', 'mesh_points.frag', 'spider.frag',
                   'flex_deform.comp', 'flex_normals.comp', 'flex_peak.comp',
                   'flex_refit.comp',
-                  'flex_field.comp', 'dust_light.comp', 'dust_view.comp']
+                  'flex_field.comp', 'dust_light.comp', 'dust_view.comp',
+                  'wet_touch.comp', 'wet_update.comp']
   shader_bundles += custom_target(
     shader.replace('.', '_') + '_qsb',
     input: 'shaders' / shader,
@@ -114,7 +115,8 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                         'shaders/flex_common.glsl', 'shaders/tonemap.glsl',
                         'shaders/camera_lod.glsl',
                         'shaders/dlss_motion.glsl',
-                        'shaders/blur_uniforms.glsl'),
+                        'shaders/blur_uniforms.glsl',
+                        'shaders/wet_common.glsl', 'shaders/wet.glsl'),
   )
 endforeach
 
@@ -326,6 +328,7 @@ shift_gui_lib = static_library(
   'video_encoder.cc',
   'video_trimmer.cc',
   'viewport.cc',
+  'wet_surfaces.cc',
   'workspace.cc',
   gui_moc,
   gui_sources,

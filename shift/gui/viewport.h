@@ -11,6 +11,7 @@
 #include "shift/gui/ocean_waves.h"
 #include "shift/gui/scene.h"
 #include "shift/gui/terrain_tree.h"
+#include "shift/gui/wet_surfaces.h"
 
 #include <QPoint>
 #include <QWindow>
@@ -234,6 +235,14 @@ public:
   void set_liquid_smoothing(float factor);
   float get_liquid_smoothing() const {
     return liquid_smoothing_;
+  }
+  /*! \brief the times in which the bodies that a liquid wet dry off
+   * (WetSurfaces) multiplied by scale: 1 as in the open, a film running
+   * off in seconds and the damp evaporating in minutes; less dries faster,
+   * for a demonstration */
+  void set_drying_scale(float scale);
+  float get_drying_scale() const {
+    return drying_scale_;
   }
   bool get_particle_speed_colors() const {
     return particle_speed_colors_;
@@ -1019,9 +1028,18 @@ private:
   bool smooth_terrain_ = true;
   /*! \brief the dust at the time shown, for the frame */
   void UpdateDust(QRhiResourceUpdateBatch* batch);
+  /*! \brief the wetness of the bodies at the time shown (WetSurfaces), from
+   * the liquids' particles; returns the batch for what follows */
+  QRhiResourceUpdateBatch* UpdateWetness(QRhiCommandBuffer* cb,
+                                         QRhiResourceUpdateBatch* batch);
   bool dust_enabled_ = true;
   bool flames_enabled_ = true;
   DustVolume dust_volume_;
+  /*! the wetness of the bodies a liquid meets, where compute shaders are */
+  std::unique_ptr<WetSurfaces> wet_;
+  /*! bound in place of its buffers without it */
+  std::unique_ptr<QRhiBuffer> wet_placeholder_;
+  float drying_scale_ = 1.f; /*!< see set_drying_scale */
   std::vector<DustParcel> dust_parcels_;
   double dust_time_ = 0.0;
   bool particle_surface_ = true;

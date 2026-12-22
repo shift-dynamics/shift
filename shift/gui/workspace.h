@@ -219,6 +219,9 @@ public:
   /*! \brief widen the ray tracer's kernel for the surface of a liquid
    * (Viewport::set_liquid_smoothing) */
   void set_liquid_smoothing(double factor);
+  /*! \brief the times in which wet bodies dry off multiplied by factor
+   * (Viewport::set_drying_scale) */
+  void set_drying_scale(double factor);
   void set_particle_speed_colors(double full_speed, double least_opacity,
                                  double rest_speed);
 

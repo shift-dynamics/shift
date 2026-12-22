@@ -402,6 +402,11 @@ bool FluidDifference(ivec2 p, ivec2 step, vec2 size, vec3 x, out vec3 dx) {
 
 #define DUST_BINDING 24
 #include "dust.glsl"
+#if !defined(CAD) && !defined(FLUID)
+#define WET_GRIDS_BINDING 27
+#define WET_CELLS_BINDING 28
+#include "wet.glsl"
+#endif
 
 #ifdef LIQUID
 // the reflectance of the surface of a medium of refractive index eta (to
@@ -934,6 +939,14 @@ void main() {
   if(tint.w > 0.0) {
     albedo = SrgbToLinear(tint.rgb);
   }
+#if !defined(CAD) && !defined(FLUID)
+  // wet where a liquid was, untinted instances carrying their body's grid
+  // (+ 1) in x of the tint
+  if(tint.w == 0.0 && tint.x > 0.5) {
+    WetLook(int(tint.x + 0.5), world_position, frame.sun_direction.xyz,
+            albedo, roughness, metallic, n);
+  }
+#endif
   roughness = clamp(roughness, 0.05, 1.0);
   metallic = clamp(metallic, 0.0, 1.0);
   float n_dot_v = max(dot(n, v), 1e-4);

@@ -248,6 +248,9 @@ layout(std430, binding = 14) readonly buffer TriangleFaces {
 #define CAD_SEGMENTS_BINDING 16
 #define CAD_TRIM_INDEX_BINDING 17
 #include "cad_common.glsl"
+#define WET_GRIDS_BINDING 35
+#define WET_CELLS_BINDING 36
+#include "wet.glsl"
 
 // (u, v) of a CAD triangle at a hit
 vec2 TriangleUv(int k, vec2 bary) {
@@ -1361,6 +1364,9 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
     }
     s.normal = toward < 0.0 ? u.section.xyz : -u.section.xyz;
   }
+  // wet where a liquid was (the body's grid + 1 in owner.w)
+  WetLook(instance.owner.w, s.position, u.sun_direction.xyz, s.albedo,
+          s.roughness, s.metallic, s.normal);
   s.roughness = clamp(s.roughness, 0.05, 1.0);
   s.metallic = clamp(s.metallic, 0.0, 1.0);
   s.emission = instance.optical.yzw * s.albedo;

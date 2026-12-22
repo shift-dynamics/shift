@@ -783,7 +783,8 @@ struct RtInstance {
   int32_t owner[4];  // whether it is drawn (Drawn in camera_lod.glsl): x =
                      // its body, y = its mesh's entry of
                      // rt_visibility_buffer_, z = 1: a flexible body's mesh,
-                     // drawn with its surface, 2: its CAD, drawn without
+                     // drawn with its surface, 2: its CAD, drawn without;
+                     // w = its body's wetness grid + 1, 0 none (wet.glsl)
 };
 static_assert(sizeof(shift::gui::RtInstance) == 480);
 
@@ -2802,6 +2803,7 @@ void shift::gui::Viewport::ReleaseAll() {
   material_ubo_.reset();
   frame_ubo_.reset();
   flex_gpu_.reset();
+  wet_.reset();
   gpu_meshes_.clear();
   pipeline_render_pass_ = nullptr;
   output_size_ = QSize();
@@ -2837,6 +2839,12 @@ void shift::gui::Viewport::CreateDeviceResources() {
     fluid_level_stride_ * quint32(kFluidBlurLevels)));
   fluid_level_ubo_->create();
   dust_volume_.Create(rhi_.get());
+  // the wetness of the bodies, placeholders until a scene with a liquid is
+  // loaded
+  if(rhi_->isFeatureSupported(QRhi::Compute)) {
+    wet_ = std::make_unique<WetSurfaces>(rhi_.get());
+    wet_->set_drying_scale(drying_scale_);
+  }
   // placeholder until a scene with IES lights is loaded
   ies_texture_.reset(rhi_->newTexture(QRhiTexture::R16F, QSize(1, 1)));
   ies_texture_->create();
@@ -3324,6 +3332,16 @@ void shift::gui::Viewport::CreatePipelines() {
 
   const auto dust_bindings =
     dust_volume_.Bindings(24, QRhiShaderResourceBinding::FragmentStage);
+  // the wetness of the bodies (wet.glsl), placeholders without a liquid
+  if(!wet_placeholder_) {
+    wet_placeholder_.reset(rhi_->newBuffer(
+      QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 256));
+    wet_placeholder_->create();
+  }
+  QRhiBuffer* wet_grid_buffer =
+    wet_ ? wet_->get_grid_buffer() : wet_placeholder_.get();
+  QRhiBuffer* wet_cell_buffer =
+    wet_ ? wet_->get_cell_buffer() : wet_placeholder_.get();
   raster_bindings_->setBindings(
     {dust_bindings[0], dust_bindings[1], dust_bindings[2],
      QRhiShaderResourceBinding::uniformBuffer(0, vertex_fragment, frame_ubo_.get()),
@@ -3353,7 +3371,11 @@ void shift::gui::Viewport::CreatePipelines() {
                              waves_sampler_.get()),
      QRhiShaderResourceBinding::sampledTexture(21, QRhiShaderResourceBinding::FragmentStage,
                              large_texture_array_.get(),
-                             texture_sampler_.get())});
+                             texture_sampler_.get()),
+     QRhiShaderResourceBinding::bufferLoad(27, QRhiShaderResourceBinding::FragmentStage,
+                                           wet_grid_buffer),
+     QRhiShaderResourceBinding::bufferLoad(28, QRhiShaderResourceBinding::FragmentStage,
+                                           wet_cell_buffer)});
   raster_bindings_->create();
 
   pipeline_render_pass_ = get_render_target()->renderPassDescriptor();
@@ -3961,7 +3983,9 @@ void shift::gui::Viewport::CreatePipelines() {
        rt_dust[0], rt_dust[1], rt_dust[2],
        QRhiShaderResourceBinding::bufferLoad(32, compute, liquid_field_buffer_.get()),
        QRhiShaderResourceBinding::bufferLoad(33, compute, liquid_brick_buffer_.get()),
-       QRhiShaderResourceBinding::bufferLoadStore(34, compute, caustic_buffer_.get())});
+       QRhiShaderResourceBinding::bufferLoadStore(34, compute, caustic_buffer_.get()),
+       QRhiShaderResourceBinding::bufferLoad(35, compute, wet_grid_buffer),
+       QRhiShaderResourceBinding::bufferLoad(36, compute, wet_cell_buffer)});
     }
     sun_shadow_bindings_[p] = make_bindings(
       {denoise_uniforms, load(1, rt_position_[p]), load(2, rt_normal_[p]),
@@ -5663,6 +5687,18 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
     rt_nodes_ = std::vector<BvhNode>();
   }
 
+  // the wetness of the bodies a liquid meets
+  if(wet_) {
+    wet_->Build(scene, batch);
+    for(const SceneParticles& particles : scene.particles) {
+      if(particles.liquid) {
+        wet_->set_still_water(particles.still, particles.still_level,
+                              particles.still_extent, particles.still_box);
+        break;
+      }
+    }
+  }
+
   CreatePipelines();
   rt_instances_dirty_ = true;
   rt_frame_ = 0;
@@ -5712,6 +5748,7 @@ void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
 
   UpdateDust(batch);
   batch = dust_volume_.Fill(cb, batch);
+  batch = UpdateWetness(cb, batch);
 
   if(render_mode_ == RenderMode::kRayTraced && ray_tracing_supported_) {
     RenderRayTraced(cb, batch);
@@ -5727,6 +5764,37 @@ void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
   if(accumulating) {
     update();
   }
+}
+
+QRhiResourceUpdateBatch* shift::gui::Viewport::UpdateWetness(
+  QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* batch) {
+  if(!wet_ || wet_->empty() || !simulation_ || poses_.bodies.empty()) {
+    return batch;
+  }
+  const Scene& scene = simulation_->get_scene();
+  std::vector<WetSurfaces::Source> sources;
+  float spacing = 0.f;
+  for(const auto& gpu : gpu_particles_) {
+    if(!gpu.liquid || gpu.count == 0 || !gpu.centers ||
+       gpu.particles_index >= static_cast<int>(scene.particles.size())) {
+      continue;
+    }
+    sources.push_back({gpu.centers.get(), gpu.count});
+    // the particles' spheres hold their volume, s^3 (UpdateLiquid)
+    spacing = std::max(
+      spacing, scene.particles[size_t(gpu.particles_index)].radius /
+                 std::cbrt(3.f / (4.f * float(M_PI))));
+  }
+  return wet_->Update(cb, batch, poses_.time, poses_.bodies, sources, spacing);
+}
+
+void shift::gui::Viewport::set_drying_scale(float scale) {
+  drying_scale_ = scale;
+  if(wet_) {
+    wet_->set_drying_scale(scale);
+  }
+  rt_frame_ = 0;
+  update();
 }
 
 void shift::gui::Viewport::UpdateDust(QRhiResourceUpdateBatch* batch) {
@@ -5976,6 +6044,10 @@ void shift::gui::Viewport::RenderRaster(QRhiCommandBuffer* cb,
             ? instances[level_start + gpu.level_count[l] - 1 - through[l]++]
             : instances[level_start + gpu.level_solid[l]++];
         std::copy(tint, tint + 4, drawn.tint);
+        if(!tinted && wet_) {
+          // untinted: x carries the body's wetness grid + 1 (wet.glsl)
+          drawn.tint[0] = float(wet_->GridOf(instance.body_index));
+        }
         if(is_body_shown(instance.body_index) && is_mesh_shown(int(m))) {
           CopyPlacedMatrix(poses_.bodies[instance.body_index], instance,
                            drawn.model);
@@ -6659,6 +6731,8 @@ void shift::gui::Viewport::FillInstance(int i, RtInstance& record) const {
   // whether it is drawn, as is_instance_drawn tells
   record.owner[0] = instance.body_index;
   record.owner[1] = rt_visibility_bodies_ + instance.mesh_index;
+  // the body's wetness grid + 1, 0 none (wet.glsl)
+  record.owner[3] = wet_ ? wet_->GridOf(instance.body_index) : 0;
   if(instance.mesh_index < mesh_count) {
     const size_t m = size_t(instance.mesh_index);
     record.owner[2] = m < gpu_meshes_.size() && gpu_meshes_[m].has_cad ? 1 : 0;

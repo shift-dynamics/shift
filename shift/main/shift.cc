@@ -348,6 +348,12 @@ int main(int argc, char* argv[]) {
      "particles at the surface and rounds its smallest features "
      "(default 1.5)",
      "FACTOR"},
+    {"drying-scale",
+     "multiply by FACTOR the times in which the bodies a liquid wet dry "
+     "off: 1 (the default) as in the open, the film of water running off in "
+     "seconds and the damp evaporating in minutes; less dries faster, as "
+     "0.02 for a demonstration",
+     "FACTOR"},
     {"follow-ground",
      "with --follow: follow the ground under the body, level, so that the "
      "body is seen to bounce and tilt"},
@@ -538,6 +544,16 @@ int main(int argc, char* argv[]) {
       return 1;
     }
     window.set_liquid_smoothing(factor);
+  }
+  if(parser.isSet("drying-scale")) {
+    bool ok = false;
+    const double factor = parser.value("drying-scale").toDouble(&ok);
+    if(!ok || !(factor > 0.0)) {
+      std::fprintf(stderr, "shift: --drying-scale takes a factor greater "
+                           "than 0, e.g. 0.02\n");
+      return 1;
+    }
+    window.set_drying_scale(factor);
   }
   if(parser.isSet("particle-speed")) {
     const QStringList values = parser.value("particle-speed").split(',');
