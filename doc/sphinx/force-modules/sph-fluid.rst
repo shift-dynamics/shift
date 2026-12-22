@@ -95,6 +95,24 @@ those substeps acts on each body over the next step. Keep the integrator's
 steps short (``hmax``) next to the periods of the bodies' motion that the
 liquid feels.
 
+Each accepted step of the integrator advances the liquid by at least one
+substep, however short the step. The mean force of the particles over a
+short step is noisy, and a load that jumps from step to step shortens the
+steps of a variable step integrator further. ``load_time_constant``
+:math:`\tau` (s, default 0, none) passes each body's load through a first
+order filter,
+
+.. math::
+
+   \tau \dot{f} = \bar{f} - f,
+   \qquad
+   f \leftarrow f + \left(1 - e^{-\Delta t / \tau}\right) (\bar{f} - f),
+
+with :math:`\bar{f}` the mean load over a step :math:`\Delta t` and the
+second form the exact solution over the step with :math:`\bar{f}` held.
+The filter delays the load by about :math:`\tau`; keep it short next to the
+periods of the bodies' motion, such as 10 ms for a vehicle wading.
+
 Terrains
 --------
 
@@ -195,6 +213,9 @@ Examples and tests
   20 cm, about 80,000 particles, driven along its length on a prismatic joint,
   its position held by a PID controller to a sine of 1 cm at 0.93 Hz, near
   the first sloshing mode of the water.
+* :source:`test/fluid/test_sph_fluid_load_filter.cc`: the filtered load on
+  a tank, after ten time constants, is the mean load of the water's impulse
+  over them.
 * :source:`test/fluid/test_sph_fluid_terrain.cc`: the markers under a cliff
   reach under its foot; the fill under a slope is left out; water in a pool
   of a basic terrain, filled from a box over all of it, stays in the pool at

@@ -229,7 +229,8 @@ public:
     return time_;
   }
   /*! \brief the load of the liquid on body b of bodies over the last
-   * accepted step, in the inertial frame about its origin; zero before */
+   * accepted step (through the filter of load_time_constant), in the
+   * inertial frame about its origin; zero before */
   const ksl_coscrew_t& get_body_load(size_t b) const {
     return body_loads_[b];
   }
@@ -267,6 +268,7 @@ private:
   double smoothing_ratio_ = 1.3;
   double artificial_viscosity_ = 0.0;
   double cfl_ = 0.25;
+  double load_time_constant_ = 0.0;
   double sound_speed_ = 0.0;
   int marker_layers_ = 3;
   parameter::Array<SphFluidMaterial> materials_parameter_;

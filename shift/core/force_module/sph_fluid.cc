@@ -100,6 +100,12 @@ void shift::core::force_module::SphFluid::DeclareParameters() {
                    "substep over smoothing length / sound_speed; default "
                    "0.25",
                    false);
+  DeclareParameter("load_time_constant", &load_time_constant_,
+                   "time constant (s) of a first order filter of the "
+                   "liquid's loads on the bodies, which smooths the noise "
+                   "of the particles' impulses so that the integrator's "
+                   "steps stay long; default 0, no filter",
+                   false);
   DeclareParameter("marker_layers", &marker_layers_,
                    "depth of the bodies' markers, in spacings; default 3",
                    false);
@@ -125,11 +131,12 @@ void shift::core::force_module::SphFluid::Load() {
   shift::core::force_module::Base::Load();
   const std::string prefix = "SPH fluid " + get_name() + ": ";
   if(!(spacing_ > 0.0) || !(sound_speed_ > 0.0) || !(smoothing_ratio_ > 0.0) ||
-     artificial_viscosity_ < 0.0 || !(cfl_ > 0.0) || marker_layers_ < 1) {
+     artificial_viscosity_ < 0.0 || !(cfl_ > 0.0) || marker_layers_ < 1 ||
+     !(load_time_constant_ >= 0.0)) {
     throw shift::core::Exception(
       prefix + "spacing, sound_speed, smoothing_ratio and cfl must be "
-               "positive, artificial_viscosity not negative, marker_layers "
-               "at least 1");
+               "positive, artificial_viscosity and load_time_constant not "
+               "negative, marker_layers at least 1");
   }
   if(device_ != "gpu" && device_ != "cpu") {
     throw shift::core::Exception(prefix + "device is \"gpu\" or \"cpu\", not "
@@ -406,16 +413,25 @@ void shift::core::force_module::SphFluid::AcceptStep() {
 
 /*!
 The impulses of the markers are about the origin of the inertial frame, the
-frame of the particles; the load is their mean over duration
+frame of the particles; the load is their mean over duration, or with a
+load_time_constant \f$\tau\f$ the output of a first order filter of it,
+\f$f \leftarrow f + (1 - e^{-\Delta t / \tau}) (\bar f - f)\f$, the exact
+step of \f$\tau \dot f = \bar f - f\f$ over the step \f$\Delta t\f$ for a mean
+\f$\bar f\f$ held over it
 */
 void shift::core::force_module::SphFluid::UpdateBodyLoads(double duration) {
   std::vector<std::array<double, 6>> impulses;
   solver_->GetImpulses(impulses);
+  /* the share of the new mean load, 1 without a filter */
+  const double share = load_time_constant_ > 0.0
+                         ? -std::expm1(-duration / load_time_constant_)
+                         : 1.0;
   for(size_t b = 0; b < bodies_.size(); b++) {
     ksl_coscrew_t& load = body_loads_[b];
     for(int k = 0; k < 3; k++) {
-      load.lin.at[k] = impulses[b][k] / duration;
-      load.ang.at[k] = impulses[b][3 + k] / duration;
+      load.lin.at[k] += share * (impulses[b][k] / duration - load.lin.at[k]);
+      load.ang.at[k] +=
+        share * (impulses[b][3 + k] / duration - load.ang.at[k]);
       body_impulses_[b].lin.at[k] += impulses[b][k];
       body_impulses_[b].ang.at[k] += impulses[b][3 + k];
     }
