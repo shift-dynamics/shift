@@ -61,6 +61,37 @@ TEST(Dust, RateOfARollingWheel) {
   EXPECT_EQ(shift::gui::Dust::WheelRate(wheel), 0.f);
 }
 
+/* below AP-42's 10 mph the dust per metre falls in proportion to the speed;
+the slip of traffic (kTrafficSlip) adds none, a spinning wheel much */
+TEST(Dust, RateFallsWithSpeedAndSlip) {
+  const float mph = 0.44704f;
+  const auto per_metre = [](const shift::gui::DustWheel& wheel) {
+    return shift::gui::Dust::WheelRate(wheel) / wheel.velocity.x;
+  };
+  const float at_10 = per_metre(RollingWheel(10.f * mph, 0.f));
+  EXPECT_NEAR(per_metre(RollingWheel(5.f * mph, 0.f)), 0.5f * at_10,
+              1e-3f * at_10);
+  EXPECT_NEAR(per_metre(RollingWheel(1.f * mph, 0.f)), 0.1f * at_10,
+              1e-3f * at_10);
+  EXPECT_NEAR(per_metre(RollingWheel(20.f * mph, 0.f)),
+              at_10 * std::pow(2.f, 0.3f), 1e-3f * at_10);
+  EXPECT_EQ(shift::gui::Dust::WheelRate(RollingWheel(0.f, 0.f)), 0.f);
+
+  /* a heavy wheel crawling up a grade, slipping 3 percent: its rolling dust
+  alone, and that under a twentieth of the rate at 30 mph */
+  auto crawl = RollingWheel(1.8f, 0.03f * 1.8f);
+  crawl.load = 25000.f;
+  const float rolling = shift::gui::Dust::WheelRate(RollingWheel(1.8f, 0.f));
+  EXPECT_EQ(shift::gui::Dust::WheelRate(crawl), rolling);
+  EXPECT_LT(rolling,
+            0.05f * shift::gui::Dust::WheelRate(RollingWheel(30.f * mph, 0.f)));
+
+  /* spinning in place, the tread 3 m/s over the ground */
+  auto spinning = RollingWheel(0.f, 3.f);
+  EXPECT_GT(shift::gui::Dust::WheelRate(spinning),
+            shift::gui::Dust::WheelRate(RollingWheel(30.f * mph, 0.f)));
+}
+
 /* the same dust however the run is cut into output times, shown in any
 order, and no dust before it is raised */
 TEST(Dust, ShownInAnyOrder) {

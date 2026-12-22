@@ -136,11 +136,21 @@ E = 6.0 \, \frac{s}{12} \left(\frac{S}{30}\right)^{0.3}
 \f]
 
 with the silt content \f$s\f$ (percent), the speed \f$S\f$ (mph) and the
-moisture \f$M\f$ (percent, taken as a dry road's 0.5). It was measured with
-traffic, whose wheels hardly slip. A sliding or spinning wheel does more work
-on the ground, and the mass of dust raised by a given energy is nearly
-constant for a given dry soil (Shao et al., 1993, as reviewed by Kok et al.,
-2012, section 4.1.2): the friction's power times kEfficiency is added.
+moisture \f$M\f$ (percent, taken as a dry road's 0.5). The factor is fitted
+to speeds of 10 to 45 mph; below kSlowestFitted the dust per distance falls in
+proportion to the speed, as measured behind vehicles on unpaved roads
+(Gillies et al., 2005, Atmospheric Environment 39, 2341-2347), so a wheel at
+walking pace raises little and a stopped one none. It was measured with
+traffic, whose wheels slip little, by kTrafficSlip of their speed or less. A
+wheel that slips more, sliding or spinning, does more work on the ground, and
+the mass of dust raised by a given energy is nearly constant for a given dry
+soil (Shao et al., 1993, as reviewed by Kok et al., 2012, section 4.1.2): the
+friction's power times kEfficiency is added, the friction
+\f$0.6\,N\,|\underline{v}_s|\f$ of the load \f$N\f$ and the tread's
+velocity over the ground \f$\underline{v}_s\f$, times the share of the slip
+\f$s = |\underline{v}_s| / \max(|\underline{v}|, |\underline{v}_s|)\f$
+beyond that of traffic, \f$(s - s_t) / (1 - s_t)\f$, none at or below
+\f$s_t\f$.
 
 <b>Impacts.</b> Soil pressed down raises dust in the same proportion to the
 work done on it. Where it is struck fast it is also thrown out, as a
@@ -207,10 +217,16 @@ at each time shown. The rule is geometry, not the flow of the air.
 */
 class Dust {
 public:
-  /*! kg of dust per J of work on gravel (kGravelSilt): about that of the
-   * emission factor for a wheel of a car at 60 km/h slipping by 3 percent,
-   * an estimate */
+  /*! kg of dust per J of work on gravel (kGravelSilt): the work of a wheel
+   * of a car at 60 km/h slipping by 3 percent raises about the dust of the
+   * emission factor, an estimate */
   static constexpr float kEfficiency = 5e-6f;
+  /*! mph, the slowest speed AP-42's factor of unpaved roads is fitted to */
+  static constexpr float kSlowestFitted = 10.f;
+  /*! the slip of a wheel of traffic, as a share of its speed, whose dust
+   * AP-42's factor already holds: about the slip of driving and braking
+   * firmly on gravel, an estimate */
+  static constexpr float kTrafficSlip = 0.05f;
   /*! the share of a body's speed along the ground that it gives to the soil
    * thrown and to the air next to it, an estimate */
   static constexpr float kDragged = 0.3f;
