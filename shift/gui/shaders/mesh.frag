@@ -454,17 +454,69 @@ vec3 LiquidBackground(vec2 q, vec2 size) {
 }
 #endif
 
+#ifdef LIQUID
+// the still water around the liquid seen at pixel p: where the line of sight
+// crosses its level within its extent and outside the liquid's box, in
+// front of the opaque scene (the scene under the level there is the bed
+// under the water); the point, and the distance from it to the scene
+bool StillPoint(ivec2 p, vec2 size, out vec3 point, out float inside) {
+  point = vec3(0.0);
+  inside = 0.0;
+  if(fluid.still.y <= 0.0) {
+    return false;
+  }
+  vec3 camera = fluid.camera_position.xyz;
+  vec3 ray = normalize(FluidPosition(vec2(p) + 0.5, size, 1.0) - camera);
+  if(ray.z <= 1e-6 || camera.z >= fluid.still.x) {
+    return false;
+  }
+  float t = (fluid.still.x - camera.z) / ray.z;
+  point = camera + ray * t;
+  vec2 q = point.xy;
+  if(q.x < fluid.still_extent.x || q.x > fluid.still_extent.y ||
+     q.y < fluid.still_extent.z || q.y > fluid.still_extent.w ||
+     (q.x >= fluid.still_box.x && q.x <= fluid.still_box.y &&
+      q.y >= fluid.still_box.z && q.y <= fluid.still_box.w)) {
+    return false;
+  }
+  float behind = texelFetch(liquid_distance, p, 0).r;
+  inside = behind - t;
+  return inside > 0.0;
+}
+#endif
+
 void main() {
 #ifdef FLUID
+#ifdef LIQUID
+  bool still = false;
+  float still_inside = 0.0;
+#endif
   {
     vec2 size = vec2(textureSize(fluid_depth, 0));
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 x;
-    if(!FluidPoint(p, size, x)) {
+    bool surface = FluidPoint(p, size, x);
+#ifdef LIQUID
+    // the still water, if it is nearer than the liquid's surface
+    vec3 level;
+    if(StillPoint(p, size, level, still_inside) &&
+       (!surface || distance(fluid.camera_position.xyz, level) <
+                      distance(fluid.camera_position.xyz, x))) {
+      still = true;
+      x = level;
+      surface = true;
+    }
+#endif
+    if(!surface) {
       discard;
     }
     vec3 dx, dy;
     vec3 n = -fluid.camera_forward.xyz;
+#ifdef LIQUID
+    if(still) {
+      n = vec3(0.0, 0.0, -1.0);
+    } else
+#endif
     if(FluidDifference(p, ivec2(1, 0), size, x, dx) &&
        FluidDifference(p, ivec2(0, 1), size, x, dy)) {
       vec3 c = cross(dx, dy);
@@ -508,8 +560,9 @@ void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     // the length of the line of sight in the liquid, and the distance to
     // the opaque scene behind it
-    float inside = textureLod(liquid_thickness, (vec2(p) + 0.5) / size,
-                              0.0).r;
+    float inside = still ? still_inside
+                         : textureLod(liquid_thickness,
+                                      (vec2(p) + 0.5) / size, 0.0).r;
     float behind = texelFetch(liquid_distance, p, 0).r;
     float front = distance(camera, world_position);
     // the light leaves the liquid through its far surface before it

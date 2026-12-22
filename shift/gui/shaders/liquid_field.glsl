@@ -36,7 +36,14 @@
 //     markers', the wetness of each marker, from the field of the liquid
 //     alone, into w of its centre
 //   2 (liquid_finalize.comp): the fixed point turned into floating point,
-//     in place
+//     in place; with still water around the liquid (SphFluid's
+//     still_water), the field faded from the liquid's to that of the still
+//     water, phi_s = 1/2 + (z - level) / (2 dx) clamped to 0 and 1, across
+//     the width w inside the sides of the liquid's box, phi = (1 - s) phi +
+//     s phi_s with s = 1 - d / w at the distance d from the nearest side
+//     (0 deeper in, 1 beyond the box): the waves of the liquid fade to the
+//     level, and past the box the field is the still water's, as liquid.glsl
+//     takes it beyond the grid
 //   3 (liquid_bricks.comp): for each brick of 8^3 voxels, the least and
 //     greatest values that the trilinear field takes in it, and a bound on
 //     the magnitude of its gradient there (a Lipschitz constant), from which
@@ -54,6 +61,11 @@ layout(std140, binding = 0) uniform LiquidUniforms {
   ivec4 control; // x: 1 to clear the field in pass 0, y: entries of the
                  // caustics' hash table to clear (uvec4 each), z: 1 if the
                  // centres are markers, weighted by their wetness
+  vec4 still;        // the still water around the liquid (pass 2): x: its
+                     // level (z, down), y: 1 if any, z: the width inside
+                     // the box's sides across which the liquid fades to it
+  vec4 still_extent; // x0, x1, y0, y1 of the still water
+  vec4 still_box;    // x0, x1, y0, y1 of the liquid's box
 } liquid;
 
 layout(std430, binding = 1) buffer Field {
@@ -72,6 +84,28 @@ layout(std430, binding = 3) readonly buffer Centers {
 layout(std430, binding = 4) buffer Caustics {
   uvec4 caustics[];
 };
+
+// the share of the still water's field at q (x, y)
+float StillShare(vec2 q) {
+  if(liquid.still.y <= 0.0 || q.x < liquid.still_extent.x ||
+     q.x > liquid.still_extent.y || q.y < liquid.still_extent.z ||
+     q.y > liquid.still_extent.w) {
+    return 0.0;
+  }
+  float d = min(min(q.x - liquid.still_box.x, liquid.still_box.y - q.x),
+                min(q.y - liquid.still_box.z, liquid.still_box.w - q.y));
+  if(d <= 0.0) {
+    return 1.0;
+  }
+  return liquid.still.z > 0.0 ? clamp(1.0 - d / liquid.still.z, 0.0, 1.0)
+                              : 0.0;
+}
+
+// the still water's field at p, 1/2 at its level
+float StillField(vec3 p) {
+  return clamp(0.5 + (p.z - liquid.still.x) / (2.0 * liquid.box_min.w), 0.0,
+               1.0);
+}
 
 int VoxelIndex(ivec3 v) {
   return v.x + liquid.dims.x * (v.y + liquid.dims.y * v.z);
@@ -176,14 +210,28 @@ void main() {
 void main() {
   uint n = uint(VoxelCount());
   for(uint i = gl_GlobalInvocationID.x; i < n; i += kStride) {
-    field[i] = floatBitsToUint(float(field[i]) / liquid.kernel.w);
+    float phi = float(field[i]) / liquid.kernel.w;
+    if(liquid.still.y > 0.0) {
+      ivec3 v = ivec3(int(i) % liquid.dims.x,
+                      (int(i) / liquid.dims.x) % liquid.dims.y,
+                      int(i) / (liquid.dims.x * liquid.dims.y));
+      vec3 c = liquid.box_min.xyz + (vec3(v) + 0.5) * liquid.box_min.w;
+      float share = StillShare(c.xy);
+      if(share > 0.0) {
+        phi = mix(phi, StillField(c), share);
+      }
+    }
+    field[i] = floatBitsToUint(phi);
   }
 }
 #elif LIQUID_STAGE == 3
 float Voxel(ivec3 v) {
   if(any(lessThan(v, ivec3(0))) ||
      any(greaterThanEqual(v, liquid.dims.xyz))) {
-    return 0.0; // the grid's margin holds the field's zero beyond it
+    // the grid's margin holds the field's zero beyond it, or the still
+    // water's field around the liquid, as liquid.glsl takes it there
+    vec3 c = liquid.box_min.xyz + (vec3(v) + 0.5) * liquid.box_min.w;
+    return StillShare(c.xy) > 0.0 ? StillField(c) : 0.0;
   }
   return uintBitsToFloat(field[VoxelIndex(v)]);
 }

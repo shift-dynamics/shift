@@ -42,10 +42,50 @@ bool HasLiquid() {
   return u.liquid_box.w > 0.0;
 }
 
+// The still water around the liquid (SphFluid's still_water): level at
+// still_water.x within its extent, outside the liquid's box, wherever the
+// ground is under the level (the ground hides the rest). Its field is that
+// of a level surface, phi = 1/2 + (z - level) / (2 dx), clamped to 0 and 1,
+// so that the field's level set 1/2 is its surface, as the grid holds it
+// where the grid reaches past the liquid's box (liquid_field.glsl); beyond
+// the grid the field is this, and a ray meets its surface where it crosses
+// the level.
+bool HasStill() {
+  return u.still_water.y > 0.0;
+}
+
+// within its extent, and outside the liquid's box or within the width
+// inside its sides where the liquid fades to it (liquid_field.glsl)
+bool InStill(vec2 q) {
+  if(!HasStill() || q.x < u.still_extent.x || q.x > u.still_extent.y ||
+     q.y < u.still_extent.z || q.y > u.still_extent.w) {
+    return false;
+  }
+  float d = min(min(q.x - u.still_box.x, u.still_box.y - q.x),
+                min(q.y - u.still_box.z, u.still_box.w - q.y));
+  return d < u.still_water.z || d <= 0.0;
+}
+
+float StillPhi(vec3 p) {
+  if(!InStill(p.xy)) {
+    return 0.0;
+  }
+  return clamp(0.5 + (p.z - u.still_water.x) / (2.0 * u.liquid_box.w), 0.0,
+               1.0);
+}
+
+vec3 LiquidBoxMax();
+
+bool InLiquidGrid(vec3 p) {
+  return all(greaterThanEqual(p, u.liquid_box.xyz)) &&
+         all(lessThanEqual(p, LiquidBoxMax()));
+}
+
+// beyond the grid, the field of the still water at the voxel's centre
 float LiquidVoxel(ivec3 v) {
   if(any(lessThan(v, ivec3(0))) ||
      any(greaterThanEqual(v, u.liquid_dims.xyz))) {
-    return 0.0;
+    return StillPhi(u.liquid_box.xyz + (vec3(v) + 0.5) * u.liquid_box.w);
   }
   return liquid_field[v.x + u.liquid_dims.x * (v.y + u.liquid_dims.y * v.z)];
 }
@@ -155,8 +195,19 @@ bool LiquidCrossing(vec3 o, vec3 d, float t0, float t1, bool inside,
       return true;
     }
   }
+  // the still water's surface beyond the grid, crossed down into it or up
+  // out of it (z down)
+  float t_still = -1.0;
+  if(HasStill() && abs(d.z) > 1e-9 && (inside ? d.z < 0.0 : d.z > 0.0)) {
+    float t_level = (u.still_water.x - o.z) / d.z;
+    vec3 q = o + d * t_level;
+    if(t_level >= kept0 && t_level <= kept1 && InStill(q.xy) &&
+       !InLiquidGrid(q)) {
+      t_still = t_level;
+    }
+  }
   float a = kept0;
-  float b = kept1;
+  float b = t_still >= 0.0 ? t_still : kept1;
   bool in_box = RayBox(o, d, u.liquid_box.xyz, LiquidBoxMax(), a, b);
   if(in_box) {
     float dx = u.liquid_box.w;
@@ -212,6 +263,11 @@ bool LiquidCrossing(vec3 o, vec3 d, float t0, float t1, bool inside,
       float step = max(f / max(bounds.z, 1e-6), 0.05 * dx);
       x = min(x + step, exit);
     }
+  }
+  if(t_still >= 0.0) {
+    t = t_still;
+    n = vec3(0.0, 0.0, -1.0);
+    return true;
   }
   if(inside && kept1 < t1) {
     // out through the cut face
@@ -366,6 +422,36 @@ bool LiquidPath(inout LiquidRay r, bool camera) {
   }
   r.weight = vec3(0.0);
   return false;
+}
+
+// the sunlight through the still water to p under it, beyond the grid:
+// through its level surface (Fresnel) and absorbed along the refracted
+// path down to p (Beer-Lambert), the surface being flat; false where p is
+// not under the still water, or the sun is under the horizon
+bool StillSunlight(vec3 p, vec3 l, out vec3 through) {
+  through = vec3(1.0);
+  if(!HasStill() || InLiquidGrid(p) || StillPhi(p) <= kLiquidLevel ||
+     l.z >= 0.0) {
+    return false;
+  }
+  float n = LiquidIndex(-1);
+  float cos_i = -l.z;
+  float sin_t = sqrt(max(1.0 - cos_i * cos_i, 0.0)) / n;
+  float cos_t = sqrt(max(1.0 - sin_t * sin_t, 1e-6));
+  float depth = max(p.z - u.still_water.x, 0.0);
+  through = (1.0 - FresnelExact(cos_i, 1.0, n)) *
+            exp(-u.liquid_absorption.rgb * depth / cos_t);
+  return true;
+}
+
+// whether the ray o + t d, t > 0, crosses the still water's level down
+// into it beyond the grid
+bool StillCrossed(vec3 o, vec3 d) {
+  if(!HasStill() || d.z <= 1e-9 || o.z >= u.still_water.x) {
+    return false;
+  }
+  vec3 q = o + d * ((u.still_water.x - o.z) / d.z);
+  return InStill(q.xy) && !InLiquidGrid(q);
 }
 
 // the cell of the caustics' grid at p for a surface of normal n: its

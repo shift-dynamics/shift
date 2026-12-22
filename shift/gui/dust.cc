@@ -201,6 +201,10 @@ float Dust::WheelRate(const DustWheel& wheel) {
          kEfficiency * (wheel.ground.silt / kGravelSilt) * friction;
 }
 
+float Dust::Dryness(float distance) {
+  return std::clamp((distance - kWetDistance) / kDryingDistance, 0.f, 1.f);
+}
+
 void Dust::Emit(const Emission& emission) {
   Emission e = emission;
   /* the van der Corput sequence, over the fine dust and over what is thrown,
@@ -234,11 +238,19 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
   state.time = t;
   state.known = true;
   const float dt = float(t - t0);
+  /* the way since the wheel was last in a liquid */
+  if(wheel.wet || (known && last.wet)) {
+    state.dry_distance = 0.0;
+  } else if(known && dt > 0.f) {
+    state.dry_distance +=
+      0.5 * double(dt) * double(Length(last.velocity) + Length(wheel.velocity));
+  }
   if(!known || !(dt > 0.f) || dt > 0.5f || !(last.contact || wheel.contact)) {
     return;
   }
   const DustWheel& ground = wheel.contact ? wheel : last;
-  const float mass = 0.5f * dt * (WheelRate(last) + WheelRate(wheel));
+  const float mass = 0.5f * dt * (WheelRate(last) + WheelRate(wheel)) *
+                     Dryness(float(state.dry_distance));
   if(!(mass > 0.f)) {
     return;
   }

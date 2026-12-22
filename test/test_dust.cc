@@ -61,6 +61,48 @@ TEST(Dust, RateOfARollingWheel) {
   EXPECT_EQ(shift::gui::Dust::WheelRate(wheel), 0.f);
 }
 
+/* a wheel at 2 m/s through water for 2 s, then out of it on gravel: no
+dust in the water nor for the first kWetDistance after it, then rising over
+kDryingDistance to the dust of a wheel that was never wet; the wet track at
+the water's edge raises none */
+TEST(Dust, NoneFromAWetTire) {
+  const float speed = 2.f;
+  const double dt = 0.05;
+  shift::gui::Dust wet;
+  shift::gui::Dust dry;
+  double t = 0.0;
+  auto roll = [&](double until, bool in_water) {
+    for(; t < until - 1e-9;) {
+      t += dt;
+      auto wheel = RollingWheel(speed, 0.1f);
+      wheel.position = ksl_vec3f(float(speed * t), 0.f, 0.f);
+      dry.AddWheel(0, t, wheel);
+      wheel.wet = in_water;
+      wet.AddWheel(0, t, wheel);
+    }
+  };
+  roll(2.0, true);
+  EXPECT_EQ(wet.get_mass(), 0.0);
+  EXPECT_GT(dry.get_mass(), 0.0);
+  /* 10 m at 2 m/s */
+  roll(2.0 + shift::gui::Dust::kWetDistance / speed - dt, false);
+  EXPECT_EQ(wet.get_mass(), 0.0);
+  /* dry again after the next 10 m, at the full rate */
+  roll(2.0 + (shift::gui::Dust::kWetDistance +
+              shift::gui::Dust::kDryingDistance) / speed + 0.5,
+       false);
+  const double wet_before = wet.get_mass();
+  const double dry_before = dry.get_mass();
+  EXPECT_GT(wet_before, 0.0);
+  roll(t + 1.0, false);
+  EXPECT_NEAR(wet.get_mass() - wet_before, dry.get_mass() - dry_before,
+              1e-6 * dry.get_mass());
+  EXPECT_FLOAT_EQ(shift::gui::Dust::Dryness(15.f), 0.5f);
+  shift::gui::DustGround ground;
+  EXPECT_TRUE(shift::gui::DustGround::Find("wet_track", ground));
+  EXPECT_EQ(ground.silt, 0.f);
+}
+
 /* the same dust however the run is cut into output times, shown in any
 order, and no dust before it is raised */
 TEST(Dust, ShownInAnyOrder) {

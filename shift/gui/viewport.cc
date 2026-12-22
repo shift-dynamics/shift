@@ -111,6 +111,9 @@ struct FluidUniforms {
   float liquid[4];     // 1 for a liquid, the roughness of its surface
   float indices[4];    // a liquid's refractive indices of the channels
   float absorption[4]; // a liquid's absorption coefficients (1/m)
+  float still[4];      // still water around a liquid: level, 1 if any
+  float still_extent[4];
+  float still_box[4];
 };
 
 /*! the roughness of the surface of a liquid: a liquid at rest is smooth
@@ -729,6 +732,9 @@ struct RtUniforms {
   float liquid_absorption[4];
   float caustic_grid[4];
   int32_t liquid_control[4];
+  float still_water[4];
+  float still_extent[4];
+  float still_box[4];
 };
 
 /* the uniforms of the passes that build the liquid's field
@@ -739,6 +745,9 @@ struct LiquidUniforms {
   int32_t bricks[4];
   float kernel[4];
   int32_t control[4];
+  float still[4];
+  float still_extent[4];
+  float still_box[4];
 };
 
 struct RtInstance {
@@ -6368,6 +6377,12 @@ bool shift::gui::Viewport::RenderFluidDepth(
       u.absorption[k] = liquid.absorption.at[k];
     }
     u.indices[3] = liquid.refractive_index;
+    if(liquid.still) {
+      u.still[0] = liquid.still_level;
+      u.still[1] = 1.f;
+      CopyArray(liquid.still_extent, u.still_extent);
+      CopyArray(liquid.still_box, u.still_box);
+    }
   }
   batch->updateDynamicBuffer(fluid_ubo_.get(), 0, sizeof(u), &u);
   for(int k = 0; k < kFluidBlurLevels; k++) {
@@ -7155,6 +7170,17 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
       field.kernel[3] = float(1 << 24);
       field.control[0] = liquid_dirty_ ? 1 : 0;
       field.control[1] = caustic_entries_;
+      // the still water around the liquid
+      if(optics.still) {
+        const float still[4] = {optics.still_level, 1.f, optics.still_blend,
+                                0.f};
+        CopyArray(still, field.still);
+        CopyArray(still, uniforms.still_water);
+        CopyArray(optics.still_extent, field.still_extent);
+        CopyArray(optics.still_extent, uniforms.still_extent);
+        CopyArray(optics.still_box, field.still_box);
+        CopyArray(optics.still_box, uniforms.still_box);
+      }
       batch->updateDynamicBuffer(liquid_ubo_.get(), 0, sizeof(field), &field);
       for(auto& gpu : gpu_particles_) {
         if(!gpu.liquid || gpu.count == 0 || !gpu.centers ||

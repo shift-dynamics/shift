@@ -65,6 +65,9 @@ struct DustWheel {
   ksl_vec3f_t slip = {};      /*!< velocity of the tread over the ground */
   float width = 0.2f;         /*!< of the tread, m */
   float load = 0.f;           /*!< N */
+  /*! the contact is in a liquid, or on ground under it: the tire raises
+   * no dust, nor for a way after it leaves (Dust::Dryness) */
+  bool wet = false;
   DustGround ground;
 };
 
@@ -259,6 +262,15 @@ public:
 
   /*! \brief kg of dust a wheel raises per second */
   static float WheelRate(const DustWheel& wheel);
+  /*! the way a wheel goes after it leaves a liquid before it raises dust
+   * again (m), and the way over which its dust then rises to the full, as
+   * the water on the tread and on the ground it wets dries off: estimates */
+  static constexpr float kWetDistance = 10.f;
+  static constexpr float kDryingDistance = 10.f;
+  /*! \brief the share of its dust that a wheel raises the distance
+   * \p distance (m) after it left a liquid: 0 up to kWetDistance, then
+   * rising linearly to 1 over kDryingDistance */
+  static float Dryness(float distance);
   /*! \brief the radius of the crater of a body of radius \p a at the speed
    * \p u, and the speed of the soil that leaves at \p x from its middle */
   static float CraterRadius(float a, float u, float gravity);
@@ -305,6 +317,8 @@ private:
     bool known = false;
     DustWheel wheel;
     double parcels = 0.0; /*!< due and not yet emitted */
+    /*! the way the wheel has gone since it was last wet (m) */
+    double dry_distance = 1e30;
   };
 
   /*! \brief a random number in [0, 1), the same in every run */

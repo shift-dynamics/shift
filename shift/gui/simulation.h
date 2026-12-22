@@ -538,6 +538,10 @@ private:
   /*! \brief the ground of the active terrains at a point: of its surface
    * material, soil or texture, the first with a name that tells */
   DustGround GroundAt(const ksl_vec3_t& point) const;
+  /*! \brief whether point is in a liquid, or on ground under it: within
+   * two spacings of a particle of an SPH liquid now, or under the level of
+   * its still water (SphFluid's still_water) */
+  bool InLiquid(const ksl_vec3_t& point) const;
   /*! \brief the ground's reflectance in place of its table's where it has
    * a texture: the texture's mean (linear RGB) times color */
   void SetReflectance(const std::string& texture, const ksl_vec3_t& color,

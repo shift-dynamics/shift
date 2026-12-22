@@ -1930,6 +1930,22 @@ void shift::gui::Simulation::LoadModel(
           ksl_vec3f(float(absorption[0]), float(absorption[1]),
                     float(absorption[2]));
       }
+      /* the still water around it */
+      const auto* still = fluid->get_still_water();
+      std::array<double, 4> box;
+      double blend = 0.0;
+      if(still && view.particles >= 0 && fluid->get_terrain_box(box, blend)) {
+        SceneParticles& particles = scene_.particles[size_t(view.particles)];
+        particles.still = true;
+        particles.still_level = float(still->level);
+        const double extent[4] = {still->x[0], still->x[1], still->y[0],
+                                  still->y[1]};
+        for(int k = 0; k < 4; k++) {
+          particles.still_extent[k] = float(extent[k]);
+          particles.still_box[k] = float(box[size_t(k)]);
+        }
+        particles.still_blend = float(blend);
+      }
       Snapshot(view, view.initial, view.initial_boundary);
       sph_views_.push_back(std::move(view));
     }
@@ -2591,6 +2607,47 @@ void shift::gui::Simulation::SetReflectance(const std::string& texture,
   ground.color = DustGround::Albedo(ground.reflectance);
 }
 
+bool shift::gui::Simulation::InLiquid(const ksl_vec3_t& point) const {
+  for(const SphView& view : sph_views_) {
+    if(!view.fluid || view.particles < 0 ||
+       size_t(view.particles) >= scene_.particles.size()) {
+      continue;
+    }
+    const SceneParticles& liquid = scene_.particles[size_t(view.particles)];
+    const double spacing = view.fluid->get_settings().spacing;
+    /* under the still water's level, a little to spare */
+    if(liquid.still && point.x >= liquid.still_extent[0] &&
+       point.x <= liquid.still_extent[1] &&
+       point.y >= liquid.still_extent[2] &&
+       point.y <= liquid.still_extent[3] &&
+       !(point.x > liquid.still_box[0] && point.x < liquid.still_box[1] &&
+         point.y > liquid.still_box[2] && point.y < liquid.still_box[3]) &&
+       point.z > double(liquid.still_level) - spacing) {
+      return true;
+    }
+    /* near a particle: those under it lie a spacing or so above the ground,
+    and half precision rounds them by up to 2 cm at 30 m */
+    const std::vector<qfloat16>& positions =
+      view.knots.empty() || view.knots.back().empty() ? view.initial
+                                                      : view.knots.back();
+    const double reach = 2.0 * spacing + 0.02;
+    const float reach2 = float(reach * reach);
+    const float px = float(point.x), py = float(point.y), pz = float(point.z);
+    for(size_t k = 0; k + 2 < positions.size(); k += 3) {
+      const float dx = float(positions[k]) - px;
+      if(dx * dx > reach2) {
+        continue;
+      }
+      const float dy = float(positions[k + 1]) - py;
+      const float dz = float(positions[k + 2]) - pz;
+      if(dx * dx + dy * dy + dz * dz < reach2) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 shift::gui::DustGround
 shift::gui::Simulation::GroundAt(const ksl_vec3_t& point) const {
   DustGround ground;
@@ -2671,6 +2728,7 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       wheel.load = float(tire.load);
       if(wheel.contact) {
         wheel.ground = GroundAt(contact);
+        wheel.wet = InLiquid(contact);
       }
     }
     dust_.AddWheel(int(i), t, wheel);

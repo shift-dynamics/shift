@@ -284,6 +284,16 @@ struct SceneParticles {
    * water. II. Integrating cavity measurements, Applied Optics 36(33),
    * 8710-8723 (1997) */
   ksl_vec3f_t absorption = ksl_vec3f(0.2655f, 0.0555f, 0.01009f);
+  /*! of a liquid: still water around it (SphFluid's still_water), level at
+   * still_level (z, down) within still_extent (x0, x1, y0, y1) and outside
+   * still_box (x0, x1, y0, y1, the box of the liquid's first terrain), the
+   * liquid's surface faded to the level across still_blend (m) inside the
+   * box's sides */
+  bool still = false;
+  float still_level = 0.f;
+  float still_extent[4] = {0.f, 0.f, 0.f, 0.f};
+  float still_box[4] = {0.f, 0.f, 0.f, 0.f};
+  float still_blend = 0.f;
 };
 
 /*! \brief a material of the ground (shift::core::environment::

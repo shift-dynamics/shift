@@ -150,6 +150,46 @@ surface are left out, so a fill box over a whole river holds water only in
 its channel. The surface is the terrain's along the inertial :math:`z`
 axis, the terrain level or nearly so.
 
+A stretch of a river is simulated in a box whose bed runs on past it, up
+and down stream. ``walls`` (with ``top``) closes the box: fixed markers on
+the columns of the lattice continued ``marker_layers`` rows outside each
+side, from half a spacing under ``top`` down to ``marker_layers`` spacings
+under the surface of the column, where that surface is under ``top`` (a
+bank higher than the water has none). The walls would reflect the waves
+that reach them, such as the bow wave of a vehicle wading, back into the
+stretch. ``absorbing`` (m) lines the inside of the box's sides with a zone
+of that width :math:`w` in which the velocity of each particle decays, over
+a substep :math:`\Delta t`, by
+
+.. math::
+
+   \underline{v} \leftarrow e^{-k \Delta t} \underline{v}, \qquad
+   k = k_{max} \left( \frac{d}{w} \right)^2, \qquad
+   k_{max} = 4 \sqrt{\frac{|\underline{g}|}{w}},
+
+with :math:`d` the depth into the zone from its inner edge: a sponge layer,
+whose quadratic ramp takes up the waves with little reflection from its
+inner edge :cite:`israeli1981`. One terrain at most has an absorbing zone.
+
+.. code:: javascript
+
+   "terrain": [{"terrain": "river", "x": [-15.5, 15.5], "y": [-19, 19],
+                "top": -1.2, "walls": true, "absorbing": 3}],
+   "still_water": {"level": 0, "x": [-60, 60], "y": [-180, 180]}
+
+``still_water`` is the water of the river beyond the box, as the viewer
+draws it: still, at the level ``level`` (:math:`z`, down), within ``x`` and
+``y`` and outside the box of the first terrain, wherever the ground is under
+the level. Nothing in the dynamics acts on it. The viewer draws it with the
+liquid's optics, raster and ray traced, and in the ray tracer's field fades
+the liquid's surface to the level across the absorbing zone (the field
+:math:`\phi` of the particles becomes :math:`(1 - \sigma) \phi + \sigma
+\phi_s`, with :math:`\sigma = 1 - d' / w` at the distance :math:`d'` from
+the nearest side and :math:`\phi_s` the still water's), so that the two
+surfaces meet without a seam. The sunlight reaches the bed under the still
+water through its level surface, by the Fresnel equations and absorbed
+along the refracted path.
+
 The substep is ``cfl`` :math:`h / c`; the particles of 5 mm in the example,
 at 20 m/s, take 81 μs substeps.
 
@@ -176,6 +216,11 @@ the markers on the walls add their kernels where the water wets them, so
 that the surface reaches the walls and the corners between them. The *Section* box (see :doc:`../getting-started/getting-started`)
 cuts the liquid as it cuts solids. A pattern behind the water, such as the
 grid on the tank of the example, shows the refraction.
+
+A tire whose contact is in the liquid (within two spacings of a particle)
+or under the still water's level raises no dust (``--dust``), nor for the
+next 10 m it rolls, its dust then rising to the full over another 10 m as
+the tread dries.
 
 An HDF5 logger records the liquid's particles at each output time
 (``/sph_fluid`` of the log, see :doc:`../logging/logging`), and the viewer
@@ -208,6 +253,14 @@ Each of ``materials``, ``fill`` and ``bodies``:
 .. shift-parameters:: shift/core/force_module/sph_fluid.cc
    :function: SphFluidBody::DeclareParameters
 
+Each of ``terrain``, and ``still_water``:
+
+.. shift-parameters:: shift/core/force_module/sph_fluid.cc
+   :function: SphFluidTerrain::DeclareParameters
+
+.. shift-parameters:: shift/core/force_module/sph_fluid.cc
+   :function: SphFluidStillWater::DeclareParameters
+
 Examples and tests
 ------------------
 
@@ -220,6 +273,13 @@ Examples and tests
   over them; with the integrator's steps a third of a substep, the water
   waits them out, ends within a substep of the integrator and puts about
   the same impulse on the tank as with long steps.
+* :source:`test/fluid/test_sph_fluid_walls.cc`: the absorbing zone's ramp;
+  the walls close a box on a bed that runs on past it, two layers of
+  columns from ``top`` to under the bed, none on a bank above ``top``.
+* :source:`test/test_liquid_field.cc` (``StillWaterBeyondTheBox``): past the
+  box the field is the still water's, 1 under the level and 1/2 on it, and
+  joins the liquid's on the box's side; deeper in than the absorbing zone it
+  is the liquid's own.
 * :source:`test/fluid/test_sph_fluid_terrain.cc`: the markers under a cliff
   reach under its foot; the fill under a slope is left out; water in a pool
   of a basic terrain, filled from a box over all of it, stays in the pool at

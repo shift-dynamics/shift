@@ -36,6 +36,9 @@ struct LiquidFieldUniforms {
   int32_t bricks[4];
   float kernel[4];
   int32_t control[4];
+  float still[4];
+  float still_extent[4];
+  float still_box[4];
 };
 
 class LiquidField : public testing::Test {
@@ -78,10 +81,29 @@ class LiquidField : public testing::Test {
     return sum * kSpacing * kSpacing * kSpacing;
   }
 
+  /* beyond the grid, the still water's field at the voxel's centre, if
+  any, as liquid.glsl takes it */
   float Voxel(int i, int j, int k) const {
     if(i < 0 || j < 0 || k < 0 || i >= u_.dims[0] || j >= u_.dims[1] ||
        k >= u_.dims[2]) {
-      return 0.f;
+      if(!(u_.still[1] > 0.f)) {
+        return 0.f;
+      }
+      const float dx = u_.box_min[3];
+      const float x = u_.box_min[0] + (i + 0.5f) * dx;
+      const float y = u_.box_min[1] + (j + 0.5f) * dx;
+      const float z = u_.box_min[2] + (k + 0.5f) * dx;
+      if(x < u_.still_extent[0] || x > u_.still_extent[1] ||
+         y < u_.still_extent[2] || y > u_.still_extent[3]) {
+        return 0.f;
+      }
+      const float d =
+        std::min(std::min(x - u_.still_box[0], u_.still_box[1] - x),
+                 std::min(y - u_.still_box[2], u_.still_box[3] - y));
+      if(!(d < u_.still[2] || d <= 0.f)) {
+        return 0.f;
+      }
+      return std::clamp(0.5f + (z - u_.still[0]) / (2.f * dx), 0.f, 1.f);
     }
     return field_[size_t(i + u_.dims[0] * (j + u_.dims[1] * k))];
   }
@@ -398,6 +420,64 @@ TEST_F(LiquidField, WallMarkersFillTheEdgesTheLiquidWets) {
   /* the free surface away from the wall is where it was */
   const double top[3] = {middle + 2.0 * kSpacing, middle, kSide * kSpacing};
   EXPECT_NEAR(Trilinear(top), 0.5, 0.05);
+}
+
+/* still water around the liquid (SphFluid's still_water) at the level of
+the block's top face, z = 0 (down), beyond the liquid's box, the block's
+extent along x: past the box the field is the still water's, 1 under the
+level and 1/2 on it; on the box's side it joins the liquid's, its face
+filled under the level; the liquid's surface fades to the level across the
+width inside the side (here 2 spacings) and is the liquid's own deeper in;
+and the bricks still bound the field */
+TEST_F(LiquidField, StillWaterBeyondTheBox) {
+  const float width = 2.f * kSpacing;
+  const float still[4] = {0.f, 1.f, width, 0.f};
+  const float extent[4] = {-1.f, 1.f, -1.f, 1.f};
+  const float box[4] = {0.f, kSide * kSpacing, -1.f, 1.f};
+  for(int k = 0; k < 4; k++) {
+    u_.still[k] = still[k];
+    u_.still_extent[k] = extent[k];
+    u_.still_box[k] = box[k];
+  }
+  Build({});
+  const double middle = 0.5 * kSide * kSpacing;
+  const double beyond = -1.5 * kSpacing;
+  const double under[3] = {beyond, middle, middle};
+  const double level[3] = {beyond, middle, 0.0};
+  const double above[3] = {beyond, middle, -2.0 * kSpacing};
+  EXPECT_NEAR(Trilinear(under), 1.0, 1e-3);
+  EXPECT_NEAR(Trilinear(level), 0.5, 1e-3);
+  EXPECT_NEAR(Trilinear(above), 0.0, 1e-3);
+  /* across the box's side under the level, no gap */
+  const double side[3] = {0.0, middle, middle};
+  const double out[3] = {-0.25 * kSpacing, middle, middle};
+  const double in[3] = {0.25 * kSpacing, middle, middle};
+  EXPECT_GT(Trilinear(side), 0.9);
+  EXPECT_NEAR(Trilinear(out), Trilinear(in), 0.1);
+  /* on the side at the level, the surface goes on */
+  const double edge[3] = {0.0, middle, 0.0};
+  EXPECT_NEAR(Trilinear(edge), 0.5, 0.05);
+  /* deeper in than the width, the liquid's own field */
+  const double inside[3] = {middle, middle, middle};
+  const double top[3] = {middle, middle, 0.0};
+  EXPECT_NEAR(Trilinear(inside), 1.0, 0.02);
+  EXPECT_NEAR(Trilinear(top), DirectField(top), 0.03);
+  /* the bricks hold the field */
+  const double brick = u_.box_min[3] * kBrick;
+  for(int b = 0; b < u_.bricks[0] * u_.bricks[1] * u_.bricks[2]; b++) {
+    const int index[3] = {b % u_.bricks[0], (b / u_.bricks[0]) % u_.bricks[1],
+                          b / (u_.bricks[0] * u_.bricks[1])};
+    for(int corner = 0; corner < 8; corner++) {
+      double p[3];
+      for(int a = 0; a < 3; a++) {
+        p[a] = u_.box_min[a] +
+               (index[a] + (((corner >> a) & 1) ? 0.99 : 0.01)) * brick;
+      }
+      const double value = Trilinear(p);
+      EXPECT_GE(value, bricks_[4 * size_t(b)] - 1e-4);
+      EXPECT_LE(value, bricks_[4 * size_t(b) + 1] + 1e-4);
+    }
+  }
 }
 
 } // namespace test
