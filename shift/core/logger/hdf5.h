@@ -73,7 +73,9 @@ At each output time step the logger appends a row to each of:
   body_marker_count is the number m of the markers on the bodies that bound
   it (sph::State::AddBodyMarker), and body_marker_position (float32, rows x
   m x 3, m, the inertial frame) holds their positions, in the solver's
-  order, with which the viewer draws the liquid up to the bodies; the
+  order (both made on the first row that has them, as the liquid places
+  them when it starts, its earlier rows as that one; absent for a liquid
+  without bodies), with which the viewer draws the liquid up to the bodies; the
   liquid's fixed markers, of its walls and terrains, are those of the
   model.
 
@@ -191,6 +193,8 @@ private:
     shift::core::force_module::SphFluid* fluid = nullptr;
     hsize_t particles = 0;
     H5::DataSet position; //!< float32, rows x particles x 3
+    H5::Group node; //!< /sph_fluid/<assembly>__<name>
+    bool has_body_markers = false; //!< body_marker_position made
     hsize_t body_markers = 0;
     H5::DataSet body_marker_position; //!< float32, rows x body_markers x 3
     shift::core::sph::State state;

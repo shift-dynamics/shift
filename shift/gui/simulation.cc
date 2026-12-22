@@ -4958,8 +4958,9 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
           sph_positions.resize(3 * m);
           read_row(sph_marker_rows[v], r, m, 3, sph_positions.data(),
                    H5::PredType::NATIVE_FLOAT);
-          boundary.insert(boundary.end(), sph_positions.begin(),
-                          sph_positions.end());
+          for(float v : sph_positions) {
+            boundary.push_back(qfloat16(v));
+          }
         }
         view.knot_boundaries.resize(view.knots.size() - 1);
         view.knot_boundaries.push_back(std::move(boundary));

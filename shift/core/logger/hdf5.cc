@@ -419,20 +419,7 @@ void shift::core::logger::HDF5::CreateSphFluidLogs() {
     a.write(H5::PredType::NATIVE_INT64, &count);
     log.position = CreateParticleSeries(node, "position", log.particles, 3,
                                         H5::PredType::NATIVE_FLOAT);
-    fluid->GetParticles(log.state);
-    for(size_t k = 0; k < log.state.size(); k++) {
-      if(IsBodyMarker(log.state.kind[k])) {
-        log.body_markers++;
-      }
-    }
-    const int64_t markers = int64_t(log.body_markers);
-    H5::Attribute b =
-      node.createAttribute("body_marker_count", H5::PredType::NATIVE_INT64,
-                           H5::DataSpace(H5S_SCALAR));
-    b.write(H5::PredType::NATIVE_INT64, &markers);
-    log.body_marker_position =
-      CreateParticleSeries(node, "body_marker_position", log.body_markers, 3,
-                           H5::PredType::NATIVE_FLOAT);
+    log.node = node;
     sph_fluid_logs_.push_back(std::move(log));
   }
 }
@@ -456,8 +443,29 @@ void shift::core::logger::HDF5::AppendSphFluidLogs() {
         to->push_back(s.position[k][c]);
       }
     }
+    /* the markers on the bodies are placed when the liquid starts, which
+    may be after the first row: their dataset is made on the first row that
+    has them, its earlier rows as that row */
+    const hsize_t markers = log.body_marker_positions.size() / 3;
+    if(!log.has_body_markers && markers > 0) {
+      log.body_markers = markers;
+      const int64_t count = int64_t(markers);
+      H5::Attribute b = log.node.createAttribute(
+        "body_marker_count", H5::PredType::NATIVE_INT64,
+        H5::DataSpace(H5S_SCALAR));
+      b.write(H5::PredType::NATIVE_INT64, &count);
+      log.body_marker_position =
+        CreateParticleSeries(log.node, "body_marker_position", markers, 3,
+                             H5::PredType::NATIVE_FLOAT);
+      for(hsize_t r = 0; r < rows_; r++) {
+        AppendParticleRow(log.body_marker_position, r, markers, 3,
+                          log.body_marker_positions.data(),
+                          H5::PredType::NATIVE_FLOAT);
+      }
+      log.has_body_markers = true;
+    }
     if(log.positions.size() != 3 * log.particles ||
-       log.body_marker_positions.size() != 3 * log.body_markers) {
+       (log.has_body_markers && markers != log.body_markers)) {
       throw shift::core::Exception("HDF5 logger: SPH liquid " +
                                    log.fluid->get_name() +
                                    " changed its number of particles or "
@@ -465,9 +473,11 @@ void shift::core::logger::HDF5::AppendSphFluidLogs() {
     }
     AppendParticleRow(log.position, rows_, log.particles, 3,
                       log.positions.data(), H5::PredType::NATIVE_FLOAT);
-    AppendParticleRow(log.body_marker_position, rows_, log.body_markers, 3,
-                      log.body_marker_positions.data(),
-                      H5::PredType::NATIVE_FLOAT);
+    if(log.has_body_markers) {
+      AppendParticleRow(log.body_marker_position, rows_, log.body_markers, 3,
+                        log.body_marker_positions.data(),
+                        H5::PredType::NATIVE_FLOAT);
+    }
   }
 }
 
