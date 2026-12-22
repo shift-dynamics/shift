@@ -2363,6 +2363,7 @@ bool shift::gui::Viewport::RenderOffscreen(
   }
   const double exposure = get_exposure_time();
   QRhiReadbackResult readback;
+  offscreen_samples_ = count;
   for(int s = 0; s < count; s++) {
     if(shutter) {
       show_offset(exposure * ((double(s) + 0.5) / double(count) - 0.5));
@@ -2373,6 +2374,7 @@ bool shift::gui::Viewport::RenderOffscreen(
     if(rhi_->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) {
       rt_still_ = false;
       film_samples_ = 0;
+      offscreen_samples_ = 0;
       return false;
     }
     initialize();
@@ -2391,10 +2393,12 @@ bool shift::gui::Viewport::RenderOffscreen(
     // waits for the GPU, so the readback is complete after the last frame
     if(rhi_->endOffscreenFrame() != QRhi::FrameOpSuccess) {
       film_samples_ = 0;
+      offscreen_samples_ = 0;
       return false;
     }
   }
   film_samples_ = 0;
+  offscreen_samples_ = 0;
   const int width = readback.pixelSize.width();
   const int height = readback.pixelSize.height();
   const size_t row = size_t(width) * 4;
@@ -7127,7 +7131,11 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
       uniforms.caustic_grid[3] = float(caustic_entries_);
       uniforms.liquid_control[1] =
         uniforms.sun_direction[3] > 0.f ? kCausticSide : 0;
-      uniforms.liquid_control[3] = optics.abbe_number > 0.f ? 1 : 0;
+      // dispersion only where enough samples average its colours
+      uniforms.liquid_control[3] =
+        optics.abbe_number > 0.f && offscreen_samples_ >= kDispersionSamples
+          ? 1
+          : 0;
 
       // the passes that build the field, and their particles
       LiquidUniforms field{};

@@ -1587,6 +1587,13 @@ private:
   /*! this sub-frame and how many are averaged (0: none) */
   int film_sample_ = 0;
   int film_samples_ = 0;
+  /*! the samples of the image RenderOffscreen is making, 0 otherwise */
+  int offscreen_samples_ = 0;
+  /*! the fewest samples a pixel averages for the liquid's dispersion,
+   * which follows one wavelength per sample: fewer show it as speckles of
+   * the three colours, as in the window, which draws one sample a frame
+   * while anything moves */
+  static constexpr int kDispersionSamples = 16;
   /*! the bodies' poses at the opening and closing of the shutter, about
    * the time of poses_, again when the poses or the exposure change */
   std::vector<ksl_SE3f_t> blur_open_bodies_;
