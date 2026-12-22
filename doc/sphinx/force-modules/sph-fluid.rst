@@ -111,7 +111,11 @@ it as through a slab of that thickness. The ray tracer finds the surface in
 a grid of the smoothed density of the particles, follows each ray through
 it by Snell's law, one of red, green or blue at a time, and traces light
 from the sun through the water onto the surfaces under it, where it focuses
-into caustics. The *Section* box (see :doc:`../getting-started/getting-started`)
+into caustics. The grid's field is the sum of the particles' kernels with the
+smoothing length of the simulation widened by ``--liquid-smoothing FACTOR``
+(default 1.5), which smooths the jitter of the particles at the free surface;
+the markers on the walls add their kernels where the water wets them, so
+that the surface reaches the walls and the corners between them. The *Section* box (see :doc:`../getting-started/getting-started`)
 cuts the liquid as it cuts solids. A pattern behind the water, such as the
 grid on the tank of the example, shows the refraction.
 
