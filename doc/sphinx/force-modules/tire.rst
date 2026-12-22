@@ -38,6 +38,10 @@ wheel comes to rest. The friction coefficient falls from ``u_max`` to
 :math:`\kappa` up to the critical slip and saturates beyond it, and the
 lateral force and aligning moment follow Fiala's expressions up to the
 critical slip angle. All parameters have defaults for a passenger car tire.
+Outputs: ``deflection`` (the depth of the contact), ``slip`` (:math:`\kappa`),
+``slip_angle`` (:math:`\alpha`, both states), ``normal_force``,
+``longitudinal_force``, ``lateral_force`` and ``aligning_moment``, in the
+contact frame, as the Iowa tire's (below).
 
 .. code:: javascript
 
@@ -58,6 +62,11 @@ over the relaxation lengths of the property file (two more states). The
 slip velocities are those of the contact center moving with the wheel
 carrier, as MF-Tyre defines them. ``mounted_side`` mirrors a tire mounted
 on the side opposite to the property file's ``TYRESIDE``.
+Outputs: ``deflection`` (the depth of the contact), ``slip`` (:math:`\kappa`),
+``slip_angle`` (:math:`\alpha`, the relaxed ones with
+``use_transient_slip``), ``normal_force``, ``longitudinal_force``,
+``lateral_force`` and ``aligning_moment``, in the contact frame, as the Iowa
+tire's (below).
 
 .. code:: javascript
 

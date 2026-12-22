@@ -43,6 +43,8 @@ void shift::core::force_module::tire::Fiala::Evaluate(
 
   const double kappa = states[0]; // longitudinal slip
   const double alpha = states[1]; // slip angle
+  slip_ = kappa;
+  slip_angle_ = alpha;
   *force_w = ksl_coscrew(0, 0, 0, 0, 0, 0);
 
   if(!contact.in_contact) {
