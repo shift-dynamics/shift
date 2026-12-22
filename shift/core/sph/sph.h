@@ -127,6 +127,12 @@ struct Settings {
   float cfl = 0.25f;             //!< substep over h / c
   float sound_speed = 0.0f;      //!< c, m/s; 0 for that of the materials
   std::array<float, 3> gravity = {0.0f, 0.0f, 9.81f}; //!< m/s^2
+  /*! an absorbing zone (see Absorbing): the box x[0], x[1], y[0], y[1] whose
+   * sides it lines, absorbing_width wide (m, 0 for none), and its greatest
+   * rate (1/s) */
+  std::array<float, 4> absorbing_box = {0.0f, 0.0f, 0.0f, 0.0f};
+  float absorbing_width = 0.0f;
+  float absorbing_rate = 0.0f;
 };
 
 /*! \brief the particles and markers, one array per field, in the order the
@@ -215,6 +221,20 @@ struct BodyPose {
  * of the cubics; s outside 0 to 1 extrapolates */
 BodyPose Interpolate(const BodyPose& a, const BodyPose& b, double duration,
                      double s);
+
+/*!
+@brief the share of a particle's velocity left after a substep dt at x, y in
+the absorbing zone of settings, 1 outside it
+
+The zone lines the sides of absorbing_box inside it, absorbing_width wide.
+At the depth \f$d\f$ into it from its inner edge, a particle's velocity
+decays at the rate \f$k = k_{max} (d / w)^2\f$, with the zone's width
+\f$w\f$ and greatest rate \f$k_{max}\f$, absorbing_rate: the quadratic
+ramp of a sponge layer, which takes up waves running into it with little
+reflection from its inner edge (Israeli and Orszag 1981). The share is
+\f$e^{-k\,dt}\f$. Outside the box the rate is \f$k_{max}\f$.
+*/
+float Absorbing(const Settings& settings, float x, float y, float dt);
 
 /*! \brief Wendland's C2 kernel in 3D and its derivative over r, of support
  * 2 h */

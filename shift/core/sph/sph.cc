@@ -321,6 +321,18 @@ long shift::core::sph::State::Find(uint32_t wanted) const {
   return -1;
 }
 
+float Absorbing(const Settings& settings, float x, float y, float dt) {
+  const float w = settings.absorbing_width;
+  if(!(w > 0.0f) || !(settings.absorbing_rate > 0.0f)) {
+    return 1.0f;
+  }
+  const std::array<float, 4>& b = settings.absorbing_box;
+  const float inward =
+    std::min(std::min(x - b[0], b[1] - x), std::min(y - b[2], b[3] - y));
+  const float depth = std::clamp(1.0f - inward / w, 0.0f, 1.0f);
+  return std::exp(-settings.absorbing_rate * depth * depth * dt);
+}
+
 /* Wendland C2 in 3D: W = 21 / (16 pi h^3) (1 - q/2)^4 (2 q + 1), q = r / h */
 float Kernel(float r, float h) {
   const float q = r / h;

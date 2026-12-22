@@ -64,6 +64,47 @@ size_t shift::core::sph::AddSurfaceMarkers(const SurfaceZ& surface_z,
   return count;
 }
 
+size_t shift::core::sph::AddWallMarkers(const SurfaceZ& surface_z,
+                                        const std::array<double, 2>& x,
+                                        const std::array<double, 2>& y,
+                                        double top, double spacing,
+                                        long layers, const Material& material,
+                                        State& state) {
+  const double s = spacing;
+  if(!(s > 0.0) || layers < 1 || !std::isfinite(top)) {
+    throw shift::core::Exception("SPH: wall markers need a positive "
+                                 "spacing, at least one layer and a finite "
+                                 "top");
+  }
+  const long nx = static_cast<long>(std::floor((x[1] - x[0]) / s + 1e-6));
+  const long ny = static_cast<long>(std::floor((y[1] - y[0]) / s + 1e-6));
+  if(nx < 1 || ny < 1) {
+    return 0;
+  }
+  size_t count = 0;
+  /* the columns i, j of the lattice outside the box, within layers of it */
+  for(long j = -layers; j < ny + layers; j++) {
+    for(long i = -layers; i < nx + layers; i++) {
+      if(i >= 0 && i < nx && j >= 0 && j < ny) {
+        continue;
+      }
+      const double cx = x[0] + (i + 0.5) * s;
+      const double cy = y[0] + (j + 0.5) * s;
+      const double zs = surface_z(cx, cy);
+      if(!std::isfinite(zs) || zs < top) {
+        continue;
+      }
+      for(double z = top + 0.5 * s; z < zs + layers * s; z += s) {
+        state.AddMarker({static_cast<float>(cx), static_cast<float>(cy),
+                         static_cast<float>(z)},
+                        material, static_cast<float>(s));
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
 size_t shift::core::sph::RemoveUnderSurface(const SurfaceZ& surface_z,
                                             const std::array<double, 2>& x,
                                             const std::array<double, 2>& y,

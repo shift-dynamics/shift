@@ -104,6 +104,24 @@ public:
   std::vector<double> x;
   std::vector<double> y;
   double top = NAN;
+  bool walls = false;
+  double absorbing = 0.0;
+
+protected:
+  virtual void DeclareParameters() override;
+};
+
+/*! \brief the still water a viewer draws around the liquid, see SphFluid */
+class SphFluidStillWater : public parameter::List {
+public:
+  SphFluidStillWater() {
+    DeclareParameters();
+  }
+  virtual ~SphFluidStillWater() {}
+
+  double level = 0.0;
+  std::vector<double> x;
+  std::vector<double> y;
 
 protected:
   virtual void DeclareParameters() override;
@@ -131,6 +149,19 @@ the inertial frame, such as the bed and banks of a river: fixed wall markers
 under the surface (sph::AddSurfaceMarkers), and the particles of the fill
 under it left out (sph::RemoveUnderSurface), once the terrains have
 connected (Bound).
+With walls, fixed markers around the sides of its box close the liquid in
+it where the surface runs on past it (sph::AddWallMarkers), such as a
+river's bed up and down stream of the stretch the liquid fills; with
+absorbing, a zone of that width inside the sides of its box slows the
+particles (sph::Absorbing, at the greatest rate \f$4 \sqrt{|g| / w}\f$ of
+the width \f$w\f$), so that waves running into the walls fade there
+instead of coming back. One terrain at most has an absorbing zone.
+
+still_water is the water around the liquid, beyond the box of the first
+terrain, as a viewer draws it: level at its z level (down), within x, y,
+wherever the ground is under it. Nothing in the dynamics acts on it. Its
+surface meets the liquid's across the absorbing zone, where the viewer
+fades the liquid's waves to the level (the zone slows them there, too).
 
 The particles move in substeps no longer than cfl smoothing_ratio spacing /
 sound_speed; sound_speed must be given, about ten times the fastest flow
@@ -197,6 +228,14 @@ public:
     Bound();
     return initial_state_;
   }
+  /*! \brief the still water a viewer draws around the liquid, nullptr
+   * if the model file gives none */
+  const SphFluidStillWater* get_still_water() const;
+  /*! \brief the box x0, x1, y0, y1 of the first terrain, which the still
+   * water surrounds, and the width of its absorbing zone (m); false
+   * without terrains */
+  bool get_terrain_box(std::array<double, 4>& box, double& absorbing) const;
+
   /*! \brief the fixed markers under the terrains' surfaces */
   const std::vector<std::array<float, 3>>& get_terrain_markers() {
     Bound();
@@ -275,6 +314,7 @@ private:
   parameter::Array<SphFluidFill> fill_parameter_;
   parameter::Array<SphFluidBody> bodies_parameter_;
   parameter::Array<SphFluidTerrain> terrain_parameter_;
+  SphFluidStillWater still_water_;
 
   shift::core::sph::Settings settings_;
   std::vector<shift::core::sph::Material> materials_;

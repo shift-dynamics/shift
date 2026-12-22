@@ -63,6 +63,30 @@ void shift::core::force_module::SphFluidTerrain::DeclareParameters() {
                    "frame (m), above the highest the liquid reaches; default "
                    "all of the box",
                    false);
+  DeclareParameter("walls", &walls,
+                   "true for fixed markers around the sides of the box, "
+                   "outside it, from top down to the surface, where the "
+                   "surface runs on under the liquid past the box; needs "
+                   "top; default false",
+                   false);
+  DeclareParameter("absorbing", &absorbing,
+                   "width (m) of a zone inside the sides of the box that "
+                   "slows the particles, so that waves fade there instead "
+                   "of coming back from the walls; default 0, none",
+                   false);
+}
+
+void shift::core::force_module::SphFluidStillWater::DeclareParameters() {
+  DeclareParameter("level", &level,
+                   "z (down) of the still water's surface, inertial frame "
+                   "(m); default 0",
+                   false);
+  DeclareParameter("x", &x,
+                   "[first, last] x of the still water, inertial frame (m)",
+                   true)
+    .set_row_dim(2);
+  DeclareParameter("y", &y, "[first, last] y of the still water (m)", true)
+    .set_row_dim(2);
 }
 
 void shift::core::force_module::SphFluidFill::DeclareParameters() {
@@ -119,6 +143,11 @@ void shift::core::force_module::SphFluid::DeclareParameters() {
                    "bodies that hold or meet the liquid", false);
   DeclareParameter("terrain", &terrain_parameter_,
                    "terrains whose surfaces bound the liquid", false);
+  DeclareParameter("still_water", &still_water_,
+                   "still water that a viewer draws around the liquid, "
+                   "beyond the box of the first terrain (see SphFluid); "
+                   "optional",
+                   false);
   DeclareOutput("center_x", &center_x_,
                 "x of the centre of mass of the liquid, inertial frame (m)");
   DeclareOutput("center_y", &center_y_,
@@ -208,6 +237,38 @@ void shift::core::force_module::SphFluid::Load() {
                                    "greater");
     }
   }
+  /* the absorbing zone, of one terrain */
+  settings_.absorbing_width = 0.0f;
+  settings_.absorbing_rate = 0.0f;
+  for(const auto& t : terrain_parameter_.get_data()) {
+    if(!(t->absorbing >= 0.0)) {
+      throw shift::core::Exception(prefix + "terrain " + t->terrain +
+                                   ": absorbing must not be negative");
+    }
+    if(t->walls && !std::isfinite(t->top)) {
+      throw shift::core::Exception(prefix + "terrain " + t->terrain +
+                                   ": walls need top");
+    }
+    if(t->absorbing > 0.0) {
+      if(settings_.absorbing_width > 0.0f) {
+        throw shift::core::Exception(prefix + "one terrain at most has an "
+                                              "absorbing zone");
+      }
+      settings_.absorbing_box = {
+        static_cast<float>(t->x[0]), static_cast<float>(t->x[1]),
+        static_cast<float>(t->y[0]), static_cast<float>(t->y[1])};
+      settings_.absorbing_width = static_cast<float>(t->absorbing);
+      settings_.absorbing_rate = static_cast<float>(
+        4.0 * std::sqrt(ksl_vec3_l2norm(g) / t->absorbing));
+    }
+  }
+  if(const SphFluidStillWater* still = get_still_water()) {
+    if(still->x.size() != 2 || still->y.size() != 2 ||
+       !(still->x[1] > still->x[0]) || !(still->y[1] > still->y[0])) {
+      throw shift::core::Exception(prefix + "still_water: x and y are "
+                                            "[first, last], last greater");
+    }
+  }
   /* the bodies and their collision geometry */
   bodies_.clear();
   body_geometry_.clear();
@@ -243,6 +304,26 @@ void shift::core::force_module::SphFluid::Load() {
   step_ = shift::core::sph::StableStep(settings_, materials_);
   solver_.reset();
   started_ = false;
+}
+
+const shift::core::force_module::SphFluidStillWater*
+shift::core::force_module::SphFluid::get_still_water() const {
+  const shift::core::parameter::Value* value =
+    const_cast<SphFluid&>(*this).Find("still_water");
+  return value && value->is_loaded_from_file() ? &still_water_ : nullptr;
+}
+
+bool shift::core::force_module::SphFluid::get_terrain_box(
+  std::array<double, 4>& box, double& absorbing) const {
+  const auto& terrains = terrain_parameter_.get_data();
+  if(terrains.empty() || terrains.front()->x.size() != 2 ||
+     terrains.front()->y.size() != 2) {
+    return false;
+  }
+  const auto& t = terrains.front();
+  box = {t->x[0], t->x[1], t->y[0], t->y[1]};
+  absorbing = t->absorbing;
+  return true;
 }
 
 void shift::core::force_module::SphFluid::Connect() {
@@ -296,8 +377,14 @@ void shift::core::force_module::SphFluid::Bound() {
     const size_t count = shift::core::sph::AddSurfaceMarkers(
       surface_z, x, y, t->top, spacing_, marker_layers_, materials_.front(),
       markers);
+    const size_t walls =
+      t->walls ? shift::core::sph::AddWallMarkers(
+                   surface_z, x, y, t->top, spacing_, marker_layers_,
+                   materials_.front(), markers)
+               : 0;
     SHIFT_INFO(prefix + "terrain " + t->terrain + ": " +
                std::to_string(count) + " markers, " +
+               (t->walls ? std::to_string(walls) + " on its walls, " : "") +
                std::to_string(removed) + " particles of the fill under it "
                "left out");
   }

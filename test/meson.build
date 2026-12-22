@@ -109,7 +109,7 @@ test_sources = [
   'gpu/test_gpu.cc',
   'terramechanics/test_sph.cc',
   'fluid/test_sph_fluid.cc',
-  'fluid/test_sph_fluid_terrain.cc', 'fluid/test_sph_fluid_load_filter.cc',
+  'fluid/test_sph_fluid_terrain.cc', 'fluid/test_sph_fluid_load_filter.cc', 'fluid/test_sph_fluid_walls.cc',
   'terramechanics/test_sph_terrain.cc',
   'dem/test_dem.cc',
   'dem/test_dem_model.cc',

@@ -43,6 +43,26 @@ size_t AddSurfaceMarkers(const SurfaceZ& surface_z,
                          const Material& material, State& state);
 
 /*!
+@brief fixed wall markers around the sides of the box x[0] to x[1], y[0] to
+y[1], outside it, that close the liquid in the box where the surface runs on
+beyond it, such as a river's bed past the stretch of it that the liquid
+fills
+
+On the lattice of spacing of AddSurfaceMarkers, continued outside the box,
+the columns of the layers rows next to each side (and the corners), from
+half a spacing under top down to layers spacings under the surface of the
+column, so that the wall meets the floor's markers with no gap; a column
+whose surface is above top (z_s < top, z down), such as a bank higher than
+the liquid reaches, has none. top must be finite. The markers have
+material's density; returns their number.
+*/
+size_t AddWallMarkers(const SurfaceZ& surface_z,
+                      const std::array<double, 2>& x,
+                      const std::array<double, 2>& y, double top,
+                      double spacing, long layers, const Material& material,
+                      State& state);
+
+/*!
 @brief leave out the particles of state that are inside x[0] to x[1] and
 y[0] to y[1] and less than half a spacing above the surface (z > z_s -
 spacing / 2, z down), such as the water a fill box places in the banks of a

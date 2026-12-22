@@ -156,8 +156,10 @@ void main() {
     }
   }
   vec4 v = vi, x = xi;
+  // slowed in the absorbing zone
+  const float kept = Absorbing(xi.x, xi.y);
   for(int k = 0; k < 3; k++) {
-    v[k] = vi[k] + dt * a[k];
+    v[k] = kept * (vi[k] + dt * a[k]);
     x[k] = xi[k] + dt * v[k];
   }
   position_out[i] = x;

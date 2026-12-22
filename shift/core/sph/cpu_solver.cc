@@ -444,8 +444,10 @@ void shift::core::sph::CpuSolver::Momentum(float dt) {
         a[2] += mj * (t[5] * grad[0] + t[4] * grad[1] + t[2] * grad[2]);
       }
     }
+    /* slowed in the absorbing zone */
+    const float kept = Absorbing(settings_, xi[0], xi[1], dt);
     for(int k = 0; k < 3; k++) {
-      const float v = vi[k] + dt * a[k];
+      const float v = kept * (vi[k] + dt * a[k]);
       state_.velocity[i][k] = v;
       state_.position[i][k] = xi[k] + dt * v;
     }

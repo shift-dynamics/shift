@@ -49,6 +49,8 @@ struct SphConstants {
   uint32_t unused1;
   float gravity[4];
   uint32_t bodies[4]; // first body marker, body markers, bodies, substep
+  float absorbing_box[4]; // x0, x1, y0, y1
+  float absorbing[4];     // width, greatest rate
 };
 
 static const long kBatch = 64; // substeps per submission
@@ -171,6 +173,11 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep) {
   for(int k = 0; k < 3; k++) {
     c.gravity[k] = settings_.gravity[k];
   }
+  for(int k = 0; k < 4; k++) {
+    c.absorbing_box[k] = settings_.absorbing_box[k];
+  }
+  c.absorbing[0] = settings_.absorbing_width;
+  c.absorbing[1] = settings_.absorbing_rate;
   const void* p = &c;
   const size_t size = sizeof(c);
   gpu::Commands& commands = *commands_;
