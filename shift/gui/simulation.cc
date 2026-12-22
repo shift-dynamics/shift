@@ -2408,8 +2408,18 @@ void shift::gui::Simulation::StartDust() {
   for(auto module : context_->get_active_force_modules()) {
     auto tire = dynamic_cast<shift::core::force_module::tire::Base*>(module);
     if(tire && tire->get_model() && tire->get_wheel_body()) {
-      dust_tires_.push_back(
-        {tire, context_->GetBodyLoadIndex(tire->get_wheel_body()), 0.0});
+      DustTire dust_tire;
+      dust_tire.tire = tire;
+      dust_tire.load_index = context_->GetBodyLoadIndex(tire->get_wheel_body());
+      const char* names[3] = {"normal_force", "longitudinal_force",
+                              "lateral_force"};
+      if(tire->has_output(names[0]) && tire->has_output(names[1]) &&
+         tire->has_output(names[2])) {
+        for(int c = 0; c < 3; c++) {
+          dust_tire.forces[c] = tire->GetOutputAddress(names[c]);
+        }
+      }
+      dust_tires_.push_back(dust_tire);
       dust_bodies_.push_back({tire->get_wheel_body(),
                               context_->GetBodyLoadIndex(
                                 tire->get_wheel_body())});
@@ -2679,7 +2689,7 @@ shift::gui::Simulation::GroundAt(const ksl_vec3_t& point) const {
 }
 
 void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
-                                       size_t first) {
+                                       size_t first, long row) {
   const auto to_float = [](const ksl_vec3_t& v) {
     return ksl_vec3f(float(v.x), float(v.y), float(v.z));
   };
@@ -2726,6 +2736,36 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       const double half = tire.tire->get_model()->get_half_width();
       wheel.width = half > 0.0 ? float(2.0 * half) : 0.2f;
       wheel.load = float(tire.load);
+      /* the tire's own forces: those of the run, or the recorded ones in a
+      recording; a recording without them keeps the share of the weight */
+      double force[3];
+      bool known = false;
+      if(row >= 0) {
+        known = !tire.recorded[0].empty();
+        for(int c = 0; known && c < 3; c++) {
+          force[c] = tire.recorded[c][size_t(row)];
+        }
+      } else if(tire.forces[0]) {
+        known = true;
+        for(int c = 0; c < 3; c++) {
+          force[c] = *tire.forces[c];
+        }
+      }
+      if(known && wheel.contact) {
+        /* the w frame of the tire: x the heading, axle x down, y = down x x */
+        ksl_vec3_t heading, side;
+        ksl_cross_vv(&hub.R.v1, &down, &heading);
+        if(ksl_vec3_l2norm(&heading) > 0.01) {
+          ksl_vec3_normalize(&heading);
+          ksl_cross_vv(&down, &heading, &side);
+          ksl_vec3_t tangential = {{0.0, 0.0, 0.0}};
+          ksl_axpy_vv(force[1], &heading, &tangential);
+          ksl_axpy_vv(force[2], &side, &tangential);
+          wheel.load = float(std::max(force[0], 0.0));
+          wheel.friction_force = to_float(tangential);
+          wheel.forced = true;
+        }
+      }
       if(wheel.contact) {
         wheel.ground = GroundAt(contact);
         wheel.wet = InLiquid(contact);
@@ -4967,6 +5007,32 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     if(logged_particles) {
       ReportLoad("Reading the particles");
     }
+    /* the tires' forces the recording holds, for the dust */
+    for(DustTire& tire : dust_tires_) {
+      const char* names[3] = {"normal_force", "longitudinal_force",
+                              "lateral_force"};
+      const std::string group =
+        "/force_modules/" + tire.tire->FullyQualifiedName(tire.tire->get_name());
+      for(int c = 0; c < 3; c++) {
+        tire.recorded[c].clear();
+      }
+      bool all = file.nameExists("/force_modules") && file.nameExists(group);
+      for(int c = 0; all && c < 3; c++) {
+        const std::string path = group + "/" + names[c];
+        if(!(all = file.nameExists(path))) {
+          break;
+        }
+        H5::DataSet dataset = file.openDataSet(path);
+        tire.recorded[c].resize(Rows(dataset));
+        dataset.read(tire.recorded[c].data(), H5::PredType::NATIVE_DOUBLE);
+        all = tire.recorded[c].size() >= rows;
+      }
+      if(!all) {
+        for(int c = 0; c < 3; c++) {
+          tire.recorded[c].clear();
+        }
+      }
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     for(size_t r = 0; r < rows; r++) {
       if(!times_.empty() && !(times[r] > times_.back())) {
@@ -5060,7 +5126,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       }
       const size_t k = times_.size() - 1;
       RaiseDust(times_[k > 0 ? k - 1 : 0], times_[k],
-                states_.data() + k * state_size_, knot_deltas_[k]);
+                states_.data() + k * state_size_, knot_deltas_[k], long(r));
     }
   } catch(H5::Exception& e) {
     throw shift::core::Exception(error_prefix + e.getDetailMsg());

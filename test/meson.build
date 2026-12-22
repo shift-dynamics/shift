@@ -132,7 +132,7 @@ test_deps = [shift_core_dep, gtest_dep, argagg_dep]
 # tests of the viewer library, when it is built (option gui)
 if not is_disabler(shift_gui_dep)
   test_sources += ['test_instance_bvh.cc', 'test_video_encoder.cc',
-                   'test_embedded_texture.cc', 'test_camera.cc', 'test_liquid_optics.cc', 'test_drone.cc', 'test_dust.cc', 'test_flames.cc',
+                   'test_embedded_texture.cc', 'test_camera.cc', 'test_liquid_optics.cc', 'test_drone.cc', 'test_dust.cc', 'test_dust_playback.cc', 'test_flames.cc',
                    'test_cad_scene.cc', 'test_video_trimmer.cc',
                    'terramechanics/test_scm_playback.cc', 'test_shader_layouts.cc',
                    'dem/test_dem_playback.cc',

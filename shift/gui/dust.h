@@ -68,6 +68,10 @@ struct DustWheel {
   /*! the contact is in a liquid, or on ground under it: the tire raises
    * no dust, nor for a way after it leaves (Dust::Dryness) */
   bool wet = false;
+  /*! the force of the ground on the tread along the ground, N, if forced:
+   * the tire's own, whose work against the slip raises the dust */
+  ksl_vec3f_t friction_force = {};
+  bool forced = false;
   DustGround ground;
 };
 
@@ -148,9 +152,13 @@ traffic, whose wheels slip little, by kTrafficSlip of their speed or less. A
 wheel that slips more, sliding or spinning, does more work on the ground, and
 the mass of dust raised by a given energy is nearly constant for a given dry
 soil (Shao et al., 1993, as reviewed by Kok et al., 2012, section 4.1.2): the
-friction's power times kEfficiency is added, the friction
-\f$0.6\,N\,|\underline{v}_s|\f$ of the load \f$N\f$ and the tread's
-velocity over the ground \f$\underline{v}_s\f$, times the share of the slip
+friction's power times kEfficiency is added: that of the tire's force
+along the ground \f$\underline{f}_t\f$ against the tread's velocity over the
+ground \f$\underline{v}_s\f$, \f$|\underline{f}_t \cdot \underline{v}_s|\f$,
+the force the tire applies in the run or recorded in a recording (its
+outputs normal_force, longitudinal_force and lateral_force), or for a tire or
+recording without them \f$0.6\,N\,|\underline{v}_s|\f$ of a share \f$N\f$
+of the weight, times the share of the slip
 \f$s = |\underline{v}_s| / \max(|\underline{v}|, |\underline{v}_s|)\f$
 beyond that of traffic, \f$(s - s_t) / (1 - s_t)\f$, none at or below
 \f$s_t\f$.
