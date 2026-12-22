@@ -9,6 +9,7 @@
 
 #include "shift/core/dem/dem.h"
 #include "shift/core/logger/base.h"
+#include "shift/core/sph/sph.h"
 
 namespace shift {
 namespace core {
@@ -17,6 +18,7 @@ class Scm;
 }
 namespace force_module {
 class Dem;
+class SphFluid;
 }
 namespace logger {
 
@@ -61,6 +63,13 @@ At each output time step the logger appends a row to each of:
   velocity (float32, rows x n x 3, m/s) and angular_velocity (float32, rows x
   n x 3, rad/s, in the particle's principal axes) are the particles' states
   (Dem::GetParticles), as a file of Dem's save holds them.
+- /sph_fluid/\<assembly\>__\<name\>, for each SPH liquid
+  (force_module::SphFluid): its particles at each row, not its markers, so
+  that the liquid can be drawn again without simulating it. Its attribute
+  particle_count is the number of particles n; position (float32, rows x n
+  x 3, m, the inertial frame) holds their positions, as the solver computes
+  them, in the order the solver holds them at that row, which changes as it
+  sorts them, so a particle is not followed from row to row.
 
 The log also holds the model, so that it can be played back without the
 files it came from (the viewer opens it as it opens a model file):
@@ -170,6 +179,20 @@ private:
   void CreateDemLogs();
   void AppendDemLogs();
   std::vector<DemLog> dem_logs_;
+
+  /*! \brief the particles of an SPH liquid */
+  struct SphFluidLog {
+    shift::core::force_module::SphFluid* fluid = nullptr;
+    hsize_t particles = 0;
+    H5::DataSet position; //!< float32, rows x particles x 3
+    shift::core::sph::State state;
+    std::vector<float> positions;
+  };
+  /*! \brief /sph_fluid/\<assembly\>__\<name\> for each SPH liquid, on
+   * the first row */
+  void CreateSphFluidLogs();
+  void AppendSphFluidLogs();
+  std::vector<SphFluidLog> sph_fluid_logs_;
 };
 
 } // namespace logger

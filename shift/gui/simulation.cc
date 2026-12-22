@@ -4806,7 +4806,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     /* row r of a dataset of rows x n x columns into values */
     const auto read_row = [](H5::DataSet& dataset, size_t r, size_t n,
                              hsize_t columns, void* values,
-                             const H5::PredType& type) {
+                             const H5::DataType& type) {
       if(n == 0) {
         return;
       }
@@ -4816,6 +4816,40 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       H5::DataSpace memory_space(3, size);
       dataset.read(values, type, memory_space, file_space);
     };
+
+    /* the particles of the SPH liquids, row by row; a log without them
+    leaves the liquid as the fill placed it */
+    std::vector<H5::DataSet> sph_rows(sph_views_.size());
+    std::vector<bool> sph_logged(sph_views_.size(), false);
+    std::vector<float> sph_positions;
+    for(size_t v = 0; v < sph_views_.size(); v++) {
+      const SphView& view = sph_views_[v];
+      if(!view.fluid) {
+        continue;
+      }
+      const std::string path =
+        "/sph_fluid/" + view.fluid->FullyQualifiedName(view.fluid->get_name());
+      if(!file.nameExists("/sph_fluid") || !file.nameExists(path)) {
+        SHIFT_WARNING("Log " + filename + ": it holds no particles of the "
+                      "liquid " + view.fluid->get_name() + " (" + path +
+                      "); it is shown as the fill placed it");
+        continue;
+      }
+      H5::Group group = file.openGroup(path);
+      int64_t count = 0;
+      group.openAttribute("particle_count")
+        .read(H5::PredType::NATIVE_INT64, &count);
+      if(count != int64_t(view.fluid->get_particle_count())) {
+        throw shift::core::Exception(error_prefix + path +
+                                     " does not match the particles of the "
+                                     "model");
+      }
+      sph_rows[v] = group.openDataSet("position");
+      if(Rows(sph_rows[v]) < rows) {
+        throw shift::core::Exception(error_prefix + path + " is incomplete");
+      }
+      sph_logged[v] = true;
+    }
 
     RecordLogSounds(file, times, states);
     if(logged_particles) {
@@ -4853,6 +4887,17 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
             }
           }
         }
+      }
+      for(size_t v = 0; v < sph_views_.size(); v++) {
+        if(!sph_logged[v]) {
+          continue;
+        }
+        SphView& view = sph_views_[v];
+        const size_t n = view.fluid->get_particle_count();
+        sph_positions.resize(3 * n);
+        read_row(sph_rows[v], r, n, 3, sph_positions.data(),
+                 H5::PredType::NATIVE_FLOAT);
+        view.knots.emplace_back(sph_positions.begin(), sph_positions.end());
       }
       times_.push_back(times[r]);
       states_.insert(states_.end(), states.begin() + r * state_size_,

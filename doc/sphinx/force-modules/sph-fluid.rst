@@ -153,6 +153,12 @@ into caustics. The *Section* box (see :doc:`../getting-started/getting-started`)
 cuts the liquid as it cuts solids. A pattern behind the water, such as the
 grid on the tank of the example, shows the refraction.
 
+An HDF5 logger records the liquid's particles at each output time
+(``/sph_fluid`` of the log, see :doc:`../logging/logging`), and the viewer
+opens the log and draws the liquid from it without simulating it again, so
+that a long run is rendered from different views, raster and ray traced,
+from one simulation.
+
 .. code:: bash
 
    # the tank of the example after 6 s, cut along its length, ray traced

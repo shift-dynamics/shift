@@ -8,6 +8,7 @@
 #include "shift/core/factory.h"
 #include "shift/core/force_module/base.h"
 #include "shift/core/force_module/dem.h"
+#include "shift/core/force_module/sph_fluid.h"
 #include "shift/core/logger/base.h"
 #include "shift/core/logger/hdf5.h"
 #include "shift/core/terrain/scm.h"
@@ -212,9 +213,11 @@ void shift::core::logger::HDF5::WriteStates(const double t,
   if(rows_ == 0) {
     CreateTerrainLogs();
     CreateDemLogs();
+    CreateSphFluidLogs();
   }
   AppendTerrainLogs();
   AppendDemLogs();
+  AppendSphFluidLogs();
   Append(time_, &t);
   for(size_t k = 0; k < states_.size(); k++) {
     Append(states_[k], y.data() + state_offsets_[k]);
@@ -364,7 +367,7 @@ static H5::DataSet CreateParticleSeries(const H5::Group& group,
                                         const std::string& name,
                                         hsize_t particles,
                                         hsize_t columns,
-                                        const H5::PredType& type) {
+                                        const H5::DataType& type) {
   const hsize_t dims[3] = {0, particles, columns};
   const hsize_t max_dims[3] = {H5S_UNLIMITED, particles, columns};
   const hsize_t chunk[3] = {1, std::max<hsize_t>(particles, 1), columns};
@@ -387,6 +390,56 @@ static void AppendParticleRow(H5::DataSet& dataset, hsize_t row,
   file_space.selectHyperslab(H5S_SELECT_SET, count, start);
   H5::DataSpace memory_space(3, count);
   dataset.write(values, type, memory_space, file_space);
+}
+
+void shift::core::logger::HDF5::CreateSphFluidLogs() {
+  sph_fluid_logs_.clear();
+  H5::Group group;
+  for(auto module : context_->get_active_force_modules()) {
+    auto fluid = dynamic_cast<shift::core::force_module::SphFluid*>(module);
+    if(!fluid) {
+      continue;
+    }
+    if(sph_fluid_logs_.empty()) {
+      group = hdf5_file_.createGroup("/sph_fluid");
+    }
+    H5::Group node =
+      group.createGroup(fluid->FullyQualifiedName(fluid->get_name()));
+    SphFluidLog log;
+    log.fluid = fluid;
+    log.particles = fluid->get_particle_count();
+    const int64_t count = int64_t(log.particles);
+    H5::Attribute a = node.createAttribute(
+      "particle_count", H5::PredType::NATIVE_INT64, H5::DataSpace(H5S_SCALAR));
+    a.write(H5::PredType::NATIVE_INT64, &count);
+    log.position = CreateParticleSeries(node, "position", log.particles, 3,
+                                        H5::PredType::NATIVE_FLOAT);
+    sph_fluid_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::AppendSphFluidLogs() {
+  for(auto& log : sph_fluid_logs_) {
+    log.fluid->GetParticles(log.state);
+    const shift::core::sph::State& s = log.state;
+    log.positions.clear();
+    log.positions.reserve(3 * log.particles);
+    for(size_t k = 0; k < s.size(); k++) {
+      if(s.kind[k] & shift::core::sph::State::kMarker) {
+        continue;
+      }
+      for(int c = 0; c < 3; c++) {
+        log.positions.push_back(s.position[k][c]);
+      }
+    }
+    if(log.positions.size() != 3 * log.particles) {
+      throw shift::core::Exception("HDF5 logger: SPH liquid " +
+                                   log.fluid->get_name() +
+                                   " changed its number of particles");
+    }
+    AppendParticleRow(log.position, rows_, log.particles, 3,
+                      log.positions.data(), H5::PredType::NATIVE_FLOAT);
+  }
 }
 
 void shift::core::logger::HDF5::CreateDemLogs() {
