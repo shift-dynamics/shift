@@ -214,23 +214,19 @@ shader_bundles += custom_target(
 )
 
 # ray tracing in hardware (hardware_ray_tracing.h): raytrace.comp with ray
-# queries, compiled to SPIR-V as a C initializer that the source includes;
-# without glslc the viewer traces rays in compute shaders only
+# queries, compiled to SPIR-V as a C initializer that the source includes,
+# rebuilt when any file it includes changes (glslc's depfile); without glslc
+# the viewer traces rays in compute shaders only
 gui_sources = []
 if glslc.found()
   gui_sources += custom_target(
     'raytrace_hardware_spirv',
     input: 'shaders/raytrace.comp',
     output: 'raytrace_hardware.comp.inc',
+    depfile: 'raytrace_hardware.comp.d',
     command: [glslc, '--target-env=vulkan1.2', '-O', '-mfmt=c',
               '-DHARDWARE_RAY_QUERY', '-fshader-stage=compute',
-              '-o', '@OUTPUT@', '@INPUT@'],
-    depend_files: files('shaders/lights.glsl', 'shaders/cad_common.glsl',
-                        'shaders/surfaces.glsl', 'shaders/environment.glsl',
-                        'shaders/dust.glsl', 'shaders/dust_common.glsl',
-                        'shaders/ground.glsl', 'shaders/water.glsl',
-                        'shaders/flex_common.glsl',
-                        'shaders/camera_lod.glsl', 'shaders/liquid.glsl'),
+              '-MD', '-MF', '@DEPFILE@', '-o', '@OUTPUT@', '@INPUT@'],
   )
   # the instances of its top level acceleration structure, written on the
   # device in every frame
@@ -238,9 +234,10 @@ if glslc.found()
     'rt_instances_spirv',
     input: 'shaders/rt_instances.comp',
     output: 'rt_instances.comp.inc',
+    depfile: 'rt_instances.comp.d',
     command: [glslc, '--target-env=vulkan1.2', '-O', '-mfmt=c',
-              '-fshader-stage=compute', '-o', '@OUTPUT@', '@INPUT@'],
-    depend_files: files('shaders/camera_lod.glsl'),
+              '-fshader-stage=compute', '-MD', '-MF', '@DEPFILE@',
+              '-o', '@OUTPUT@', '@INPUT@'],
   )
   gui_cpp_args += '-DSHIFT_HAVE_HARDWARE_RAY_TRACING'
 endif
