@@ -341,7 +341,7 @@ struct LiquidRay {
 // the wavelength a camera's ray in the liquid follows in this sample, -1:
 // chosen at random (set by raytrace.comp's main from the pixel and the
 // count of samples, cycling through the three)
-int liquid_channel = -1;
+int liquid_stratum = -1;
 
 // the ray meets the interface at p, of unit normal n out of the liquid:
 // reflected with the probability of the Fresnel reflectance, else
@@ -351,34 +351,40 @@ int liquid_channel = -1;
 // the invariance of L/n^2 along a ray (Nicodemus 1963; Veach 1997, 5.2);
 // a photon's flux does not.
 void LiquidInterface(inout LiquidRay r, vec3 p, vec3 n, bool camera) {
-  if(r.channel < 0) {
-    // dispersion: one wavelength from here on, its share of the light
-    // weighted by the three chances of choosing it; a camera's ray takes
-    // the pixel's channel of the sample (liquid_channel), so that each
-    // three samples of a pixel follow each wavelength once (stratified),
-    // which averages the colours out far sooner than choosing at random
-    if(u.liquid_control.w != 0) {
-      r.channel = camera && liquid_channel >= 0
-                    ? liquid_channel
-                    : min(int(Random() * 3.0), 2);
-      vec3 one = vec3(0.0);
-      one[r.channel] = 3.0;
-      r.weight *= one;
-    } else {
-      r.channel = 3; // all of them, at the index of the d line
-    }
-  }
-  float n_liquid = LiquidIndex(r.channel < 3 ? r.channel : -1);
+  // the reflectance at the index of the d line: it hardly changes with
+  // the wavelength, so that a ray reflected before it ever refracts stays
+  // white (the sky and the sun it reflects then show no colour noise)
+  int followed = r.channel < 0 ? -1 : (r.channel < 3 ? r.channel : -1);
+  float n_d = LiquidIndex(followed);
   vec3 facing = r.inside ? -n : n; // towards the side the ray comes from
-  float n1 = r.inside ? n_liquid : 1.0;
-  float n2 = r.inside ? 1.0 : n_liquid;
   float cos_i = clamp(-dot(r.direction, facing), 0.0, 1.0);
-  float reflectance = FresnelExact(cos_i, n1, n2);
+  float reflectance = FresnelExact(cos_i, r.inside ? n_d : 1.0,
+                                   r.inside ? 1.0 : n_d);
   float epsilon = 1e-3 * u.liquid_box.w;
   if(Random() < reflectance) {
     r.direction = reflect(r.direction, facing);
     r.origin = p + facing * epsilon;
   } else {
+    if(r.channel < 0) {
+      // dispersion: on refracting, one wavelength from here on, its share
+      // of the light weighted by the three chances of choosing it; a
+      // camera's ray takes the pixel's channel of the sample
+      // (liquid_stratum), so that each three samples of a pixel follow
+      // each wavelength once (stratified)
+      if(u.liquid_control.w != 0) {
+        r.channel = camera && liquid_stratum >= 0
+                      ? liquid_stratum
+                      : min(int(Random() * 3.0), 2);
+        vec3 one = vec3(0.0);
+        one[r.channel] = 3.0;
+        r.weight *= one;
+      } else {
+        r.channel = 3; // all of them, at the index of the d line
+      }
+    }
+    float n_liquid = LiquidIndex(r.channel < 3 ? r.channel : -1);
+    float n1 = r.inside ? n_liquid : 1.0;
+    float n2 = r.inside ? 1.0 : n_liquid;
     r.direction = normalize(refract(r.direction, facing, n1 / n2));
     r.origin = p - facing * epsilon;
     r.inside = !r.inside;

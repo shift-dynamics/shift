@@ -1794,8 +1794,8 @@ void main() {
   seed = Hash(uint(pixel.x + size.x * pixel.y) ^ Hash(uint(u.control.y)));
   fade_seed = seed;
   // the liquid's dispersion: each pixel's samples cycle through the three
-  // wavelengths, from a channel of its own (liquid.glsl: liquid_channel)
-  liquid_channel = int((Hash(uint(pixel.x + size.x * pixel.y)) +
+  // wavelengths, from a channel of its own (liquid.glsl: liquid_stratum)
+  liquid_stratum = int((Hash(uint(pixel.x + size.x * pixel.y)) +
                         uint(u.control.y)) % 3u);
 
   // jittered primary ray for anti-aliasing: one sub-pixel offset per frame
