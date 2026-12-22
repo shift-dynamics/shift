@@ -1299,6 +1299,14 @@ void shift::gui::Viewport::set_floor_enabled(bool enabled) {
   update();
 }
 
+void shift::gui::Viewport::set_liquid_smoothing(float factor) {
+  if(factor > 0.f && factor != liquid_smoothing_) {
+    liquid_smoothing_ = factor;
+    liquid_dirty_ = true;
+    update();
+  }
+}
+
 void shift::gui::Viewport::set_particle_speed_colors(bool enabled,
                                                      float full_speed,
                                                      float least_opacity,
@@ -2328,6 +2336,20 @@ bool shift::gui::Viewport::RenderOffscreen(
   if(cad_triangles_dirty_) {
     TriangulateCad();
   }
+  if(!device_resources_ready_) {
+    // a frame that only makes the device's resources, which decide
+    // whether the samples can be ray traced: before the window's first
+    // frame (when the shaders' pipelines are slow to make, the image can be
+    // asked for first), ray_tracing_supported_ is not yet set
+    QRhiCommandBuffer* cb = nullptr;
+    if(rhi_->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) {
+      return false;
+    }
+    initialize();
+    if(rhi_->endOffscreenFrame() != QRhi::FrameOpSuccess) {
+      return false;
+    }
+  }
   if(render_mode_ != RenderMode::kRayTraced || !ray_tracing_supported_) {
     samples = 1;
   }
@@ -2704,8 +2726,14 @@ void shift::gui::Viewport::ReleaseAll() {
     gpu.liquid_bindings.reset();
     gpu.liquid_ubo.reset();
     gpu.bound_centers = nullptr;
+    gpu.boundary_wet_bindings.reset();
+    gpu.boundary_bindings.reset();
+    gpu.boundary_ubo.reset();
+    gpu.bound_boundary = nullptr;
   }
   liquid_field_bindings_.reset();
+  liquid_wet_layout_.reset();
+  liquid_wet_pipeline_.reset();
   liquid_clear_pipeline_.reset();
   liquid_scatter_pipeline_.reset();
   liquid_finalize_pipeline_.reset();
@@ -2863,8 +2891,9 @@ void shift::gui::Viewport::CreateDeviceResources() {
                                       QRhiBuffer::UniformBuffer,
                                       sizeof(LiquidUniforms)));
     liquid_ubo_->create();
+    // static: the wetness pass's layout binds it for writing
     liquid_no_centers_.reset(rhi_->newBuffer(
-      QRhiBuffer::Immutable, QRhiBuffer::StorageBuffer, 16));
+      QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 16));
     liquid_no_centers_->create();
     CreateLiquidBuffers(false);
     // placeholders so the bindings are valid before a scene is loaded
@@ -3981,6 +4010,18 @@ void shift::gui::Viewport::CreatePipelines() {
   liquid_scatter_pipeline_.reset(
     NewComputePipeline("liquid_scatter.comp.qsb",
                        liquid_field_bindings_.get()));
+  liquid_wet_layout_ = make_bindings(
+    {QRhiShaderResourceBinding::uniformBuffer(0, compute, liquid_ubo_.get()),
+     QRhiShaderResourceBinding::bufferLoadStore(1, compute,
+                                                liquid_field_buffer_.get()),
+     QRhiShaderResourceBinding::bufferLoadStore(2, compute,
+                                                liquid_brick_buffer_.get()),
+     QRhiShaderResourceBinding::bufferLoadStore(3, compute,
+                                                liquid_no_centers_.get()),
+     QRhiShaderResourceBinding::bufferLoadStore(4, compute,
+                                                caustic_buffer_.get())});
+  liquid_wet_pipeline_.reset(
+    NewComputePipeline("liquid_wet.comp.qsb", liquid_wet_layout_.get()));
   liquid_finalize_pipeline_.reset(
     NewComputePipeline("liquid_finalize.comp.qsb",
                        liquid_field_bindings_.get()));
@@ -4743,6 +4784,19 @@ void shift::gui::Viewport::UploadParticleUpdates(
       }
       batch->uploadStaticBuffer(gpu.centers.get(), 0, bytes,
                                 update.centers.data());
+      const quint32 boundary_bytes =
+        quint32(update.boundary.size() * sizeof(float));
+      gpu.boundary_count = quint32(update.boundary.size() / 4);
+      if(boundary_bytes == 0) {
+        continue;
+      }
+      if(!gpu.boundary || gpu.boundary->size() < boundary_bytes) {
+        gpu.boundary.reset(rhi_->newBuffer(
+          QRhiBuffer::Static, QRhiBuffer::StorageBuffer, boundary_bytes));
+        gpu.boundary->create();
+      }
+      batch->uploadStaticBuffer(gpu.boundary.get(), 0, boundary_bytes,
+                                update.boundary.data());
     }
   }
 }
@@ -6842,7 +6896,7 @@ bool shift::gui::Viewport::UpdateLiquid() {
   // around the particles, the kernel's support 2h and a voxel, where the
   // field is 0
   float voxel = 0.5f * grid.spacing;
-  const float margin = 2.f * 1.3f * grid.spacing;
+  const float margin = 2.f * 1.3f * liquid_smoothing_ * grid.spacing;
   for(int attempt = 0; attempt < 64; attempt++) {
     long long count = 1;
     long long bricks = 1;
@@ -6889,6 +6943,24 @@ void shift::gui::Viewport::DispatchLiquid(QRhiCommandBuffer* cb,
          is_particles_shown(gpu.particles_index)) {
         pass(liquid_scatter_pipeline_.get(), gpu.liquid_bindings.get(),
              int((gpu.count + 255u) / 256u), 1);
+      }
+    }
+    // the markers on the walls, by their wetness in the field of the
+    // liquid alone
+    for(const auto& gpu : gpu_particles_) {
+      if(gpu.boundary_bindings && gpu.boundary_wet_bindings && gpu.liquid &&
+         gpu.count > 0 && gpu.boundary_count > 0 &&
+         is_particles_shown(gpu.particles_index)) {
+        pass(liquid_wet_pipeline_.get(), gpu.boundary_wet_bindings.get(),
+             int((gpu.boundary_count + 255u) / 256u), 1);
+      }
+    }
+    for(const auto& gpu : gpu_particles_) {
+      if(gpu.boundary_bindings && gpu.boundary_wet_bindings && gpu.liquid &&
+         gpu.count > 0 && gpu.boundary_count > 0 &&
+         is_particles_shown(gpu.particles_index)) {
+        pass(liquid_scatter_pipeline_.get(), gpu.boundary_bindings.get(),
+             int((gpu.boundary_count + 255u) / 256u), 1);
       }
     }
     pass(liquid_finalize_pipeline_.get(), liquid_field_bindings_.get(),
@@ -6988,7 +7060,8 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
 
   // the liquid moved: its field built again, and the mean restarted
   const bool liquid = UpdateLiquid() && liquid_clear_pipeline_ &&
-                      liquid_scatter_pipeline_ && liquid_finalize_pipeline_ &&
+                      liquid_scatter_pipeline_ && liquid_wet_pipeline_ &&
+                      liquid_finalize_pipeline_ &&
                       liquid_bricks_pipeline_;
   if(liquid && liquid_dirty_) {
     rt_frame_ = 0;
@@ -7065,8 +7138,9 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
       }
       field.bricks[3] = kLiquidBrick;
       // h = 1.3 s, the smoothing length of shift::core::sph (its
-      // smoothing_ratio), V = s^3, and the Wendland C2 kernel's constant
-      const float h = 1.3f * grid.spacing;
+      // smoothing_ratio), widened by liquid_smoothing_, V = s^3, and the
+      // Wendland C2 kernel's constant
+      const float h = 1.3f * liquid_smoothing_ * grid.spacing;
       field.kernel[0] = h;
       field.kernel[1] = grid.spacing * grid.spacing * grid.spacing;
       field.kernel[2] = 21.f / (16.f * float(M_PI) * h * h * h);
@@ -7100,6 +7174,46 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
         LiquidUniforms own = field;
         own.dims[3] = int32_t(gpu.count);
         batch->updateDynamicBuffer(gpu.liquid_ubo.get(), 0, sizeof(own), &own);
+        if(gpu.boundary_count == 0 || !gpu.boundary) {
+          continue;
+        }
+        if(!gpu.boundary_ubo) {
+          gpu.boundary_ubo.reset(rhi_->newBuffer(QRhiBuffer::Dynamic,
+                                                 QRhiBuffer::UniformBuffer,
+                                                 sizeof(LiquidUniforms)));
+          gpu.boundary_ubo->create();
+        }
+        if(!gpu.boundary_bindings ||
+           gpu.bound_boundary != gpu.boundary.get()) {
+          const auto compute = QRhiShaderResourceBinding::ComputeStage;
+          auto bind = [&](bool write) {
+            std::unique_ptr<QRhiShaderResourceBindings> bindings(
+              rhi_->newShaderResourceBindings());
+            bindings->setBindings(
+              {QRhiShaderResourceBinding::uniformBuffer(
+                 0, compute, gpu.boundary_ubo.get()),
+               QRhiShaderResourceBinding::bufferLoadStore(
+                 1, compute, liquid_field_buffer_.get()),
+               QRhiShaderResourceBinding::bufferLoadStore(
+                 2, compute, liquid_brick_buffer_.get()),
+               write ? QRhiShaderResourceBinding::bufferLoadStore(
+                         3, compute, gpu.boundary.get())
+                     : QRhiShaderResourceBinding::bufferLoad(
+                         3, compute, gpu.boundary.get()),
+               QRhiShaderResourceBinding::bufferLoadStore(
+                 4, compute, caustic_buffer_.get())});
+            bindings->create();
+            return bindings;
+          };
+          gpu.boundary_wet_bindings = bind(true);
+          gpu.boundary_bindings = bind(false);
+          gpu.bound_boundary = gpu.boundary.get();
+        }
+        LiquidUniforms walls = field;
+        walls.dims[3] = int32_t(gpu.boundary_count);
+        walls.control[2] = 1;
+        batch->updateDynamicBuffer(gpu.boundary_ubo.get(), 0, sizeof(walls),
+                                   &walls);
       }
     }
     // angle subtended by a pixel, to scale the denoiser's depth tolerances

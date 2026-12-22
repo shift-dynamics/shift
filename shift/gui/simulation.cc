@@ -1923,7 +1923,7 @@ void shift::gui::Simulation::LoadModel(
       view.fluid = fluid;
       view.particles =
         AddParticles(fluid->get_settings().spacing, true, scene_);
-      Snapshot(view, view.initial);
+      Snapshot(view, view.initial, view.initial_boundary);
       sph_views_.push_back(std::move(view));
     }
   }
@@ -2101,7 +2101,10 @@ void shift::gui::Simulation::Observe(double time,
     if(view.knots.size() < times_.size()) {
       view.knots.emplace_back();
     }
-    Snapshot(view, view.knots.back());
+    if(view.knot_boundaries.size() < view.knots.size()) {
+      view.knot_boundaries.emplace_back();
+    }
+    Snapshot(view, view.knots.back(), view.knot_boundaries.back());
   }
   // the levels changed, with the knot point just recorded (or the last one,
   // at a repeated time)
@@ -2151,7 +2154,7 @@ void shift::gui::Simulation::Reset() {
     } else {
       view.fluid->Restart();
     }
-    Snapshot(view, view.initial);
+    Snapshot(view, view.initial, view.initial_boundary);
   }
   ClearResults();
   std::memcpy(context_->get_q().data(), initial_state_.data(),
@@ -2187,6 +2190,7 @@ void shift::gui::Simulation::ClearResults() {
   }
   for(auto& view : sph_views_) {
     view.knots.clear();
+    view.knot_boundaries.clear();
     view.shown = -1;
     view.changed = true;
   }
@@ -3948,6 +3952,14 @@ void shift::gui::Simulation::Snapshot(const shift::core::terrain::Sph& sph,
 
 void shift::gui::Simulation::Snapshot(SphView& view,
                                       std::vector<qfloat16>& positions) {
+  std::vector<qfloat16> boundary;
+  Snapshot(view, positions, boundary);
+}
+
+void shift::gui::Simulation::Snapshot(SphView& view,
+                                      std::vector<qfloat16>& positions,
+                                      std::vector<qfloat16>& boundary) {
+  boundary.clear();
   if(view.sph) {
     Snapshot(*view.sph, positions);
     return;
@@ -3957,11 +3969,11 @@ void shift::gui::Simulation::Snapshot(SphView& view,
   positions.clear();
   positions.reserve(3 * view.fluid->get_particle_count());
   for(size_t k = 0; k < state.size(); k++) {
-    if(state.kind[k] & shift::core::sph::State::kMarker) {
-      continue;
-    }
+    std::vector<qfloat16>& to =
+      (state.kind[k] & shift::core::sph::State::kMarker) ? boundary
+                                                          : positions;
     for(int c = 0; c < 3; c++) {
-      positions.push_back(qfloat16(state.position[k][c]));
+      to.push_back(qfloat16(state.position[k][c]));
     }
   }
 }
@@ -3988,6 +4000,10 @@ void shift::gui::Simulation::TakeParticleUpdates(
     view.changed = false;
     const std::vector<qfloat16>& positions =
       view.shown >= 0 ? view.knots[size_t(view.shown)] : view.initial;
+    const std::vector<qfloat16>& boundary =
+      view.shown >= 0 && size_t(view.shown) < view.knot_boundaries.size()
+        ? view.knot_boundaries[size_t(view.shown)]
+        : view.initial_boundary;
     const ksl_SE3f_t frame =
       view.sph ? ToPose(view.sph->get_particle_frame()) : Identity();
     ParticleUpdate update;
@@ -4003,6 +4019,13 @@ void shift::gui::Simulation::TakeParticleUpdates(
         update.centers[4 * k + c] = world.at[c];
       }
       update.centers[4 * k + 3] = 0.f;
+    }
+    update.boundary.resize(boundary.size() / 3 * 4);
+    for(size_t k = 0; 3 * k < boundary.size(); k++) {
+      for(int c = 0; c < 3; c++) {
+        update.boundary[4 * k + size_t(c)] = float(boundary[3 * k + size_t(c)]);
+      }
+      update.boundary[4 * k + 3] = 0.f;
     }
     updates.push_back(std::move(update));
   }

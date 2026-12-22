@@ -1,0 +1,4 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define LIQUID_STAGE 4
+#include "liquid_field.glsl"

@@ -9,14 +9,32 @@
 // simulation (shift/core/sph). phi is about 1 inside the liquid, 0 outside
 // and passes 1/2 near its free surface, which the ray tracer finds as the
 // level set phi = 1/2. It is sampled at the centres of the voxels of a
-// grid over the liquid and interpolated trilinearly between them.
+// grid over the liquid and interpolated trilinearly between them. The
+// kernel's h is that of the simulation times a smoothing factor
+// (Viewport::set_liquid_smoothing): a wider kernel averages out the
+// jitter of the particles at the free surface, and leaves phi about 1
+// inside the liquid and 1/2 on a flat surface.
 //
-// Built anew whenever the particles move, in four passes, one shader each,
-// that define LIQUID_STAGE and include this file:
+// Next to a wall, the particles hold only the liquid's side of the kernel,
+// and phi falls to about 1/2 at the wall itself: the drawn surface would
+// curl away from the wall and leave a gap of air along it. The markers on
+// the walls (shift::core::sph, the bodies' markers) fill the wall's side:
+// each adds its kernel times its wetness, min(1, 4 phi_l), with phi_l the
+// field of the liquid alone at the marker, so that the markers under the
+// liquid count as liquid and those above its surface, where phi_l is 0,
+// add nothing.
+//
+// Built anew whenever the particles move, in passes, one shader each, that
+// define LIQUID_STAGE and include this file:
 //   0 (liquid_clear.comp): the field set to 0; the caustics' hash table
 //     (raytrace.comp) emptied
 //   1 (liquid_scatter.comp): each particle adds its kernel to the voxels
-//     within its support 2h, in fixed point with atomic additions
+//     within its support 2h, in fixed point with atomic additions; run
+//     again for the markers (control.z 1), each times its wetness (w of its
+//     centre)
+//   4 (liquid_wet.comp): after the particles' pass and before the
+//     markers', the wetness of each marker, from the field of the liquid
+//     alone, into w of its centre
 //   2 (liquid_finalize.comp): the fixed point turned into floating point,
 //     in place
 //   3 (liquid_bricks.comp): for each brick of 8^3 voxels, the least and
@@ -34,7 +52,8 @@ layout(std140, binding = 0) uniform LiquidUniforms {
                 // constant of the kernel, 21 / (16 pi h^3), w: the scale
                 // of the fixed point of pass 1
   ivec4 control; // x: 1 to clear the field in pass 0, y: entries of the
-                 // caustics' hash table to clear (uvec4 each)
+                 // caustics' hash table to clear (uvec4 each), z: 1 if the
+                 // centres are markers, weighted by their wetness
 } liquid;
 
 layout(std430, binding = 1) buffer Field {
@@ -43,8 +62,12 @@ layout(std430, binding = 1) buffer Field {
 layout(std430, binding = 2) buffer Bricks {
   vec4 bricks[]; // least, greatest, gradient bound, 0
 };
+#if LIQUID_STAGE == 4
+layout(std430, binding = 3) buffer Centers {
+#else
 layout(std430, binding = 3) readonly buffer Centers {
-  vec4 centers[]; // a particle's centre in the world, w unused
+#endif
+  vec4 centers[]; // a particle's centre in the world; w: a marker's wetness
 };
 layout(std430, binding = 4) buffer Caustics {
   uvec4 caustics[];
@@ -102,6 +125,12 @@ void main() {
   ivec3 hi = min(ivec3(floor((x - liquid.box_min.xyz + support) / dx - 0.5)),
                  liquid.dims.xyz - 1);
   float scale = liquid.kernel.y * liquid.kernel.w;
+  if(liquid.control.z != 0) {
+    scale *= centers[j].w;
+    if(!(scale > 0.0)) {
+      return;
+    }
+  }
   for(int k = lo.z; k <= hi.z; k++) {
     for(int i = lo.y; i <= hi.y; i++) {
       for(int l = lo.x; l <= hi.x; l++) {
@@ -114,6 +143,34 @@ void main() {
       }
     }
   }
+}
+#elif LIQUID_STAGE == 4
+// the field of the liquid alone, still in fixed point, at a voxel; 0
+// beyond the grid
+float FixedVoxel(ivec3 v) {
+  if(any(lessThan(v, ivec3(0))) ||
+     any(greaterThanEqual(v, liquid.dims.xyz))) {
+    return 0.0;
+  }
+  return float(field[VoxelIndex(v)]) / liquid.kernel.w;
+}
+
+void main() {
+  uint j = gl_GlobalInvocationID.x;
+  if(j >= uint(liquid.dims.w)) {
+    return;
+  }
+  // trilinear, as the ray tracer interpolates the field
+  vec3 g = (centers[j].xyz - liquid.box_min.xyz) / liquid.box_min.w - 0.5;
+  ivec3 c = ivec3(floor(g));
+  vec3 f = g - vec3(c);
+  float phi = 0.0;
+  for(int corner = 0; corner < 8; corner++) {
+    ivec3 o = ivec3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
+    vec3 w = mix(1.0 - f, f, vec3(o));
+    phi += w.x * w.y * w.z * FixedVoxel(c + o);
+  }
+  centers[j].w = clamp(4.0 * phi, 0.0, 1.0);
 }
 #elif LIQUID_STAGE == 2
 void main() {

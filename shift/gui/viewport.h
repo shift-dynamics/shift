@@ -227,6 +227,14 @@ public:
    * untextured, by both the rasterizer and the ray tracer. */
   void set_particle_speed_colors(bool enabled, float full_speed,
                                  float least_opacity, float rest_speed = 0.f);
+  /*! \brief the factor by which the ray tracer widens the kernel of the
+   * simulation for the field of a liquid, whose level 1/2 it draws as the
+   * liquid's surface (liquid_field.glsl): wider smooths out the jitter of
+   * the particles at the surface and rounds its smallest features */
+  void set_liquid_smoothing(float factor);
+  float get_liquid_smoothing() const {
+    return liquid_smoothing_;
+  }
   bool get_particle_speed_colors() const {
     return particle_speed_colors_;
   }
@@ -740,6 +748,16 @@ private:
     std::unique_ptr<QRhiBuffer> liquid_ubo;
     std::unique_ptr<QRhiShaderResourceBindings> liquid_bindings;
     QRhiBuffer* bound_centers = nullptr;
+    /*! of a liquid: the markers on its walls (ParticleUpdate::boundary),
+     * their wetness in w; the passes that weigh them (liquid_wet.comp) and
+     * add them to the field, their uniforms and the buffer they were bound
+     * to */
+    std::unique_ptr<QRhiBuffer> boundary;
+    uint32_t boundary_count = 0;
+    std::unique_ptr<QRhiBuffer> boundary_ubo;
+    std::unique_ptr<QRhiShaderResourceBindings> boundary_wet_bindings;
+    std::unique_ptr<QRhiShaderResourceBindings> boundary_bindings;
+    QRhiBuffer* bound_boundary = nullptr;
   };
   /*! \brief upload the particles that changed (Simulation::
    * TakeParticleUpdates), or all of them; the buffers grow as needed */
@@ -1210,6 +1228,11 @@ private:
   std::unique_ptr<QRhiShaderResourceBindings> liquid_field_bindings_;
   std::unique_ptr<QRhiComputePipeline> liquid_clear_pipeline_;
   std::unique_ptr<QRhiComputePipeline> liquid_scatter_pipeline_;
+  /*! the wetness of the markers (liquid_wet.comp), whose binding 3 they
+   * write */
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_wet_layout_;
+  std::unique_ptr<QRhiComputePipeline> liquid_wet_pipeline_;
+  float liquid_smoothing_ = 1.5f; /*!< see set_liquid_smoothing */
   std::unique_ptr<QRhiComputePipeline> liquid_finalize_pipeline_;
   std::unique_ptr<QRhiComputePipeline> liquid_bricks_pipeline_;
   /*! the voxels and bricks the buffers hold, the entries of the caustics'

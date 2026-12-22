@@ -156,6 +156,15 @@ class LiquidField : public testing::Test {
     const int voxels = u_.dims[0] * u_.dims[1] * u_.dims[2];
     const int bricks = u_.bricks[0] * u_.bricks[1] * u_.bricks[2];
 
+    Build({});
+  }
+
+  /* the field built by the passes, as DispatchLiquid of viewport.cc runs
+  them: of the particles, then of the markers of the walls (x, y, z, 0
+  each), if any, each by its wetness (liquid_wet.comp) */
+  void Build(const std::vector<float>& boundary) {
+    const int voxels = u_.dims[0] * u_.dims[1] * u_.dims[2];
+    const int bricks = u_.bricks[0] * u_.bricks[1] * u_.bricks[2];
     auto make = [this](QRhiBuffer::UsageFlags usage, size_t bytes,
                        QRhiBuffer::Type type = QRhiBuffer::Static) {
       std::unique_ptr<QRhiBuffer> buffer(
@@ -181,6 +190,41 @@ class LiquidField : public testing::Test {
        QRhiShaderResourceBinding::bufferLoadStore(4, compute,
                                                   caustics.get())});
     ASSERT_TRUE(bindings->create());
+    /* the markers': their own uniforms, and their centres written by the
+    wetness pass */
+    LiquidFieldUniforms walls = u_;
+    walls.dims[3] = int(boundary.size() / 4);
+    walls.control[0] = 0;
+    walls.control[1] = 0;
+    walls.control[2] = 1;
+    auto walls_ubo = make(QRhiBuffer::UniformBuffer, sizeof(walls),
+                          QRhiBuffer::Dynamic);
+    auto markers = make(QRhiBuffer::StorageBuffer,
+                        std::max<size_t>(boundary.size(), 4) * 4);
+    auto walls_bindings = [&](bool write) {
+      std::unique_ptr<QRhiShaderResourceBindings> b(
+        rhi_->newShaderResourceBindings());
+      b->setBindings(
+        {QRhiShaderResourceBinding::uniformBuffer(0, compute, walls_ubo.get()),
+         QRhiShaderResourceBinding::bufferLoadStore(1, compute, field.get()),
+         QRhiShaderResourceBinding::bufferLoadStore(2, compute,
+                                                    brick_buffer.get()),
+         write ? QRhiShaderResourceBinding::bufferLoadStore(3, compute,
+                                                            markers.get())
+               : QRhiShaderResourceBinding::bufferLoad(3, compute,
+                                                       markers.get()),
+         QRhiShaderResourceBinding::bufferLoadStore(4, compute,
+                                                    caustics.get())});
+      EXPECT_TRUE(b->create());
+      return b;
+    };
+    auto wet_bindings = walls_bindings(true);
+    auto scatter_bindings = walls_bindings(false);
+    std::unique_ptr<QRhiComputePipeline> wet(rhi_->newComputePipeline());
+    wet->setShaderStage({QRhiShaderStage::Compute,
+                         shift::gui::LoadShader("liquid_wet.comp.qsb")});
+    wet->setShaderResourceBindings(wet_bindings.get());
+    ASSERT_TRUE(wet->create());
     std::vector<std::unique_ptr<QRhiComputePipeline>> pipelines;
     for(const char* shader :
         {"liquid_clear.comp.qsb", "liquid_scatter.comp.qsb",
@@ -205,14 +249,30 @@ class LiquidField : public testing::Test {
     batch->uploadStaticBuffer(field.get(), stale.data());
     batch->uploadStaticBuffer(caustics.get(), stale.data());
     batch->uploadStaticBuffer(centers.get(), centers_.data());
-    for(int pass = 0; pass < 4; pass++) {
+    if(!boundary.empty()) {
+      batch->updateDynamicBuffer(walls_ubo.get(), 0, sizeof(walls), &walls);
+      batch->uploadStaticBuffer(markers.get(), 0,
+                                quint32(boundary.size() * 4),
+                                boundary.data());
+    }
+    auto pass = [&](QRhiComputePipeline* pipeline,
+                    QRhiShaderResourceBindings* b, int groups_x) {
       cb->beginComputePass(batch);
       batch = nullptr;
-      cb->setComputePipeline(pipelines[size_t(pass)].get());
-      cb->setShaderResources(bindings.get());
-      cb->dispatch(groups[pass], 1, 1);
+      cb->setComputePipeline(pipeline);
+      cb->setShaderResources(b);
+      cb->dispatch(std::max(groups_x, 1), 1, 1);
       cb->endComputePass();
+    };
+    pass(pipelines[0].get(), bindings.get(), groups[0]);
+    pass(pipelines[1].get(), bindings.get(), groups[1]);
+    if(!boundary.empty()) {
+      const int marker_groups = (walls.dims[3] + 255) / 256;
+      pass(wet.get(), wet_bindings.get(), marker_groups);
+      pass(pipelines[1].get(), scatter_bindings.get(), marker_groups);
     }
+    pass(pipelines[2].get(), bindings.get(), groups[2]);
+    pass(pipelines[3].get(), bindings.get(), groups[3]);
     batch = rhi_->nextResourceUpdateBatch();
     batch->readBackBuffer(field.get(), 0, field->size(), &read_field);
     batch->readBackBuffer(brick_buffer.get(), 0, brick_buffer->size(),
@@ -298,6 +358,46 @@ TEST_F(LiquidField, EmptiesTheCausticsTable) {
   for(uint32_t value : caustics_) {
     EXPECT_EQ(value, 0u);
   }
+}
+
+/* markers on a wall along x = 0 and a floor along z = 0, three layers
+each, the wall rising six spacings above the liquid: at the edge where the
+wall meets the floor, the particles alone give the field a quarter, and the
+drawn surface rounds off there; with the markers the liquid wets, it is
+above the level 1/2 there and near 1 on the wall below the surface. Next to the wall above the liquid the markers are dry and add
+nothing. */
+TEST_F(LiquidField, WallMarkersFillTheEdgesTheLiquidWets) {
+  const double middle = 0.5 * kSide * kSpacing;
+  const double edge[3] = {0.0, middle, 0.0};
+  const double wall[3] = {0.0, middle, middle};
+  const double dry[3] = {0.0, middle, (kSide + 3.5) * kSpacing};
+  EXPECT_NEAR(Trilinear(edge), 0.25, 0.04);
+  EXPECT_NEAR(Trilinear(wall), 0.5, 0.03);
+  std::vector<float> boundary;
+  for(int k = -3; k < kSide + 6; k++) {
+    for(int j = -3; j < kSide + 3; j++) {
+      for(int i = -3; i < kSide + 3; i++) {
+        const bool in_wall = i < 0;
+        const bool in_floor = k < 0;
+        if(in_wall || in_floor) {
+          boundary.insert(boundary.end(),
+                          {(i + 0.5f) * kSpacing, (j + 0.5f) * kSpacing,
+                           (k + 0.5f) * kSpacing, 0.f});
+        }
+      }
+    }
+  }
+  Build(boundary);
+  EXPECT_GT(Trilinear(edge), 0.55);
+  EXPECT_GT(Trilinear(wall), 0.85);
+  EXPECT_LT(Trilinear(dry), 0.05);
+  /* the line where the surface meets the wall stays within a spacing of
+  the surface's level */
+  const double above[3] = {0.0, middle, (kSide + 1.0) * kSpacing};
+  EXPECT_LT(Trilinear(above), 0.5);
+  /* the free surface away from the wall is where it was */
+  const double top[3] = {middle + 2.0 * kSpacing, middle, kSide * kSpacing};
+  EXPECT_NEAR(Trilinear(top), 0.5, 0.05);
 }
 
 } // namespace test

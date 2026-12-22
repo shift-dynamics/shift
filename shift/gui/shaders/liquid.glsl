@@ -335,12 +335,13 @@ bool LiquidPath(inout LiquidRay r, bool camera) {
     vec3 n;
     bool crossed = LiquidCrossing(r.origin, r.direction, 0.0, t_surface,
                                   r.inside, t, n);
-    // the field holds the particles of the liquid only, not the markers of
-    // the walls that bound it (shift/core/sph), so it falls to the level
-    // about half a spacing short of a wall: a ray leaving the liquid within
-    // the kernel's support (2h = 2.6 s, 5.2 voxels of half the spacing) of
-    // the surface it meets is taken to meet the surface wet, as the liquid
-    // wets the walls it lies on
+    // a ray leaving the liquid within the kernel's support (2h = 2.6 s,
+    // 5.2 voxels of half the spacing) of the surface it meets is taken to
+    // meet the surface wet, as the liquid wets the walls it lies on: where
+    // the walls' markers are not given (a body without them), the field
+    // falls to the level about half a spacing short of the wall, and at the
+    // line where the free surface meets a wall the markers' wetness leaves
+    // it short too (liquid_field.glsl)
     if(crossed && r.inside && found &&
        t_surface - t < 5.2 * u.liquid_box.w) {
       crossed = false;
