@@ -47,6 +47,7 @@
 #include <iterator>
 #include <random>
 #include <sstream>
+#include <limits>
 #include <map>
 #include <tuple>
 #include <unordered_map>
@@ -157,7 +158,8 @@ nodes (vertex_point: the point of each vertex) with the same weights, for
 the stress */
 static void FlexSampleBasis(const shift::core::body::Flex& flex,
                             const std::vector<int>& vertex_point,
-                            shift::gui::SceneCad& cad) {
+                            shift::gui::SceneCad& cad,
+                            std::vector<float>* distances = nullptr) {
   const auto& positions = flex.get_positions();
   const auto& shapes = flex.get_shapes();
   const auto& computed_shapes = flex.get_computed_shapes();
@@ -167,6 +169,9 @@ static void FlexSampleBasis(const shift::core::body::Flex& flex,
   const auto& boundary = flex.get_mesh_boundary();
   const size_t samples = cad.sample_points.size() / 4;
   cad.sample_basis.assign(3 * columns * samples, 0.f);
+  if(distances) {
+    distances->assign(samples, std::numeric_limits<float>::max());
+  }
   cad.sample_vertices.clear();
   cad.sample_weights.clear();
   if(boundary.empty() || samples == 0) {
@@ -262,6 +267,9 @@ static void FlexSampleBasis(const shift::core::body::Flex& flex,
         triangle = t;
         std::copy(b, b + 3, l);
       }
+    }
+    if(distances) {
+      (*distances)[k] = float(std::sqrt(best_distance));
     }
     /* quadratic triangle: corners l_i (2 l_i - 1), mid-sides 4 l_i l_j
     (3 between 0 and 1, 4 between 1 and 2, 5 between 2 and 0) */
@@ -3305,16 +3313,44 @@ void shift::gui::Simulation::AddFlexVisuals(
                                   {vertex.position[0], vertex.position[1],
                                    vertex.position[2], 0.f});
     }
-    FlexSampleBasis(*view->flex, {}, points);
+    std::vector<float> distances;
+    FlexSampleBasis(*view->flex, {}, points, &distances);
     const SceneMesh& surface = scene_.meshes[size_t(view->mesh)];
     mesh.deformable = true;
-    mesh.flex_visual_body = body;
     mesh.flex_columns = surface.flex_columns;
     mesh.flex_centroid = surface.flex_centroid;
     mesh.flex_basis = std::move(points.sample_basis);
     /* the levels of detail would be drawn undeformed */
     mesh.lods.clear();
     view->visual_meshes.push_back(m);
+    /* the triangles on the body's surface (each vertex within half the
+    spacing of its nodes, at least 2 cm) give way to its stress; the others
+    (what hangs from it: brackets, linkages, lamps) are drawn always */
+    const float near =
+      std::max(0.02f, float(0.5 * FlexNodeSpacing(*view->flex)));
+    std::vector<uint32_t> on, off;
+    for(size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+      const bool covered = distances[mesh.indices[t]] <= near &&
+                           distances[mesh.indices[t + 1]] <= near &&
+                           distances[mesh.indices[t + 2]] <= near;
+      auto& to = covered ? on : off;
+      to.insert(to.end(), mesh.indices.begin() + long(t),
+                mesh.indices.begin() + long(t) + 3);
+    }
+    if(on.empty()) {
+      continue;
+    }
+    if(!off.empty()) {
+      SceneMesh kept = mesh;
+      kept.indices = std::move(off);
+      const int k = static_cast<int>(scene_.meshes.size());
+      scene_.meshes.push_back(std::move(kept));
+      scene_.instances.push_back({k, body});
+      view->visual_meshes.push_back(k);
+    }
+    SceneMesh& covered = scene_.meshes[size_t(m)];
+    covered.indices = std::move(on);
+    covered.flex_visual_body = body;
   }
 }
 
