@@ -98,8 +98,8 @@ liquid feels.
 Terrains
 --------
 
-Each of ``terrain`` bounds the liquid by the surface of a terrain (see
-:doc:`../terrain/index`) over a box ``x``, ``y`` of the inertial frame, such
+Each of ``terrain`` bounds the liquid by the surface of a terrain (the ``terrain`` of the model file, see
+:doc:`../model-file/model-file`) over a box ``x``, ``y`` of the inertial frame, such
 as the bed and banks of a river:
 
 .. code:: javascript
