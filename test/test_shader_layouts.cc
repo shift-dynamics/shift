@@ -201,8 +201,8 @@ TEST(ShaderLayouts, FluidMatchesTheViewport) {
                      (*it)[1].str());
   }
   const auto block = Block("fluid_common.glsl", "Fluid");
-  /* mat4 x 2, vec4 x 8: 256 bytes */
-  ASSERT_EQ(block.size(), 10u);
-  EXPECT_EQ(block.back(), "vec4 absorption");
+  /* mat4 x 2, vec4 x 11: 304 bytes */
+  ASSERT_EQ(block.size(), 13u);
+  EXPECT_EQ(block.back(), "vec4 still_box");
   EXPECT_EQ(fields, block);
 }
