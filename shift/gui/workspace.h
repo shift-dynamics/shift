@@ -216,6 +216,9 @@ public:
                    double angle);
   /*! \brief color the particles of DEMs by their speed, as the Particles box of
    * the Simulation tab (Viewport::set_particle_speed_colors) */
+  /*! \brief widen the ray tracer's kernel for the surface of a liquid
+   * (Viewport::set_liquid_smoothing) */
+  void set_liquid_smoothing(double factor);
   void set_particle_speed_colors(double full_speed, double least_opacity,
                                  double rest_speed);
 

@@ -1930,7 +1930,7 @@ void shift::gui::Simulation::LoadModel(
           ksl_vec3f(float(absorption[0]), float(absorption[1]),
                     float(absorption[2]));
       }
-      Snapshot(view, view.initial);
+      Snapshot(view, view.initial, view.initial_boundary);
       sph_views_.push_back(std::move(view));
     }
   }
@@ -2108,7 +2108,10 @@ void shift::gui::Simulation::Observe(double time,
     if(view.knots.size() < times_.size()) {
       view.knots.emplace_back();
     }
-    Snapshot(view, view.knots.back());
+    if(view.knot_boundaries.size() < view.knots.size()) {
+      view.knot_boundaries.emplace_back();
+    }
+    Snapshot(view, view.knots.back(), view.knot_boundaries.back());
   }
   // the levels changed, with the knot point just recorded (or the last one,
   // at a repeated time)
@@ -2158,7 +2161,7 @@ void shift::gui::Simulation::Reset() {
     } else {
       view.fluid->Restart();
     }
-    Snapshot(view, view.initial);
+    Snapshot(view, view.initial, view.initial_boundary);
   }
   ClearResults();
   std::memcpy(context_->get_q().data(), initial_state_.data(),
@@ -2194,6 +2197,7 @@ void shift::gui::Simulation::ClearResults() {
   }
   for(auto& view : sph_views_) {
     view.knots.clear();
+    view.knot_boundaries.clear();
     view.shown = -1;
     view.changed = true;
   }
@@ -3955,6 +3959,14 @@ void shift::gui::Simulation::Snapshot(const shift::core::terrain::Sph& sph,
 
 void shift::gui::Simulation::Snapshot(SphView& view,
                                       std::vector<qfloat16>& positions) {
+  std::vector<qfloat16> boundary;
+  Snapshot(view, positions, boundary);
+}
+
+void shift::gui::Simulation::Snapshot(SphView& view,
+                                      std::vector<qfloat16>& positions,
+                                      std::vector<qfloat16>& boundary) {
+  boundary.clear();
   if(view.sph) {
     Snapshot(*view.sph, positions);
     return;
@@ -3964,11 +3976,11 @@ void shift::gui::Simulation::Snapshot(SphView& view,
   positions.clear();
   positions.reserve(3 * view.fluid->get_particle_count());
   for(size_t k = 0; k < state.size(); k++) {
-    if(state.kind[k] & shift::core::sph::State::kMarker) {
-      continue;
-    }
+    std::vector<qfloat16>& to =
+      (state.kind[k] & shift::core::sph::State::kMarker) ? boundary
+                                                          : positions;
     for(int c = 0; c < 3; c++) {
-      positions.push_back(qfloat16(state.position[k][c]));
+      to.push_back(qfloat16(state.position[k][c]));
     }
   }
 }
@@ -3995,6 +4007,10 @@ void shift::gui::Simulation::TakeParticleUpdates(
     view.changed = false;
     const std::vector<qfloat16>& positions =
       view.shown >= 0 ? view.knots[size_t(view.shown)] : view.initial;
+    const std::vector<qfloat16>& boundary =
+      view.shown >= 0 && size_t(view.shown) < view.knot_boundaries.size()
+        ? view.knot_boundaries[size_t(view.shown)]
+        : view.initial_boundary;
     const ksl_SE3f_t frame =
       view.sph ? ToPose(view.sph->get_particle_frame()) : Identity();
     ParticleUpdate update;
@@ -4010,6 +4026,13 @@ void shift::gui::Simulation::TakeParticleUpdates(
         update.centers[4 * k + c] = world.at[c];
       }
       update.centers[4 * k + 3] = 0.f;
+    }
+    update.boundary.resize(boundary.size() / 3 * 4);
+    for(size_t k = 0; 3 * k < boundary.size(); k++) {
+      for(int c = 0; c < 3; c++) {
+        update.boundary[4 * k + size_t(c)] = float(boundary[3 * k + size_t(c)]);
+      }
+      update.boundary[4 * k + 3] = 0.f;
     }
     updates.push_back(std::move(update));
   }
@@ -4820,7 +4843,13 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     /* the particles of the SPH liquids, row by row; a log without them
     leaves the liquid as the fill placed it */
     std::vector<H5::DataSet> sph_rows(sph_views_.size());
+    std::vector<H5::DataSet> sph_marker_rows(sph_views_.size());
+    std::vector<size_t> sph_markers(sph_views_.size(), 0);
     std::vector<bool> sph_logged(sph_views_.size(), false);
+    /* the fixed markers of each liquid, of its walls and terrains, which
+    with the markers on its bodies of a row bound it as the ray tracer draws
+    it (SphView::knot_boundaries) */
+    std::vector<std::vector<qfloat16>> sph_fixed(sph_views_.size());
     std::vector<float> sph_positions;
     for(size_t v = 0; v < sph_views_.size(); v++) {
       const SphView& view = sph_views_[v];
@@ -4847,6 +4876,31 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       sph_rows[v] = group.openDataSet("position");
       if(Rows(sph_rows[v]) < rows) {
         throw shift::core::Exception(error_prefix + path + " is incomplete");
+      }
+      if(group.attrExists("body_marker_count")) {
+        int64_t markers = 0;
+        group.openAttribute("body_marker_count")
+          .read(H5::PredType::NATIVE_INT64, &markers);
+        sph_markers[v] = size_t(markers);
+        sph_marker_rows[v] = group.openDataSet("body_marker_position");
+        if(Rows(sph_marker_rows[v]) < rows) {
+          throw shift::core::Exception(error_prefix + path +
+                                       " is incomplete");
+        }
+      }
+      const shift::core::sph::State& initial =
+        view.fluid->get_initial_particles();
+      for(size_t k = 0; k < initial.size(); k++) {
+        if(initial.kind[k] == shift::core::sph::State::kMarker) {
+          for(int c = 0; c < 3; c++) {
+            sph_fixed[v].push_back(qfloat16(initial.position[k][c]));
+          }
+        }
+      }
+      for(const auto& p : view.fluid->get_terrain_markers()) {
+        for(int c = 0; c < 3; c++) {
+          sph_fixed[v].push_back(qfloat16(p[c]));
+        }
       }
       sph_logged[v] = true;
     }
@@ -4898,6 +4952,17 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         read_row(sph_rows[v], r, n, 3, sph_positions.data(),
                  H5::PredType::NATIVE_FLOAT);
         view.knots.emplace_back(sph_positions.begin(), sph_positions.end());
+        std::vector<qfloat16> boundary = sph_fixed[v];
+        const size_t m = sph_markers[v];
+        if(m > 0) {
+          sph_positions.resize(3 * m);
+          read_row(sph_marker_rows[v], r, m, 3, sph_positions.data(),
+                   H5::PredType::NATIVE_FLOAT);
+          boundary.insert(boundary.end(), sph_positions.begin(),
+                          sph_positions.end());
+        }
+        view.knot_boundaries.resize(view.knots.size() - 1);
+        view.knot_boundaries.push_back(std::move(boundary));
       }
       times_.push_back(times[r]);
       states_.insert(states_.end(), states.begin() + r * state_size_,

@@ -69,7 +69,13 @@ At each output time step the logger appends a row to each of:
   particle_count is the number of particles n; position (float32, rows x n
   x 3, m, the inertial frame) holds their positions, as the solver computes
   them, in the order the solver holds them at that row, which changes as it
-  sorts them, so a particle is not followed from row to row.
+  sorts them, so a particle is not followed from row to row. Its attribute
+  body_marker_count is the number m of the markers on the bodies that bound
+  it (sph::State::AddBodyMarker), and body_marker_position (float32, rows x
+  m x 3, m, the inertial frame) holds their positions, in the solver's
+  order, with which the viewer draws the liquid up to the bodies; the
+  liquid's fixed markers, of its walls and terrains, are those of the
+  model.
 
 The log also holds the model, so that it can be played back without the
 files it came from (the viewer opens it as it opens a model file):
@@ -185,12 +191,18 @@ private:
     shift::core::force_module::SphFluid* fluid = nullptr;
     hsize_t particles = 0;
     H5::DataSet position; //!< float32, rows x particles x 3
+    hsize_t body_markers = 0;
+    H5::DataSet body_marker_position; //!< float32, rows x body_markers x 3
     shift::core::sph::State state;
     std::vector<float> positions;
+    std::vector<float> body_marker_positions;
   };
   /*! \brief /sph_fluid/\<assembly\>__\<name\> for each SPH liquid, on
    * the first row */
   void CreateSphFluidLogs();
+  /*! \brief whether a particle of kind (sph::State::kind) is a marker on
+   * a body */
+  static bool IsBodyMarker(uint32_t kind);
   void AppendSphFluidLogs();
   std::vector<SphFluidLog> sph_fluid_logs_;
 };

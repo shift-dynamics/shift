@@ -420,6 +420,12 @@ private:
      * mutex_ held) */
     std::vector<qfloat16> initial;
     std::vector<std::vector<qfloat16>> knots;
+    /*! of a liquid: the positions of the markers on the bodies that bound
+     * it, x, y, z each, at the start and at each knot point, with which the
+     * ray tracer's field of the liquid reaches the walls (ParticleUpdate::
+     * boundary) */
+    std::vector<qfloat16> initial_boundary;
+    std::vector<std::vector<qfloat16>> knot_boundaries;
     long shown = -1;      /*!< the knot shown, -1 for initial (GUI thread) */
     bool changed = true;  /*!< since TakeParticleUpdates */
   };
@@ -429,6 +435,10 @@ private:
   /*! \brief the particles' positions of an SPH soil or liquid now, in
    * the frame of the particles (the inertial frame for a liquid) */
   static void Snapshot(SphView& view, std::vector<qfloat16>& positions);
+  /*! \brief and of a liquid, the positions of the markers on the bodies
+   * that bound it now, in the inertial frame (none for an SPH soil) */
+  static void Snapshot(SphView& view, std::vector<qfloat16>& positions,
+                       std::vector<qfloat16>& boundary);
   /*! \brief show knot (-1 for the start) of each SPH soil */
   void ShowParticles(long knot);
 

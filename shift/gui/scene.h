@@ -645,6 +645,11 @@ struct TerrainUpdate {
 struct ParticleUpdate {
   int particles = 0;         /*!< in Scene::particles */
   std::vector<float> centers; /*!< x, y, z in the world, then 0, each */
+  /*! of a liquid: the markers on the bodies that bound it, x, y, z in the
+   * world, then 0, each: the ray tracer adds those the liquid wets to its
+   * field (liquid_field.glsl), so that the field does not thin out along
+   * the walls */
+  std::vector<float> boundary;
 };
 
 /*! \brief the deformation of a deformable mesh (SceneMesh::deformable)

@@ -342,6 +342,12 @@ int main(int argc, char* argv[]) {
      "FULL (model length units per second) on; at rest, and slower than "
      "REST (default 0), seen through with OPACITY (default 0.05)",
      "FULL[,OPACITY[,REST]]"},
+    {"liquid-smoothing",
+     "widen the kernel of the simulation by FACTOR for the surface of a "
+     "liquid that the ray tracer draws: wider smooths the jitter of the "
+     "particles at the surface and rounds its smallest features "
+     "(default 1.5)",
+     "FACTOR"},
     {"follow-ground",
      "with --follow: follow the ground under the body, level, so that the "
      "body is seen to bounce and tilt"},
@@ -522,6 +528,16 @@ int main(int argc, char* argv[]) {
       return 1;
     }
     window.set_section(plane, side, offset, axis, angle);
+  }
+  if(parser.isSet("liquid-smoothing")) {
+    bool ok = false;
+    const double factor = parser.value("liquid-smoothing").toDouble(&ok);
+    if(!ok || !(factor >= 1.0 && factor <= 4.0)) {
+      std::fprintf(stderr, "shift: --liquid-smoothing takes a factor from "
+                           "1 to 4, e.g. 1.5\n");
+      return 1;
+    }
+    window.set_liquid_smoothing(factor);
   }
   if(parser.isSet("particle-speed")) {
     const QStringList values = parser.value("particle-speed").split(',');

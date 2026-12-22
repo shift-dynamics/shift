@@ -1,8 +1,9 @@
 /* an SPH liquid (force_module::SphFluid) in the viewer (gui::Simulation),
-played back from an HDF5 log: the logger holds the liquid's particles of
-each row (/sph_fluid), and the viewer draws them from the log, without
-simulating them again, at the first row as the fill placed them and at the
-last as the run ended. */
+played back from an HDF5 log: the logger holds the liquid's particles and
+the markers on its bodies of each row (/sph_fluid), and the viewer draws
+them from the log, without simulating them again, at the first row as the
+fill placed them and at the last as the run ended, the markers that bound
+it with them. */
 
 #include <algorithm>
 #include <array>
@@ -63,13 +64,13 @@ static const char* kTankModel = R"({
   }]
 })";
 
-/* the positions of the particles of state (not its markers), as the viewer
-holds them (qfloat16), sorted */
+/* the positions of the particles of state (or of its markers), as the
+viewer holds them (qfloat16), sorted */
 static std::vector<std::array<float, 3>> Positions(
-  const shift::core::sph::State& state) {
+  const shift::core::sph::State& state, bool markers = false) {
   std::vector<std::array<float, 3>> positions;
   for(size_t k = 0; k < state.size(); k++) {
-    if(state.kind[k] & shift::core::sph::State::kMarker) {
+    if(bool(state.kind[k] & shift::core::sph::State::kMarker) != markers) {
       continue;
     }
     std::array<float, 3> p;
@@ -82,8 +83,10 @@ static std::vector<std::array<float, 3>> Positions(
   return positions;
 }
 
-/* the centres of the liquid's particles the viewer draws now, sorted */
-static std::vector<std::array<float, 3>> Drawn(shift::gui::Simulation& log) {
+/* the centres of the liquid's particles the viewer draws now (or of the
+markers that bound it), sorted */
+static std::vector<std::array<float, 3>> Drawn(shift::gui::Simulation& log,
+                                               bool markers = false) {
   std::vector<shift::gui::ParticleUpdate> updates;
   log.TakeParticleUpdates(updates, true);
   std::vector<std::array<float, 3>> positions;
@@ -91,7 +94,8 @@ static std::vector<std::array<float, 3>> Drawn(shift::gui::Simulation& log) {
     ADD_FAILURE() << updates.size() << " liquids drawn";
     return positions;
   }
-  const std::vector<float>& centers = updates[0].centers;
+  const std::vector<float>& centers =
+    markers ? updates[0].boundary : updates[0].centers;
   for(size_t k = 0; 4 * k < centers.size(); k++) {
     positions.push_back(
       {centers[4 * k], centers[4 * k + 1], centers[4 * k + 2]});
@@ -135,6 +139,7 @@ TEST(SphFluidPlayback, PlaysBackTheParticlesOfAnHdf5Log) {
   shift::core::sph::State state;
   water->GetParticles(state);
   const std::vector<std::array<float, 3>> end = Positions(state);
+  const std::vector<std::array<float, 3>> end_markers = Positions(state, true);
   ASSERT_EQ(end.size(), start.size());
   ASSERT_NE(end, start);
 
@@ -143,6 +148,10 @@ TEST(SphFluidPlayback, PlaysBackTheParticlesOfAnHdf5Log) {
   ASSERT_TRUE(log.has_results());
   log.ShowTime(log.get_computed_time());
   EXPECT_EQ(Drawn(log), end);
+  /* the walls of the tank, which the liquid pushed along the slide, where
+  the run left them */
+  log.ShowTime(log.get_computed_time());
+  EXPECT_EQ(Drawn(log, true), end_markers);
   log.ShowTime(0.0);
   EXPECT_EQ(Drawn(log), start);
   std::filesystem::remove_all(directory);
