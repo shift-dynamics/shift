@@ -2,6 +2,7 @@
 #define SHIFT_TERRAIN_SCM_H_
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -366,6 +367,11 @@ public:
   }
   /*! \brief number of nodes that have changed (not undisturbed) */
   size_t get_changed_node_count() const;
+  /*! \brief the nodes (i, j) whose levels changed since the last output time
+   * (UpdateOutput), in no order: those AcceptStep and Deposit changed, so
+   * that a model that follows the surface, such as the markers of a liquid
+   * over it (force_module::SphFluid), updates them alone */
+  void ChangedNodes(std::vector<std::array<long, 2>>& nodes) const;
   /*! \brief incremented by each AcceptStep that changes a node, so that a
    * viewer or a logger can tell when the surface changed */
   long get_revision() const {

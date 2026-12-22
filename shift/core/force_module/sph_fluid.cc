@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ksl/SE3.h"
 #include "shift/core/body/base.h"
 #include "shift/core/collision_geometry/base.h"
 #include "shift/core/context.h"
@@ -15,6 +16,7 @@
 #include "shift/core/sph/gpu_solver.h"
 #include "shift/core/sph/surface_markers.h"
 #include "shift/core/terrain/base.h"
+#include "shift/core/terrain/scm.h"
 
 bool shift::core::force_module::SphFluid::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
@@ -342,6 +344,10 @@ void shift::core::force_module::SphFluid::Bound() {
   const std::string prefix = "SPH fluid " + get_name() + ": ";
   initial_state_ = fill_state_;
   terrain_markers_.clear();
+  columns_.clear();
+  pending_columns_.clear();
+  pending_flags_.clear();
+  pending_offsets_.clear();
   const auto& terrains = terrain_parameter_.get_data();
   if(terrains.empty()) {
     return;
@@ -374,9 +380,49 @@ void shift::core::force_module::SphFluid::Bound() {
     const std::array<double, 2> y = {t->y[0], t->y[1]};
     const size_t removed = shift::core::sph::RemoveUnderSurface(
       surface_z, x, y, spacing_, initial_state_);
+    /* the SCM terrains over the box, whose surface the markers follow */
+    SurfaceColumns columns;
+    columns.terrain = found;
+    columns.x = x;
+    columns.y = y;
+    std::vector<shift::core::terrain::Base*> open = {found};
+    while(!open.empty()) {
+      shift::core::terrain::Base* terrain = open.back();
+      open.pop_back();
+      for(shift::core::terrain::Base* region : terrain->get_regions()) {
+        open.push_back(region);
+      }
+      if(auto scm = dynamic_cast<const shift::core::terrain::Scm*>(terrain)) {
+        columns.scms.push_back(scm);
+        columns.revisions.push_back(scm->get_revision());
+      }
+    }
+    const size_t first = markers.size();
+    std::vector<uint32_t> counts;
     const size_t count = shift::core::sph::AddSurfaceMarkers(
       surface_z, x, y, t->top, spacing_, marker_layers_, materials_.front(),
-      markers);
+      markers, columns.scms.empty() ? nullptr : &counts);
+    if(!columns.scms.empty()) {
+      columns.nx = static_cast<long>(std::floor((x[1] - x[0]) / spacing_ +
+                                                1e-6));
+      columns.ny = static_cast<long>(std::floor((y[1] - y[0]) / spacing_ +
+                                                1e-6));
+      columns.count = counts;
+      columns.first.resize(counts.size());
+      columns.z.resize(counts.size());
+      uint32_t next = static_cast<uint32_t>(first);
+      for(size_t c = 0; c < counts.size(); c++) {
+        columns.first[c] = next;
+        next += counts[c];
+        columns.z[c] =
+          counts[c] > 0
+            ? markers.position[columns.first[c]][2] - 0.5f * float(spacing_)
+            : NAN;
+      }
+      pending_offsets_.push_back(pending_flags_.size());
+      pending_flags_.resize(pending_flags_.size() + counts.size(), 0);
+      columns_.push_back(std::move(columns));
+    }
     const size_t walls =
       t->walls ? shift::core::sph::AddWallMarkers(
                    surface_z, x, y, t->top, spacing_, marker_layers_,
@@ -425,6 +471,9 @@ void shift::core::force_module::SphFluid::BodyPoses(
 void shift::core::force_module::SphFluid::Start() {
   const std::string prefix = "SPH fluid " + get_name() + ": ";
   Bound();
+  /* the markers under the surface as it is now, such as after a restart
+  with the SCM terrains undisturbed again */
+  MoveColumns(true);
   shift::core::sph::State state = initial_state_;
   /* the terrains' markers, after the particles and before the bodies' */
   for(const auto& p : terrain_markers_) {
@@ -479,10 +528,12 @@ void shift::core::force_module::SphFluid::AcceptStep() {
   accepted step shorter than a substep leaves the liquid, and its loads, as
   they are until the steps since add up to a substep, so that short steps
   of the integrator cost no more of the liquid than long ones */
+  FindChangedColumns();
   const double duration = t - last_time_;
   if(!(duration >= (1.0 - 1e-6) * step_)) {
     return;
   }
+  MoveColumns(false);
   std::vector<shift::core::sph::BodyPose> poses;
   if(!bodies_.empty()) {
     BodyPoses(poses);
@@ -498,6 +549,119 @@ void shift::core::force_module::SphFluid::AcceptStep() {
   if(!bodies_.empty()) {
     UpdateBodyLoads(duration);
     last_poses_.swap(poses);
+  }
+}
+
+void shift::core::force_module::SphFluid::FindChangedColumns() {
+  std::vector<std::array<long, 2>> nodes;
+  for(size_t c = 0; c < columns_.size(); c++) {
+    SurfaceColumns& columns = columns_[c];
+    for(size_t s = 0; s < columns.scms.size(); s++) {
+      const shift::core::terrain::Scm& scm = *columns.scms[s];
+      if(scm.get_revision() == columns.revisions[s]) {
+        continue;
+      }
+      columns.revisions[s] = scm.get_revision();
+      scm.ChangedNodes(nodes);
+      /* the surface changes within a spacing of a node (bilinear in each
+      cell); the columns whose centres lie there, in the inertial frame */
+      const double h = scm.get_spacing();
+      const ksl_SE3_t& pose = scm.get_pose();
+      for(const auto& node : nodes) {
+        const ksl_vec3_t local = {{scm.NodeX(node[0]), scm.NodeY(node[1]),
+                                   0.0}};
+        ksl_vec3_t p;
+        ksl_product_dv(&pose, &local, &p);
+        const long i0 = std::max(
+          0L, static_cast<long>(
+                std::ceil((p.x - h - columns.x[0]) / spacing_ - 0.5)));
+        const long i1 = std::min(
+          columns.nx - 1,
+          static_cast<long>(
+            std::floor((p.x + h - columns.x[0]) / spacing_ - 0.5)));
+        const long j0 = std::max(
+          0L, static_cast<long>(
+                std::ceil((p.y - h - columns.y[0]) / spacing_ - 0.5)));
+        const long j1 = std::min(
+          columns.ny - 1,
+          static_cast<long>(
+            std::floor((p.y + h - columns.y[0]) / spacing_ - 0.5)));
+        for(long j = j0; j <= j1; j++) {
+          for(long i = i0; i <= i1; i++) {
+            const size_t column = size_t(j) * size_t(columns.nx) + size_t(i);
+            uint8_t& flag = pending_flags_[pending_offsets_[c] + column];
+            if(!flag && columns.count[column] > 0) {
+              flag = 1;
+              pending_columns_.push_back({c, column});
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/*!
+A column keeps its number of markers: they move down into a rut and up onto
+a rim by the change of the surface at its centre. The particles in a column
+that rose are lifted out of it (sph::RaisedColumns).
+*/
+void shift::core::force_module::SphFluid::MoveColumns(bool all) {
+  if(all) {
+    pending_columns_.clear();
+    for(size_t c = 0; c < columns_.size(); c++) {
+      for(size_t column = 0; column < columns_[c].count.size(); column++) {
+        if(columns_[c].count[column] > 0) {
+          pending_columns_.push_back({c, column});
+        }
+      }
+    }
+  }
+  if(pending_columns_.empty()) {
+    return;
+  }
+  const uint32_t first_id = static_cast<uint32_t>(initial_state_.size());
+  std::vector<uint32_t> ids;
+  std::vector<std::array<float, 3>> positions;
+  std::vector<shift::core::sph::RaisedColumns> raised(columns_.size());
+  for(size_t c = 0; c < columns_.size(); c++) {
+    raised[c].origin = {columns_[c].x[0], columns_[c].y[0]};
+    raised[c].spacing = spacing_;
+    raised[c].nx = columns_[c].nx;
+    raised[c].ny = columns_[c].ny;
+  }
+  std::sort(pending_columns_.begin(), pending_columns_.end());
+  for(const auto& [c, column] : pending_columns_) {
+    SurfaceColumns& columns = columns_[c];
+    pending_flags_[pending_offsets_[c] + column] = 0;
+    const long i = long(column % size_t(columns.nx));
+    const long j = long(column / size_t(columns.nx));
+    const double cx = columns.x[0] + (i + 0.5) * spacing_;
+    const double cy = columns.y[0] + (j + 0.5) * spacing_;
+    const ksl_vec3_t point = {{cx, cy, 0.0}};
+    ksl_vec3_t surface, normal;
+    if(!columns.terrain->Query(point, surface, normal) ||
+       !std::isfinite(surface.z) ||
+       std::fabs(float(surface.z) - columns.z[column]) < 1e-5f) {
+      continue;
+    }
+    /* z down: risen, the rim of a rut */
+    if(float(surface.z) < columns.z[column]) {
+      raised[c].columns.push_back(long(column));
+      raised[c].surface.push_back(float(surface.z));
+    }
+    columns.z[column] = float(surface.z);
+    for(uint32_t k = 0; k < columns.count[column]; k++) {
+      const uint32_t marker = columns.first[column] + k;
+      std::array<float, 3>& p = terrain_markers_[marker];
+      p[2] = float(surface.z + (k + 0.5) * spacing_);
+      ids.push_back(first_id + marker);
+      positions.push_back(p);
+    }
+  }
+  pending_columns_.clear();
+  if(solver_ && !ids.empty()) {
+    solver_->MoveMarkers(ids, positions, raised);
   }
 }
 

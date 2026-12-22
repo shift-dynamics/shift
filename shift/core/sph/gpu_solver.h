@@ -32,6 +32,9 @@ public:
   void GetState(State& state) override;
   /*! \brief by a round trip through the host: for occasional removals */
   void RemoveParticles(const std::vector<uint32_t>& ids) override;
+  void MoveMarkers(const std::vector<uint32_t>& ids,
+                   const std::vector<std::array<float, 3>>& positions,
+                   const std::vector<RaisedColumns>& raised) override;
   size_t size() const override {
     return count_;
   }

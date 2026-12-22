@@ -12,7 +12,8 @@ size_t shift::core::sph::AddSurfaceMarkers(const SurfaceZ& surface_z,
                                            double top, double spacing,
                                            long layers,
                                            const Material& material,
-                                           State& state) {
+                                           State& state,
+                                           std::vector<uint32_t>* columns) {
   const double s = spacing;
   if(!(s > 0.0) || layers < 1) {
     throw shift::core::Exception("SPH: surface markers need a positive "
@@ -20,6 +21,9 @@ size_t shift::core::sph::AddSurfaceMarkers(const SurfaceZ& surface_z,
   }
   const long nx = static_cast<long>(std::floor((x[1] - x[0]) / s + 1e-6));
   const long ny = static_cast<long>(std::floor((y[1] - y[0]) / s + 1e-6));
+  if(columns) {
+    columns->assign(size_t(std::max(nx, 0L)) * size_t(std::max(ny, 0L)), 0u);
+  }
   if(nx < 1 || ny < 1) {
     return 0;
   }
@@ -58,6 +62,9 @@ size_t shift::core::sph::AddSurfaceMarkers(const SurfaceZ& surface_z,
         state.AddMarker({cx, cy, static_cast<float>(zs + (k + 0.5) * s)},
                         material, static_cast<float>(s));
         count++;
+      }
+      if(columns) {
+        (*columns)[static_cast<size_t>(j) * nx + i] = static_cast<uint32_t>(n);
       }
     }
   }

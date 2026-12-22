@@ -138,6 +138,25 @@ struct Settings {
 /*! \brief the particles and markers, one array per field, in the order the
  * solver keeps them (which changes as it sorts them; id is the order they
  * were given in) */
+/*!
+@brief columns of a lattice whose surface rose, such as the rim of a rut in
+soil under a liquid (sph::AddSurfaceMarkers' columns): the particles in a
+column under its surface, deeper than half a spacing above it (z down:
+\f$z > z_s - s / 2\f$, as RemoveUnderSurface leaves them out), are lifted
+to that height, their speed into the surface stopped, as the soil rising
+under them would lift them
+*/
+struct RaisedColumns {
+  std::array<double, 2> origin = {0.0, 0.0}; //!< x, y of the first corner
+  double spacing = 0.0;
+  long nx = 0; //!< the lattice's columns along x
+  long ny = 0; //!< and along y
+  /*! the columns, j nx + i, in increasing order, and the surface z_s of
+   * each */
+  std::vector<long> columns;
+  std::vector<float> surface;
+};
+
 struct State {
   /*! x, y, z (m, from the origin) and mass (kg) */
   std::vector<std::array<float, 4>> position;
@@ -198,6 +217,12 @@ struct State {
   /*! \brief remove the particles of ids (in any order), keeping the order
    * of the rest; throws if one is a marker or not there */
   void RemoveParticles(const std::vector<uint32_t>& ids);
+  /*! \brief place the fixed markers of ids (in any order) at positions,
+   * one each, and lift the particles of the raised columns out of them;
+   * throws if an id is not a fixed marker's or not there */
+  void MoveMarkers(const std::vector<uint32_t>& ids,
+                   const std::vector<std::array<float, 3>>& positions,
+                   const std::vector<RaisedColumns>& raised);
 };
 
 /*! \brief the pose and velocity of a body in the frame of the positions:
@@ -300,6 +325,13 @@ public:
   /*! \brief remove the particles of ids (State::RemoveParticles), such as
    * those that left the soil; the ids of the rest stay */
   virtual void RemoveParticles(const std::vector<uint32_t>& ids) = 0;
+  /*! \brief place the fixed markers of ids at positions (one each, in the
+   * frame of the positions), such as those under a terrain whose surface a
+   * body deforms, and lift the particles out of the columns that rose
+   * (State::MoveMarkers); throws if an id is not a fixed marker's */
+  virtual void MoveMarkers(const std::vector<uint32_t>& ids,
+                           const std::vector<std::array<float, 3>>& positions,
+                           const std::vector<RaisedColumns>& raised) = 0;
   /*! \brief the number of particles and markers */
   virtual size_t size() const = 0;
   /*! \brief set the bodies' impulses to zero */

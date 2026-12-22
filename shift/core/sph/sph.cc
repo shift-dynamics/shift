@@ -230,6 +230,72 @@ void shift::core::sph::State::RemoveParticles(
   resize(kept);
 }
 
+void shift::core::sph::State::MoveMarkers(
+  const std::vector<uint32_t>& ids,
+  const std::vector<std::array<float, 3>>& positions,
+  const std::vector<RaisedColumns>& raised) {
+  if(ids.size() != positions.size()) {
+    throw shift::core::Exception("SPH: a position for each marker to move");
+  }
+  if(ids.empty()) {
+    return;
+  }
+  /* the particles in the columns that rose, lifted out of them */
+  for(const RaisedColumns& r : raised) {
+    if(r.columns.empty() || !(r.spacing > 0.0)) {
+      continue;
+    }
+    const float half = 0.5f * float(r.spacing);
+    for(size_t k = 0; k < size(); k++) {
+      if(kind[k] & kMarker) {
+        continue;
+      }
+      std::array<float, 4>& p = position[k];
+      const double u = std::floor((p[0] - r.origin[0]) / r.spacing);
+      const double v = std::floor((p[1] - r.origin[1]) / r.spacing);
+      if(!(u >= 0.0 && v >= 0.0 && u < double(r.nx) && v < double(r.ny))) {
+        continue;
+      }
+      const long column = long(v) * r.nx + long(u);
+      const auto found =
+        std::lower_bound(r.columns.begin(), r.columns.end(), column);
+      if(found == r.columns.end() || *found != column) {
+        continue;
+      }
+      const float top = r.surface[size_t(found - r.columns.begin())] - half;
+      if(p[2] > top) {
+        p[2] = top;
+        velocity[k][2] = std::min(velocity[k][2], 0.f);
+      }
+    }
+  }
+  /* the ids in order, each with its position */
+  std::vector<std::pair<uint32_t, size_t>> sorted(ids.size());
+  for(size_t k = 0; k < ids.size(); k++) {
+    sorted[k] = {ids[k], k};
+  }
+  std::sort(sorted.begin(), sorted.end());
+  size_t moved = 0;
+  for(size_t k = 0; k < size(); k++) {
+    const auto found = std::lower_bound(
+      sorted.begin(), sorted.end(), std::make_pair(id[k], size_t(0)));
+    if(found == sorted.end() || found->first != id[k]) {
+      continue;
+    }
+    if(kind[k] != kMarker) {
+      throw shift::core::Exception("SPH: only a fixed marker can be moved");
+    }
+    for(int c = 0; c < 3; c++) {
+      position[k][c] = positions[found->second][c];
+      velocity[k][c] = 0.f;
+    }
+    moved++;
+  }
+  if(moved != sorted.size()) {
+    throw shift::core::Exception("SPH: a marker to move is not there");
+  }
+}
+
 void shift::core::sph::State::resize(size_t n) {
   position.resize(n);
   velocity.resize(n);

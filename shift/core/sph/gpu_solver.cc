@@ -332,6 +332,43 @@ void shift::core::sph::GpuSolver::RemoveParticles(
   a_.kind->Upload(state.kind.data(), n * 4);
 }
 
+/*!
+Only the positions, ids and kinds are read, and the positions written back
+(and the velocities, where columns rose): a few bytes a particle, at the
+steps a terrain's surface changes.
+*/
+void shift::core::sph::GpuSolver::MoveMarkers(
+  const std::vector<uint32_t>& ids,
+  const std::vector<std::array<float, 3>>& positions,
+  const std::vector<RaisedColumns>& raised) {
+  if(ids.empty()) {
+    return;
+  }
+  bool lifting = false;
+  for(const RaisedColumns& r : raised) {
+    lifting = lifting || !r.columns.empty();
+  }
+  const size_t n = count_;
+  State state;
+  state.position.resize(n);
+  state.velocity.assign(n, {0.f, 0.f, 0.f, 0.f});
+  state.id.resize(n);
+  state.kind.resize(n);
+  state.density.resize(n);
+  state.stress.resize(n);
+  a_.position->Download(state.position.data(), n * 16);
+  a_.id->Download(state.id.data(), n * 4);
+  a_.kind->Download(state.kind.data(), n * 4);
+  if(lifting) {
+    a_.velocity->Download(state.velocity.data(), n * 16);
+  }
+  state.MoveMarkers(ids, positions, raised);
+  a_.position->Upload(state.position.data(), n * 16);
+  if(lifting) {
+    a_.velocity->Upload(state.velocity.data(), n * 16);
+  }
+}
+
 void shift::core::sph::GpuSolver::GetState(State& state) {
   const size_t n = count_;
   state.resize(n);

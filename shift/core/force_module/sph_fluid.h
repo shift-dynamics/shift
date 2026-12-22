@@ -23,6 +23,10 @@ class Base;
 namespace collision_geometry {
 class Base;
 }
+namespace terrain {
+class Base;
+class Scm;
+}
 namespace force_module {
 
 /*! \brief a liquid of an SPH fluid, see SphFluid */
@@ -148,7 +152,13 @@ Each of terrain bounds the liquid by a terrain's surface over a box x, y of
 the inertial frame, such as the bed and banks of a river: fixed wall markers
 under the surface (sph::AddSurfaceMarkers), and the particles of the fill
 under it left out (sph::RemoveUnderSurface), once the terrains have
-connected (Bound).
+connected (Bound). Where an SCM terrain (terrain::Scm, such as a region of
+the terrain) lies in the box, the markers follow its surface as bodies
+deform it: after each accepted step, the columns of markers over the nodes
+that changed (terrain::Scm::ChangedNodes) are placed under the surface
+again, before the particles next move (sph::Solver::MoveMarkers), so that
+the liquid flows into the ruts and over the rims, and none leaks under
+them.
 With walls, fixed markers around the sides of its box close the liquid in
 it where the surface runs on past it (sph::AddWallMarkers), such as a
 river's bed up and down stream of the stretch the liquid fills; with
@@ -301,6 +311,27 @@ private:
   void Bound();
   /*! \brief the bodies' loads from the impulses over duration */
   void UpdateBodyLoads(double duration);
+  /*! \brief the columns over the nodes of the SCM terrains that changed in
+   * the last accepted step, added to those pending */
+  void FindChangedColumns();
+  /*! \brief place the markers of the pending columns under the surface
+   * again, in terrain_markers_ and, if started, in the solver; all columns
+   * if all */
+  void MoveColumns(bool all);
+
+  /*! \brief the columns of markers of a terrain of terrain over which SCM
+   * terrains lie (sph::AddSurfaceMarkers' columns), whose markers follow
+   * their surface */
+  struct SurfaceColumns {
+    const shift::core::terrain::Base* terrain = nullptr;
+    std::array<double, 2> x = {0.0, 0.0}, y = {0.0, 0.0};
+    long nx = 0, ny = 0;
+    std::vector<uint32_t> first; //!< each column's first marker, j nx + i
+    std::vector<uint32_t> count; //!< and its number of markers
+    std::vector<float> z;        //!< the surface its markers lie under
+    std::vector<const shift::core::terrain::Scm*> scms;
+    std::vector<long> revisions; //!< of the scms, as last followed
+  };
 
   std::string device_ = "gpu";
   double spacing_ = 0.01;
@@ -322,6 +353,11 @@ private:
   /*! the fill, before the terrains left out the particles under them */
   shift::core::sph::State fill_state_;
   std::vector<std::array<float, 3>> terrain_markers_;
+  std::vector<SurfaceColumns> columns_;
+  /*! the columns waiting to be moved: (index in columns_, column) */
+  std::vector<std::array<size_t, 2>> pending_columns_;
+  std::vector<uint8_t> pending_flags_; //!< per column of each, pending
+  std::vector<size_t> pending_offsets_; //!< of each in pending_flags_
   bool bounded_ = false; //!< whether Bound has run since Connect
   std::vector<std::vector<double>> absorption_;
   /* the device outlives the solver on it, which is destroyed first */

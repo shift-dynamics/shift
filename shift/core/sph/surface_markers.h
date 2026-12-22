@@ -3,6 +3,7 @@
 
 #include <array>
 #include <functional>
+#include <vector>
 
 #include "shift/core/sph/sph.h"
 
@@ -34,13 +35,17 @@ so that a steep bank is a wall l layers thick with no gaps between its
 columns, as the floor is. Only the columns whose surface is at or under top
 (z down: z_s >= top) have markers, so the dry ground far above the liquid
 costs nothing; NaN top for all of them, as for a column without a surface.
-The markers have material's density; returns their number.
+The markers have material's density; returns their number. If columns is
+not null, it gets the number of markers of each column, j nx + i over the
+nx by ny columns, in the order the markers are added (0 for a column with
+none), so that MoveSurfaceMarkers can follow a surface that changes.
 */
 size_t AddSurfaceMarkers(const SurfaceZ& surface_z,
                          const std::array<double, 2>& x,
                          const std::array<double, 2>& y, double top,
                          double spacing, long layers,
-                         const Material& material, State& state);
+                         const Material& material, State& state,
+                         std::vector<uint32_t>* columns = nullptr);
 
 /*!
 @brief fixed wall markers around the sides of the box x[0] to x[1], y[0] to

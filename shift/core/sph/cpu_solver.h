@@ -23,6 +23,9 @@ public:
   void Step(float dt) override;
   void GetState(State& state) override;
   void RemoveParticles(const std::vector<uint32_t>& ids) override;
+  void MoveMarkers(const std::vector<uint32_t>& ids,
+                   const std::vector<std::array<float, 3>>& positions,
+                   const std::vector<RaisedColumns>& raised) override;
   size_t size() const override {
     return state_.size();
   }

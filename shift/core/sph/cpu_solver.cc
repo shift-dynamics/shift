@@ -32,6 +32,13 @@ void shift::core::sph::CpuSolver::RemoveParticles(
   state_.RemoveParticles(ids);
 }
 
+void shift::core::sph::CpuSolver::MoveMarkers(
+  const std::vector<uint32_t>& ids,
+  const std::vector<std::array<float, 3>>& positions,
+  const std::vector<RaisedColumns>& raised) {
+  state_.MoveMarkers(ids, positions, raised);
+}
+
 int shift::core::sph::CpuSolver::NeighborCells(const std::array<float, 4>& x,
                                                uint32_t hashes[27]) const {
   const std::array<int32_t, 3> c = Cell(x, cell_);
