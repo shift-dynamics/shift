@@ -3,6 +3,7 @@ core_src += files(
   'cpu_solver.cc',
   'gpu_solver.cc',
   'sph.cc',
+  'surface_markers.cc',
 )
 
 # the compute shaders of the SPH soil, compiled to SPIR-V as C initializers

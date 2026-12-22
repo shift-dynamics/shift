@@ -13,6 +13,8 @@
 #include "shift/core/sph/body_markers.h"
 #include "shift/core/sph/cpu_solver.h"
 #include "shift/core/sph/gpu_solver.h"
+#include "shift/core/sph/surface_markers.h"
+#include "shift/core/terrain/base.h"
 
 bool shift::core::force_module::SphFluid::registered_ =
   shift::core::Factory<shift::core::force_module::Base>::get()->RegisterModule(
@@ -36,6 +38,30 @@ void shift::core::force_module::SphFluidMaterial::DeclareParameters() {
   DeclareParameter("density_diffusion", &density_diffusion,
                    "delta of delta-SPH's diffusion of the density; default "
                    "0.1",
+                   false);
+  DeclareParameter("absorption", &absorption,
+                   "absorption of red, green and blue light (1/m), for "
+                   "drawing, such as of the dissolved matter of river "
+                   "water; default that of pure water",
+                   false)
+    .set_row_dim(3);
+}
+
+void shift::core::force_module::SphFluidTerrain::DeclareParameters() {
+  DeclareParameter("terrain", &terrain,
+                   "name of a terrain whose surface bounds the liquid", true);
+  DeclareParameter("x", &x,
+                   "[first, last] x of the box, inertial frame (m), over "
+                   "which the surface has markers and the fill under it is "
+                   "left out",
+                   true)
+    .set_row_dim(2);
+  DeclareParameter("y", &y, "[first, last] y of the box (m), as x", true)
+    .set_row_dim(2);
+  DeclareParameter("top", &top,
+                   "z (down) of the highest surface with markers, inertial "
+                   "frame (m), above the highest the liquid reaches; default "
+                   "all of the box",
                    false);
 }
 
@@ -85,6 +111,8 @@ void shift::core::force_module::SphFluid::DeclareParameters() {
   DeclareParameter("fill", &fill_parameter_, "boxes of liquid", true);
   DeclareParameter("bodies", &bodies_parameter_,
                    "bodies that hold or meet the liquid", false);
+  DeclareParameter("terrain", &terrain_parameter_,
+                   "terrains whose surfaces bound the liquid", false);
   DeclareOutput("center_x", &center_x_,
                 "x of the centre of mass of the liquid, inertial frame (m)");
   DeclareOutput("center_y", &center_y_,
@@ -117,6 +145,7 @@ void shift::core::force_module::SphFluid::Load() {
   settings_.gravity = {static_cast<float>(g->x), static_cast<float>(g->y),
                        static_cast<float>(g->z)};
   materials_.clear();
+  absorption_.clear();
   std::vector<std::string> names;
   for(const auto& m : materials_parameter_.get_data()) {
     shift::core::sph::Material material;
@@ -130,7 +159,16 @@ void shift::core::force_module::SphFluid::Load() {
                                    ": density must be positive, viscosity "
                                    "and density_diffusion not negative");
     }
+    if(!m->absorption.empty() &&
+       (m->absorption.size() != 3 ||
+        std::any_of(m->absorption.begin(), m->absorption.end(),
+                    [](double a) { return !(a >= 0.0); }))) {
+      throw shift::core::Exception(prefix + "material " + m->name +
+                                   ": absorption is three coefficients, not "
+                                   "negative");
+    }
     materials_.push_back(material);
+    absorption_.push_back(m->absorption);
     names.push_back(m->name);
   }
   if(materials_.empty()) {
@@ -152,6 +190,16 @@ void shift::core::force_module::SphFluid::Load() {
   }
   if(initial_state_.size() == 0) {
     throw shift::core::Exception(prefix + "no particles");
+  }
+  fill_state_ = initial_state_;
+  terrain_markers_.clear();
+  for(const auto& t : terrain_parameter_.get_data()) {
+    if(t->x.size() != 2 || t->y.size() != 2 || !(t->x[1] > t->x[0]) ||
+       !(t->y[1] > t->y[0])) {
+      throw shift::core::Exception(prefix + "terrain " + t->terrain +
+                                   ": x and y are [first, last], last "
+                                   "greater");
+    }
   }
   /* the bodies and their collision geometry */
   bodies_.clear();
@@ -190,6 +238,71 @@ void shift::core::force_module::SphFluid::Load() {
   started_ = false;
 }
 
+void shift::core::force_module::SphFluid::Connect() {
+  bounded_ = false;
+}
+
+/*!
+From the fill each time, so that bounding again after another Connect leaves
+out the same particles.
+*/
+void shift::core::force_module::SphFluid::Bound() {
+  if(bounded_) {
+    return;
+  }
+  bounded_ = true;
+  const std::string prefix = "SPH fluid " + get_name() + ": ";
+  initial_state_ = fill_state_;
+  terrain_markers_.clear();
+  const auto& terrains = terrain_parameter_.get_data();
+  if(terrains.empty()) {
+    return;
+  }
+  shift::core::sph::State markers;
+  for(const auto& t : terrains) {
+    shift::core::terrain::Base* found = nullptr;
+    for(shift::core::terrain::Base* terrain : context_->get_active_terrain()) {
+      if(terrain->get_name() == t->terrain) {
+        found = terrain;
+        break;
+      }
+    }
+    if(!found) {
+      throw shift::core::Exception(prefix + "terrain " + t->terrain +
+                                   " not found among the active terrains");
+    }
+    /* along the inertial z axis: the terrains of the fixed body are level
+    or nearly so */
+    const shift::core::sph::SurfaceZ surface_z = [found](double x,
+                                                         double y) {
+      const ksl_vec3_t point = {{x, y, 0.0}};
+      ksl_vec3_t surface, normal;
+      if(!found->Query(point, surface, normal)) {
+        return static_cast<double>(NAN);
+      }
+      return surface.z;
+    };
+    const std::array<double, 2> x = {t->x[0], t->x[1]};
+    const std::array<double, 2> y = {t->y[0], t->y[1]};
+    const size_t removed = shift::core::sph::RemoveUnderSurface(
+      surface_z, x, y, spacing_, initial_state_);
+    const size_t count = shift::core::sph::AddSurfaceMarkers(
+      surface_z, x, y, t->top, spacing_, marker_layers_, materials_.front(),
+      markers);
+    SHIFT_INFO(prefix + "terrain " + t->terrain + ": " +
+               std::to_string(count) + " markers, " +
+               std::to_string(removed) + " particles of the fill under it "
+               "left out");
+  }
+  if(initial_state_.size() == 0) {
+    throw shift::core::Exception(prefix + "no particles above the terrain");
+  }
+  terrain_markers_.reserve(markers.size());
+  for(const auto& p : markers.position) {
+    terrain_markers_.push_back({p[0], p[1], p[2]});
+  }
+}
+
 void shift::core::force_module::SphFluid::BodyPoses(
   std::vector<shift::core::sph::BodyPose>& poses) {
   poses.resize(bodies_.size());
@@ -217,7 +330,12 @@ void shift::core::force_module::SphFluid::BodyPoses(
 
 void shift::core::force_module::SphFluid::Start() {
   const std::string prefix = "SPH fluid " + get_name() + ": ";
+  Bound();
   shift::core::sph::State state = initial_state_;
+  /* the terrains' markers, after the particles and before the bodies' */
+  for(const auto& p : terrain_markers_) {
+    state.AddMarker(p, materials_.front(), static_cast<float>(spacing_));
+  }
   body_offsets_.assign(1, 0);
   for(size_t b = 0; b < bodies_.size(); b++) {
     const ksl_SE3_t body_pose =
@@ -244,8 +362,10 @@ void shift::core::force_module::SphFluid::Start() {
                                                             materials_, state);
   }
   SHIFT_INFO(prefix + std::to_string(initial_state_.size()) +
-             " particles, " + std::to_string(state.size() -
-                                             initial_state_.size()) +
+             " particles, " + std::to_string(terrain_markers_.size()) +
+             " markers of terrains, " +
+             std::to_string(state.size() - initial_state_.size() -
+                            terrain_markers_.size()) +
              " markers on " + std::to_string(bodies_.size()) +
              " bodies, substep " + std::to_string(step_) + " s on the " +
              device_);
@@ -346,6 +466,7 @@ void shift::core::force_module::SphFluid::GetParticles(
   if(solver_) {
     solver_->GetState(state);
   } else {
+    Bound();
     state = initial_state_;
   }
 }

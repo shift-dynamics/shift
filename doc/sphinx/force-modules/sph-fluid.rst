@@ -95,6 +95,41 @@ those substeps acts on each body over the next step. Keep the integrator's
 steps short (``hmax``) next to the periods of the bodies' motion that the
 liquid feels.
 
+Terrains
+--------
+
+Each of ``terrain`` bounds the liquid by the surface of a terrain (see
+:doc:`../terrain/index`) over a box ``x``, ``y`` of the inertial frame, such
+as the bed and banks of a river:
+
+.. code:: javascript
+
+   "terrain": [{"terrain": "river", "x": [-6, 6], "y": [-15, 15],
+                "top": -0.5}]
+
+Under the surface, on the columns of the lattice of ``spacing`` over the
+box, fixed wall markers lie from half a spacing under the surface
+:math:`z_s` of a column, a spacing apart, down to ``marker_layers``
+:math:`l` spacings under the deepest surface of the columns within
+:math:`l` of it,
+
+.. math::
+
+   z_k = z_s + \left( k + \tfrac{1}{2} \right) s, \quad
+   k = 0, 1, \ldots, \left\lceil \frac{\max_{|i' - i|, |j' - j| \le l}
+   z_s(i', j') - z_s}{s} \right\rceil + l - 1,
+
+with :math:`z` down and :math:`s` the spacing, so that a steep bank is a
+wall :math:`l` layers thick with no gaps between its columns, as the bed
+under the liquid is. The liquid meets these markers as it meets the walls
+of a tank :cite:`adami2012`. Only the columns whose surface is at or under
+``top`` (:math:`z_s \ge` ``top``) have markers: give ``top`` above the
+highest the liquid reaches, and the dry ground above it costs nothing.
+The particles of ``fill`` inside the box less than half a spacing above the
+surface are left out, so a fill box over a whole river holds water only in
+its channel. The surface is the terrain's along the inertial :math:`z`
+axis, the terrain level or nearly so.
+
 The substep is ``cfl`` :math:`h / c`; the particles of 5 mm in the example,
 at 20 m/s, take 81 μs substeps.
 
@@ -104,7 +139,10 @@ Drawing
 The viewer draws the liquid as clear water, of refractive index 1.333 at the
 d line (587.6 nm) and Abbe number 55.7, which bends red, green and blue
 light by slightly different angles (dispersion), and of the absorption of
-pure water :cite:`pope1997`, which tints deep water blue. Its
+pure water :cite:`pope1997`, which tints deep water blue; a liquid's ``absorption`` gives other
+coefficients of red, green and blue light (1/m), such as those of a river,
+whose dissolved organic matter absorbs blue light most, tinting it brown
+and green :cite:`kirk2011`. Its
 surface reflects by the Fresnel equations. The rasterizer finds the surface
 and the thickness of the water in screen space and refracts the scene behind
 it as through a slab of that thickness. The ray tracer finds the surface in
@@ -147,6 +185,10 @@ Examples and tests
   20 cm, about 80,000 particles, driven along its length on a prismatic joint,
   its position held by a PID controller to a sine of 1 cm at 0.93 Hz, near
   the first sloshing mode of the water.
+* :source:`test/fluid/test_sph_fluid_terrain.cc`: the markers under a cliff
+  reach under its foot; the fill under a slope is left out; water in a pool
+  of a basic terrain, filled from a box over all of it, stays in the pool at
+  rest.
 * :source:`test/fluid/test_sph_fluid.cc`: water at rest in a tank carries its
   weight onto the tank (within 0.3 %); the GPU solver does the CPU's
   arithmetic in a tank that accelerates; water in a tank 20 cm long and 10 cm

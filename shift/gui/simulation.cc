@@ -1923,6 +1923,13 @@ void shift::gui::Simulation::LoadModel(
       view.fluid = fluid;
       view.particles =
         AddParticles(fluid->get_settings().spacing, true, scene_);
+      /* the first liquid's absorption, if it is not pure water's */
+      const std::vector<double>& absorption = fluid->get_absorption().front();
+      if(absorption.size() == 3 && view.particles >= 0) {
+        scene_.particles[size_t(view.particles)].absorption =
+          ksl_vec3f(float(absorption[0]), float(absorption[1]),
+                    float(absorption[2]));
+      }
       Snapshot(view, view.initial);
       sph_views_.push_back(std::move(view));
     }

@@ -2,6 +2,7 @@
 #define SHIFT_CORE_FORCE_MODULE_SPH_FLUID_H_
 
 #include <array>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -40,6 +41,9 @@ public:
   double density = 1000.0;
   double viscosity = 0.0;
   double density_diffusion = 0.1;
+  /*! of red, green and blue light (1/m), for drawing; empty (the
+   * default) for pure water's */
+  std::vector<double> absorption;
 
 protected:
   virtual void DeclareParameters() override;
@@ -84,6 +88,27 @@ protected:
   virtual void DeclareParameters() override;
 };
 
+/*! \brief a terrain that bounds the liquid, see SphFluid */
+class SphFluidTerrain : public parameter::List {
+public:
+  SphFluidTerrain() {
+    DeclareParameters();
+  }
+  virtual ~SphFluidTerrain() {}
+
+  static const std::string get_array_key() {
+    return "terrain";
+  }
+
+  std::string terrain;
+  std::vector<double> x;
+  std::vector<double> y;
+  double top = NAN;
+
+protected:
+  virtual void DeclareParameters() override;
+};
+
 /*!
 @brief a liquid as SPH particles (sph::Solver), in containers and around
 bodies that move
@@ -100,6 +125,12 @@ of boxes, its walls and floor, the liquid filled inside them. The markers take
 the pressure of the liquid around them, with gravity less their acceleration
 (Adami et al. 2012), and push on the liquid as walls; the force of the liquid
 on them is the load on the body.
+
+Each of terrain bounds the liquid by a terrain's surface over a box x, y of
+the inertial frame, such as the bed and banks of a river: fixed wall markers
+under the surface (sph::AddSurfaceMarkers), and the particles of the fill
+under it left out (sph::RemoveUnderSurface), once the terrains have
+connected (Bound).
 
 The particles move in substeps no longer than cfl smoothing_ratio spacing /
 sound_speed; sound_speed must be given, about ten times the fastest flow
@@ -143,7 +174,9 @@ public:
   }
 
   void Load() override;
-  void Connect() override {}
+  /*! \brief the terrains of terrain bound the liquid again at the next
+   * Bound, from the fill */
+  void Connect() override;
   void Service(const double* y, double* dy) override;
   void AcceptStep() override;
   /*! \brief the centre of mass of the liquid, read from the solver */
@@ -158,12 +191,25 @@ public:
    * the first accepted step the particles the solver will start from (with
    * no markers); positions in the inertial frame */
   void GetParticles(shift::core::sph::State& state);
-  /*! \brief the particles as the fill placed them, at Load */
-  const shift::core::sph::State& get_initial_particles() const {
+  /*! \brief the particles as the fill placed them, less those under the
+   * terrains' surfaces */
+  const shift::core::sph::State& get_initial_particles() {
+    Bound();
     return initial_state_;
   }
+  /*! \brief the fixed markers under the terrains' surfaces */
+  const std::vector<std::array<float, 3>>& get_terrain_markers() {
+    Bound();
+    return terrain_markers_;
+  }
+  /*! \brief the absorption of each liquid of materials (1/m, red, green
+   * and blue), empty for pure water's */
+  const std::vector<std::vector<double>>& get_absorption() const {
+    return absorption_;
+  }
   /*! \brief the number of particles of the liquid */
-  size_t get_particle_count() const {
+  size_t get_particle_count() {
+    Bound();
     return initial_state_.size();
   }
   /*! \brief the settings of the solver */
@@ -208,6 +254,11 @@ private:
   /*! \brief the solver, with the bodies' markers, at the first accepted
    * step */
   void Start();
+  /*! \brief the terrains of terrain: the fill under their surfaces left
+   * out, and their markers; once after Connect, when the terrains have
+   * connected (Context::Connect connects them after the force modules), at
+   * the first step or the first request for the particles */
+  void Bound();
   /*! \brief the bodies' loads from the impulses over duration */
   void UpdateBodyLoads(double duration);
 
@@ -221,10 +272,16 @@ private:
   parameter::Array<SphFluidMaterial> materials_parameter_;
   parameter::Array<SphFluidFill> fill_parameter_;
   parameter::Array<SphFluidBody> bodies_parameter_;
+  parameter::Array<SphFluidTerrain> terrain_parameter_;
 
   shift::core::sph::Settings settings_;
   std::vector<shift::core::sph::Material> materials_;
   shift::core::sph::State initial_state_; //!< as the fill placed them
+  /*! the fill, before the terrains left out the particles under them */
+  shift::core::sph::State fill_state_;
+  std::vector<std::array<float, 3>> terrain_markers_;
+  bool bounded_ = false; //!< whether Bound has run since Connect
+  std::vector<std::vector<double>> absorption_;
   /* the device outlives the solver on it, which is destroyed first */
   std::shared_ptr<shift::core::gpu::Device> device_ptr_;
   std::unique_ptr<shift::core::sph::Solver> solver_;

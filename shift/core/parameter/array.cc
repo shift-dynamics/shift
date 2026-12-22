@@ -42,6 +42,8 @@ template class shift::core::parameter::Array<
 template class shift::core::parameter::Array<
   shift::core::force_module::SphFluidBody>;
 template class shift::core::parameter::Array<
+  shift::core::force_module::SphFluidTerrain>;
+template class shift::core::parameter::Array<
   shift::core::force_module::DemMaterialPair>;
 template class shift::core::parameter::Array<
   shift::core::force_module::DemSphere>;
