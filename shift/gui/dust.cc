@@ -193,10 +193,21 @@ float Dust::WheelRate(const DustWheel& wheel) {
   }
   const float speed = Length(wheel.velocity);
   const float mph = speed / 0.44704f;
-  /* 1 lb per vehicle mile is 281.9 g per vehicle km; a wheel's quarter */
+  /* 1 lb per vehicle mile is 281.9 g per vehicle km; a wheel's quarter. At
+  AP-42's speeds of 10 mph or more its factor, below in proportion to the
+  speed */
+  const float fitted = std::max(mph, kSlowestFitted);
   const float per_metre = 6.0f * (wheel.ground.silt / 12.f) *
-                          std::pow(mph / 30.f, 0.3f) * 281.9e-6f / 4.f;
-  const float friction = 0.6f * wheel.load * Length(wheel.slip);
+                          std::pow(fitted / 30.f, 0.3f) *
+                          (mph / fitted) * 281.9e-6f / 4.f;
+  /* the work of the slip beyond that of traffic, as a share of the tread's
+  speed over the ground: none at kTrafficSlip of the wheel's speed or less,
+  all of it where the wheel spins in place or slides locked */
+  const float tread = Length(wheel.slip);
+  const float slip = tread / std::max(std::max(speed, tread), 1e-3f);
+  const float excess =
+    std::max(slip - kTrafficSlip, 0.f) / (1.f - kTrafficSlip);
+  const float friction = 0.6f * wheel.load * tread * excess;
   return per_metre * speed +
          kEfficiency * (wheel.ground.silt / kGravelSilt) * friction;
 }
