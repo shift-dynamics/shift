@@ -192,6 +192,7 @@ void shift::core::force_module::TerrainContact::UpdateOutputs(double,
 
 void shift::core::force_module::TerrainContact::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::TerrainContact", 1);
   archive.Value("normal_force", normal_force_);
   archive.Value("contacts", contacts_);
   archive.Value("depth", depth_);

@@ -647,6 +647,7 @@ solver's at the checkpoint, the surface that of the last output time
 void shift::core::terrain::Sph::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::terrain::Basic::Checkpoint(archive);
+  archive.Version("terrain::Sph", 1);
   archive.Value("started", started_);
   if(!started_) {
     if(archive.is_loading()) {

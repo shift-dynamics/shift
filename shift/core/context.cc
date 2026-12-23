@@ -5276,6 +5276,7 @@ static void CheckpointObjects(shift::core::checkpoint::Archive& archive,
     names.insert(name);
     shift::core::checkpoint::Archive object = group.Group(name);
     objects[i]->Checkpoint(object);
+    object.Finish();
   }
 }
 
@@ -5295,6 +5296,24 @@ void shift::core::Context::set_restart(const std::string& filename,
                                    "the model's hdf5 logger)");
     }
     H5::Group checkpoints = file.openGroup("/checkpoints");
+    int32_t format = 0;
+    if(checkpoints.attrExists("format_version")) {
+      checkpoints.openAttribute("format_version")
+        .read(H5::PredType::NATIVE_INT32, &format);
+    }
+    if(format != shift::core::checkpoint::kFormatVersion) {
+      throw shift::core::Exception(
+        "--restart: the checkpoints of " + filename +
+        (format == 0
+           ? std::string(" have no format version: they hold the bytes of one "
+                         "build of an earlier shift and cannot be read")
+           : " are of format " + std::to_string(format) +
+               ", this shift reads format " +
+               std::to_string(shift::core::checkpoint::kFormatVersion) +
+               (format < shift::core::checkpoint::kFormatVersion
+                  ? " (shift-cli --migrate-checkpoint brings them up to date)"
+                  : " (they were written by a newer shift)")));
+    }
     bool found = false;
     int best = -1;
     double best_time = 0.0;
@@ -5345,8 +5364,10 @@ void shift::core::Context::CheckpointAll(
   shift::core::checkpoint::Archive& archive) {
   shift::core::checkpoint::Archive context = archive.Group("context");
   Checkpoint(context);
+  context.Finish();
   shift::core::checkpoint::Archive jacobian = archive.Group("jacobian");
   jacobian_.Checkpoint(jacobian);
+  jacobian.Finish();
   CheckpointObjects(archive, "integrators", active_integrators_);
   CheckpointObjects(archive, "solvers", active_solvers_);
   CheckpointObjects(archive, "joints", active_joints_);
@@ -5357,6 +5378,11 @@ void shift::core::Context::CheckpointAll(
   CheckpointObjects(archive, "sensors", active_sensors_);
   CheckpointObjects(archive, "terrain", active_terrain_);
   CheckpointObjects(archive, "loggers", active_loggers_);
+  /* when loading, nothing of the checkpoint is left unread, such as an
+  object the model does not have */
+  if(archive.is_loading()) {
+    archive.Finish();
+  }
 }
 
 void shift::core::Context::Restore() {
@@ -5387,6 +5413,7 @@ void shift::core::Context::Restore() {
 
 void shift::core::Context::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("Context", 1);
   archive.Values("q", q_);
   archive.Value("force_time", force_time_);
   /* the broad phase: the candidates in their order, which is that of the
@@ -5397,23 +5424,39 @@ void shift::core::Context::Checkpoint(
   archive.Value("sweep_axis", sweep_axis_);
   archive.Values("broad_phase_centers", broad_phase_centers_);
   archive.Values("contact_margins", contact_margins_);
-  std::vector<uint64_t> candidates;
-  std::vector<uint8_t> was_in_contact;
+  /* the candidates and the pairs by the indices a and b of their geometry
+  in the context's contact geometry, which follows from the model */
+  std::vector<std::array<uint32_t, 2>> candidates;
+  std::vector<bool> was_in_contact;
   for(const auto& candidate : contact_candidates_) {
-    candidates.push_back((uint64_t(candidate.b) << 32) | uint64_t(candidate.a));
+    candidates.push_back({uint32_t(candidate.a), uint32_t(candidate.b)});
     was_in_contact.push_back(candidate.was_in_contact);
   }
   archive.Values("contact_candidates", candidates);
   archive.Values("contact_candidates_in_contact", was_in_contact);
+  if(was_in_contact.size() != candidates.size()) {
+    throw shift::core::Exception("checkpoint: " + archive.get_path() +
+                                 ": the contact candidates and whether they "
+                                 "were in contact differ in number");
+  }
   /* the pairs with their history: the tests of the pairs start from it */
   std::vector<uint64_t> keys;
   for(const auto& entry : contact_pairs_) {
     keys.push_back(entry.first);
   }
   std::sort(keys.begin(), keys.end());
-  archive.Values("contact_pairs", keys);
+  std::vector<std::array<uint32_t, 2>> pair_geometry;
+  for(const uint64_t key : keys) {
+    pair_geometry.push_back(
+      {uint32_t(key & 0xffffffffu), uint32_t(key >> 32)});
+  }
+  archive.Values("contact_pairs", pair_geometry);
   if(archive.is_loading()) {
     contact_pairs_.clear();
+    keys.clear();
+    for(const auto& ab : pair_geometry) {
+      keys.push_back((uint64_t(ab[1]) << 32) | uint64_t(ab[0]));
+    }
   }
   std::vector<shift::core::collision_geometry::ContactPair*> pairs;
   for(const uint64_t key : keys) {
@@ -5436,9 +5479,10 @@ void shift::core::Context::Checkpoint(
     contact_candidates_.clear();
     for(size_t k = 0; k < candidates.size(); k++) {
       ContactCandidate candidate;
-      candidate.a = int(candidates[k] & 0xffffffffu);
-      candidate.b = int(candidates[k] >> 32);
-      auto it = contact_pairs_.find(candidates[k]);
+      candidate.a = int(candidates[k][0]);
+      candidate.b = int(candidates[k][1]);
+      auto it = contact_pairs_.find((uint64_t(candidates[k][1]) << 32) |
+                                    uint64_t(candidates[k][0]));
       if(it == contact_pairs_.end()) {
         throw shift::core::Exception("checkpoint: a contact candidate without "
                                      "its pair");

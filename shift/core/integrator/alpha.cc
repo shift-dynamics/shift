@@ -1086,6 +1086,7 @@ void shift::core::integrator::Alpha::Integrate() {
 void shift::core::integrator::Alpha::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::integrator::Base::Checkpoint(archive);
+  archive.Version("integrator::Alpha", 1);
   archive.Value("t", t_);
   archive.Value("h", h_);
   archive.Value("report", report_);
@@ -1111,7 +1112,19 @@ void shift::core::integrator::Alpha::Checkpoint(
   archive.Values("rate_state_block", rate_state_block_);
   archive.Value("s_current", s_current_);
   archive.Value("s_step_size", s_step_size_);
-  archive.Value("matrix_kind", matrix_kind_);
+  /* by name: tangent or differenced */
+  std::string matrix_kind =
+    matrix_kind_ == MatrixKind::kTangent ? "tangent" : "differenced";
+  archive.String("matrix_kind", matrix_kind);
+  if(archive.is_loading()) {
+    if(matrix_kind != "tangent" && matrix_kind != "differenced") {
+      throw shift::core::Exception("checkpoint: " + archive.get_path() +
+                                   "/matrix_kind is '" + matrix_kind +
+                                   "', neither tangent nor differenced");
+    }
+    matrix_kind_ = matrix_kind == "tangent" ? MatrixKind::kTangent
+                                            : MatrixKind::kDifferenced;
+  }
   archive.Value("rescue_rate", rescue_rate_);
   archive.Value("tangent_failures", tangent_failures_);
   shift::core::checkpoint::Archive tangents = archive.Group("tangents");

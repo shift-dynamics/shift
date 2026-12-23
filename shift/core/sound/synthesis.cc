@@ -7,6 +7,15 @@
 #include <filesystem>
 #include <stdexcept>
 
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sound::Bang> {
+  using T = shift::core::sound::Bang;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("sample", &T::sample);
+    f.Add("size", &T::size);
+  }
+};
+
 namespace shift {
 namespace core {
 namespace sound {
@@ -524,9 +533,36 @@ void shift::core::sound::WavWriter::Resume(const std::string& filename,
   samples_ = samples;
 }
 
+void shift::core::sound::Random::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Value("state", state_);
+}
+
+void shift::core::sound::Biquad::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Value("b0", b0_);
+  archive.Value("b1", b1_);
+  archive.Value("b2", b2_);
+  archive.Value("a1", a1_);
+  archive.Value("a2", a2_);
+  archive.Value("x1", x1_);
+  archive.Value("x2", x2_);
+  archive.Value("y1", y1_);
+  archive.Value("y2", y2_);
+}
+
+/* each of the parts, in a group of its name */
+template <typename T>
+static void CheckpointPart(shift::core::checkpoint::Archive& archive,
+                           const std::string& name, T& part) {
+  shift::core::checkpoint::Archive group = archive.Group(name);
+  part.Checkpoint(group);
+}
+
 void shift::core::sound::EngineSynthesizer::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
-  archive.Value("random", random_);
+  archive.Version("sound::EngineSynthesizer", 1);
+  CheckpointPart(archive, "random", random_);
   archive.Value("cycle_phase", cycle_phase_);
   archive.Value("pulse_age", pulse_age_);
   archive.Value("pulse_size", pulse_size_);
@@ -534,16 +570,13 @@ void shift::core::sound::EngineSynthesizer::Checkpoint(
   uint64_t pipe_at = pipe_at_;
   archive.Value("pipe_at", pipe_at);
   pipe_at_ = pipe_at;
-  Biquad filters[7] = {muffler_, muffler2_,    radiation_,      intake_,
-                       valves_,  pop_filter_, blow_off_filter_};
-  archive.Value("filters", filters);
-  muffler_ = filters[0];
-  muffler2_ = filters[1];
-  radiation_ = filters[2];
-  intake_ = filters[3];
-  valves_ = filters[4];
-  pop_filter_ = filters[5];
-  blow_off_filter_ = filters[6];
+  CheckpointPart(archive, "muffler", muffler_);
+  CheckpointPart(archive, "muffler2", muffler2_);
+  CheckpointPart(archive, "radiation", radiation_);
+  CheckpointPart(archive, "intake", intake_);
+  CheckpointPart(archive, "valves", valves_);
+  CheckpointPart(archive, "pop_filter", pop_filter_);
+  CheckpointPart(archive, "blow_off_filter", blow_off_filter_);
   archive.Value("last_flow", last_flow_);
   archive.Value("boost", boost_);
   archive.Value("turbo_phase", turbo_phase_);
@@ -560,27 +593,30 @@ void shift::core::sound::EngineSynthesizer::Checkpoint(
 
 void shift::core::sound::TireSynthesizer::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
-  archive.Value("random", random_);
-  archive.Value("stone_random", stone_random_);
-  Biquad filters[10] = {rolling_,    rolling2_,  squeal_,
-                        cavity_,     impact_high_, crunch_[0],
-                        crunch_[1],  crunch_[2], rumble_,
-                        scrub_};
-  archive.Value("filters", filters);
-  rolling_ = filters[0];
-  rolling2_ = filters[1];
-  squeal_ = filters[2];
-  cavity_ = filters[3];
-  impact_high_ = filters[4];
+  archive.Version("sound::TireSynthesizer", 1);
+  CheckpointPart(archive, "random", random_);
+  CheckpointPart(archive, "stone_random", stone_random_);
+  CheckpointPart(archive, "rolling", rolling_);
+  CheckpointPart(archive, "rolling2", rolling2_);
+  CheckpointPart(archive, "squeal", squeal_);
+  CheckpointPart(archive, "cavity", cavity_);
+  CheckpointPart(archive, "impact_high", impact_high_);
   for(int k = 0; k < 3; k++) {
-    crunch_[k] = filters[5 + k];
+    CheckpointPart(archive, "crunch" + std::to_string(k), crunch_[k]);
   }
-  rumble_ = filters[8];
-  scrub_ = filters[9];
+  CheckpointPart(archive, "rumble", rumble_);
+  CheckpointPart(archive, "scrub", scrub_);
   archive.Value("squeal_phase", squeal_phase_);
   archive.Value("burst", burst_);
   archive.Value("unevenness", unevenness_);
-  archive.Value("hits", hits_);
+  for(size_t k = 0; k < sizeof(hits_) / sizeof(hits_[0]); k++) {
+    shift::core::checkpoint::Archive hit =
+      archive.Group("hit" + std::to_string(k));
+    hit.Value("phase", hits_[k].phase);
+    hit.Value("frequency", hits_[k].frequency);
+    hit.Value("level", hits_[k].level);
+    hit.Value("decay", hits_[k].decay);
+  }
   uint64_t next_hit = next_hit_;
   archive.Value("next_hit", next_hit);
   next_hit_ = next_hit;
@@ -589,3 +625,4 @@ void shift::core::sound::TireSynthesizer::Checkpoint(
 } // namespace sound
 } // namespace core
 } // namespace shift
+

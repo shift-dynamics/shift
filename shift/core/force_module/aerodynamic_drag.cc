@@ -127,6 +127,7 @@ void shift::core::force_module::AerodynamicDrag::UpdateOutputs(double,
 void shift::core::force_module::AerodynamicDrag::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::force_module::Base::Checkpoint(archive);
+  archive.Version("force_module::AerodynamicDrag", 1);
   archive.Value("airspeed", airspeed_);
   archive.Value("drag", drag_);
 }

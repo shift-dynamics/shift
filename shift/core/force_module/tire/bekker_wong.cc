@@ -346,6 +346,7 @@ void shift::core::force_module::tire::BekkerWong::Evaluate(
 }
 
 void BekkerWong::Checkpoint(shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::tire::BekkerWong", 1);
   archive.Value("theta_1", theta_1_);
   archive.Value("theta_2", theta_2_);
   archive.Value("theta_m", theta_m_);

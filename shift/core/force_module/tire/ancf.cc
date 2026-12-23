@@ -452,6 +452,7 @@ bool shift::core::force_module::tire::AncfTire::AddTangents(Context* context,
 
 void shift::core::force_module::tire::AncfTire::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::tire::AncfTire", 1);
   archive.Value("contact_force", contact_force_);
   archive.Value("contact_nodes", contact_nodes_);
 }

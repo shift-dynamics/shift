@@ -514,15 +514,25 @@ static bool IsAsMade(const shift::core::terrain::Scm::Node& node) {
          IsPositiveZero(node.compaction) && IsAtRest(node);
 }
 
+template <>
+struct shift::core::checkpoint::Layout<shift::core::terrain::Scm::LevelChange> {
+  using T = shift::core::terrain::Scm::LevelChange;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("index", &T::index);
+    f.Add("level", &T::level);
+  }
+};
+
 void shift::core::terrain::Scm::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("terrain::Scm", 1);
   /* the nodes not as a new tile makes them, a field to an array, so that
   the arrays compress; those under bodies also with their shear
   displacements, slip velocities and contacts */
   std::vector<uint64_t> tiles;
   std::vector<int32_t> nodes, moving;
   std::vector<double> levels, plastic_sinkages, compactions, shears, slips;
-  std::vector<uint8_t> in_contact;
+  std::vector<bool> in_contact;
   std::vector<long long> pressed_keys, contacts, dirty, unsettled;
   std::vector<double> pressed_heights, pressed_sinkages;
   std::vector<LevelChange> output_changes;
@@ -549,7 +559,7 @@ void shift::core::terrain::Scm::Checkpoint(
             moving.push_back(key);
             shears.insert(shears.end(), {node.shear[0], node.shear[1]});
             slips.insert(slips.end(), {node.slip[0], node.slip[1]});
-            in_contact.push_back(node.in_contact ? 1 : 0);
+            in_contact.push_back(node.in_contact);
           }
         }
       }
@@ -637,7 +647,7 @@ void shift::core::terrain::Scm::Checkpoint(
     node.shear[1] = shears[2 * k + 1];
     node.slip[0] = slips[2 * k];
     node.slip[1] = slips[2 * k + 1];
-    node.in_contact = in_contact[k] != 0;
+    node.in_contact = in_contact[k];
   }
   for(size_t k = 0; k < pressed_keys.size(); k++) {
     node_at(pressed_keys[k]);

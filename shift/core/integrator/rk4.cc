@@ -173,6 +173,7 @@ void shift::core::integrator::RK4::Integrate() {
 void shift::core::integrator::RK4::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::integrator::Base::Checkpoint(archive);
+  archive.Version("integrator::RK4", 1);
   archive.Values("y", y_);
   archive.Values("k1", k1_);
   archive.Value("t", t_);

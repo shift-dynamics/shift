@@ -345,9 +345,19 @@ void shift::core::sensor::EngineSound::Synthesize(double t0, double t1,
   last_ignition_ = ignition;
 }
 
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sensor::EngineSound::Bang> {
+  using T = shift::core::sensor::EngineSound::Bang;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("time", &T::time);
+    f.Add("size", &T::size);
+  }
+};
+
 void shift::core::sensor::Sound::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::sensor::Base::Checkpoint(archive);
+  archive.Version("sensor::Sound", 1);
   archive.Value("started", started_);
   archive.Value("first_sample", first_sample_);
   archive.Value("next_sample", next_sample_);
@@ -378,6 +388,7 @@ void shift::core::sensor::Sound::Checkpoint(
 void shift::core::sensor::EngineSound::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::sensor::Sound::Checkpoint(archive);
+  archive.Version("sensor::EngineSound", 1);
   archive.Values("bangs", bangs_);
   archive.Value("last_speed", last_speed_);
   archive.Value("last_load", last_load_);

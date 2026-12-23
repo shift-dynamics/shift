@@ -168,6 +168,7 @@ void shift::core::terrain::Base::UpdateOutputAll() {
 
 void shift::core::terrain::Base::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("terrain::Base", 1);
   if(regions_.empty()) {
     return;
   }

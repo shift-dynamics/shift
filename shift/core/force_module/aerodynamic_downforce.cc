@@ -157,6 +157,7 @@ void shift::core::force_module::AerodynamicDownforce::UpdateOutputs(
 void shift::core::force_module::AerodynamicDownforce::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::force_module::Base::Checkpoint(archive);
+  archive.Version("force_module::AerodynamicDownforce", 1);
   archive.Value("airspeed", airspeed_);
   archive.Value("downforce", downforce_);
 }

@@ -959,6 +959,7 @@ the room, each from its start, and loaded into a room of the same size
 void shift::core::dem::GpuSolver::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::dem::Solver::Checkpoint(archive);
+  archive.Version("dem::GpuSolver", 1);
 #if SHIFT_HAVE_GPU
   const Layout& l = layout_;
   const size_t P = particles_, S = l.spheres, T = l.triangles,

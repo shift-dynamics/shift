@@ -305,6 +305,7 @@ void shift::core::controller::Schedule::Service(const double*, double*) {
 
 void shift::core::controller::Schedule::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("controller::Schedule", 1);
   archive.Value("value", value_);
   if(archive.is_loading()) {
     SetTargets();

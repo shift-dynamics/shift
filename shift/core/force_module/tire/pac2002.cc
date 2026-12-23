@@ -724,6 +724,7 @@ void shift::core::force_module::tire::Pac2002::Evaluate(
 }
 
 void Pac2002::Checkpoint(shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::tire::Pac2002", 1);
   archive.Value("dfz0", dfz0_);
 }
 

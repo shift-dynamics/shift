@@ -552,5 +552,6 @@ void shift::core::force_module::SpringDamper::UpdateOutputs(double t,
 void shift::core::force_module::SpringDamper::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::force_module::Base::Checkpoint(archive);
+  archive.Version("force_module::SpringDamper", 1);
   archive.Value("direction", direction_);
 }

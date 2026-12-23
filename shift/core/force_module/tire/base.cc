@@ -679,8 +679,28 @@ bool shift::core::force_module::tire::Base::AddTangents(const double* y,
   return true;
 }
 
+template <>
+struct shift::core::checkpoint::Layout<shift::core::force_module::tire::Contact> {
+  using T = shift::core::force_module::tire::Contact;
+  /* the soil, a pointer, is found again when loading */
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("in_contact", &T::in_contact);
+    f.Add("depth", &T::depth);
+    f.Add("w_frame", &T::w_frame);
+    f.Add("contact_velocity_w", &T::contact_velocity_w);
+    f.Add("center_velocity_w", &T::center_velocity_w);
+    f.Add("spin_axis_w", &T::spin_axis_w);
+    f.Add("hub_w", &T::hub_w);
+    f.Add("hub_velocity_w", &T::hub_velocity_w);
+    f.Add("angular_velocity_w", &T::angular_velocity_w);
+    f.Add("vx", &T::vx);
+    f.Add("omega", &T::omega);
+  }
+};
+
 void shift::core::force_module::tire::Base::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::tire::Base", 1);
   /* the contact without its soil, a pointer: found again when loading */
   Contact contact = contact_;
   contact.soil = nullptr;

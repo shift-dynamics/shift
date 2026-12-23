@@ -991,6 +991,7 @@ model. The particles a started solver holds are its own, not state_
 void shift::core::force_module::Dem::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::force_module::Base::Checkpoint(archive);
+  archive.Version("force_module::Dem", 1);
   archive.Value("started", started_);
   archive.Value("saved", saved_);
   if(!started_) {

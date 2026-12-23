@@ -422,6 +422,7 @@ void shift::core::force_module::tire::Iowa::Evaluate(const Contact& contact,
 
 void shift::core::force_module::tire::Iowa::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::tire::Iowa", 1);
   archive.Value("slip", slip_);
   archive.Value("slip_angle", slip_angle_);
 }

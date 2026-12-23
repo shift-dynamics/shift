@@ -826,6 +826,7 @@ bool shift::core::solver::ArticulatedBody::SolveSparseIteration(
 
 void shift::core::solver::ArticulatedBody::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("solver::ArticulatedBody", 1);
   archive.Value("has_iteration_matrix", has_iteration_matrix_);
   archive.Value("sparse_iteration_used", sparse_iteration_used_);
   archive.Values("iteration_lu", iteration_lu_);

@@ -1092,12 +1092,29 @@ friction coefficients it was given and whether the pair was in contact */
 struct ContactSharedSetCheckpoint {
   int32_t a, b;
   double mu_coulomb, mu_static;
-  uint8_t touched;
+  bool touched;
 };
+
+} // namespace force_module
+
+template <>
+struct checkpoint::Layout<force_module::ContactSharedSetCheckpoint> {
+  using T = shift::core::force_module::ContactSharedSetCheckpoint;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("a", &T::a);
+    f.Add("b", &T::b);
+    f.Add("mu_coulomb", &T::mu_coulomb);
+    f.Add("mu_static", &T::mu_static);
+    f.Add("touched", &T::touched);
+  }
+};
+
+namespace force_module {
 
 void shift::core::force_module::Contact::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::force_module::Base::Checkpoint(archive);
+  archive.Version("force_module::Contact", 1);
   /* in place: the outputs point into them; their sizes follow from the
   model */
   if(!worn_.empty()) {
@@ -1109,9 +1126,7 @@ void shift::core::force_module::Contact::Checkpoint(
   if(shared_.empty()) {
     return;
   }
-  uint8_t warned = shared_warned_;
-  archive.Value("shared_warned", warned);
-  shared_warned_ = warned;
+  archive.Value("shared_warned", shared_warned_);
   const auto& geometry = context_->get_contact_geometry();
   std::vector<ContactSharedSetCheckpoint> sets(shared_.size());
   if(archive.is_saving()) {
@@ -1138,7 +1153,7 @@ void shift::core::force_module::Contact::Checkpoint(
       v.b = find(shared_owner_[i].second);
       v.mu_coulomb = shared_[i].mu_coulomb;
       v.mu_static = shared_[i].mu_static;
-      v.touched = shared_touched_[i] ? 1 : 0;
+      v.touched = shared_touched_[i];
     }
   }
   archive.Values("shared", sets);

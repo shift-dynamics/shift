@@ -45,6 +45,7 @@ void shift::core::sensor::Base::DeclareSignalOutputs() {
 
 void shift::core::sensor::Base::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("sensor::Base", 1);
   archive.Value("value", value_);
   archive.Value("rate", rate_);
 }

@@ -1425,6 +1425,7 @@ static void CheckCounts(const shift::core::checkpoint::Archive& archive,
 void shift::core::dem::CpuSolver::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::dem::Solver::Checkpoint(archive);
+  archive.Version("dem::CpuSolver", 1);
   Layout& l = layout_;
   const size_t particles = l.anchor.size(), spheres = l.spheres;
   archive.Values("anchor", l.anchor.data(), particles);

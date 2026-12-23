@@ -71,5 +71,6 @@ void shift::core::sensor::BodyLoad::UpdateOutputs(double, const double*) {
 void shift::core::sensor::BodyLoad::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::sensor::Base::Checkpoint(archive);
+  archive.Version("sensor::BodyLoad", 1);
   archive.Values("loads", loads_.data(), loads_.size());
 }

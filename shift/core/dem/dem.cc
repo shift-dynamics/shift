@@ -1023,6 +1023,7 @@ void shift::core::dem::Solver::SetBodyPaths(
 
 void shift::core::dem::Solver::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("dem::Solver", 1);
   archive.Value("time", time_);
   archive.Values("path_start", path_start_);
   archive.Values("path_end", path_end_);

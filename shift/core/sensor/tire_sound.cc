@@ -382,7 +382,17 @@ void shift::core::sensor::TireSound::Synthesize(double t0, double t1,
 void shift::core::sensor::TireSound::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::sensor::Sound::Checkpoint(archive);
-  archive.Value("last", last_);
+  archive.Version("sensor::TireSound", 1);
+  {
+    shift::core::checkpoint::Archive last = archive.Group("last");
+    last.Value("contact", last_.contact);
+    last.Value("position", last_.position);
+    last.Value("velocity", last_.velocity);
+    last.Value("speed", last_.speed);
+    last.Value("load", last_.load);
+    last.Value("slip", last_.slip);
+    last.Value("stones", last_.stones);
+  }
   archive.Values("patch", patch_);
   archive.Value("patch_at", patch_at_);
   archive.Value("patch_count", patch_count_);

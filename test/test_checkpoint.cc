@@ -21,6 +21,7 @@ modules, controllers, sensors and terrains). */
 #include <json/json.h>
 
 #include "shift/config.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/parameter/include.h"
@@ -61,6 +62,13 @@ public:
       } else if(group.getObjTypeByIdx(k) == H5G_DATASET) {
         H5::DataSet dataset = group.openDataSet(name);
         H5::DataType type = dataset.getDataType();
+        if(type.getClass() == H5T_STRING) {
+          /* a string, by its characters */
+          std::string text;
+          dataset.read(text, dataset.getStrType());
+          log.datasets[child] = std::vector<char>(text.begin(), text.end());
+          continue;
+        }
         const size_t size =
           size_t(dataset.getSpace().getSimpleExtentNpoints()) * type.getSize();
         std::vector<char> bytes(size);
@@ -69,6 +77,54 @@ public:
         }
         log.datasets[child] = std::move(bytes);
       }
+    }
+  }
+
+  /*! \brief the datasets of group (and its groups) that are not of a
+   * portable, self-describing type: opaque, bit field, reference or
+   * variable-length data, the bytes of a struct (an element_size
+   * attribute), or arrays of bytes */
+  static void FindOpaque(const H5::Group& group, const std::string& path,
+                         std::vector<std::string>& found) {
+    for(hsize_t k = 0; k < group.getNumObjs(); k++) {
+      const std::string name = group.getObjnameByIdx(k);
+      const std::string child = path + "/" + name;
+      if(group.getObjTypeByIdx(k) == H5G_GROUP) {
+        FindOpaque(group.openGroup(name), child, found);
+        continue;
+      }
+      H5::DataSet dataset = group.openDataSet(name);
+      H5::DataType type = dataset.getDataType();
+      const H5T_class_t kind = type.getClass();
+      const bool string = kind == H5T_STRING;
+      if(kind == H5T_OPAQUE || kind == H5T_BITFIELD ||
+         kind == H5T_REFERENCE || kind == H5T_VLEN ||
+         dataset.attrExists("element_size") ||
+         (!string && kind == H5T_INTEGER && type.getSize() == 1 &&
+          dataset.getSpace().getSimpleExtentNpoints() > 1)) {
+        found.push_back(child);
+      }
+    }
+  }
+
+  /*! \brief expect the checkpoints of the log to hold only portable
+   * types, and to state their format */
+  static void ExpectPortable(const std::string& filename) {
+    H5::H5File file(filename, H5F_ACC_RDONLY);
+    ASSERT_TRUE(file.nameExists("/checkpoints")) << filename;
+    H5::Group checkpoints = file.openGroup("/checkpoints");
+    ASSERT_TRUE(checkpoints.attrExists("format_version"));
+    int32_t format = 0;
+    checkpoints.openAttribute("format_version")
+      .read(H5::PredType::NATIVE_INT32, &format);
+    EXPECT_EQ(format, shift::core::checkpoint::kFormatVersion);
+    EXPECT_TRUE(checkpoints.attrExists("shift_version"));
+    EXPECT_TRUE(checkpoints.attrExists("git_commit"));
+    std::vector<std::string> found;
+    FindOpaque(checkpoints, "/checkpoints", found);
+    for(const auto& path : found) {
+      ADD_FAILURE() << filename << ": " << path
+                    << " is not of a portable type";
     }
   }
 
@@ -151,6 +207,7 @@ public:
     } catch(const shift::core::Exception& e) {
       FAIL() << example << ": " << e.what() << "\n" << e.backtrace();
     }
+    ExpectPortable(full);
     const Log a = Read(full);
     const Log b = Read(restarted);
     EXPECT_EQ(a.checkpoint_times, b.checkpoint_times);
@@ -360,4 +417,221 @@ TEST(Checkpoint, SphSoilCpu) {
     [](Json::Value& model) {
       model["terrain"][0]["regions"][0]["device"] = "cpu";
     });
+}
+
+/* a component whose checkpoint gained a value in its version 2: the speed,
+and from version 2 the history, which a checkpoint of version 1 does not
+hold; loading version 1 fills it with its default, none */
+class VersionedComponent {
+public:
+  double speed = 0.0;
+  std::vector<double> history;
+  int version = 2; //!< of what it saves
+
+  void Checkpoint(shift::core::checkpoint::Archive& archive) {
+    const int loaded = archive.Version("test::VersionedComponent", version);
+    archive.Value("speed", speed);
+    if(loaded >= 2) {
+      archive.Values("history", history);
+    } else {
+      history.clear(); // version 1: no history, the documented default
+    }
+  }
+};
+
+/* the file of a test of the archive, with one group, saved or loaded */
+static void ArchiveFile(const std::string& filename, bool saving,
+                        VersionedComponent& component) {
+  H5::H5File file(filename, saving ? H5F_ACC_TRUNC : H5F_ACC_RDONLY);
+  H5::Group group =
+    saving ? file.createGroup("/component") : file.openGroup("/component");
+  shift::core::checkpoint::Archive archive(group, saving);
+  component.Checkpoint(archive);
+  archive.Finish();
+}
+
+/* an object reads the older version of its checkpoint, the value it lacks
+filled in; it refuses a newer version than it knows */
+TEST(Checkpoint, ReadsAnOlderVersion) {
+  const std::string file = shift::test::Checkpoints::Path("versions");
+  VersionedComponent old;
+  old.version = 1;
+  old.speed = 3.5;
+  old.history = {1.0, 2.0};
+  ArchiveFile(file, true, old);
+  VersionedComponent current;
+  current.history = {9.0};
+  ArchiveFile(file, false, current);
+  EXPECT_EQ(current.speed, 3.5);
+  EXPECT_TRUE(current.history.empty());
+
+  VersionedComponent newer;
+  newer.version = 3;
+  ArchiveFile(file, true, newer);
+  VersionedComponent reader;
+  try {
+    ArchiveFile(file, false, reader);
+    ADD_FAILURE() << "a newer version was read";
+  } catch(const shift::core::Exception& e) {
+    const std::string message = e.what();
+    EXPECT_NE(message.find("version 3 of test::VersionedComponent"),
+              std::string::npos)
+      << message;
+    EXPECT_NE(message.find("newer"), std::string::npos) << message;
+  }
+  std::filesystem::remove(file);
+}
+
+/* the double pendulum with checkpoints to time_span 1 s, in filename */
+static void SimulatePendulum(const std::string& filename) {
+  const std::string example = "pendulum/double_pendulum.json";
+  const std::string path =
+    (std::filesystem::path(SHIFT_EXAMPLES_DIR) / example).string();
+  shift::core::parameter::Origins origins;
+  Json::Value model = shift::test::Checkpoints::Model(
+    example, 1.0, 4.0, filename, origins, nullptr);
+  shift::core::Context context;
+  context.LoadJSON(model, path, &origins);
+  context.Simulate();
+}
+
+/* restart the double pendulum from the log at 0.6 s, continuing into
+restarted; the message of the exception, empty if there was none */
+static std::string RestartPendulum(const std::string& log,
+                                   const std::string& restarted) {
+  const std::string example = "pendulum/double_pendulum.json";
+  const std::string path =
+    (std::filesystem::path(SHIFT_EXAMPLES_DIR) / example).string();
+  try {
+    shift::core::parameter::Origins origins;
+    Json::Value model = shift::test::Checkpoints::Model(
+      example, 1.0, 4.0, restarted, origins, nullptr);
+    shift::core::Context context;
+    context.set_restart(log, 0.6);
+    context.LoadJSON(model, path, &origins);
+    context.Simulate();
+  } catch(const shift::core::Exception& e) {
+    return e.what();
+  } catch(const H5::Exception& e) {
+    return "HDF5: " + e.getDetailMsg();
+  }
+  return "";
+}
+
+/* the integrator's group in each checkpoint of the log */
+static std::vector<std::string> IntegratorGroups(H5::H5File& file) {
+  std::vector<std::string> groups;
+  H5::Group checkpoints = file.openGroup("/checkpoints");
+  for(hsize_t k = 0; k < checkpoints.getNumObjs(); k++) {
+    groups.push_back("/checkpoints/" + checkpoints.getObjnameByIdx(k) +
+                     "/integrators/#0");
+  }
+  return groups;
+}
+
+/* a value missing from a checkpoint, or one it holds that the object does
+not read, is an error that names the value and the versions */
+TEST(Checkpoint, MissingOrExtraValueIsNamed) {
+  const std::string log = shift::test::Checkpoints::Path("named_full");
+  const std::string edited = shift::test::Checkpoints::Path("named_edited");
+  const std::string restarted =
+    shift::test::Checkpoints::Path("named_restarted");
+  SimulatePendulum(log);
+  std::filesystem::copy_file(log, edited,
+                             std::filesystem::copy_options::overwrite_existing);
+  {
+    H5::H5File file(edited, H5F_ACC_RDWR);
+    for(const auto& group : IntegratorGroups(file)) {
+      file.openGroup(group).unlink("hold");
+    }
+  }
+  std::string message = RestartPendulum(edited, restarted);
+  EXPECT_NE(message.find("integrators/#0/hold is missing"), std::string::npos)
+    << message;
+  EXPECT_NE(message.find("integrator::ODE113 version 1 in the checkpoint, 1 "
+                         "in this shift"),
+            std::string::npos)
+    << message;
+
+  std::filesystem::copy_file(log, edited,
+                             std::filesystem::copy_options::overwrite_existing);
+  {
+    H5::H5File file(edited, H5F_ACC_RDWR);
+    for(const auto& group : IntegratorGroups(file)) {
+      const double value = 1.0;
+      H5::DataSpace scalar;
+      file.openGroup(group)
+        .createDataSet("unknown", H5::PredType::IEEE_F64LE, scalar)
+        .write(&value, H5::PredType::NATIVE_DOUBLE);
+    }
+  }
+  message = RestartPendulum(edited, restarted);
+  EXPECT_NE(message.find("integrators/#0/unknown is in the checkpoint but "
+                         "not read"),
+            std::string::npos)
+    << message;
+  if(!testing::Test::HasFailure()) {
+    std::filesystem::remove(log);
+    std::filesystem::remove(edited);
+    std::filesystem::remove(restarted);
+  }
+}
+
+/* a migration, a fixture of a version 0 of ODE113's checkpoint that called
+its step size step_size: refused until it is migrated, then restarted as the
+uninterrupted run continues, bit for bit */
+TEST(Checkpoint, MigrationUpgradesAnOlderLayout) {
+  const std::string log = shift::test::Checkpoints::Path("migrated_full");
+  const std::string old = shift::test::Checkpoints::Path("migrated_old");
+  const std::string migrated = shift::test::Checkpoints::Path("migrated");
+  const std::string restarted =
+    shift::test::Checkpoints::Path("migrated_restarted");
+  SimulatePendulum(log);
+  std::filesystem::copy_file(log, old,
+                             std::filesystem::copy_options::overwrite_existing);
+  {
+    H5::H5File file(old, H5F_ACC_RDWR);
+    for(const auto& path : IntegratorGroups(file)) {
+      H5::Group group = file.openGroup(path);
+      group.move("h", "step_size");
+      const int32_t version = 0;
+      group.openAttribute("version:integrator::ODE113")
+        .write(H5::PredType::NATIVE_INT32, &version);
+    }
+  }
+  std::string message = RestartPendulum(old, restarted);
+  EXPECT_NE(message.find("holds version 0 of integrator::ODE113"),
+            std::string::npos)
+    << message;
+
+  shift::core::checkpoint::Migration::Register(
+    "integrator::ODE113", 0, [](shift::core::checkpoint::Migration& m) {
+      m.Rename("step_size", "h");
+    });
+  int applied = 0;
+  try {
+    applied = shift::core::checkpoint::Migration::Migrate(old, migrated);
+  } catch(const shift::core::Exception& e) {
+    ADD_FAILURE() << e.what();
+  }
+  shift::core::checkpoint::Migration::Unregister("integrator::ODE113");
+  {
+    H5::H5File file(log, H5F_ACC_RDONLY);
+    EXPECT_EQ(size_t(applied), IntegratorGroups(file).size());
+  }
+  message = RestartPendulum(migrated, restarted);
+  EXPECT_EQ(message, "");
+  const auto a = shift::test::Checkpoints::Read(log);
+  const auto b = shift::test::Checkpoints::Read(restarted);
+  EXPECT_EQ(a.checkpoint_times, b.checkpoint_times);
+  for(const auto& [dataset, bytes] : a.datasets) {
+    auto found = b.datasets.find(dataset);
+    ASSERT_NE(found, b.datasets.end()) << dataset;
+    EXPECT_TRUE(bytes == found->second) << dataset << " differs";
+  }
+  if(!testing::Test::HasFailure()) {
+    for(const auto& file : {log, old, migrated, restarted}) {
+      std::filesystem::remove(file);
+    }
+  }
 }

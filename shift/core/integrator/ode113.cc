@@ -901,6 +901,7 @@ void shift::core::integrator::ODE113::Step() {
 void shift::core::integrator::ODE113::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::integrator::Base::Checkpoint(archive);
+  archive.Version("integrator::ODE113", 1);
   archive.Value("neqn", neqn_);
   archive.Values("y", y_);
   archive.Values("dy", dy_);

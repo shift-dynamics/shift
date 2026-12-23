@@ -6,6 +6,7 @@
 #include <iterator>
 #include <map>
 
+#include "shift/config.h"
 #include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
@@ -261,9 +262,28 @@ void shift::core::logger::HDF5::CheckpointStep(const double t) {
      t < double(next_checkpoint_) / checkpoint_rate_) {
     return;
   }
-  H5::Group checkpoints = hdf5_file_.nameExists("/checkpoints")
-                            ? hdf5_file_.openGroup("/checkpoints")
-                            : hdf5_file_.createGroup("/checkpoints");
+  H5::Group checkpoints;
+  if(hdf5_file_.nameExists("/checkpoints")) {
+    checkpoints = hdf5_file_.openGroup("/checkpoints");
+  } else {
+    /* the format of the checkpoints, and the shift that wrote them */
+    checkpoints = hdf5_file_.createGroup("/checkpoints");
+    const H5::DataSpace scalar(H5S_SCALAR);
+    const int32_t format = shift::core::checkpoint::kFormatVersion;
+    checkpoints
+      .createAttribute("format_version", H5::PredType::STD_I32LE, scalar)
+      .write(H5::PredType::NATIVE_INT32, &format);
+    H5::StrType text(H5::PredType::C_S1, H5T_VARIABLE);
+    text.setCset(H5T_CSET_UTF8);
+    const std::string version =
+      std::to_string(SHIFT_VERSION_MAJOR) + "." +
+      std::to_string(SHIFT_VERSION_MINOR) + "." +
+      std::to_string(SHIFT_VERSION_PATCH);
+    checkpoints.createAttribute("shift_version", text, scalar)
+      .write(text, version);
+    checkpoints.createAttribute("git_commit", text, scalar)
+      .write(text, std::string(SHIFT_GIT_COMMIT_HASH));
+  }
   H5::Group group =
     checkpoints.createGroup(std::to_string(checkpoint_count_));
   const H5::DataSpace scalar(H5S_SCALAR);

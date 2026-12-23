@@ -71,6 +71,7 @@ void shift::core::integrator::Base::ReportProgress(const double time) {
 
 void shift::core::integrator::Base::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("integrator::Base", 1);
   archive.Values("integral_error", integral_error_);
   archive.Value("baumgarte_omega_n", baumgarte_omega_n_);
   archive.Value("baumgarte_omega_n_prev", baumgarte_omega_n_prev_);

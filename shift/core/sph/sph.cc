@@ -146,6 +146,7 @@ void CheckpointState(shift::core::checkpoint::Archive& archive, State& state) {
 
 void shift::core::sph::Solver::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("sph::Solver", 1);
   uint64_t table_count = table_count_;
   archive.Value("table_count", table_count);
   if(archive.is_loading() && table_count != table_count_) {

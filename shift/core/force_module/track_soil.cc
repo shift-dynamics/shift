@@ -738,6 +738,7 @@ void shift::core::force_module::TrackSoil::UpdateOutputs(double,
 
 void shift::core::force_module::TrackSoil::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::TrackSoil", 1);
   /* in place: the outputs point into outputs_ */
   archive.Values("outputs", outputs_.data(), outputs_.size());
 }

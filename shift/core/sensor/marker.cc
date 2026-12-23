@@ -159,5 +159,6 @@ void shift::core::sensor::Marker::UpdateOutputs(double, const double*) {
 void shift::core::sensor::Marker::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::sensor::Base::Checkpoint(archive);
+  archive.Version("sensor::Marker", 1);
   archive.Values("values", values_.data(), values_.size());
 }

@@ -223,6 +223,7 @@ void GpuGravity::RecordKick(gpu::Commands& commands,
 
 void shift::core::dem::GpuGravity::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("dem::GpuGravity", 1);
 #if SHIFT_HAVE_GPU
   std::vector<std::array<float, 4>> acceleration(particles_);
   if(archive.is_saving() && particles_ > 0) {

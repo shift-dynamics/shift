@@ -35,6 +35,8 @@ public:
   double Signed() {
     return 2.0 * Uniform() - 1.0;
   }
+  /*! \brief save or load the state at a checkpoint */
+  void Checkpoint(shift::core::checkpoint::Archive& archive);
 
 private:
   uint64_t state_;
@@ -54,6 +56,8 @@ public:
   void Reset() {
     x1_ = x2_ = y1_ = y2_ = 0.0;
   }
+  /*! \brief save or load the coefficients and the state at a checkpoint */
+  void Checkpoint(shift::core::checkpoint::Archive& archive);
 
 private:
   void Set(double b0, double b1, double b2, double a0, double a1, double a2);

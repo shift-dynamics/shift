@@ -555,6 +555,7 @@ void shift::core::force_module::SoilContact::UpdateOutputs(double,
 
 void shift::core::force_module::SoilContact::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::SoilContact", 1);
   archive.Value("normal_force", normal_force_);
   archive.Value("sph_force", sph_force_);
   archive.Value("contact_nodes", contact_nodes_);

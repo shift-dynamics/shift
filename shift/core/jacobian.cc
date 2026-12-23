@@ -51,6 +51,7 @@ void shift::core::Jacobian::Analyze() {
 
 void shift::core::Jacobian::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("Jacobian", 1);
   archive.Value("newton_raphson_failure", newton_raphson_failure_);
   archive.Value("iterations_since_last_infinity_norm_failure",
                 iterations_since_last_infinity_norm_failure_);

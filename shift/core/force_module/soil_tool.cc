@@ -230,6 +230,7 @@ void shift::core::force_module::SoilTool::UpdateOutputs(double,
 
 void shift::core::force_module::SoilTool::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::SoilTool", 1);
   archive.Value("pile", pile_);
   archive.Value("depth", depth_);
   archive.Value("rake", rake_);

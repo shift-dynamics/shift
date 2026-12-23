@@ -247,6 +247,7 @@ void shift::core::force_module::Track::CheckUniqueNames() {
 void shift::core::force_module::Track::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::force_module::Base::Checkpoint(archive);
+  archive.Version("force_module::Track", 1);
   /* in place: the outputs point into outputs_ */
   archive.Values("outputs", outputs_.data(), outputs_.size());
 }

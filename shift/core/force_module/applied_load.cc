@@ -201,5 +201,6 @@ void shift::core::force_module::AppliedLoad::UpdateOutputs(double t,
 void shift::core::force_module::AppliedLoad::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::force_module::Base::Checkpoint(archive);
+  archive.Version("force_module::AppliedLoad", 1);
   archive.Value("output_scale", output_scale_);
 }

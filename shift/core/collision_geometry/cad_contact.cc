@@ -5894,11 +5894,86 @@ void CopyCadCache(
   }
 }
 
+/* the values of a contact pair that are numbers, saved by name */
+struct CheckpointedPair {
+  bool collision, success, in_scope, depth_converged, point_laws;
+  double depth;
+  ksl_vec3_t normal, point_a, point_b, point_local_a, point_local_b, force,
+    accepted_normal, search_direction;
+  ksl_vec3_t extreme_vertex_local_a[4];
+  ksl_vec3_t extreme_vertex_local_b[4];
+  int simplex_point_count, hint_a, hint_b;
+};
+
+} // namespace collision_geometry
+
+namespace checkpoint {
+
+template <>
+struct Layout<shift::core::collision_geometry::CheckpointedPair> {
+  using T = shift::core::collision_geometry::CheckpointedPair;
+  static void Describe(Fields<T>& f) {
+    f.Add("collision", &T::collision);
+    f.Add("success", &T::success);
+    f.Add("in_scope", &T::in_scope);
+    f.Add("depth_converged", &T::depth_converged);
+    f.Add("point_laws", &T::point_laws);
+    f.Add("depth", &T::depth);
+    f.Add("normal", &T::normal);
+    f.Add("point_a", &T::point_a);
+    f.Add("point_b", &T::point_b);
+    f.Add("point_local_a", &T::point_local_a);
+    f.Add("point_local_b", &T::point_local_b);
+    f.Add("force", &T::force);
+    f.Add("accepted_normal", &T::accepted_normal);
+    f.Add("search_direction", &T::search_direction);
+    f.Add("extreme_vertex_local_a", &T::extreme_vertex_local_a);
+    f.Add("extreme_vertex_local_b", &T::extreme_vertex_local_b);
+    f.Add("simplex_point_count", &T::simplex_point_count);
+    f.Add("hint_a", &T::hint_a);
+    f.Add("hint_b", &T::hint_b);
+  }
+};
+
+template <>
+struct Layout<shift::core::collision_geometry::ContactPoint> {
+  using T = shift::core::collision_geometry::ContactPoint;
+  static void Describe(Fields<T>& f) {
+    f.Add("depth", &T::depth);
+    f.Add("point_a", &T::point_a);
+    f.Add("point_b", &T::point_b);
+    f.Add("weight", &T::weight);
+    f.Add("normal", &T::normal);
+    f.Add("curvature", &T::curvature);
+    f.Add("curvature_ratio", &T::curvature_ratio);
+    f.Add("length", &T::length);
+    f.Add("area", &T::area);
+    f.Add("patch_area", &T::patch_area);
+  }
+};
+
+template <>
+struct Layout<shift::core::collision_geometry::FaceSeed> {
+  using T = shift::core::collision_geometry::FaceSeed;
+  static void Describe(Fields<T>& f) {
+    f.Add("score", &T::score);
+    f.Add("x", &T::x);
+    f.Add("of_b", &T::of_b);
+    f.Add("settled", &T::settled);
+    f.Add("apart", &T::apart);
+    f.Add("apart_at", &T::apart_at);
+  }
+};
+
+} // namespace checkpoint
+
+namespace collision_geometry {
+
 /* a CAD cache, entry by entry; none when has is false */
 static void CheckpointCadCache(
   shift::core::checkpoint::Archive& archive,
   std::shared_ptr<shift::core::collision_geometry::CadPairCache>& cache) {
-  uint8_t has = cache ? 1 : 0;
+  bool has = cache != nullptr;
   archive.Value("has", has);
   if(!has) {
     cache.reset();
@@ -5924,17 +5999,6 @@ static void CheckpointCadCache(
     e.Value("conform_d", entry.conform_d);
   }
 }
-
-/* the values of a contact pair that can be copied byte for byte */
-struct CheckpointedPair {
-  uint8_t collision, success, in_scope, depth_converged, point_laws;
-  double depth;
-  ksl_vec3_t normal, point_a, point_b, point_local_a, point_local_b, force,
-    accepted_normal, search_direction;
-  ksl_vec3_t extreme_vertex_local_a[4];
-  ksl_vec3_t extreme_vertex_local_b[4];
-  int simplex_point_count, hint_a, hint_b;
-};
 
 void CheckpointContactPairs(
   shift::core::checkpoint::Archive& archive,

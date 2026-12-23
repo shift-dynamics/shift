@@ -1362,6 +1362,7 @@ void shift::core::Substructure::Connect() {
 
 void shift::core::Substructure::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("Substructure", 1);
   archive.Value("rank", rank_);
   archive.Values("pr_12", pr_12_);
   archive.Values("pc_12", pc_12_);

@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "shift/core/checkpoint.h"
+
 #include "shift/core/sph/sph.h"
 
 namespace shift {
@@ -695,5 +697,20 @@ protected:
 } // namespace dem
 } // namespace core
 } // namespace shift
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::dem::Statistics> {
+  using T = shift::core::dem::Statistics;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("steps", &T::steps);
+    f.Add("searches", &T::searches);
+    f.Add("most_neighbors", &T::most_neighbors);
+    f.Add("neighbors", &T::neighbors);
+    f.Add("neighbor_room", &T::neighbor_room);
+    f.Add("most_triangles", &T::most_triangles);
+    f.Add("contacts", &T::contacts);
+    f.Add("residual", &T::residual);
+  }
+};
 
 #endif

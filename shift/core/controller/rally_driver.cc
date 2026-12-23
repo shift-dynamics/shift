@@ -2145,6 +2145,7 @@ void shift::core::controller::RallyDriver::DriveMotion(
 
 void shift::core::controller::RallyDriver::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("controller::RallyDriver", 1);
   /* the run made the slides and the speed profile again at its first
   output, once the terrain had loaded (UpdateOutputs), which a restart does
   not give: make them again as it did, before the values of the run */

@@ -502,6 +502,7 @@ void shift::core::controller::Driver::Service(const double*, double*) {
 
 void shift::core::controller::Driver::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("controller::Driver", 1);
   archive.Value("steering", steering_);
   archive.Value("throttle", throttle_);
   archive.Value("brake", brake_);

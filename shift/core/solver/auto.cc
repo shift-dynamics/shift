@@ -336,6 +336,7 @@ bool shift::core::solver::Auto::SolveIterationMatrix(
 void shift::core::solver::Auto::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
   shift::core::solver::RNCA::Checkpoint(archive);
+  archive.Version("solver::Auto", 1);
   archive.Values("implicit_dq", implicit_dq_);
   archive.Values("rows_dr", rows_dr_);
   archive.Values("coupling", coupling_);

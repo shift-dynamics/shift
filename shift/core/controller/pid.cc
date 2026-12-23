@@ -179,6 +179,7 @@ bool shift::core::controller::PID::AddTangents(const double*,
 
 void shift::core::controller::PID::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("controller::PID", 1);
   archive.Value("error", error_);
   archive.Value("effort", effort_);
   if(archive.is_loading() && component_) {

@@ -55,6 +55,7 @@ static bool VerificationClose(const int count, const double* computed,
 
 void shift::core::solver::RNCA::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
+  archive.Version("solver::RNCA", 1);
   if(archive.is_loading()) {
     /* the operations of the partition (see SetupEquations) */
     SetupRHS();

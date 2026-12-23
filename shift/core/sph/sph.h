@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "shift/core/checkpoint.h"
+
 namespace shift {
 namespace core {
 namespace checkpoint {
@@ -297,5 +299,16 @@ protected:
 } // namespace sph
 } // namespace core
 } // namespace shift
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::BodyPose> {
+  using T = shift::core::sph::BodyPose;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("R", &T::R);
+    f.Add("t", &T::t);
+    f.Add("v", &T::v);
+    f.Add("w", &T::w);
+  }
+};
 
 #endif
