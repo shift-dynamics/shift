@@ -17,6 +17,7 @@
 #include <map>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -628,7 +629,7 @@ private:
   Json::Value log_logger_;
   /*! the time of the last complete checkpoint of the log (see
    * get_resume_time); NaN if none */
-  double resume_time_ = 0.0;
+  double resume_time_ = std::numeric_limits<double>::quiet_NaN();
   /*! why the log's checkpoints cannot be read, if they cannot */
   std::string resume_problem_;
   /*! whether the results are those of the log (and its continuations) */

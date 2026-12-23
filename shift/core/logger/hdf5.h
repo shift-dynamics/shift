@@ -90,7 +90,11 @@ restarted (shift-cli --restart) and continue exactly as it would have:
   while it was written is not used. Its groups hold the state of the
   context, the Jacobian, the integrators, the solvers and each joint, body,
   force module, controller, sensor and terrain that has one, by fully
-  qualified name (see Base::Checkpoint and checkpoint::Archive).
+  qualified name (see Base::Checkpoint and checkpoint::Archive), each value
+  a named dataset of a portable type, each object's group with the
+  versions of what it saves (checkpoint::Archive::Version). /checkpoints
+  carries the attributes format_version (checkpoint::kFormatVersion),
+  shift_version and git_commit.
 
 The checkpoints are only in the HDF5 log; readers of the log that do not
 know them ignore the group. A restart continues the log of the checkpoint:
