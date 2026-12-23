@@ -5,6 +5,9 @@
 
 namespace shift {
 namespace core {
+namespace checkpoint {
+class Archive;
+}
 namespace force_module {
 
 struct SoilProperties;
@@ -88,6 +91,15 @@ public:
    * \param force_w [out] force (lin) and moment (ang) in the w frame */
   virtual void Evaluate(const Contact& contact, const double* states,
                         double* state_rates, ksl_coscrew_t* force_w) = 0;
+
+  /*! \brief the values of the last Evaluate that are read after it, such
+   * as the slips of the outputs, for a checkpoint (see
+   * shift::core::Base::Checkpoint); called by tire::Base. Nothing by
+   * default: the internal states are integrated with the equations of
+   * motion */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) {
+    (void)archive;
+  }
 };
 
 } // namespace tire

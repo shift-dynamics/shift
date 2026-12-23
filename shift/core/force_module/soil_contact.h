@@ -129,6 +129,11 @@ public:
 
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the outputs of the last evaluation: normal force, SPH force,
+   * nodes in contact and sinkage (the state of the soil is the terrain's,
+   * terrain::Scm::Checkpoint) */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   double get_normal_force() const {
     return normal_force_;
   }

@@ -148,6 +148,12 @@ public:
   std::vector<std::string> OutputNames() const;
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the contact and the force of the last evaluation, the outputs, and the
+   * values the tire model keeps from its last evaluation (Model::Checkpoint,
+   * AncfTire::Checkpoint); when loading, the soil under the contact is found
+   * again */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
 private:
   /*! \brief path of a file next to the model file or in an include
    * directory */

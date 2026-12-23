@@ -188,6 +188,10 @@ public:
   void Evaluate(const Contact& contact, const double* states,
                 double* state_rates, ksl_coscrew_t* force_w) override;
 
+  /*! \brief the contact angles, slip, shear torque, camber, bulldozing
+   * force and effective radius of the last Evaluate */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   /*! \brief the normal stress at the angle theta of the strip at the middle
    * of the width (of the last Evaluate's sinkage and slip) */
   double NormalStress(double theta) const;

@@ -6,6 +6,7 @@
 #include "ksl/SE3.h"
 #include "ksl/coscrew.h"
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -733,6 +734,12 @@ shift::core::force_module::TrackSoil::OutputNames() const {
 void shift::core::force_module::TrackSoil::UpdateOutputs(double,
                                                          const double* y) {
   Evaluate(y + state_offset_, nullptr, false);
+}
+
+void shift::core::force_module::TrackSoil::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  /* in place: the outputs point into outputs_ */
+  archive.Values("outputs", outputs_.data(), outputs_.size());
 }
 
 } // namespace force_module

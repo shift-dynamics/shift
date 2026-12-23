@@ -6,6 +6,7 @@
 #include "ksl/mat3x3.h"
 
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -187,4 +188,11 @@ void shift::core::force_module::TerrainContact::Service(const double*,
 void shift::core::force_module::TerrainContact::UpdateOutputs(double,
                                                               const double*) {
   Evaluate(false);
+}
+
+void shift::core::force_module::TerrainContact::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Value("normal_force", normal_force_);
+  archive.Value("contacts", contacts_);
+  archive.Value("depth", depth_);
 }

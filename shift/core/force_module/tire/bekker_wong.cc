@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ksl/vec3.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/exception.h"
 
 namespace shift {
@@ -342,6 +343,17 @@ void shift::core::force_module::tire::BekkerWong::Evaluate(
     force.z - vertical_damping * contact.contact_velocity_w.z, 0.0);
   force_w->lin = {{force.x, force.y, fz}};
   force_w->ang = moment;
+}
+
+void BekkerWong::Checkpoint(shift::core::checkpoint::Archive& archive) {
+  archive.Value("theta_1", theta_1_);
+  archive.Value("theta_2", theta_2_);
+  archive.Value("theta_m", theta_m_);
+  archive.Value("slip", slip_);
+  archive.Value("shear_torque", shear_torque_);
+  archive.Value("camber", camber_);
+  archive.Value("bulldozing_force", bulldozing_force_);
+  archive.Value("effective_radius", effective_radius_);
 }
 
 } // namespace tire

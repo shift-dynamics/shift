@@ -10,6 +10,7 @@
 
 #include "shift/core/assembly.h"
 #include "shift/core/body/ancf.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/frame.h"
@@ -447,4 +448,10 @@ bool shift::core::force_module::tire::AncfTire::AddTangents(Context* context,
   }
   tangents.AddElasticBlock(dq_index, &stiffness_, &damping_);
   return true;
+}
+
+void shift::core::force_module::tire::AncfTire::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Value("contact_force", contact_force_);
+  archive.Value("contact_nodes", contact_nodes_);
 }

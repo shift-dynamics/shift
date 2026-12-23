@@ -12,6 +12,7 @@ license notice in pac2002.h */
 
 #include "ksl/coscrew.h"
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/exception.h"
 
 namespace shift {
@@ -720,6 +721,10 @@ void shift::core::force_module::tire::Pac2002::Evaluate(
   force_w->ang.x = Mx;
   force_w->ang.y = -My;
   force_w->ang.z = -Mz;
+}
+
+void Pac2002::Checkpoint(shift::core::checkpoint::Archive& archive) {
+  archive.Value("dfz0", dfz0_);
 }
 
 } // namespace tire

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/terrain/basic.h"
@@ -162,5 +163,23 @@ void shift::core::terrain::Base::UpdateOutputAll() {
   UpdateOutput();
   for(Base* region : regions_) {
     region->UpdateOutputAll();
+  }
+}
+
+void shift::core::terrain::Base::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  if(regions_.empty()) {
+    return;
+  }
+  shift::core::checkpoint::Archive regions = archive.Group("regions");
+  for(size_t k = 0; k < regions_.size(); k++) {
+    /* the names are unique among the regions (see the name parameter);
+    the index stands in for one that is empty or not a valid group name */
+    std::string name = regions_[k]->get_name();
+    if(name.empty() || name == "." || name.find('/') != name.npos) {
+      name = "#" + std::to_string(k);
+    }
+    shift::core::checkpoint::Archive region = regions.Group(name);
+    regions_[k]->Checkpoint(region);
   }
 }
