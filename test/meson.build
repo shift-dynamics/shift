@@ -94,6 +94,7 @@ test_sources = [
   'test_signal_chain.cc',
   'test_electric_motor.cc',
   'test_logger_outputs.cc',
+  'test_checkpoint.cc',
   'test_overlay.cc',
   'test_lead_screw.cc',
   'test_yaml.cc',
