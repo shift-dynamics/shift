@@ -1,5 +1,6 @@
 /* the dust of a tire's friction takes the tire's own forces, in a run and in
-a recording of it, and the share of the weight in a recording without them */
+a recording of it, and the share of the weight in a recording without them;
+the ground's dust comes from its surface material's keys, never its name */
 
 #include <gtest/gtest.h>
 #include <tiffio.h>
@@ -42,7 +43,14 @@ public:
   /* a locked wheel of 300 kg on a Fiala tire (friction 0.5) sliding from
   5 m/s over flat gravel for 0.5 s, logged to h5; with logs_tires false the
   log holds no outputs of the tire */
-  static std::string Model(const std::string& h5, bool logs_tires) {
+  /* gravel: silt 8.3 percent, the mean of the EPA's samples of quarries'
+  haul roads (AP-42, table 13.2.2-1) */
+  static constexpr const char* kGravel =
+    R"({"name": "gravel", "silt": 0.083, "clay": 0.05, "bulk_density": 1700,
+        "loose_depth": 0.001, "stones": 1.0})";
+
+  static std::string Model(const std::string& h5, bool logs_tires,
+                           const std::string& material) {
     const std::string dir = testing::TempDir() + "/";
     return R"({"model_parameters": {"version": "0.2",
   "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
@@ -53,13 +61,13 @@ public:
            (logs_tires ? "" : R"(, "force_modules": [])") + R"(}],
   "integrators": [{"type": "ode113", "time_span": 0.5, "time_step": 0.01,
                    "relative_error": 1e-7, "absolute_error": 1e-8}]},
- "surface_materials": [{"name": "gravel"}],
+ "surface_materials": [)" + material + R"(],
  "terrain": [{"type": "basic", "name": "ground",
    "filename": ")" + dir + R"(dust_elevation.tiff",
    "x_scale": 1.0, "y_scale": 1.0, "z_scale": 1.0, "coordinate_type": "sae",
    "material_map": {"filename": ")" + dir + R"(dust_materials.tiff",
      "x_scale": 1.0, "y_scale": 1.0,
-     "materials": [{"value": 0, "material": "gravel"}]}}],
+     "materials": [{"value": 0, "material": ")" + Name(material) + R"("}]}}],
  "assemblies": [{"name": "rig",
   "force_modules": [{"type": "tire", "name": "tire", "tire_type": "fiala",
     "wheel_body": "wheel",
@@ -82,6 +90,12 @@ public:
      "initial_displacement": -0.2853}]}]})";
   }
 
+  /* the "name" of a material's JSON */
+  static std::string Name(const std::string& material) {
+    const size_t key = material.find("\"name\": \"") + 9;
+    return material.substr(key, material.find('"', key) - key);
+  }
+
   /* the mass of the dust shown at t: the integral of the extinction of each
   parcel, as in test_dust.cc */
   static double Mass(shift::gui::Simulation& simulation, double t) {
@@ -95,12 +109,13 @@ public:
   }
 
   /* the dust at the end of a run of Model, and that of its log played back */
-  static void RunAndPlayBack(bool logs_tires, double* run, double* played) {
+  static void RunAndPlayBack(bool logs_tires, double* run, double* played,
+                             const std::string& material = kGravel) {
     const std::string h5 = testing::TempDir() + "/dust_playback.h5";
     const std::string path = testing::TempDir() + "/dust_playback.json";
     {
       std::ofstream file(path);
-      file << Model(h5, logs_tires);
+      file << Model(h5, logs_tires, material);
     }
     {
       shift::gui::Simulation simulation;
@@ -137,6 +152,37 @@ TEST(DustPlayback, TheFrictionOfTheTireRaisesTheSameDustPlayedBack) {
   EXPECT_NEAR(bare_run, run, 1e-3 * run);
   EXPECT_GT(run / bare, 0.5 / 0.6);
   EXPECT_LT(run / bare, 0.9);
+}
+
+/* a material raises dust from its keys, not its name: named
+"gravel_wet_mud" with none it raises none; with silt and loose_depth, dust
+that rises with its silt (in proportion in its mass, Dust.FineDustGoesAsTheSilt;
+the faintest parcels are not drawn), and none once its moisture passes what its clay
+holds (Fecan et al.'s w'), which wets the tread; below w' as much as dry */
+TEST(DustPlayback, TheMaterialsKeysNotItsNameRaiseTheDust) {
+  DustPlayback::WriteTiff(testing::TempDir() + "/dust_elevation.tiff", 41, 0);
+  DustPlayback::WriteTiff(testing::TempDir() + "/dust_materials.tiff", 41, 0);
+  double run = 0.0, played = 0.0;
+  DustPlayback::RunAndPlayBack(true, &run, &played,
+                               R"({"name": "gravel_wet_mud"})");
+  EXPECT_EQ(run, 0.0);
+  EXPECT_EQ(played, 0.0);
+  const auto with = [](double silt, double moisture) {
+    double run = 0.0, played = 0.0;
+    DustPlayback::RunAndPlayBack(
+      true, &run, &played,
+      R"({"name": "gravel_wet_mud", "silt": )" + std::to_string(silt) +
+        R"(, "clay": 0.05, "loose_depth": 0.001, "moisture": )" +
+        std::to_string(moisture) + "}");
+    return run;
+  };
+  const double dusty = with(0.08, 0.0);
+  const double half = with(0.04, 0.0);
+  EXPECT_GT(half, 0.0);
+  EXPECT_GT(dusty, 1.2 * half);
+  /* the clay's 5 percent holds 0.885 percent of water */
+  EXPECT_NEAR(with(0.08, 0.008), dusty, 1e-6 * dusty);
+  EXPECT_EQ(with(0.08, 0.03), 0.0);
 }
 
 } // namespace test

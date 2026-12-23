@@ -11,6 +11,7 @@ root of the model file: "environment" (sky, sun, fog and water) and
 
 #include "shift/config.h"
 #include "shift/core/context.h"
+#include "shift/core/terrain/basic.h"
 #include "shift/core/environment/environment.h"
 #include "shift/core/environment/surface_material.h"
 #include "shift/core/exception.h"
@@ -187,6 +188,38 @@ TEST(SurfaceMaterials, Values) {
   EXPECT_EQ(materials[0]->get_texture_path(), "qrc:/textures/dry_sand.jpg");
   EXPECT_EQ(materials[1]->get_label(), "rock");
   EXPECT_EQ(materials[1]->get_texture_path(), "");
+}
+
+/* a terrain's surface_material covers it where it has no material map: by
+the name given, its keys as set, nothing taken from its name; a name that is
+not among the materials stops the load, listing them */
+TEST(SurfaceMaterials, TerrainsMaterial) {
+  shift::core::Context context;
+  Load(context, "terrain_material", R"("surface_materials": [
+    {"name": "gravel_wet_mud"},
+    {"name": "gravel", "silt": 0.083, "loose_depth": 0.001, "stones": 1.0}],
+  "terrain": [{"type": "scm", "name": "ground", "x": [-1, 1], "y": [-1, 1],
+               "spacing": 0.1, "soil": {"name": "dry_sand"},
+               "surface_material": "gravel_wet_mud"}],)");
+  ASSERT_EQ(context.get_active_terrain().size(), 1u);
+  auto* terrain = dynamic_cast<shift::core::terrain::Basic*>(
+    context.get_active_terrain()[0]);
+  ASSERT_NE(terrain, nullptr);
+  const ksl_vec3_t point = {{0.2, 0.3, 0.0}};
+  const auto* material = terrain->SurfaceMaterialAt(point);
+  ASSERT_NE(material, nullptr);
+  EXPECT_EQ(material->get_name(), "gravel_wet_mud");
+  EXPECT_EQ(material->get_silt(), 0.0);
+  EXPECT_EQ(material->get_loose_depth(), 0.0);
+  EXPECT_EQ(material->get_stones(), 0.0);
+  EXPECT_EQ(material->get_moisture(), 0.0);
+  const std::string error = Error(R"("surface_materials": [{"name": "gravel"}],
+  "terrain": [{"type": "scm", "name": "ground", "x": [-1, 1], "y": [-1, 1],
+               "spacing": 0.1, "soil": {"name": "dry_sand"},
+               "surface_material": "sand"}],)");
+  EXPECT_NE(error.find("no surface material named 'sand'"), std::string::npos)
+    << error;
+  EXPECT_NE(error.find("gravel"), std::string::npos) << error;
 }
 
 TEST(SurfaceMaterials, Checks) {

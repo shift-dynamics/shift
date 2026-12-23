@@ -18,29 +18,43 @@ struct DustGround {
    * stage, within the 0.70 to 0.96 at 370 nm and 0.85 to 0.98 at 520 nm that
    * Di Biagio et al. (2019) measured for 19 soils, an estimate */
   static constexpr float kFineAbsorption = 0.2f;
+  /* the ground's properties, from its surface material's keys (silt, clay,
+  bulk_density, loose_depth, particle_diameter, moisture), set explicitly;
+  the defaults raise no dust */
   float silt = 0.f;    /*!< percent by mass finer than 75 micrometres; 0:
                         * raises no dust */
   /*! linear RGB, the share of the light the ground reflects as it lies: the
-   * mean of its texture times its color */
+   * mean of its texture times its color, or its color without a texture */
   ksl_vec3f_t reflectance = {{0.29f, 0.22f, 0.15f}};
   /*! linear RGB, the share of the light a particle of the fine dust scatters
    * of that it meets (its single-scattering albedo), see Albedo */
   ksl_vec3f_t color = Albedo(reflectance);
-  float density = 1600.f; /*!< of the soil as it lies, kg/m^3 */
+  float density = 1600.f; /*!< of the loose layer as it lies, kg/m^3 */
   /*! depth of the loose stones and soil on top that a tread throws (m) */
   float loose = 0.f;
-  /*! wet ground, whose name says so (wet, mud, water): it raises no dust,
-   * and a tire leaves it with a wet tread (DustWheel::wet) */
-  bool wet = false;
-  /*! the water of the soil, percent by mass, 0 (dry) unless set: it raises
-   * the threshold of the wind that lofts the dust (Dust::ThresholdFriction).
-   * The table of soils gives the moisture of each soil as it was tested
-   * (shift::core::force_module::SoilMoisture), not that of a scene's
-   * ground, which wet ground (wet) marks instead */
+  /*! the water of the soil, percent by mass of the dry soil (the surface
+   * material's moisture times 100), 0 dry: beyond what the clay holds
+   * (HeldWater) it raises the threshold of the wind that lifts the dust
+   * (Dust::ThresholdFriction), and the ground is wet (IsWet) */
   float moisture = 0.f;
-  /*! percent of clay by mass, by the words of the name (an estimate of the
-   * texture class's): the water the clay holds before the threshold rises */
-  float clay = 10.f;
+  /*! percent of clay by mass: the water the clay holds before the
+   * threshold rises */
+  float clay = 0.f;
+  /*! m, the median diameter of the erodible particles, of the threshold of
+   * Shao and Lu (Dust::ThresholdFriction) */
+  float diameter = 150e-6f;
+  /*! \brief percent of water by mass the clay holds, adsorbed, before
+   * capillary bridges bind the particles: w' = 0.0014 c^2 + 0.17 c of the
+   * clay c (percent; Fecan, Marticorena and Bergametti, 1999) */
+  float HeldWater() const {
+    return 0.0014f * clay * clay + 0.17f * clay;
+  }
+  /*! \brief whether the ground is wet: its moisture beyond what its clay
+   * holds (HeldWater), which binds its fine dust; a tire leaves it with a
+   * wet tread (DustWheel::wet), and soil pressed there raises none */
+  bool IsWet() const {
+    return moisture > HeldWater();
+  }
 
   /*! \brief the single-scattering albedo of the fine dust of a ground of
    * the reflectance \p r (per channel)
@@ -59,12 +73,6 @@ struct DustGround {
   ground, keep all of it: \p absorption 1. */
   static ksl_vec3f_t Albedo(const ksl_vec3f_t& r,
                             float absorption = kFineAbsorption);
-
-  /*! \brief the ground of a name: the label or the name of a surface
-   * material, the name of a soil or a texture's file, by the words in it
-   * (gravel, sand, loam, ...); false for a name without such a word. Paved,
-   * grown over and wet ground is known and raises no dust */
-  static bool Find(const std::string& name, DustGround& ground);
 };
 
 /*! \brief a wheel on the ground at an output time, see Dust::AddWheel */
@@ -192,7 +200,7 @@ one-fifth power law), an estimate: no measurement of the
 friction velocity of a vehicle's wake was found. \f$U\f$ is the larger of
 the hub's speed and the tread's surface speed \f$\omega r\f$ (ReleaseSpeed),
 which drags the air where the wheel spins. The threshold of the soil
-loosened, of particles of the diameter \f$d\f$ (kThrown) and the density
+loosened, of particles of the diameter \f$d\f$ (DustGround::diameter) and the density
 \f$\rho_p\f$, is that of Shao and Lu (2000, J. Geophys. Res.
 105(D17):22437)
 

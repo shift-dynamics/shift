@@ -69,31 +69,27 @@ double shift::core::force_module::SoilProperties::PassiveForceSlope(
 
 struct SoilRow {
   const char* name;
-  double n, k_c, k_phi, cohesion, friction_angle, shear_modulus, moisture;
+  double n, k_c, k_phi, cohesion, friction_angle, shear_modulus;
 };
 
-/* a moisture the table does not give */
-static constexpr double kUnknown = -1.0;
-
 /* n, k_c (kN/m^(n+1)), k_phi (kN/m^(n+2)), c (kPa), phi (deg), K (m; 0 for
-the default), moisture (percent by mass, kUnknown where the table gives
-none; the lunar simulant's is dry); see LookupSoil */
+the default); see LookupSoil */
 static const SoilRow kSoils[] = {
-  {"dry_sand", 1.1, 0.99, 1528.43, 1.04, 28.0, 0.0, 0.0},
-  {"sandy_loam", 0.7, 5.27, 1515.04, 1.72, 29.0, 0.0, 15.0},
-  {"clayey_soil", 0.5, 13.19, 692.15, 4.14, 13.0, 0.0, 38.0},
-  {"clayey_soil_wet", 0.7, 16.03, 1262.53, 2.07, 10.0, 0.0, 55.0},
-  {"heavy_clay", 0.13, 12.70, 1555.95, 69.95, 34.0, 0.0, 25.0},
-  {"heavy_clay_wet", 0.11, 1.84, 103.27, 20.69, 6.0, 0.0, 40.0},
-  {"lean_clay", 0.2, 16.43, 1724.69, 68.95, 20.0, 0.0, 22.0},
-  {"lean_clay_wet", 0.15, 1.52, 119.61, 13.79, 11.0, 0.0, 32.0},
-  {"lete_sand", 0.79, 102.0, 5301.0, 1.3, 31.1, 0.0, kUnknown},
-  {"upland_sandy_loam", 1.10, 74.6, 2080.0, 3.3, 33.7, 0.0, 51.0},
-  {"rubicon_sandy_loam", 0.66, 6.9, 752.0, 3.7, 29.8, 0.0, 43.0},
-  {"north_gower_clayey_loam", 0.73, 41.6, 2471.0, 6.1, 26.6, 0.0, 46.0},
-  {"grenville_loam", 1.01, 0.06, 5880.0, 3.1, 29.8, 0.0, 24.0},
-  {"snow", 1.6, 4.37, 196.72, 1.03, 19.7, 0.0, kUnknown},
-  {"tri1_lunar_simulant", 0.404, 6.60, 139.00, 0.36, 43.33, 0.0103, 0.0},
+  {"dry_sand", 1.1, 0.99, 1528.43, 1.04, 28.0, 0.0},
+  {"sandy_loam", 0.7, 5.27, 1515.04, 1.72, 29.0, 0.0},
+  {"clayey_soil", 0.5, 13.19, 692.15, 4.14, 13.0, 0.0},
+  {"clayey_soil_wet", 0.7, 16.03, 1262.53, 2.07, 10.0, 0.0},
+  {"heavy_clay", 0.13, 12.70, 1555.95, 69.95, 34.0, 0.0},
+  {"heavy_clay_wet", 0.11, 1.84, 103.27, 20.69, 6.0, 0.0},
+  {"lean_clay", 0.2, 16.43, 1724.69, 68.95, 20.0, 0.0},
+  {"lean_clay_wet", 0.15, 1.52, 119.61, 13.79, 11.0, 0.0},
+  {"lete_sand", 0.79, 102.0, 5301.0, 1.3, 31.1, 0.0},
+  {"upland_sandy_loam", 1.10, 74.6, 2080.0, 3.3, 33.7, 0.0},
+  {"rubicon_sandy_loam", 0.66, 6.9, 752.0, 3.7, 29.8, 0.0},
+  {"north_gower_clayey_loam", 0.73, 41.6, 2471.0, 6.1, 26.6, 0.0},
+  {"grenville_loam", 1.01, 0.06, 5880.0, 3.1, 29.8, 0.0},
+  {"snow", 1.6, 4.37, 196.72, 1.03, 19.7, 0.0},
+  {"tri1_lunar_simulant", 0.404, 6.60, 139.00, 0.36, 43.33, 0.0103},
 };
 
 bool LookupSoil(const std::string& name,
@@ -113,17 +109,6 @@ bool LookupSoil(const std::string& name,
     }
   }
   return false;
-}
-
-double SoilMoisture(const std::string& name) {
-  for(const auto& row : kSoils) {
-    if(name == row.name) {
-      return row.moisture == kUnknown
-               ? std::numeric_limits<double>::quiet_NaN()
-               : row.moisture;
-    }
-  }
-  return std::numeric_limits<double>::quiet_NaN();
 }
 
 std::vector<std::string> SoilNames() {

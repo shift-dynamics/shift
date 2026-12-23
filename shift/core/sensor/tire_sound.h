@@ -40,10 +40,9 @@ force module, any tire_type) at the output times the sensor gives:
   the samples of the sound. The sensor
   needs nothing of what is on the surface: the tick of a tire over a
   marker, or the thud of a pothole, comes from the profile alone;
-- loose stones, in place of the rolling noise and the squeal, where the
-  ground under the tire is gravel, and to a share where it is dirt or sand:
-  by the name of the surface material there, else of the soil, else of the
-  terrain's texture.
+- loose stones, in place of the rolling noise and the squeal, to the share
+  of loose stones of the surface material under the tire (its "stones", 0
+  to 1, set explicitly; none without a material).
 
 JSON:
 \code

@@ -2646,6 +2646,10 @@ void shift::gui::Simulation::SetReflectance(const std::string& texture,
                                             const ksl_vec3_t& color,
                                             DustGround& ground) const {
   if(texture.empty()) {
+    for(int k = 0; k < 3; k++) {
+      ground.reflectance.at[k] = float(color.at[k]);
+    }
+    ground.color = DustGround::Albedo(ground.reflectance);
     return;
   }
   std::optional<ksl_vec3f_t> mean;
@@ -2733,32 +2737,33 @@ bool shift::gui::Simulation::InLiquid(const ksl_vec3_t& point) const {
 
 shift::gui::DustGround
 shift::gui::Simulation::GroundAt(const ksl_vec3_t& point) const {
-  DustGround ground;
+  /* the surface material's keys, set explicitly; ground without a material
+  raises no dust */
   for(auto* top : context_->get_active_terrain()) {
     auto terrain = dynamic_cast<const shift::core::terrain::Basic*>(top);
-    if(!terrain || !terrain->SurfaceMaterialAt(point)) {
-      if(terrain && (DustGround::Find(terrain->SoilNameAt(point), ground) ||
-                     DustGround::Find(std::filesystem::path(
-                                        terrain->get_texture_path())
-                                        .filename()
-                                        .string(),
-                                      ground))) {
-        SetReflectance(terrain->get_texture_path(), ksl_vec3(1.0, 1.0, 1.0),
-                       ground);
-        return ground;
-      }
+    if(!terrain) {
       continue;
     }
     const auto* material = terrain->SurfaceMaterialAt(point);
-    if(DustGround::Find(material->get_name(), ground) ||
-       DustGround::Find(material->get_label(), ground)) {
-      SetReflectance(material->get_texture_path(), material->get_color(),
-                     ground);
-      return ground;
+    if(!material) {
+      continue;
     }
-    return DustGround();
+    DustGround ground;
+    ground.silt = float(100.0 * material->get_silt());
+    ground.clay = float(100.0 * material->get_clay());
+    ground.moisture = float(100.0 * material->get_moisture());
+    ground.density = float(material->get_bulk_density());
+    ground.loose = float(material->get_loose_depth());
+    ground.diameter = float(material->get_particle_diameter());
+    /* the color of the dust: the material's texture, or without one the
+    terrain's, times the material's color */
+    SetReflectance(material->get_texture_path().empty()
+                     ? terrain->get_texture_path()
+                     : material->get_texture_path(),
+                   material->get_color(), ground);
+    return ground;
   }
-  return ground;
+  return DustGround();
 }
 
 void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
@@ -2841,7 +2846,7 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       }
       if(wheel.contact) {
         wheel.ground = GroundAt(contact);
-        wheel.wet = wheel.ground.wet || InLiquid(contact);
+        wheel.wet = wheel.ground.IsWet() || InLiquid(contact);
       }
       if(row >= 0) {
         if(size_t(row) < tire.recorded_tread_water.size()) {
@@ -2960,7 +2965,7 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       impact.velocity = to_float(striking);
       impact.ground = GroundAt(point);
       /* soil pressed down under the water or wet raises none */
-      if(impact.ground.wet || InLiquid(point)) {
+      if(impact.ground.IsWet() || InLiquid(point)) {
         continue;
       }
       dust_.AddImpact(t0, t, impact);

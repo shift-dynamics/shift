@@ -47,10 +47,21 @@
       ]
     }
   ],
+  "surface_materials": [
+    {
+      "name": "sand",
+      "silt": 0.025,
+      "clay": 0.03,
+      "bulk_density": 1600,
+      "loose_depth": 0.001,
+      "stones": 0.2
+    }
+  ],
   "terrain": [
     {
       "type": "scm",
       "name": "sand",
+      "surface_material": "sand",
       "parent": [
         [
           "fixed"

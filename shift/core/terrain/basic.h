@@ -143,8 +143,10 @@ public:
    * null if the terrain has no soil */
   const force_module::SoilProperties* LocalSoil(double x, double y) const;
 
-  /*! \brief the surface material at a point (fixed coordinates), null if
-   * the terrain has no material map or the map no material there */
+  /*! \brief the surface material at a point (fixed coordinates): that of
+   * the material map there; where the map gives none (no map, or no sample
+   * there), the terrain's surface_material, or for a region without one
+   * that of the terrain that holds it; null without either */
   const environment::SurfaceMaterial*
   SurfaceMaterialAt(const ksl_vec3_t& point) const;
   /*! \brief the name of the soil (get_soil_name) of the terrain at a point,
@@ -345,6 +347,9 @@ private:
   force_module::Soil soil_;
   SoilMap soil_map_;
   MaterialMap material_map_;
+  std::string surface_material_name_; //!< "surface_material"
+  /*! of surface_material_name_, found at Connect */
+  const environment::SurfaceMaterial* surface_material_ = nullptr;
   std::vector<force_module::SoilProperties> soils_;
   int base_soil_ = -1; //!< index of soil_ in soils_, -1 if not given
 

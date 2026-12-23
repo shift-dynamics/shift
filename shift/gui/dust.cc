@@ -47,68 +47,6 @@ static void Tangents(const ksl_vec3f_t& n, ksl_vec3f_t& a, ksl_vec3f_t& b) {
   ksl_cross_vvf(&n, &a, &b);
 }
 
-bool DustGround::Find(const std::string& name, DustGround& ground) {
-  std::string lower = name;
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](unsigned char c) { return char(std::tolower(c)); });
-  struct Known {
-    const char* word;
-    float silt;
-    ksl_vec3f_t reflectance;
-    float density;
-    float loose;
-    bool wet;
-    float clay;
-  };
-  /* the first word found counts. The silt of gravel and of loam and dirt is
-  the mean of the EPA's samples of quarries' haul roads and of construction
-  sites (AP-42, table 13.2.2-1); the others are estimates. The reflectance is
-  that of the dry ground, linear RGB, used where it has no texture. The loose
-  depth, a millimetre of gravel or sand and less of firmer soil, is an
-  estimate. The clay, percent by mass, is an estimate of the middle of the
-  texture class (a sandy loam has less than 20 percent, a clay more than 40)
-  */
-  static const Known known[] = {
-    {"wet", 0.f, {}, 1900.f, 0.f, true, 10.f},
-    {"mud", 0.f, {}, 1900.f, 0.f, true, 30.f},
-    {"asphalt", 0.f, {}, 2300.f, 0.f, false, 0.f},
-    {"concrete", 0.f, {}, 2300.f, 0.f, false, 0.f},
-    {"pave", 0.f, {}, 2300.f, 0.f, false, 0.f},
-    {"grass", 0.f, {}, 1500.f, 0.f, false, 15.f},
-    {"water", 0.f, {}, 1000.f, 0.f, true, 0.f},
-    {"rock", 0.f, {}, 2600.f, 0.f, false, 0.f},
-    {"snow", 6.f, {{0.90f, 0.92f, 0.95f}}, 300.f, 1e-3f, false, 0.f},
-    {"gravel", Dust::kGravelSilt, {{0.29f, 0.22f, 0.15f}}, 1700.f, 1e-3f,
-     false, 5.f},
-    {"lunar", 20.f, {{0.12f, 0.115f, 0.11f}}, 1500.f, 0.5e-3f, false, 0.f},
-    {"sand", 2.5f, {{0.45f, 0.36f, 0.24f}}, 1600.f, 1e-3f, false, 3.f},
-    {"loam", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f, false, 12.f},
-    {"clay", 12.f, {{0.33f, 0.20f, 0.12f}}, 1500.f, 0.3e-3f, false, 45.f},
-    {"dirt", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f, false, 15.f},
-    {"soil", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f, false, 15.f},
-    {"ground", 4.f, {{0.25f, 0.18f, 0.12f}}, 1400.f, 0.3e-3f, false, 15.f},
-    {"forest", 4.f, {{0.25f, 0.18f, 0.12f}}, 1400.f, 0.3e-3f, false, 15.f},
-  };
-  /* "sandy_loam" is a loam */
-  const bool loam = lower.find("loam") != std::string::npos;
-  for(const Known& k : known) {
-    if(loam && std::string(k.word) == "sand") {
-      continue;
-    }
-    if(lower.find(k.word) != std::string::npos) {
-      ground.silt = k.silt;
-      ground.reflectance = k.reflectance;
-      ground.color = Albedo(k.reflectance);
-      ground.density = k.density;
-      ground.loose = k.loose;
-      ground.wet = k.wet;
-      ground.clay = k.clay;
-      return true;
-    }
-  }
-  return false;
-}
-
 ksl_vec3f_t DustGround::Albedo(const ksl_vec3f_t& r, float absorption) {
   ksl_vec3f_t w;
   for(int k = 0; k < 3; k++) {
@@ -234,17 +172,15 @@ float Dust::WakeFriction(float speed) {
 }
 
 float Dust::ThresholdFriction(const DustGround& ground) {
-  /* Shao and Lu (2000), for the particles of the soil loosened (kThrown) */
+  /* Shao and Lu (2000), for the erodible particles of the ground */
   const float air = 1.2f;   /* kg/m^3 */
   const float an = 0.0123f;
   const float gamma = 3e-4f; /* N/m */
-  const float d = kThrown;
+  const float d = ground.diameter;
   const float dry = std::sqrt(
     an * ((kParticleDensity - air) / air * 9.81f * d + gamma / (air * d)));
   /* Fecan et al. (1999): the water beyond that the clay holds */
-  const float c = ground.clay;
-  const float held = 0.0014f * c * c + 0.17f * c;
-  const float excess = ground.moisture - held;
+  const float excess = ground.moisture - ground.HeldWater();
   return excess > 0.f
            ? dry * std::sqrt(1.f + 1.21f * std::pow(excess, 0.68f))
            : dry;

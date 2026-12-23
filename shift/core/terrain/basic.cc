@@ -97,6 +97,14 @@ void shift::core::terrain::Basic::DeclareParameters() {
                    "select it, and an aerial \"image\" (see "
                    "terrain::MaterialMap); in place of a soil_map; optional",
                    false);
+  DeclareParameter("surface_material", &surface_material_name_,
+                   "the name of a surface material (\"surface_materials\" at "
+                   "the root of the model file) that covers the terrain "
+                   "where its material_map gives none, or the whole terrain "
+                   "without one: the ground the dust and the sound of the "
+                   "tires take; the terrain keeps its own texture and soil; "
+                   "optional",
+                   false);
 }
 
 void shift::core::terrain::Base::Load() {}
@@ -242,6 +250,23 @@ void shift::core::terrain::Basic::Load() {
   if(soil_map_.is_given() && material_map_.is_given()) {
     throw shift::core::Exception(prefix + "give a soil_map or a material_map, "
                                           "not both");
+  }
+  surface_material_ = nullptr;
+  if(!surface_material_name_.empty()) {
+    std::string names;
+    for(const environment::SurfaceMaterial* m :
+        context_->get_surface_materials()) {
+      if(m->get_name() == surface_material_name_) {
+        surface_material_ = m;
+      }
+      names += (names.empty() ? "" : ", ") + m->get_name();
+    }
+    if(!surface_material_) {
+      throw shift::core::Exception(
+        prefix + "surface_material: no surface material named '" +
+        surface_material_name_ + "' (the surface materials: " +
+        (names.empty() ? std::string("none") : names) + ")");
+    }
   }
   if(material_map_.is_given() && !parent_basic_) {
     material_map_.Load(FindFile(material_map_.get_filename()), sae,
@@ -843,14 +868,18 @@ shift::core::terrain::Basic::LocalSoil(double x, double y) const {
 
 const shift::core::environment::SurfaceMaterial*
 shift::core::terrain::Basic::SurfaceMaterialAt(const ksl_vec3_t& point) const {
+  const environment::SurfaceMaterial* fallback =
+    surface_material_
+      ? surface_material_
+      : (parent_basic_ ? parent_basic_->surface_material_ : nullptr);
   const MaterialMap* map = get_material_map();
   if(!frame_ || !map) {
-    return nullptr;
+    return frame_ ? fallback : nullptr;
   }
   double x, y, z;
   ToLocal(point, x, y, z);
   const int index = map->MaterialIndex(x, y);
-  return index >= 0 ? map->get_materials()[size_t(index)] : nullptr;
+  return index >= 0 ? map->get_materials()[size_t(index)] : fallback;
 }
 
 const std::string&

@@ -263,9 +263,11 @@ cuts the liquid as it cuts solids. A pattern behind the water, such as the
 grid on the tank of the example, shows the refraction.
 
 A tire whose contact is in the liquid (within two spacings of a particle,
-or under the still water's level), or on ground whose surface material is
-wet (its name or label says wet or mud), raises no dust (``--dust``), nor
-does soil a body presses down there. Leaving the liquid, a tire
+or under the still water's level), or on wet ground, raises no dust
+(``--dust``), nor does soil a body presses down there. Ground is wet where
+its surface material's ``moisture`` (kg of water per kg of dry soil) is more
+than its clay holds, :math:`w' = 0.0014\,c^2 + 0.17\,c` percent of the clay
+:math:`c` percent :cite:`fecan1999`: the water then binds the fine dust. Leaving the liquid, a tire
 whose wheel a wetness sensor tracks raises the share :math:`1 - w` of its
 dust, :math:`w` the water on its tread (``<wheel>_tread_wetness``); any
 other, leaving the liquid or the wet ground, raises none for the next 10 m it rolls, its dust then rising to the
@@ -273,8 +275,10 @@ full over another 10 m as the tread dries.
 
 On dry ground the air lofts the fine dust a wheel loosens only where the
 friction velocity of the air the vehicle drags over the ground exceeds the
-threshold of the soil :cite:`shao2000` (of a dry soil; moisture beyond
-what its clay holds raises it :cite:`fecan1999`); the soil the tread throws
+threshold of the soil :cite:`shao2000` (Fecan et al. raise it by the factor
+:math:`\sqrt{1 + 1.21 (w - w')^{0.68}}` where the moisture :math:`w` passes
+:math:`w'` :cite:`fecan1999`; there the viewer counts the ground as wet,
+raising none); the soil the tread throws
 knocks more dust loose where it lands, in proportion to its kinetic energy
 :cite:`shao1993,kok2012`. A vehicle crawling out of the water at walking
 pace raises no cloud, only low clods, and its dust rises with its speed, as

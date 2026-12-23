@@ -586,16 +586,19 @@ private:
   void RecordLogSounds(H5::H5File& file, const std::vector<double>& times,
                        const std::vector<double>& states);
 
-  /*! \brief the ground of the active terrains at a point: of its surface
-   * material, soil or texture, the first with a name that tells */
+  /*! \brief the ground of the active terrains at a point: from the keys
+   * of its surface material (silt, clay, bulk_density, loose_depth,
+   * particle_diameter, moisture, color and texture); without a material, a
+   * ground that raises no dust */
   DustGround GroundAt(const ksl_vec3_t& point) const;
   /*! \brief whether point is in a liquid: within two spacings of a
    * particle of an SPH liquid now, or under the level of its still water
    * (SphFluid's still_water), over the liquid's box too. The wet ground by
-   * it is the ground's own (DustGround::wet, its surface material) */
+   * it is the ground's own (DustGround::IsWet, its surface material's
+   * moisture) */
   bool InLiquid(const ksl_vec3_t& point) const;
-  /*! \brief the ground's reflectance in place of its table's where it has
-   * a texture: the texture's mean (linear RGB) times color */
+  /*! \brief the ground's reflectance: the texture's mean (linear RGB)
+   * times color, or color without a texture */
   void SetReflectance(const std::string& texture, const ksl_vec3_t& color,
                       DustGround& ground) const;
 

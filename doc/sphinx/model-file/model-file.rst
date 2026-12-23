@@ -1420,11 +1420,13 @@ loading.
      {"name": "dry_sand", "label": "sand",
       "texture_filename": "qrc:/textures/dry_sand.jpg",
       "normal_map_filename": "qrc:/textures/dry_sand_normal.jpg",
-      "texture_scale": 1.5, "soil": {"name": "dry_sand"}},
+      "texture_scale": 1.5, "soil": {"name": "dry_sand"}, "silt": 0.025,
+      "clay": 0.03, "loose_depth": 0.001, "stones": 0.2},
      {"name": "wet_sand", "label": "sand",
       "texture_filename": "qrc:/textures/dry_sand.jpg",
       "texture_scale": 1.5, "color": [0.6, 0.55, 0.48], "roughness": 0.35,
-      "soil": {"name": "lete_sand"}}],
+      "soil": {"name": "lete_sand"}, "silt": 0.025, "clay": 0.03,
+      "loose_depth": 0.001, "stones": 0.2, "moisture": 0.15}],
    "terrain": [{"type": "basic", "name": "beach", ...,
                 "material_map": {"filename": "beach_materials.tiff",
                                  "x_scale": 0.25, "y_scale": 0.25,
@@ -1434,6 +1436,67 @@ loading.
 
 .. shift-parameters:: shift/core/environment/surface_material.cc
    :function: SurfaceMaterial::DeclareParameters
+
+The ground's properties for the dust the viewer raises and the sound of the
+tires are the material's keys, set explicitly; nothing is taken from the
+material's name, label, texture or soil. A material that sets none of them
+raises no dust and makes no sound of stones.
+
+.. list-table:: Surface material keys of the ground
+   :header-rows: 1
+   :widths: 20 16 12 52
+
+   * - Key
+     - Unit
+     - Default
+     - Meaning
+   * - ``silt``
+     - mass fraction, 0 to 1
+     - 0
+     - finer than 75 micrometres, the :math:`s` of the U.S. EPA's unpaved
+       road dust (AP-42, 13.2.2): 0.083 for gravel and 0.085 for loam and
+       dirt, the means of its samples of quarries' haul roads and of
+       construction sites (AP-42, table 13.2.2-1); 0 raises no dust
+   * - ``clay``
+     - mass fraction, 0 to 1
+     - 0
+     - the water the clay holds before capillary bridges bind the dust,
+       :math:`w' = 0.0014\,c^2 + 0.17\,c` (percent, of :math:`c` percent
+       clay) :cite:`fecan1999`
+   * - ``bulk_density``
+     - kg/m³
+     - 1600
+     - of the loose surface layer as it lies
+   * - ``loose_depth``
+     - m
+     - 0
+     - of the loose layer of soil and stones a tread throws
+   * - ``particle_diameter``
+     - m
+     - 150e-6
+     - median diameter of the erodible particles, of the threshold friction
+       velocity of the wind that lifts them :cite:`shao2000`
+   * - ``moisture``
+     - kg/kg, 0 to 1
+     - 0
+     - water per dry soil by mass (gravimetric): beyond :math:`w'` it raises
+       the threshold :cite:`fecan1999`, and the ground is wet: it raises no
+       dust and wets the treads that roll over it
+   * - ``stones``
+     - share, 0 to 1
+     - 0
+     - of the surface covered by loose stones, whose crunch the sound of the
+       tires plays (``tire_sound``)
+   * - ``color``
+     - linear RGB
+     - [1, 1, 1]
+     - times the mean of the material's texture, or without one of the
+       terrain's, the reflectance of the ground, which colors its dust
+
+A terrain without a ``material_map``, or where its map has no sample, takes
+the surface material its ``surface_material`` names, if any; where the map
+has a sample, the map's material counts. The terrain keeps its own texture
+and soil: ``surface_material`` gives only the ground's properties above.
 
 .. shift-parameters:: shift/core/terrain/material_map.cc
    :function: MaterialMap::DeclareParameters

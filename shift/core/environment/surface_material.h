@@ -24,6 +24,12 @@ sand around them instead of fading into it. The label names what the ground is (
 ...), for the labels a camera gives its pixels. The soil (see
 force_module::Soil, optional) is the soil of the terrain where the material
 lies, for the models that act on soil; where it has none, the terrain's own.
+The dust the viewer raises from the ground (gui::Dust) comes from its silt,
+clay, bulk_density, loose_depth, particle_diameter and moisture, set
+explicitly; nothing is taken from the names: a material that sets no silt
+and no loose_depth raises no dust. The moisture is the ground's water
+content by mass, kg of water per kg of dry soil (gravimetric, 0 to 1, dry by
+default); ground wetter than its clay holds raises none and wets the treads.
 
 JSON (SI units):
 \code
@@ -32,7 +38,8 @@ JSON (SI units):
    "texture_filename": "qrc:/textures/dry_sand.jpg",
    "normal_map_filename": "qrc:/textures/dry_sand_normal.jpg",
    "texture_scale": 2.0, "color": [0.62, 0.55, 0.45], "roughness": 0.45,
-   "soil": {"name": "dry_sand", "cohesion": 2000.0}}
+   "soil": {"name": "dry_sand", "cohesion": 2000.0},
+   "silt": 0.025, "clay": 0.03, "loose_depth": 0.001, "moisture": 0.12}
 ]
 \endcode
 */
@@ -88,6 +95,34 @@ public:
   const force_module::Soil& get_soil() const {
     return soil_;
   }
+  /*! \brief kg of water per kg of dry soil */
+  double get_moisture() const {
+    return moisture_;
+  }
+  /*! \brief share of the surface covered by loose stones */
+  double get_stones() const {
+    return stones_;
+  }
+  /*! \brief mass fraction finer than 75 micrometres */
+  double get_silt() const {
+    return silt_;
+  }
+  /*! \brief mass fraction of clay */
+  double get_clay() const {
+    return clay_;
+  }
+  /*! \brief kg/m^3, of the loose surface layer */
+  double get_bulk_density() const {
+    return bulk_density_;
+  }
+  /*! \brief m, of the loose layer a tread throws */
+  double get_loose_depth() const {
+    return loose_depth_;
+  }
+  /*! \brief m, the median diameter of the erodible particles */
+  double get_particle_diameter() const {
+    return particle_diameter_;
+  }
 
   /*! \brief paths of the images, found by the context (empty if none or
    * not found) */
@@ -128,6 +163,13 @@ private:
   ksl_vec3_t color_ = ksl_vec3(1.0, 1.0, 1.0);
   double roughness_ = 0.9;
   force_module::Soil soil_;
+  double moisture_ = 0.0;
+  double silt_ = 0.0;
+  double clay_ = 0.0;
+  double bulk_density_ = 1600.0;
+  double loose_depth_ = 0.0;
+  double particle_diameter_ = 150e-6;
+  double stones_ = 0.0;
   std::string texture_path_;
   std::string normal_map_path_;
   std::string roughness_map_path_;
