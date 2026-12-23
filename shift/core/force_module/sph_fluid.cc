@@ -770,15 +770,19 @@ void shift::core::force_module::SphFluid::MoveColumns(bool all) {
 }
 
 /*!
-The markers under an SCM terrain's surface are a few layers of a lattice,
-which hold the liquid where it rests on them; they do not stop all of it
-where a body squeezes it against the soil, such as under a wheel that sinks
-into it with its rims bulldozed up on either side (a wheel on a rigid
-terrain presses into its markers, and no liquid is left between them). The
-soil lets no water through, so after each step the particles under the
-surface of a column, the surface its markers lie under, are lifted half a
-spacing above it, their speed into it stopped; those resting on it, about
-half a spacing above it, are not moved.
+A safety net: the soil lets no water through, so after each step the
+particles that went through the soil's markers, deeper than the second, a
+spacing and a half under the deepest surface of their column and the eight
+around it, are lifted half a spacing above their column's surface, their
+speed into it stopped. Those resting on it, or pressed against its markers
+by the liquid's pressure, as over any markers, are not moved, nor those the
+flow throws onto it that pass the top marker for a step, nor those beside the
+wall of a rut, under the wall's column's markers but over the rut's, which
+lifted would fall back and be lifted again step after step. Not where a
+body presses the soil (UpdatePressed): there its markers and the risen ones
+of the soil meet as over a rigid terrain, and a particle lifted between
+them would be pushed back at once, step after step, its pressure on the
+body growing with it.
 */
 void shift::core::force_module::SphFluid::KeepAboveSoil() {
   if(columns_.empty() || !solver_ || !keeps_above_soil_) {
@@ -794,8 +798,10 @@ void shift::core::force_module::SphFluid::KeepAboveSoil() {
       soil.nx = columns.nx;
       soil.ny = columns.ny;
       soil.under_only = true;
+      /* not under a body, whose markers hold the water there */
       for(size_t column = 0; column < columns.count.size(); column++) {
-        if(columns.count[column] > 0 && std::isfinite(columns.z[column])) {
+        if(columns.count[column] > 0 && std::isfinite(columns.z[column]) &&
+           columns.lift[column] == 0.f) {
           soil.columns.push_back(long(column));
           soil.surface.push_back(columns.z[column]);
         }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 #include "shift/config.h"
 #include "shift/core/exception.h"
@@ -82,6 +83,7 @@ struct LiftConstants {
   float spacing;
   float half_spacing;
   float below; // a particle deeper than surface - below is lifted
+  uint32_t dense; // 1: the surfaces are the whole lattice, NaN for none
 };
 
 static const long kBatch = 64; // substeps per submission
@@ -440,22 +442,46 @@ size_t shift::core::sph::GpuSolver::LiftParticles(
     if(r.columns.empty() || !(r.spacing > 0.0)) {
       continue;
     }
-    std::vector<int32_t> columns(r.columns.begin(), r.columns.end());
-    Reserve(lift_columns_, lift_columns_capacity_, columns.size() * 4);
-    Reserve(lift_surfaces_, lift_surfaces_capacity_, r.surface.size() * 4);
-    lift_columns_->Upload(columns.data(), columns.size() * 4);
-    lift_surfaces_->Upload(r.surface.data(), r.surface.size() * 4);
+    /* under the soil (KeepAboveSoil, after each step): the lattice whole,
+    sent again only when it changed */
+    gpu::Buffer* surfaces = nullptr;
+    if(r.under_only) {
+      std::vector<float> lattice(size_t(r.nx) * size_t(r.ny),
+                                 std::numeric_limits<float>::quiet_NaN());
+      for(size_t c = 0; c < r.columns.size(); c++) {
+        lattice[size_t(r.columns[c])] = r.surface[c];
+      }
+      if(!soil_lattice_ || soil_lattice_host_.size() != lattice.size() ||
+         std::memcmp(soil_lattice_host_.data(), lattice.data(),
+                     lattice.size() * 4) != 0) {
+        if(!soil_lattice_ || soil_lattice_host_.size() < lattice.size()) {
+          soil_lattice_ = std::make_unique<gpu::Buffer>(
+            device_, std::max<size_t>(lattice.size() * 4, 16));
+        }
+        soil_lattice_->Upload(lattice.data(), lattice.size() * 4);
+        soil_lattice_host_.swap(lattice);
+      }
+      Reserve(lift_columns_, lift_columns_capacity_, 16);
+      surfaces = soil_lattice_.get();
+    } else {
+      std::vector<int32_t> columns(r.columns.begin(), r.columns.end());
+      Reserve(lift_columns_, lift_columns_capacity_, columns.size() * 4);
+      Reserve(lift_surfaces_, lift_surfaces_capacity_, r.surface.size() * 4);
+      lift_columns_->Upload(columns.data(), columns.size() * 4);
+      lift_surfaces_->Upload(r.surface.data(), r.surface.size() * 4);
+      surfaces = lift_surfaces_.get();
+    }
     const LiftConstants lift{count_,
-                             static_cast<uint32_t>(columns.size()),
+                             static_cast<uint32_t>(r.columns.size()),
                              static_cast<int32_t>(r.nx),
                              static_cast<int32_t>(r.ny),
                              static_cast<float>(r.origin[0]),
                              static_cast<float>(r.origin[1]),
                              static_cast<float>(r.spacing),
                              0.5f * static_cast<float>(r.spacing),
-                             r.under_only
-                               ? 0.f
-                               : 0.5f * static_cast<float>(r.spacing)};
+                             (r.under_only ? -1.5f : 0.5f) *
+                               static_cast<float>(r.spacing),
+                             r.under_only ? 1u : 0u};
     if(!lift_count_) {
       lift_count_ = std::make_unique<gpu::Buffer>(device_, 16);
     }
@@ -463,8 +489,7 @@ size_t shift::core::sph::GpuSolver::LiftParticles(
     lift_count_->Upload(&zero, 4);
     commands_->Dispatch(*lift_,
                         {a_.position.get(), a_.velocity.get(), a_.kind.get(),
-                         lift_columns_.get(), lift_surfaces_.get(),
-                         lift_count_.get()},
+                         lift_columns_.get(), surfaces, lift_count_.get()},
                         &lift, sizeof(lift), Groups(count_));
     commands_->Submit();
     uint32_t lifted = 0;

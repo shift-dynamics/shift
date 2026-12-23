@@ -95,6 +95,10 @@ private:
     lift_surfaces_, lift_count_;
   size_t move_list_capacity_ = 0, lift_columns_capacity_ = 0,
          lift_surfaces_capacity_ = 0;
+  /* the surfaces of the lattice of the lift under the soil, all of it, NaN
+  for none, as last sent */
+  std::unique_ptr<gpu::Buffer> soil_lattice_;
+  std::vector<float> soil_lattice_host_;
 };
 
 } // namespace sph

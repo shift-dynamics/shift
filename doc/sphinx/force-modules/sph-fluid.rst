@@ -185,9 +185,12 @@ of a node of the SCM terrain in contact) rise half a spacing, the top one
 at the surface, and the body's markers meet them as they meet a rigid
 terrain's; they go back down when the body leaves. The water rests a
 spacing above the top marker, as everywhere. As a safety net, after each
-step any particle under the surface of an SCM column is lifted to half a
-spacing above it, its speed into the surface stopped, in one more pass on
-the GPU; the particles resting on the surface are not moved. The output
+step any particle that went through the markers of an SCM column no body
+presses, deeper than the second, a spacing and a half under the deepest
+surface of that column and the eight around it (so not beside the wall of
+a rut), is lifted to half a spacing above it, its speed into the surface stopped, in one more pass on
+the GPU; the particles resting on the surface, pressed against its markers
+by the liquid's pressure or thrown onto it by the flow, are not moved. The output
 ``soil_lifts`` counts the particles so lifted since the start, none where
 the markers hold the water, and ``lost_particles`` those out of the
 liquid's domain.

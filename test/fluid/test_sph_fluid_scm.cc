@@ -380,9 +380,12 @@ TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheSoil) {
   state.AddLiquidBox({0.0, 0.0, -0.02}, {0.02, 0.02, 0.0}, 0, water,
                      settings);
   ASSERT_EQ(state.size(), 8u);
-  /* the soil's surface at 0: two particles under it, the rest above */
-  state.position[0][2] = 0.003f;
-  state.position[1][2] = 0.0004f;
+  /* the soil's surface at 0, its top markers half a spacing under it, the
+  second a spacing and a half: two particles through the second, one
+  between the top and the second, the rest above */
+  state.position[0][2] = 0.018f;
+  state.position[1][2] = 0.0155f;
+  state.position[2][2] = 0.012f;
   shift::core::sph::RaisedColumns soil;
   soil.origin = {0.0, 0.0};
   soil.spacing = s;
@@ -419,6 +422,66 @@ TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheSoil) {
     const long m = lifted.Find(on_gpu.id[k]);
     ASSERT_GE(m, 0);
     EXPECT_EQ(on_gpu.position[k][2], lifted.position[size_t(m)][2]);
+  }
+}
+
+/* beside a rut's wall a particle is lifted only if it is under the deepest
+surface of its column and the eight around it: the right columns are the
+rut, a spacing lower (z down) than the left; a particle in the middle
+column, under its second markers but over the rut's, stays; one under the
+left column's second markers, by columns no lower, and one under the rut's
+are lifted, on the CPU and the GPU alike */
+TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheDeepestSurfaceAround) {
+  const float s = 0.01f;
+  shift::core::sph::Material water;
+  water.fluid = true;
+  water.density = 1000.0f;
+  water.viscosity = 0.001f;
+  shift::core::sph::Settings settings;
+  settings.spacing = s;
+  settings.sound_speed = 10.0f;
+  shift::core::sph::State state;
+  state.AddLiquidBox({0.0, 0.0, -0.02}, {0.03, 0.02, 0.0}, 0, water,
+                     settings);
+  ASSERT_EQ(state.size(), 12u);
+  /* the second markers a spacing and a half under the surface */
+  state.position[0] = {0.005f, 0.005f, 0.018f, state.position[0][3]};
+  state.position[1] = {0.015f, 0.005f, 0.018f, state.position[1][3]};
+  state.position[2] = {0.025f, 0.005f, 0.028f, state.position[2][3]};
+  shift::core::sph::RaisedColumns soil;
+  soil.origin = {0.0, 0.0};
+  soil.spacing = s;
+  soil.nx = 3;
+  soil.ny = 2;
+  soil.columns = {0, 1, 2, 3, 4, 5};
+  soil.surface = {0.f, 0.f, s, 0.f, 0.f, s};
+  soil.under_only = true;
+  shift::core::sph::State lifted = state;
+  EXPECT_EQ(lifted.LiftParticles({soil}), 2u);
+  EXPECT_FLOAT_EQ(lifted.position[0][2], -0.5f * s);
+  EXPECT_FLOAT_EQ(lifted.position[1][2], 0.018f);
+  EXPECT_FLOAT_EQ(lifted.position[2][2], 0.5f * s);
+  if(!shift::core::gpu::Device::is_built()) {
+    return;
+  }
+  std::unique_ptr<shift::core::gpu::Device> device;
+  try {
+    device = std::make_unique<shift::core::gpu::Device>();
+  } catch(const shift::core::Exception& e) {
+    if(shift::test::Options::is_gpu_required()) {
+      ADD_FAILURE() << e.what();
+    }
+    return;
+  }
+  shift::core::sph::GpuSolver gpu(*device, settings, {water}, state);
+  EXPECT_EQ(gpu.LiftParticles({soil}), 2u);
+  shift::core::sph::State on_gpu;
+  gpu.GetState(on_gpu);
+  ASSERT_EQ(on_gpu.size(), state.size());
+  for(size_t k = 0; k < on_gpu.size(); k++) {
+    const long m = lifted.Find(on_gpu.id[k]);
+    ASSERT_GE(m, 0);
+    EXPECT_FLOAT_EQ(on_gpu.position[k][2], lifted.position[size_t(m)][2]);
   }
 }
 
