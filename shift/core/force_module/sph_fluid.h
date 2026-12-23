@@ -282,8 +282,10 @@ public:
     return soil_lifts_;
   }
   /*! \brief whether the particles that went under an SCM terrain's
-   * surface are lifted out after each step (KeepAboveSoil), true by
-   * default; false to see what the markers alone hold */
+   * markers are lifted out after each step (KeepAboveSoil); false by
+   * default: the markers hold the liquid, and a particle lifted out of the
+   * soil where water went in falls back in with that water, to be lifted
+   * again step after step */
   void set_keeps_above_soil(bool keeps) {
     keeps_above_soil_ = keeps;
   }
@@ -422,7 +424,7 @@ private:
   bool has_domain_ = false;
   size_t lost_particles_ = 0; //!< get_lost_particles
   size_t soil_lifts_ = 0;     //!< get_soil_lifts
-  bool keeps_above_soil_ = true;
+  bool keeps_above_soil_ = false;
   /* the outputs of get_lost_particles and get_soil_lifts */
   double lost_output_ = 0.0, soil_lifts_output_ = 0.0;
   std::vector<SurfaceColumns> columns_;

@@ -184,15 +184,12 @@ column a body presses (one within half a node's and half a lattice's spacing
 of a node of the SCM terrain in contact) rise half a spacing, the top one
 at the surface, and the body's markers meet them as they meet a rigid
 terrain's; they go back down when the body leaves. The water rests a
-spacing above the top marker, as everywhere. As a safety net, after each
-step any particle that went through all the markers of an SCM column no
-body presses, deeper than the deepest marker of that column and the eight
-around it (so not beside the wall of a rut), is lifted to half a spacing above it, its speed into the surface stopped, in one more pass on
-the GPU; the particles resting on the surface, pressed against its markers
-by the liquid's pressure or thrown onto it by the flow, are not moved. The output
-``soil_lifts`` counts the particles so lifted since the start, none where
-the markers hold the water, and ``lost_particles`` those out of the
-liquid's domain.
+spacing above the top marker, as everywhere. No particle is moved out of
+the soil: one lifted where water went through its markers falls back in
+with that water, to be lifted again step after step. The output ``lost_particles`` counts the particles out of
+the liquid's domain, and ``soil_lifts`` stays 0 (SphFluid::KeepAboveSoil,
+a lift of the particles through all the markers of a column no body
+presses, is for tests: ``set_keeps_above_soil``).
 
 The liquid's domain is the box of the terrains' fixed markers, a spacing
 beyond them, with no bound above. A particle out of it, such as one that
