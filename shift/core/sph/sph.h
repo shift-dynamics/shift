@@ -155,16 +155,16 @@ struct RaisedColumns {
    * each */
   std::vector<long> columns;
   std::vector<float> surface;
-  /*! lift only the particles among the markers under the surface, deeper
-   * than the second one, a spacing and a half under z_s, rather than those
-   * deeper than half a spacing above it: to keep the particles out of a
-   * surface that does not let them through, without moving those that rest
-   * on it or that the liquid's pressure presses against its markers, as
-   * over any markers, such as a particle the flow throws onto the bed that
-   * passes the top one for a step. The surface is then the deepest of its own column's and the
-   * eight around it, given ones: a particle beside a rut's wall, above the
-   * floor of the rut next to it, is not in the soil; lifted to the top of
-   * the wall, it would fall back, to be lifted again step after step */
+  /*! with under_only, the z of the deepest marker of each column */
+  std::vector<float> bottom;
+  /*! lift only the particles that went through all the markers under the
+   * surface, deeper than the deepest of its own column and the eight around
+   * it (bottom), rather than those deeper than half a spacing above z_s: to
+   * keep the particles out of a surface that does not let them through,
+   * without moving those that rest on it, that the liquid's pressure
+   * presses into its markers or that the flow throws into them, as over
+   * any markers, or those beside a rut's wall, above the markers of the rut
+   * next to it */
   bool under_only = false;
 };
 
@@ -236,8 +236,8 @@ struct State {
                    const std::vector<RaisedColumns>& raised);
   /*! \brief lift the particles in the columns of raised out of them: a
    * particle deeper than half a spacing above the surface z_s of its
-   * column (z down), or with RaisedColumns::under_only deeper than a spacing
-   * and a half under it (the deepest z_s around, RaisedColumns), to
+   * column (z down), or with RaisedColumns::under_only deeper than the
+   * deepest markers around (RaisedColumns::bottom), to
    * half a spacing above it, its speed into the surface stopped */
   /*! \return the number of particles lifted */
   size_t LiftParticles(const std::vector<RaisedColumns>& raised);

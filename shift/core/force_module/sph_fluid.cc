@@ -771,14 +771,13 @@ void shift::core::force_module::SphFluid::MoveColumns(bool all) {
 
 /*!
 A safety net: the soil lets no water through, so after each step the
-particles that went through the soil's markers, deeper than the second, a
-spacing and a half under the deepest surface of their column and the eight
-around it, are lifted half a spacing above their column's surface, their
-speed into it stopped. Those resting on it, or pressed against its markers
-by the liquid's pressure, as over any markers, are not moved, nor those the
-flow throws onto it that pass the top marker for a step, nor those beside the
-wall of a rut, under the wall's column's markers but over the rut's, which
-lifted would fall back and be lifted again step after step. Not where a
+particles that went through all the soil's markers, deeper than the
+deepest marker of their column and the eight around it, are lifted half a
+spacing above their column's surface, their speed into it stopped. Those
+resting on it, pressed into its markers by the liquid's pressure or thrown
+into them by the flow, as over any markers, are not moved: lifting them
+would add to the liquid a momentum it does not have. Nor are those beside
+the wall of a rut, under the wall's column's markers but over the rut's. Not where a
 body presses the soil (UpdatePressed): there its markers and the risen ones
 of the soil meet as over a rigid terrain, and a particle lifted between
 them would be pushed back at once, step after step, its pressure on the
@@ -804,6 +803,9 @@ void shift::core::force_module::SphFluid::KeepAboveSoil() {
            columns.lift[column] == 0.f) {
           soil.columns.push_back(long(column));
           soil.surface.push_back(columns.z[column]);
+          soil.bottom.push_back(
+            columns.z[column] +
+            (float(columns.count[column]) - 0.5f) * float(spacing_));
         }
       }
     }

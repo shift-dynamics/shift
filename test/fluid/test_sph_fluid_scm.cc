@@ -380,11 +380,11 @@ TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheSoil) {
   state.AddLiquidBox({0.0, 0.0, -0.02}, {0.02, 0.02, 0.0}, 0, water,
                      settings);
   ASSERT_EQ(state.size(), 8u);
-  /* the soil's surface at 0, its top markers half a spacing under it, the
-  second a spacing and a half: two particles through the second, one
-  between the top and the second, the rest above */
-  state.position[0][2] = 0.018f;
-  state.position[1][2] = 0.0155f;
+  /* the soil's surface at 0, its three markers from half a spacing under
+  it to two and a half: two particles through them all, one among them,
+  pressed past the top one, the rest above */
+  state.position[0][2] = 0.03f;
+  state.position[1][2] = 0.0255f;
   state.position[2][2] = 0.012f;
   shift::core::sph::RaisedColumns soil;
   soil.origin = {0.0, 0.0};
@@ -393,6 +393,7 @@ TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheSoil) {
   soil.ny = 2;
   soil.columns = {0, 1, 2, 3};
   soil.surface = {0.f, 0.f, 0.f, 0.f};
+  soil.bottom = {2.5f * s, 2.5f * s, 2.5f * s, 2.5f * s};
   soil.under_only = true;
   shift::core::sph::State lifted = state;
   lifted.LiftParticles({soil});
@@ -426,11 +427,11 @@ TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheSoil) {
 }
 
 /* beside a rut's wall a particle is lifted only if it is under the deepest
-surface of its column and the eight around it: the right columns are the
-rut, a spacing lower (z down) than the left; a particle in the middle
-column, under its second markers but over the rut's, stays; one under the
-left column's second markers, by columns no lower, and one under the rut's
-are lifted, on the CPU and the GPU alike */
+markers of its column and the eight around it: the right columns are the
+rut, a spacing lower (z down) than the left, each with three markers; a
+particle in the middle column, under its markers but over the rut's, stays;
+one under the left column's markers, by columns no lower, and one under the
+rut's are lifted, on the CPU and the GPU alike */
 TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheDeepestSurfaceAround) {
   const float s = 0.01f;
   shift::core::sph::Material water;
@@ -444,10 +445,10 @@ TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheDeepestSurfaceAround) {
   state.AddLiquidBox({0.0, 0.0, -0.02}, {0.03, 0.02, 0.0}, 0, water,
                      settings);
   ASSERT_EQ(state.size(), 12u);
-  /* the second markers a spacing and a half under the surface */
-  state.position[0] = {0.005f, 0.005f, 0.018f, state.position[0][3]};
-  state.position[1] = {0.015f, 0.005f, 0.018f, state.position[1][3]};
-  state.position[2] = {0.025f, 0.005f, 0.028f, state.position[2][3]};
+  /* the deepest markers two and a half spacings under the surface */
+  state.position[0] = {0.005f, 0.005f, 0.028f, state.position[0][3]};
+  state.position[1] = {0.015f, 0.005f, 0.028f, state.position[1][3]};
+  state.position[2] = {0.025f, 0.005f, 0.038f, state.position[2][3]};
   shift::core::sph::RaisedColumns soil;
   soil.origin = {0.0, 0.0};
   soil.spacing = s;
@@ -455,11 +456,12 @@ TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheDeepestSurfaceAround) {
   soil.ny = 2;
   soil.columns = {0, 1, 2, 3, 4, 5};
   soil.surface = {0.f, 0.f, s, 0.f, 0.f, s};
+  soil.bottom = {2.5f * s, 2.5f * s, 3.5f * s, 2.5f * s, 2.5f * s, 3.5f * s};
   soil.under_only = true;
   shift::core::sph::State lifted = state;
   EXPECT_EQ(lifted.LiftParticles({soil}), 2u);
   EXPECT_FLOAT_EQ(lifted.position[0][2], -0.5f * s);
-  EXPECT_FLOAT_EQ(lifted.position[1][2], 0.018f);
+  EXPECT_FLOAT_EQ(lifted.position[1][2], 0.028f);
   EXPECT_FLOAT_EQ(lifted.position[2][2], 0.5f * s);
   if(!shift::core::gpu::Device::is_built()) {
     return;

@@ -82,8 +82,8 @@ struct LiftConstants {
   float y0;
   float spacing;
   float half_spacing;
-  float below; // a particle deeper than surface - below is lifted
-  uint32_t dense; // 1: the surfaces are the whole lattice, NaN for none
+  uint32_t dense; // 1: a surface and a deepest marker for each column of
+                  // the lattice, NaN for none
 };
 
 static const long kBatch = 64; // substeps per submission
@@ -446,10 +446,12 @@ size_t shift::core::sph::GpuSolver::LiftParticles(
     sent again only when it changed */
     gpu::Buffer* surfaces = nullptr;
     if(r.under_only) {
-      std::vector<float> lattice(size_t(r.nx) * size_t(r.ny),
+      /* a surface and the deepest marker of each column */
+      std::vector<float> lattice(2 * size_t(r.nx) * size_t(r.ny),
                                  std::numeric_limits<float>::quiet_NaN());
-      for(size_t c = 0; c < r.columns.size(); c++) {
-        lattice[size_t(r.columns[c])] = r.surface[c];
+      for(size_t c = 0; c < r.columns.size() && c < r.bottom.size(); c++) {
+        lattice[2 * size_t(r.columns[c])] = r.surface[c];
+        lattice[2 * size_t(r.columns[c]) + 1] = r.bottom[c];
       }
       if(!soil_lattice_ || soil_lattice_host_.size() != lattice.size() ||
          std::memcmp(soil_lattice_host_.data(), lattice.data(),
@@ -479,8 +481,6 @@ size_t shift::core::sph::GpuSolver::LiftParticles(
                              static_cast<float>(r.origin[1]),
                              static_cast<float>(r.spacing),
                              0.5f * static_cast<float>(r.spacing),
-                             (r.under_only ? -1.5f : 0.5f) *
-                               static_cast<float>(r.spacing),
                              r.under_only ? 1u : 0u};
     if(!lift_count_) {
       lift_count_ = std::make_unique<gpu::Buffer>(device_, 16);

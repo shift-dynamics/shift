@@ -4,13 +4,13 @@ layout(local_size_x = 128) in;
 
 // The particles in the columns of a lattice whose surface rose
 // (sph::RaisedColumns, State::LiftParticles): a particle in such a column
-// deeper than below above the surface (z down: half a spacing, or minus a
-// spacing and a half to lift only those among the markers under it, deeper
-// than the second one, the surface then the deepest of its own column and
-// the eight around it) is lifted to half a spacing above its own column's,
-// its speed into the surface stopped. The columns are in
-// increasing order, found by bisection, or with dense the surfaces are of
-// the whole lattice, NaN where there is none
+// deeper than half a spacing above the surface (z down) is lifted to half a
+// spacing above it, its speed into the surface stopped. The columns are in
+// increasing order, found by bisection. With dense (under the soil,
+// RaisedColumns::under_only) surfaces is the whole lattice, a surface and
+// the z of the deepest marker for each column, NaN where there is none, and
+// only a particle deeper than the deepest markers of its own column and the
+// eight around it is lifted
 
 layout(std430, binding = 0) buffer Position { vec4 position[]; };
 layout(std430, binding = 1) buffer Velocity { vec4 velocity[]; };
@@ -29,8 +29,7 @@ layout(push_constant) uniform Constants {
   float y0;
   float spacing;
   float half_spacing;
-  float below;
-  uint dense;   // 1: surfaces is the whole lattice, NaN for none
+  uint dense;   // 1: surfaces is the whole lattice, two for each column
 };
 
 const uint kMarker = 0x80000000u;
@@ -38,7 +37,7 @@ const uint kMarker = 0x80000000u;
 // the index in surfaces of column, -1 if it has none
 int Find(int column) {
   if(dense != 0u) {
-    return isnan(surfaces[column]) ? -1 : column;
+    return isnan(surfaces[2 * column]) ? -1 : column;
   }
   int lo = 0;
   int hi = int(raised);
@@ -68,26 +67,32 @@ void main() {
   if(own < 0) {
     return;
   }
-  float surface = surfaces[own];
-  const float top = surface - half_spacing;
-  if(below < 0.0) {
-    // the deepest surface of its own column and the eight around it
-    // (State::LiftParticles): beside a rut's wall, above the floor of the
-    // rut next to it, a particle is not in the soil
-    for(int dv = -1; dv <= 1; dv++) {
-      for(int du = -1; du <= 1; du++) {
-        const int cu = int(u) + du, cv = int(v) + dv;
-        if(cu < 0 || cv < 0 || cu >= nx || cv >= ny) {
-          continue;
-        }
-        const int k = Find(cv * nx + cu);
-        if(k >= 0) {
-          surface = max(surface, surfaces[k]);
-        }
+  if(dense == 0u) {
+    const float top = surfaces[own] - half_spacing;
+    if(p.z > top) {
+      position[i].z = top;
+      velocity[i].z = min(velocity[i].z, 0.0);
+      atomicAdd(lifted, 1u);
+    }
+    return;
+  }
+  const float top = surfaces[2 * own] - half_spacing;
+  // through the deepest markers of its own column and the eight around it
+  // (State::LiftParticles)
+  float deepest = surfaces[2 * own + 1];
+  for(int dv = -1; dv <= 1; dv++) {
+    for(int du = -1; du <= 1; du++) {
+      const int cu = int(u) + du, cv = int(v) + dv;
+      if(cu < 0 || cv < 0 || cu >= nx || cv >= ny) {
+        continue;
+      }
+      const int k = Find(cv * nx + cu);
+      if(k >= 0) {
+        deepest = max(deepest, surfaces[2 * k + 1]);
       }
     }
   }
-  if(p.z > surface - below) {
+  if(p.z > deepest) {
     position[i].z = top;
     velocity[i].z = min(velocity[i].z, 0.0);
     atomicAdd(lifted, 1u);

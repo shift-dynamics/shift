@@ -240,8 +240,15 @@ size_t shift::core::sph::State::LiftParticles(
     }
     std::vector<float> lattice(size_t(r.nx) * size_t(r.ny),
                                std::numeric_limits<float>::quiet_NaN());
+    std::vector<float> bottoms;
     for(size_t c = 0; c < r.columns.size(); c++) {
       lattice[size_t(r.columns[c])] = r.surface[c];
+    }
+    if(r.under_only) {
+      bottoms.assign(lattice.size(), std::numeric_limits<float>::quiet_NaN());
+      for(size_t c = 0; c < r.columns.size() && c < r.bottom.size(); c++) {
+        bottoms[size_t(r.columns[c])] = r.bottom[c];
+      }
     }
     /* as sph_lift.comp computes it, in float */
     const float x0 = float(r.origin[0]), y0 = float(r.origin[1]);
@@ -262,11 +269,12 @@ size_t shift::core::sph::State::LiftParticles(
         continue;
       }
       const float top = surface - half;
+      float deepest = top;
       if(r.under_only) {
-        /* the deepest surface of its own column and the eight around it: a
-        particle beside a rut's wall, above the floor of the rut next to it,
-        is not in the soil, though under the wall's column's markers, and
-        would be lifted up the wall step after step, only to fall back */
+        /* through the deepest markers of its own column and the eight
+        around it: beside a rut's wall, over the markers of the rut next to
+        it, a particle is not in the soil, though under the wall's */
+        deepest = -std::numeric_limits<float>::infinity();
         const long iu = long(u), iv = long(v);
         for(long dv = -1; dv <= 1; dv++) {
           for(long du = -1; du <= 1; du++) {
@@ -274,14 +282,17 @@ size_t shift::core::sph::State::LiftParticles(
             if(cu < 0 || cv < 0 || cu >= long(r.nx) || cv >= long(r.ny)) {
               continue;
             }
-            const float s = lattice[size_t(cv) * size_t(r.nx) + size_t(cu)];
-            if(!std::isnan(s)) {
-              surface = std::max(surface, s);
+            const float b = bottoms[size_t(cv) * size_t(r.nx) + size_t(cu)];
+            if(!std::isnan(b)) {
+              deepest = std::max(deepest, b);
             }
           }
         }
+        if(!std::isfinite(deepest)) {
+          continue;
+        }
       }
-      if(p[2] > (r.under_only ? surface + 3.f * half : top)) {
+      if(p[2] > deepest) {
         p[2] = top;
         velocity[k][2] = std::min(velocity[k][2], 0.f);
         lifted++;
