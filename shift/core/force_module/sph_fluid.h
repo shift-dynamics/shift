@@ -11,6 +11,7 @@
 #include "shift/core/force_module/base.h"
 #include "shift/core/parameter/array.h"
 #include "shift/core/sph/sph.h"
+#include "shift/core/sph/still_waves.h"
 
 namespace shift {
 namespace core {
@@ -127,6 +128,8 @@ public:
   double level = 0.0;
   std::vector<double> x;
   std::vector<double> y;
+  /*! the waves of the liquid's surface carried out across it */
+  shift::core::sph::StillWaves waves;
 
 protected:
   virtual void DeclareParameters() override;
@@ -258,6 +261,10 @@ public:
    * water surrounds, and the width of its absorbing zone (m); false
    * without terrains */
   bool get_terrain_box(std::array<double, 4>& box, double& absorbing) const;
+  /*! \brief the waves on the still water (still_water's waves), their
+   * grid set up on the first call after the terrains have connected;
+   * nullptr without still water, terrains or with the waves off */
+  shift::core::sph::StillWaves* get_still_waves();
 
   /*! \brief the domain of the liquid: x0, x1, y0, y1 and the deepest z
    * (z down), the box of the terrains' fixed markers (under their surfaces
@@ -382,6 +389,9 @@ private:
    * once, if all. The columns still short of their places after it stay
    * pending */
   void MoveColumns(bool all, double duration);
+  /*! \brief the waves on the still water to the time t of an accepted
+   * step, driven by the liquid's surface now (sph_fluid_waves.cc) */
+  void AdvanceWaves(double t);
 
   /*! \brief the columns of markers of a terrain of terrain over which SCM
    * terrains lie (sph::AddSurfaceMarkers' columns), whose markers follow
@@ -460,6 +470,7 @@ private:
   std::vector<uint8_t> pending_flags_; //!< per column of each, pending
   std::vector<size_t> pending_offsets_; //!< of each in pending_flags_
   bool bounded_ = false; //!< whether Bound has run since Connect
+  bool waves_set_up_ = false; //!< the still water's waves, since Connect
   std::vector<std::vector<double>> absorption_;
   /* the device outlives the solver on it, which is destroyed first */
   std::shared_ptr<shift::core::gpu::Device> device_ptr_;

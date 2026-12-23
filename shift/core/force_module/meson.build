@@ -10,6 +10,7 @@ core_src += files(
   'contact.cc',
   'dem.cc',
   'sph_fluid.cc',
+  'sph_fluid_waves.cc',
   'electric_motor.cc',
   'gear_mesh.cc',
   'gear_teeth.cc',
