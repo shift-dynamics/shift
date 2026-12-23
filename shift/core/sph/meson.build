@@ -9,8 +9,10 @@ core_src += files(
 # the compute shaders of the SPH soil, compiled to SPIR-V as C initializers
 # (shift/core/sph/<name>.comp.inc)
 if gpu_found
-  foreach name : ['sph_bodies', 'sph_cell_sort', 'sph_count', 'sph_gather', 'sph_markers',
-                  'sph_momentum', 'sph_rates', 'sph_scatter']
+  foreach name : ['sph_bodies', 'sph_cell_sort', 'sph_count', 'sph_gather',
+                  'sph_lift', 'sph_marker_targets', 'sph_markers',
+                  'sph_momentum', 'sph_move_markers', 'sph_rates',
+                  'sph_scatter']
     core_src += custom_target(
       name + '_spirv',
       input: 'shaders' / name + '.comp',

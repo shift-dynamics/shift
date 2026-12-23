@@ -1,6 +1,7 @@
 #include "shift/core/sph/gpu_solver.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 #include "shift/config.h"
@@ -35,6 +36,15 @@ static const uint32_t kMomentum[] =
 static const uint32_t kBodies[] =
 #include "shift/core/sph/sph_bodies.comp.inc"
   ;
+static const uint32_t kMarkerTargets[] =
+#include "shift/core/sph/sph_marker_targets.comp.inc"
+  ;
+static const uint32_t kMoveMarkers[] =
+#include "shift/core/sph/sph_move_markers.comp.inc"
+  ;
+static const uint32_t kLift[] =
+#include "shift/core/sph/sph_lift.comp.inc"
+  ;
 #endif
 
 /* the push constants of the shaders (sph_common.glsl) */
@@ -51,6 +61,26 @@ struct SphConstants {
   uint32_t bodies[4]; // first body marker, body markers, bodies, substep
   float absorbing_box[4]; // x0, x1, y0, y1
   float absorbing[4];     // width, greatest rate
+};
+
+/* the push constants of sph_marker_targets.comp and sph_move_markers.comp */
+struct MoveConstants {
+  uint32_t count;
+  uint32_t first;
+  uint32_t range;
+  uint32_t stamp;
+};
+
+/* the push constants of sph_lift.comp */
+struct LiftConstants {
+  uint32_t count;
+  uint32_t raised;
+  int32_t nx;
+  int32_t ny;
+  float x0;
+  float y0;
+  float spacing;
+  float half_spacing;
 };
 
 static const long kBatch = 64; // substeps per submission
@@ -150,7 +180,26 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
     offsets.push_back(6 * body_markers_);
     segment_sum_ = std::make_unique<gpu::SegmentSum>(device, offsets);
   }
+  /* the fixed markers' ids, for MoveMarkers */
+  uint32_t lowest = UINT32_MAX, highest = 0;
+  for(size_t k = 0; k < state.size(); k++) {
+    if(state.kind[k] == State::kMarker) {
+      lowest = std::min(lowest, state.id[k]);
+      highest = std::max(highest, state.id[k]);
+    }
+  }
+  first_fixed_ = lowest == UINT32_MAX ? 0 : lowest;
+  fixed_range_ = lowest == UINT32_MAX ? 0 : highest - lowest + 1;
+  marker_targets_ = std::make_unique<gpu::Kernel>(
+    device, kMarkerTargets, sizeof(kMarkerTargets), 2, sizeof(MoveConstants));
+  move_markers_ = std::make_unique<gpu::Kernel>(
+    device, kMoveMarkers, sizeof(kMoveMarkers), 5, sizeof(MoveConstants));
+  lift_ = std::make_unique<gpu::Kernel>(device, kLift, sizeof(kLift), 5,
+                                        sizeof(LiftConstants));
+  targets_ = std::make_unique<gpu::Buffer>(
+    device, std::max<size_t>(1, fixed_range_) * 16);
   commands_ = std::make_unique<gpu::Commands>(device);
+  commands_->Fill(*targets_, 0u); // stamp 0: none, the first move's is 1
   ClearImpulses();
 #endif
 }
@@ -332,40 +381,76 @@ void shift::core::sph::GpuSolver::RemoveParticles(
   a_.kind->Upload(state.kind.data(), n * 4);
 }
 
-/*!
-Only the positions, ids and kinds are read, and the positions written back
-(and the velocities, where columns rose): a few bytes a particle, at the
-steps a terrain's surface changes.
-*/
+void shift::core::sph::GpuSolver::Reserve(
+  std::unique_ptr<gpu::Buffer>& buffer, size_t& capacity, size_t bytes) {
+  bytes = std::max<size_t>(bytes, 16);
+  if(!buffer || capacity < bytes) {
+    capacity = std::max(bytes, 2 * capacity);
+    buffer = std::make_unique<gpu::Buffer>(device_, capacity);
+  }
+}
+
 void shift::core::sph::GpuSolver::MoveMarkers(
   const std::vector<uint32_t>& ids,
   const std::vector<std::array<float, 3>>& positions,
   const std::vector<RaisedColumns>& raised) {
+  if(ids.size() != positions.size()) {
+    throw shift::core::Exception("SPH: a position for each marker to move");
+  }
   if(ids.empty()) {
     return;
   }
-  bool lifting = false;
+  /* the bits of the position and the index in the table, as words */
+  std::vector<uint32_t> list(4 * ids.size());
+  for(size_t k = 0; k < ids.size(); k++) {
+    const uint32_t index = ids[k] - first_fixed_;
+    if(ids[k] < first_fixed_ || index >= fixed_range_) {
+      throw shift::core::Exception("SPH: only a fixed marker can be moved");
+    }
+    std::memcpy(&list[4 * k], positions[k].data(), 12);
+    list[4 * k + 3] = index;
+  }
+  /* the stamps of the table's entries tell this move's from older ones */
+  if(++move_stamp_ == 0) {
+    commands_->Fill(*targets_, 0u);
+    move_stamp_ = 1;
+  }
+  Reserve(move_list_, move_list_capacity_, list.size() * 4);
+  move_list_->Upload(list.data(), list.size() * 4);
+  MoveConstants move{static_cast<uint32_t>(ids.size()), first_fixed_,
+                     fixed_range_, move_stamp_};
+  commands_->Dispatch(*marker_targets_, {move_list_.get(), targets_.get()},
+                      &move, sizeof(move),
+                      Groups(static_cast<uint32_t>(ids.size())));
+  move.count = count_;
+  commands_->Dispatch(*move_markers_,
+                      {a_.position.get(), a_.velocity.get(), a_.id.get(),
+                       a_.kind.get(), targets_.get()},
+                      &move, sizeof(move), Groups(count_));
+  commands_->Submit();
+  /* the particles in the columns that rose, a set at a time */
   for(const RaisedColumns& r : raised) {
-    lifting = lifting || !r.columns.empty();
-  }
-  const size_t n = count_;
-  State state;
-  state.position.resize(n);
-  state.velocity.assign(n, {0.f, 0.f, 0.f, 0.f});
-  state.id.resize(n);
-  state.kind.resize(n);
-  state.density.resize(n);
-  state.stress.resize(n);
-  a_.position->Download(state.position.data(), n * 16);
-  a_.id->Download(state.id.data(), n * 4);
-  a_.kind->Download(state.kind.data(), n * 4);
-  if(lifting) {
-    a_.velocity->Download(state.velocity.data(), n * 16);
-  }
-  state.MoveMarkers(ids, positions, raised);
-  a_.position->Upload(state.position.data(), n * 16);
-  if(lifting) {
-    a_.velocity->Upload(state.velocity.data(), n * 16);
+    if(r.columns.empty() || !(r.spacing > 0.0)) {
+      continue;
+    }
+    std::vector<int32_t> columns(r.columns.begin(), r.columns.end());
+    Reserve(lift_columns_, lift_columns_capacity_, columns.size() * 4);
+    Reserve(lift_surfaces_, lift_surfaces_capacity_, r.surface.size() * 4);
+    lift_columns_->Upload(columns.data(), columns.size() * 4);
+    lift_surfaces_->Upload(r.surface.data(), r.surface.size() * 4);
+    const LiftConstants lift{count_,
+                             static_cast<uint32_t>(columns.size()),
+                             static_cast<int32_t>(r.nx),
+                             static_cast<int32_t>(r.ny),
+                             static_cast<float>(r.origin[0]),
+                             static_cast<float>(r.origin[1]),
+                             static_cast<float>(r.spacing),
+                             0.5f * static_cast<float>(r.spacing)};
+    commands_->Dispatch(*lift_,
+                        {a_.position.get(), a_.velocity.get(), a_.kind.get(),
+                         lift_columns_.get(), lift_surfaces_.get()},
+                        &lift, sizeof(lift), Groups(count_));
+    commands_->Submit();
   }
 }
 

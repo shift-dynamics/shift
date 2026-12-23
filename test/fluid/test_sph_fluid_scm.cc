@@ -8,6 +8,7 @@ water goes under the deformed surface. */
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -16,9 +17,15 @@ water goes under the deformed surface. */
 #include <gtest/gtest.h>
 
 #include "shift/core/context.h"
+#include "shift/core/exception.h"
 #include "shift/core/force_module/sph_fluid.h"
+#include "shift/core/gpu/device.h"
+#include "shift/core/sph/cpu_solver.h"
+#include "shift/core/sph/gpu_solver.h"
+#include "shift/core/sph/surface_markers.h"
 #include "shift/core/terrain/base.h"
 #include "shift/core/terrain/scm.h"
+#include "test/options.h"
 
 namespace shift {
 namespace test {
@@ -177,6 +184,105 @@ TEST_F(SphFluidScmTest, MarkersFollowTheRut) {
   EXPECT_GE(moved, 100u);
   EXPECT_EQ(count, particles);
   EXPECT_EQ(under, 0u);
+}
+
+/* the GPU moves the fixed markers and lifts the particles out of raised
+columns as the CPU does (State::MoveMarkers, the reference): water over a
+floor of markers, the particles stepped on the GPU so that they are in the
+order of its sort, then a move of the markers of some columns down and of
+others up, with their particles lifted; the same move of the same particles
+on the CPU gives the same positions and velocities, bit for bit */
+TEST_F(SphFluidScmTest, GpuMovesMarkersAsTheCpu) {
+  if(!shift::core::gpu::Device::is_built()) {
+    GTEST_SKIP() << "no GPU device";
+  }
+  std::unique_ptr<shift::core::gpu::Device> device;
+  try {
+    device = std::make_unique<shift::core::gpu::Device>();
+  } catch(const shift::core::Exception& e) {
+    if(shift::test::Options::is_gpu_required()) {
+      ADD_FAILURE() << e.what();
+    }
+    GTEST_SKIP() << "no GPU device";
+  }
+  const float s = 0.01f;
+  shift::core::sph::Material water;
+  water.fluid = true;
+  water.density = 1000.0f;
+  water.viscosity = 0.001f;
+  shift::core::sph::Settings settings;
+  settings.spacing = s;
+  settings.sound_speed = 10.0f;
+  shift::core::sph::State state;
+  state.AddLiquidBox({0.0, 0.0, -0.03}, {0.1, 0.1, 0.0}, 0, water, settings);
+  const size_t particles = state.size();
+  std::vector<uint32_t> counts;
+  const shift::core::sph::SurfaceZ flat = [](double, double) { return 0.0; };
+  shift::core::sph::AddSurfaceMarkers(flat, {0.0, 0.1}, {0.0, 0.1}, NAN, s, 3,
+                                      water, state, &counts);
+  ASSERT_EQ(counts.size(), 100u);
+  shift::core::sph::GpuSolver gpu(*device, settings, {water}, state);
+  gpu.Steps(shift::core::sph::StableStep(settings, {water}), 3);
+  shift::core::sph::State before;
+  gpu.GetState(before);
+  /* columns 0 to 39 down 2 cm, a rut; 60 to 79 up 1.2 cm, a rim */
+  std::vector<uint32_t> ids;
+  std::vector<std::array<float, 3>> positions;
+  shift::core::sph::RaisedColumns rim;
+  rim.origin = {0.0, 0.0};
+  rim.spacing = s;
+  rim.nx = 10;
+  rim.ny = 10;
+  uint32_t id = static_cast<uint32_t>(particles);
+  for(size_t c = 0; c < counts.size(); c++) {
+    const float surface = c < 40 ? 0.02f : (c >= 60 && c < 80 ? -0.012f : 0.f);
+    if(c >= 60 && c < 80) {
+      rim.columns.push_back(long(c));
+      rim.surface.push_back(surface);
+    }
+    for(uint32_t k = 0; k < counts[c]; k++, id++) {
+      if(surface != 0.f) {
+        const float x = (float(c % 10) + 0.5f) * s;
+        const float y = (float(c / 10) + 0.5f) * s;
+        ids.push_back(id);
+        positions.push_back({x, y, surface + (float(k) + 0.5f) * s});
+      }
+    }
+  }
+  shift::core::sph::CpuSolver cpu(settings, {water}, before);
+  shift::core::sph::Solver* solvers[2] = {&cpu, &gpu};
+  shift::core::sph::State after[2];
+  for(int k = 0; k < 2; k++) {
+    solvers[k]->MoveMarkers(ids, positions, {rim});
+    solvers[k]->GetState(after[k]);
+  }
+  ASSERT_EQ(after[0].size(), after[1].size());
+  /* by id */
+  std::vector<std::array<float, 8>> by_id[2];
+  for(int k = 0; k < 2; k++) {
+    by_id[k].resize(after[k].size());
+    for(size_t m = 0; m < after[k].size(); m++) {
+      const auto& p = after[k].position[m];
+      const auto& v = after[k].velocity[m];
+      by_id[k][after[k].id[m]] = {p[0], p[1], p[2], p[3], v[0], v[1], v[2], 0.f};
+    }
+  }
+  size_t lifted = 0, moved = 0;
+  for(size_t m = 0; m < by_id[0].size(); m++) {
+    for(int c = 0; c < 7; c++) {
+      EXPECT_EQ(by_id[0][m][c], by_id[1][m][c]) << m << " " << c;
+    }
+    const long k = before.Find(static_cast<uint32_t>(m));
+    ASSERT_GE(k, 0);
+    if(m < particles) {
+      lifted += by_id[0][m][2] != before.position[size_t(k)][2];
+    } else {
+      moved += by_id[0][m][2] != before.position[size_t(k)][2];
+    }
+  }
+  EXPECT_EQ(moved, ids.size());
+  /* the particles of the 20 raised columns' bottom layer at least */
+  EXPECT_GE(lifted, 20u);
 }
 
 } // namespace test

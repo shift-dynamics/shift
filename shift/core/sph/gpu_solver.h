@@ -32,6 +32,11 @@ public:
   void GetState(State& state) override;
   /*! \brief by a round trip through the host: for occasional removals */
   void RemoveParticles(const std::vector<uint32_t>& ids) override;
+  /*! \brief on the device: the targets of the markers go up as a list,
+   * which a pass writes to a table of the fixed markers by id with a stamp
+   * of this move; a pass over the particles moves the fixed markers whose
+   * entry has it, and one for each RaisedColumns lifts the particles in its
+   * columns. Only the list and the raised columns cross to the device */
   void MoveMarkers(const std::vector<uint32_t>& ids,
                    const std::vector<std::array<float, 3>>& positions,
                    const std::vector<RaisedColumns>& raised) override;
@@ -52,6 +57,9 @@ private:
   void Record(float dt, uint32_t substep);
   /* the bodies' poses at the substeps of a batch, n from time_ */
   void UploadPoses(float dt, long n);
+  /* buffer of at least bytes, made again larger if it is smaller */
+  void Reserve(std::unique_ptr<gpu::Buffer>& buffer, size_t& capacity,
+               size_t bytes);
 
   gpu::Device& device_;
   uint32_t count_ = 0;
@@ -71,6 +79,17 @@ private:
   std::unique_ptr<gpu::Buffer> body_local_, poses_, impulse_, sums_;
   std::unique_ptr<gpu::SegmentSum> segment_sum_;
   std::unique_ptr<gpu::Commands> commands_;
+  /* the moves of the fixed markers (MoveMarkers): the table of the ids
+  from first_fixed_ to first_fixed_ + fixed_range_ - 1, the list of the
+  moved ones, and the raised columns with their surfaces */
+  uint32_t first_fixed_ = 0;
+  uint32_t fixed_range_ = 0;
+  uint32_t move_stamp_ = 0;
+  std::unique_ptr<gpu::Kernel> marker_targets_, move_markers_, lift_;
+  std::unique_ptr<gpu::Buffer> targets_, move_list_, lift_columns_,
+    lift_surfaces_;
+  size_t move_list_capacity_ = 0, lift_columns_capacity_ = 0,
+         lift_surfaces_capacity_ = 0;
 };
 
 } // namespace sph

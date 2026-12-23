@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 #include "shift/core/exception.h"
@@ -230,6 +231,11 @@ void shift::core::sph::State::RemoveParticles(
   resize(kept);
 }
 
+/*!
+In O(N + M) for N particles and M markers moved: the moved markers in a
+table by id over the range of their ids, and each set of raised columns in
+a table of its lattice.
+*/
 void shift::core::sph::State::MoveMarkers(
   const std::vector<uint32_t>& ids,
   const std::vector<std::array<float, 3>>& positions,
@@ -245,53 +251,61 @@ void shift::core::sph::State::MoveMarkers(
     if(r.columns.empty() || !(r.spacing > 0.0)) {
       continue;
     }
-    const float half = 0.5f * float(r.spacing);
+    std::vector<float> lattice(size_t(r.nx) * size_t(r.ny),
+                               std::numeric_limits<float>::quiet_NaN());
+    for(size_t c = 0; c < r.columns.size(); c++) {
+      lattice[size_t(r.columns[c])] = r.surface[c];
+    }
+    /* as sph_lift.comp computes it, in float */
+    const float x0 = float(r.origin[0]), y0 = float(r.origin[1]);
+    const float spacing = float(r.spacing);
+    const float half = 0.5f * spacing;
     for(size_t k = 0; k < size(); k++) {
       if(kind[k] & kMarker) {
         continue;
       }
       std::array<float, 4>& p = position[k];
-      const double u = std::floor((p[0] - r.origin[0]) / r.spacing);
-      const double v = std::floor((p[1] - r.origin[1]) / r.spacing);
-      if(!(u >= 0.0 && v >= 0.0 && u < double(r.nx) && v < double(r.ny))) {
+      const float u = std::floor((p[0] - x0) / spacing);
+      const float v = std::floor((p[1] - y0) / spacing);
+      if(!(u >= 0.f && v >= 0.f && u < float(r.nx) && v < float(r.ny))) {
         continue;
       }
-      const long column = long(v) * r.nx + long(u);
-      const auto found =
-        std::lower_bound(r.columns.begin(), r.columns.end(), column);
-      if(found == r.columns.end() || *found != column) {
+      const float surface = lattice[size_t(v) * size_t(r.nx) + size_t(u)];
+      if(std::isnan(surface)) {
         continue;
       }
-      const float top = r.surface[size_t(found - r.columns.begin())] - half;
+      const float top = surface - half;
       if(p[2] > top) {
         p[2] = top;
         velocity[k][2] = std::min(velocity[k][2], 0.f);
       }
     }
   }
-  /* the ids in order, each with its position */
-  std::vector<std::pair<uint32_t, size_t>> sorted(ids.size());
+  /* the moved markers by id */
+  const auto [lowest, highest] = std::minmax_element(ids.begin(), ids.end());
+  std::vector<int64_t> table(size_t(*highest - *lowest) + 1, -1);
   for(size_t k = 0; k < ids.size(); k++) {
-    sorted[k] = {ids[k], k};
+    table[size_t(ids[k] - *lowest)] = int64_t(k);
   }
-  std::sort(sorted.begin(), sorted.end());
   size_t moved = 0;
   for(size_t k = 0; k < size(); k++) {
-    const auto found = std::lower_bound(
-      sorted.begin(), sorted.end(), std::make_pair(id[k], size_t(0)));
-    if(found == sorted.end() || found->first != id[k]) {
+    if(id[k] < *lowest || id[k] > *highest) {
+      continue;
+    }
+    const int64_t m = table[size_t(id[k] - *lowest)];
+    if(m < 0) {
       continue;
     }
     if(kind[k] != kMarker) {
       throw shift::core::Exception("SPH: only a fixed marker can be moved");
     }
     for(int c = 0; c < 3; c++) {
-      position[k][c] = positions[found->second][c];
+      position[k][c] = positions[size_t(m)][c];
       velocity[k][c] = 0.f;
     }
     moved++;
   }
-  if(moved != sorted.size()) {
+  if(moved != ids.size()) {
     throw shift::core::Exception("SPH: a marker to move is not there");
   }
 }

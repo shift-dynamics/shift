@@ -165,10 +165,13 @@ again by the change :math:`\Delta z_s` at its centre, keeping their number,
 Where the surface rose (:math:`\Delta z_s < 0`, :math:`z` down), the rim
 of a rut, a particle of the column less than half a spacing above the new
 surface is lifted to half a spacing above it, its speed into the surface
-stopped, as the soil rising under it would lift it. On the GPU, the
-positions, ids and kinds of the particles are read and the positions
-written back (and the velocities where a column rose), at the steps the
-surface changes. A viewer playing a log back draws the markers where they
+stopped, as the soil rising under it would lift it. On the GPU, only the
+markers that move and the columns that rose go to the device: one pass
+writes the new positions into a table of the fixed markers by id, a pass
+over the particles moves each marker whose entry was written for this
+move, and a pass lifts the particles in the columns that rose. The
+particles stay on the device, and the CPU's work grows with the number of
+changed columns, not with the number of particles. A viewer playing a log back draws the markers where they
 were at the start.
 
 A stretch of a river is simulated in a box whose bed runs on past it, up

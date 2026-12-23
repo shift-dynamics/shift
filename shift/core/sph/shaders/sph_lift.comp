@@ -1,0 +1,60 @@
+#version 450
+
+layout(local_size_x = 128) in;
+
+// The particles in the columns of a lattice whose surface rose
+// (sph::RaisedColumns, State::MoveMarkers): a particle in such a column
+// deeper than half a spacing above the surface (z down) is lifted to that
+// height, its speed into the surface stopped. The columns are in increasing
+// order, found by bisection
+
+layout(std430, binding = 0) buffer Position { vec4 position[]; };
+layout(std430, binding = 1) buffer Velocity { vec4 velocity[]; };
+layout(std430, binding = 2) readonly buffer Kind { uint kind[]; };
+layout(std430, binding = 3) readonly buffer Columns { int columns[]; };
+layout(std430, binding = 4) readonly buffer Surfaces { float surfaces[]; };
+
+layout(push_constant) uniform Constants {
+  uint count;   // particles and markers
+  uint raised;  // columns that rose
+  int nx;       // columns of the lattice along x
+  int ny;       // and along y
+  float x0;     // the lattice's first corner
+  float y0;
+  float spacing;
+  float half_spacing;
+};
+
+const uint kMarker = 0x80000000u;
+
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  if(i >= count || (kind[i] & kMarker) != 0u) {
+    return;
+  }
+  vec4 p = position[i];
+  const float u = floor((p.x - x0) / spacing);
+  const float v = floor((p.y - y0) / spacing);
+  if(!(u >= 0.0 && v >= 0.0 && u < float(nx) && v < float(ny))) {
+    return;
+  }
+  const int column = int(v) * nx + int(u);
+  int lo = 0;
+  int hi = int(raised);
+  while(lo < hi) {
+    const int mid = (lo + hi) / 2;
+    if(columns[mid] < column) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if(lo >= int(raised) || columns[lo] != column) {
+    return;
+  }
+  const float top = surfaces[lo] - half_spacing;
+  if(p.z > top) {
+    position[i].z = top;
+    velocity[i].z = min(velocity[i].z, 0.0);
+  }
+}
