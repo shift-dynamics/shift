@@ -1,6 +1,7 @@
 core_src = files(
   'assembly.cc',
   'base.cc',
+  'checkpoint.cc',
   'context.cc',
   'exception.cc',
   'factory.cc',
