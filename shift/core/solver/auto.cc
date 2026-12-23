@@ -1,3 +1,4 @@
+#include "shift/core/checkpoint.h"
 #include "shift/core/solver/auto.h"
 
 #include <assert.h>
@@ -330,4 +331,20 @@ bool shift::core::solver::Auto::SolveIterationMatrix(
     rhs[implicit_dq_[m]] = b_d[m];
   }
   return false;
+}
+
+void shift::core::solver::Auto::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::solver::RNCA::Checkpoint(archive);
+  archive.Values("implicit_dq", implicit_dq_);
+  archive.Values("rows_dr", rows_dr_);
+  archive.Values("coupling", coupling_);
+  archive.Values("schur", schur_);
+  archive.Values("schur_pivots", schur_pivots_);
+  archive.Value("has_coupled_matrix", has_coupled_matrix_);
+  archive.Value("tree_matrix", tree_matrix_);
+  if(tree_solver_) {
+    shift::core::checkpoint::Archive tree = archive.Group("tree_solver");
+    tree_solver_->Checkpoint(tree);
+  }
 }

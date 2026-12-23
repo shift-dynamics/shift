@@ -1,3 +1,4 @@
+#include "shift/core/checkpoint.h"
 #include "shift/core/integrator/rk4.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
@@ -138,23 +139,45 @@ void shift::core::integrator::RK4::Integrate() {
     throw shift::core::Exception(ss.str());
   }
 
-  StepFunction(t_, y_, k1_);
-  context_->WriteStates(t_, y_);
+  /* a restart continues from the state of its checkpoint, which already
+  has its output */
+  if(context_->is_restarting()) {
+    context_->Restore();
+  } else {
+    StepFunction(t_, y_, k1_);
+    context_->WriteStates(t_, y_);
+    report_ = 1;
+  }
 
   /* report every time_step_, taking as many internal steps of at most h_ as
-  needed to land exactly on each reporting time */
+  needed to land exactly on each reporting time; a checkpoint may follow
+  each step, after the output of a reporting time it lands on */
   const unsigned int report_count = ceil(time_span_ / time_step_ - 1e-9);
-  for(unsigned int report = 1; report <= report_count; report++) {
-    const double t_report = fmin(report * time_step_, time_span_);
-    while(t_report - t_ > 1e-12 * fmax(1.0, t_report)) {
+  while(report_ <= report_count) {
+    const double t_report = fmin(report_ * time_step_, time_span_);
+    if(t_report - t_ > 1e-12 * fmax(1.0, t_report)) {
       Step(fmin(h_, t_report - t_));
       context_->AcceptStep(y_);
     }
-    context_->WriteStates(t_, y_);
-    ReportProgress(t_);
+    if(!(t_report - t_ > 1e-12 * fmax(1.0, t_report))) {
+      context_->WriteStates(t_, y_);
+      ReportProgress(t_);
+      report_++;
+    }
+    context_->CheckpointStep(t_);
   }
 
   SHIFT_INFO("Simulation finished t=" + std::to_string(t_));
+}
+
+void shift::core::integrator::RK4::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::integrator::Base::Checkpoint(archive);
+  archive.Values("y", y_);
+  archive.Values("k1", k1_);
+  archive.Value("t", t_);
+  archive.Value("h", h_);
+  archive.Value("report", report_);
 }
 
 void shift::core::integrator::RK4::get_current_time(double& time,

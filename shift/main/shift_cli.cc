@@ -20,6 +20,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <memory>
 
 namespace shift::main {
@@ -120,6 +121,17 @@ int main(int argc, char* argv[]) {
       "first whose name contains this, e.g. llvmpipe (default: a discrete "
       "GPU, else an integrated one, else any)",
       1},
+     {"restart",
+      {"-r", "--restart"},
+      "restart the simulation from a checkpoint of this HDF5 log (a log of "
+      "the model with checkpoint set in its hdf5 logger) and continue it to "
+      "the end of the time span; the log continues from the checkpoint",
+      1},
+     {"restart_time",
+      {"--restart-time"},
+      "with --restart: the latest checkpoint at or before this time "
+      "(default: the last checkpoint)",
+      1},
      {"vulkan_validation",
       {"--vulkan-validation"},
       "enable the Khronos Vulkan validation layer for GPU computation; its "
@@ -175,6 +187,8 @@ int main(int argc, char* argv[]) {
                                {"linearize", "<seconds>"},
                                {"modes", "<count>"},
                                {"scenery", "<file.csv>"},
+                               {"restart", "<log.h5>"},
+                               {"restart_time", "<seconds>"},
                                {"gpu_device", "<name>"}});
     return EXIT_SUCCESS;
   }
@@ -233,6 +247,16 @@ int main(int argc, char* argv[]) {
 
   try {
     shift::core::Context context;
+    if(args["restart_time"] && !args["restart"]) {
+      throw shift::core::Exception("--restart-time needs --restart");
+    }
+    if(args["restart"]) {
+      /* before the model loads, so that its loggers continue the log */
+      context.set_restart(args["restart"].as<std::string>(),
+                          args["restart_time"]
+                            ? args["restart_time"].as<double>()
+                            : std::numeric_limits<double>::quiet_NaN());
+    }
     context.LoadJSON(args.pos[0]);
 
     if(args["time_span"]) {

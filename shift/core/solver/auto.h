@@ -74,6 +74,10 @@ public:
 
   virtual void Initialize() override;
 
+  /*! \brief RNCA's state, the tree solver's and the coupled iteration
+   * matrix */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
+
   virtual double
   GravitationalPotentialEnergy(shift::core::topology::DHVA& dhva) override;
   virtual double KineticEnergy(shift::core::topology::DHVA& dhva) override;

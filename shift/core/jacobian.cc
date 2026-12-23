@@ -1,4 +1,5 @@
 #include <assert.h>
+#include "shift/core/checkpoint.h"
 #include <string.h>
 
 #include <algorithm>
@@ -46,6 +47,46 @@ void shift::core::Jacobian::Analyze() {
   SetupPO2(context_->get_dhva());
   FactorPO2();
   SetupBMatrixSparse();
+}
+
+void shift::core::Jacobian::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Value("newton_raphson_failure", newton_raphson_failure_);
+  archive.Value("iterations_since_last_infinity_norm_failure",
+                iterations_since_last_infinity_norm_failure_);
+  std::vector<double> failure_times;
+  std::vector<std::vector<unsigned int>> failure_indices;
+  for(const auto& failure : infinity_norm_failures_) {
+    failure_times.push_back(failure.time);
+    failure_indices.push_back(failure.substructure_index);
+  }
+  archive.Values("infinity_norm_failure_times", failure_times);
+  archive.Values("infinity_norm_failure_substructures", failure_indices);
+  uint64_t count = substructures_.size();
+  archive.Value("substructure_count", count);
+  if(count != substructures_.size()) {
+    throw shift::core::Exception("checkpoint: " + std::to_string(count) +
+                                 " substructures, not " +
+                                 std::to_string(substructures_.size()));
+  }
+  for(size_t k = 0; k < substructures_.size(); k++) {
+    shift::core::checkpoint::Archive substructure =
+      archive.Group("substructure_" + std::to_string(k));
+    substructures_[k].Checkpoint(substructure);
+  }
+  if(archive.is_loading()) {
+    infinity_norm_failures_.clear();
+    for(size_t k = 0; k < failure_times.size(); k++) {
+      infinity_norm_failures_.push_back({failure_times[k], failure_indices[k]});
+    }
+    /* Analyze, from the permutations of SetupPO1 */
+    TranslatePermutations();
+    SetupBooleanPO2();
+    EvaluateSparsity();
+    SetupPO2(context_->get_dhva());
+    FactorPO2();
+    SetupBMatrixSparse();
+  }
 }
 
 void shift::core::Jacobian::MallocEquations() {

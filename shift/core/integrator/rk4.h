@@ -36,6 +36,10 @@ public:
   virtual void Initialize() override;
   virtual void Connect() override;
   virtual void Integrate() override;
+
+  /*! \brief the states, their derivatives at them, the step size and the
+   * output step */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
   virtual void Reset();
 
 private:
@@ -59,6 +63,7 @@ private:
   std::vector<double> k3_; /*!< state derivatives at the second midpoint */
   std::vector<double> k4_; /*!< state derivatives at the end of the step */
   std::vector<double> yt_; /*!< trial states used to evaluate k2_, k3_, k4_ */
+  unsigned int report_ = 1; /*!< the output step being integrated to */
 
   static bool registered_;
 };

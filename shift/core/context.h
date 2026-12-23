@@ -916,6 +916,59 @@ public:
    * models of force modules (force_module::Base::AcceptStep) */
   void AcceptStep(const std::vector<double>& y);
 
+  /*! \name Checkpoints and restarts
+  An HDF5 logger with checkpoint set (logger::HDF5) saves the whole state of
+  the simulation at the first accepted step at or past each multiple of
+  1 / checkpoint_rate: the integrator's, the solver's partition and every
+  component's history (Base::Checkpoint). A simulation restarted from one
+  continues as the uninterrupted simulation would have. */
+  /*! @{ */
+
+  /*! \brief restart from a checkpoint of the HDF5 log \p filename: the
+   * latest checkpoint at or before \p time, or the last one if time is not
+   * a number. Set before LoadJSON, so that the loggers continue the log
+   * (logger::HDF5); throws if the file has no such checkpoint. The model
+   * loads as usual, and Simulate integrates from the checkpoint to the end
+   * of the time span. */
+  void set_restart(const std::string& filename, double time);
+  bool is_restarting() const {
+    return !restart_filename_.empty();
+  }
+  const std::string& get_restart_filename() const {
+    return restart_filename_;
+  }
+  /*! \brief the time of the checkpoint the simulation restarts from, that
+   * of an accepted step */
+  double get_restart_time() const {
+    return restart_time_;
+  }
+  /*! \brief the path of the group of that checkpoint in the file,
+   * /checkpoints/\<index\> */
+  const std::string& get_restart_group() const {
+    return restart_group_;
+  }
+
+  /*! \brief called by the integrator after each accepted step at time t,
+   * where its own state is complete: each logger that takes checkpoints
+   * decides whether to take one (logger::Base::Checkpoint) */
+  void CheckpointStep(double t);
+
+  /*! \brief save (or load) the whole state of the simulation into the
+   * archive: the context's own, then that of the Jacobian, the integrators,
+   * the solvers and every active joint, body, force module, controller,
+   * sensor and terrain, each in a group of its own (Base::Checkpoint) */
+  void CheckpointAll(checkpoint::Archive& archive);
+
+  /*! \brief load the state of the restart checkpoint (set_restart); the
+   * integrator calls it once it and the solver are initialized, in place of
+   * starting from the initial state */
+  void Restore();
+
+  /*! \brief the contact pairs and the broad phase, the coordinates and the
+   * history of the context */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
+  /*! @} */
+
   /*! \brief pairs of collision geometry found in contact by the most recent
    * call to DetectContacts; a contact force module records its data (see
    * ContactPair) in them */
@@ -1403,6 +1456,11 @@ private:
     bool was_in_contact = false; //!< before the most recent test
   };
   std::vector<ContactCandidate> contact_candidates_ = {};
+  /*! \brief the restart (set_restart): the file, the time and the group of
+   * the checkpoint */
+  std::string restart_filename_;
+  double restart_time_ = 0.0;
+  std::string restart_group_;
   bool contact_candidates_valid_ = false;
   /*! bounded geometry (planes excluded) in the order of the sweep along
    * sweep_axis_ */

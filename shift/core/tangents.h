@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "ksl/vec3.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/sparse_symmetric.h"
 
 namespace shift {
@@ -189,6 +190,29 @@ public:
     int first = -1; //!< index in y of the first state
     int count = 0;
   };
+
+  /*! \brief save or load the tangents at a checkpoint (see
+   * checkpoint::Archive), for an integrator that forms its iteration matrix
+   * again from them; the elastic blocks, which point to the matrices of
+   * flexible bodies, are left out */
+  void Checkpoint(checkpoint::Archive& archive) {
+    archive.Values("joint_stiffness", joint_stiffness_);
+    archive.Values("joint_damping", joint_damping_);
+    archive.Values("body_stiffness", body_stiffness_);
+    archive.Values("body_damping", body_damping_);
+    archive.Values("state_stiffness", state_stiffness_);
+    archive.Values("state_damping", state_damping_);
+    archive.Values("state_body_stiffness", state_body_stiffness_);
+    archive.Values("state_body_damping", state_body_damping_);
+    archive.Values("state_loads", state_loads_);
+    archive.Values("state_forces", state_forces_);
+    archive.Values("state_rates", state_rates_);
+    archive.Values("given_states", given_states_);
+    archive.Values("elastic_body_stiffness", elastic_body_stiffness_);
+    archive.Values("elastic_body_damping", elastic_body_damping_);
+    archive.Values("body_elastic_stiffness", body_elastic_stiffness_);
+    archive.Values("body_elastic_damping", body_elastic_damping_);
+  }
 
   void Clear() {
     joint_stiffness_.clear();

@@ -143,6 +143,13 @@ public:
   /*! \brief perform full factor to set mapping from PO1 to PO2 */
   void Analyze();
 
+  /*! \brief the partition of the substructures, from their last full
+   * factorization, and the history of the refactor checks; loading sets up
+   * the permutations and the sparsity of the partition (Analyze without the
+   * factorization that chooses it), from which the solver records its
+   * operations again */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
+
   double EvaluateConstraints();
   double EvaluateConstraintsNewtonRaphson();
 

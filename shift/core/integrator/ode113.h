@@ -38,6 +38,11 @@ public:
   virtual void Integrate() override;
   virtual void Reset();
 
+  /*! \brief the Adams history: the states and their derivatives, the
+   * differences phi, the step size, the order and the coefficients of the
+   * last steps, the error tolerance and the output step */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
+
 private:
   virtual void DeclareParameters() override;
   void Step();

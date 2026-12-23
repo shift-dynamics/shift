@@ -1,10 +1,15 @@
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
+#include "shift/core/exception.h"
+#include "shift/core/log.h"
 #include "shift/core/factory.h"
 #include "shift/core/force_module/base.h"
 #include "shift/core/force_module/dem.h"
@@ -36,6 +41,19 @@ void shift::core::logger::HDF5::DeclareParameters() {
     "indicates to append current data/time to base log file name. Time stamp "
     "will be appended before file extension, defaults to \"false\"",
     false);
+  DeclareParameter(
+    "checkpoint", &checkpoint_,
+    "save the whole state of the simulation in the log at checkpoint_rate, "
+    "in /checkpoints, so that a simulation interrupted midway can be "
+    "restarted from it (shift-cli --restart) and continue as it would have; "
+    "defaults to false",
+    false);
+  DeclareParameter(
+    "checkpoint_rate", &checkpoint_rate_,
+    "checkpoints per second of simulated time: a checkpoint is saved at the "
+    "first accepted integration step at or past each multiple of 1 / "
+    "checkpoint_rate, at the time of that step; defaults to 1",
+    false);
 }
 
 void shift::core::logger::HDF5::Initialize() {
@@ -45,7 +63,17 @@ void shift::core::logger::HDF5::Initialize() {
                shift::core::utility::GetFileExtension(logfile_);
   }
 
+  if(checkpoint_ && !(checkpoint_rate_ > 0.0)) {
+    throw shift::core::Exception("hdf5 logger: checkpoint_rate must be "
+                                 "positive");
+  }
+  next_checkpoint_ = 1;
+  checkpoint_count_ = 0;
   rows_ = 0;
+  if(context_->is_restarting()) {
+    ContinueLog();
+    return;
+  }
   const H5std_string h5_filename(logfile_);
   hdf5_file_ = H5::H5File(h5_filename, H5F_ACC_TRUNC);
 
@@ -225,6 +253,210 @@ void shift::core::logger::HDF5::WriteStates(const double t,
     Append(outputs_[k], channels_[k].value);
   }
   rows_++;
+  hdf5_file_.flush(H5F_SCOPE_LOCAL);
+}
+
+void shift::core::logger::HDF5::CheckpointStep(const double t) {
+  if(!checkpoint_ || rows_ == 0 ||
+     t < double(next_checkpoint_) / checkpoint_rate_) {
+    return;
+  }
+  H5::Group checkpoints = hdf5_file_.nameExists("/checkpoints")
+                            ? hdf5_file_.openGroup("/checkpoints")
+                            : hdf5_file_.createGroup("/checkpoints");
+  H5::Group group =
+    checkpoints.createGroup(std::to_string(checkpoint_count_));
+  const H5::DataSpace scalar(H5S_SCALAR);
+  group.createAttribute("time", H5::PredType::NATIVE_DOUBLE, scalar)
+    .write(H5::PredType::NATIVE_DOUBLE, &t);
+  const uint64_t row = rows_;
+  group.createAttribute("row", H5::PredType::NATIVE_UINT64, scalar)
+    .write(H5::PredType::NATIVE_UINT64, &row);
+  shift::core::checkpoint::Archive archive(group, true);
+  context_->CheckpointAll(archive);
+  /* last, so that a checkpoint interrupted while it is written is not
+  restarted from */
+  const uint8_t complete = 1;
+  group.createAttribute("complete", H5::PredType::NATIVE_UINT8, scalar)
+    .write(H5::PredType::NATIVE_UINT8, &complete);
+  hdf5_file_.flush(H5F_SCOPE_LOCAL);
+  checkpoint_count_++;
+  /* the next multiple of the period after t; a step may pass several */
+  while(double(next_checkpoint_) / checkpoint_rate_ <= t) {
+    next_checkpoint_++;
+  }
+}
+
+/* the dataset holds rows rows, the first of its dimensions */
+static void ShrinkRows(H5::DataSet& dataset, hsize_t rows) {
+  H5::DataSpace space = dataset.getSpace();
+  const int rank = space.getSimpleExtentNdims();
+  std::vector<hsize_t> dims(rank);
+  space.getSimpleExtentDims(dims.data());
+  if(rank > 0 && dims[0] > rows) {
+    dims[0] = rows;
+    dataset.extend(dims.data());
+  }
+}
+
+void shift::core::logger::HDF5::ContinueLog() {
+  namespace fs = std::filesystem;
+  const std::string source = context_->get_restart_filename();
+  const double t = context_->get_restart_time();
+  std::error_code error;
+  if(!(fs::exists(logfile_) && fs::equivalent(logfile_, source, error))) {
+    fs::copy_file(source, logfile_, fs::copy_options::overwrite_existing);
+    SHIFT_INFO("HDF5 logger: continuing a copy of " + source + " in " +
+               logfile_);
+  } else {
+    SHIFT_INFO("HDF5 logger: continuing " + logfile_ + " in place");
+  }
+  H5::Exception::dontPrint();
+  hdf5_file_ = H5::H5File(logfile_, H5F_ACC_RDWR);
+  state_meta_data_ = hdf5_file_.openGroup("/state_meta_data");
+  const std::string description = "--restart: the log " + logfile_;
+  auto open = [&](const std::string& path) {
+    if(!hdf5_file_.nameExists(path)) {
+      throw shift::core::Exception(description + " has no " + path +
+                                   "; it is not a log of this model's "
+                                   "logger");
+    }
+    return hdf5_file_.openDataSet(path);
+  };
+
+  /* the rows up to and including the time of the checkpoint */
+  time_.dataset = open("/time");
+  time_.columns = 0;
+  {
+    const hsize_t count = time_.dataset.getSpace().getSimpleExtentNpoints();
+    std::vector<double> times(count);
+    if(count > 0) {
+      time_.dataset.read(times.data(), H5::PredType::NATIVE_DOUBLE);
+    }
+    rows_ = std::upper_bound(times.begin(), times.end(), t) - times.begin();
+  }
+  if(rows_ == 0) {
+    throw shift::core::Exception(description + " has no row at or before "
+                                 "the checkpoint");
+  }
+  ShrinkRows(time_.dataset, rows_);
+
+  states_.clear();
+  state_offsets_.clear();
+  state_counts_.clear();
+  if(log_all_channels_) {
+    const size_t q_count = context_->get_q_count();
+    const size_t dq_count = context_->get_dq_count();
+    const size_t free_count =
+      context_->get_state_count() - context_->get_free_state_offset();
+    const std::vector<std::pair<std::string, size_t>> blocks = {
+      {"q", q_count}, {"dq", dq_count}, {"free", free_count}};
+    size_t offset = 0;
+    for(const auto& [name, count] : blocks) {
+      if(count > 0) {
+        Series series;
+        series.dataset = open("/states/" + name);
+        series.columns = count;
+        ShrinkRows(series.dataset, rows_);
+        states_.push_back(series);
+        state_offsets_.push_back(offset);
+        state_counts_.push_back(count);
+      }
+      offset += count;
+    }
+  }
+  outputs_.clear();
+  for(const auto& channel : channels_) {
+    Series series;
+    series.dataset =
+      open("/" + channel.kind + "/" + channel.component + "/" + channel.output);
+    ShrinkRows(series.dataset, rows_);
+    outputs_.push_back(series);
+  }
+
+  /* the changes of the terrains up to the row: those of the rows kept */
+  terrain_logs_.clear();
+  for(auto terrain : shift::core::terrain::Base::WithRegions(
+        context_->get_active_terrain())) {
+    auto scm = dynamic_cast<const shift::core::terrain::Scm*>(terrain);
+    if(!scm) {
+      continue;
+    }
+    const std::string path = "/terrain/" + scm->get_name();
+    TerrainLog log;
+    log.scm = scm;
+    log.index = open(path + "/index");
+    log.level = open(path + "/level");
+    log.row_start = open(path + "/row_start");
+    const hsize_t rows = log.row_start.getSpace().getSimpleExtentNpoints();
+    log.length = log.index.getSpace().getSimpleExtentNpoints();
+    if(rows_ < rows) {
+      int64_t start = 0;
+      H5::DataSpace file_space = log.row_start.getSpace();
+      const hsize_t offset[1] = {rows_};
+      const hsize_t one[1] = {1};
+      file_space.selectHyperslab(H5S_SELECT_SET, one, offset);
+      H5::DataSpace memory_space(1, one);
+      log.row_start.read(&start, H5::PredType::NATIVE_INT64, memory_space,
+                         file_space);
+      log.length = hsize_t(start);
+    }
+    ShrinkRows(log.row_start, rows_);
+    ShrinkRows(log.index, log.length);
+    ShrinkRows(log.level, log.length);
+    terrain_logs_.push_back(std::move(log));
+  }
+
+  /* the particles of the rows kept */
+  dem_logs_.clear();
+  for(auto module : context_->get_active_force_modules()) {
+    auto dem = dynamic_cast<shift::core::force_module::Dem*>(module);
+    if(!dem) {
+      continue;
+    }
+    const std::string path = "/dem/" + dem->FullyQualifiedName(dem->get_name());
+    DemLog log;
+    log.dem = dem;
+    log.particles = dem->get_initial_particles().size();
+    log.position = open(path + "/position");
+    log.orientation = open(path + "/orientation");
+    log.velocity = open(path + "/velocity");
+    log.angular_velocity = open(path + "/angular_velocity");
+    for(auto* dataset : {&log.position, &log.orientation, &log.velocity,
+                         &log.angular_velocity}) {
+      ShrinkRows(*dataset, rows_);
+    }
+    dem_logs_.push_back(std::move(log));
+  }
+
+  /* the checkpoints up to the one restarted from, which the continued run
+  takes again after it */
+  if(hdf5_file_.nameExists("/checkpoints")) {
+    H5::Group checkpoints = hdf5_file_.openGroup("/checkpoints");
+    std::vector<std::string> removed;
+    for(hsize_t k = 0; k < checkpoints.getNumObjs(); k++) {
+      const std::string name = checkpoints.getObjnameByIdx(k);
+      H5::Group group = checkpoints.openGroup(name);
+      double time = 0.0;
+      const bool complete =
+        group.attrExists("time") && group.attrExists("complete");
+      if(complete) {
+        group.openAttribute("time").read(H5::PredType::NATIVE_DOUBLE, &time);
+      }
+      if(!complete || time > t) {
+        removed.push_back(name);
+      } else {
+        checkpoint_count_ =
+          std::max<uint64_t>(checkpoint_count_, std::stoull(name) + 1);
+      }
+    }
+    for(const auto& name : removed) {
+      checkpoints.unlink(name);
+    }
+  }
+  while(double(next_checkpoint_) / checkpoint_rate_ <= t) {
+    next_checkpoint_++;
+  }
   hdf5_file_.flush(H5F_SCOPE_LOCAL);
 }
 
