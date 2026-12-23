@@ -5363,6 +5363,14 @@ void shift::core::Context::Restore() {
   if(!is_restarting()) {
     return;
   }
+  if(!active_integrators_.empty() &&
+     !(restart_time_ < active_integrators_[0]->get_time_span())) {
+    throw shift::core::Exception(
+      "--restart: the checkpoint at t = " + std::to_string(restart_time_) +
+      " is at the end of the time span, " +
+      std::to_string(active_integrators_[0]->get_time_span()) +
+      " s; nothing remains to simulate (a longer time_span continues it)");
+  }
   H5::Exception::dontPrint();
   try {
     H5::H5File file(restart_filename_, H5F_ACC_RDONLY);
@@ -5388,6 +5396,7 @@ void shift::core::Context::Checkpoint(
   archive.Values("sweep_order", sweep_order_);
   archive.Value("sweep_axis", sweep_axis_);
   archive.Values("broad_phase_centers", broad_phase_centers_);
+  archive.Values("contact_margins", contact_margins_);
   std::vector<uint64_t> candidates;
   std::vector<uint8_t> was_in_contact;
   for(const auto& candidate : contact_candidates_) {
