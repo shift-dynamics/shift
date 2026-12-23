@@ -18,6 +18,10 @@ layout(binding = 10) uniform sampler2D fluid_depth;
 layout(binding = 12) uniform sampler2D liquid_color;
 layout(binding = 13) uniform sampler2D liquid_distance;
 layout(binding = 14) uniform sampler2D liquid_thickness;
+#define WAVES_BINDING 29
+#define WAVE_GRID fluid.wave_grid
+#define WAVE_DIMS fluid.wave_dims
+#include "still_waves.glsl"
 #endif
 vec3 world_position;
 vec3 world_normal;
@@ -461,7 +465,8 @@ vec3 LiquidBackground(vec2 q, vec2 size) {
 
 #ifdef LIQUID
 // the still water around the liquid seen at pixel p: where the line of sight
-// crosses its level within its extent and outside the liquid's box, in
+// crosses its surface (the level less the elevation of its waves,
+// still_waves.glsl) within its extent and outside the liquid's box, in
 // front of the opaque scene (the scene under the level there is the bed
 // under the water); the point, and the distance from it to the scene
 bool StillPoint(ivec2 p, vec2 size, out vec3 point, out float inside) {
@@ -472,10 +477,10 @@ bool StillPoint(ivec2 p, vec2 size, out vec3 point, out float inside) {
   }
   vec3 camera = fluid.camera_position.xyz;
   vec3 ray = normalize(FluidPosition(vec2(p) + 0.5, size, 1.0) - camera);
-  if(ray.z <= 1e-6 || camera.z >= fluid.still.x) {
+  float t;
+  if(!WaveCrossing(camera, ray, fluid.still.x, 0.0, 1e6, true, t)) {
     return false;
   }
-  float t = (fluid.still.x - camera.z) / ray.z;
   point = camera + ray * t;
   vec2 q = point.xy;
   if(q.x < fluid.still_extent.x || q.x > fluid.still_extent.y ||
@@ -519,7 +524,7 @@ void main() {
     vec3 n = -fluid.camera_forward.xyz;
 #ifdef LIQUID
     if(still) {
-      n = vec3(0.0, 0.0, -1.0);
+      n = WaveNormal(x.xy);
     } else
 #endif
     if(FluidDifference(p, ivec2(1, 0), size, x, dx) &&

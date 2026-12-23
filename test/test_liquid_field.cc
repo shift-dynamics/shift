@@ -39,6 +39,8 @@ struct LiquidFieldUniforms {
   float still[4];
   float still_extent[4];
   float still_box[4];
+  float wave_grid[4];
+  float wave_dims[4];
 };
 
 class LiquidField : public testing::Test {
@@ -103,9 +105,30 @@ class LiquidField : public testing::Test {
       if(!(d < u_.still[2] || d <= 0.f)) {
         return 0.f;
       }
-      return std::clamp(0.5f + (z - u_.still[0]) / (2.f * dx), 0.f, 1.f);
+      const float surface = u_.still[0] - WaveElevation(x, y);
+      return std::clamp(0.5f + (z - surface) / (2.f * dx), 0.f, 1.f);
     }
     return field_[size_t(i + u_.dims[0] * (j + u_.dims[1] * k))];
+  }
+
+  /* the elevation of the still water's waves at x, y, bilinear between the
+  centres of their cells, as WaveElevation of still_waves.glsl */
+  float WaveElevation(float x, float y) const {
+    if(!(u_.wave_dims[2] > 0.5f)) {
+      return 0.f;
+    }
+    const int nx = int(u_.wave_dims[0]), ny = int(u_.wave_dims[1]);
+    const float gx = (x - u_.wave_grid[0]) / u_.wave_grid[2] - 0.5f;
+    const float gy = (y - u_.wave_grid[1]) / u_.wave_grid[2] - 0.5f;
+    const int i = int(std::floor(gx)), j = int(std::floor(gy));
+    const float fx = gx - float(i), fy = gy - float(j);
+    auto cell = [&](int a, int b) {
+      return a < 0 || b < 0 || a >= nx || b >= ny
+               ? 0.f
+               : waves_[size_t(a + nx * b)];
+    };
+    return (1.f - fy) * ((1.f - fx) * cell(i, j) + fx * cell(i + 1, j)) +
+           fy * ((1.f - fx) * cell(i, j + 1) + fx * cell(i + 1, j + 1));
   }
 
   /* the trilinear field at p, as LiquidPhi of liquid.glsl */
@@ -200,6 +223,8 @@ class LiquidField : public testing::Test {
     auto brick_buffer = make(QRhiBuffer::StorageBuffer, size_t(bricks) * 16);
     auto centers = make(QRhiBuffer::StorageBuffer, centers_.size() * 4);
     auto caustics = make(QRhiBuffer::StorageBuffer, kCaustics * 16);
+    auto waves = make(QRhiBuffer::StorageBuffer,
+                      std::max<size_t>(waves_.size(), 4) * 4);
     const auto compute = QRhiShaderResourceBinding::ComputeStage;
     std::unique_ptr<QRhiShaderResourceBindings> bindings(
       rhi_->newShaderResourceBindings());
@@ -210,7 +235,8 @@ class LiquidField : public testing::Test {
                                                   brick_buffer.get()),
        QRhiShaderResourceBinding::bufferLoad(3, compute, centers.get()),
        QRhiShaderResourceBinding::bufferLoadStore(4, compute,
-                                                  caustics.get())});
+                                                  caustics.get()),
+       QRhiShaderResourceBinding::bufferLoad(5, compute, waves.get())});
     ASSERT_TRUE(bindings->create());
     /* the markers': their own uniforms, and their centres written by the
     wetness pass */
@@ -236,7 +262,8 @@ class LiquidField : public testing::Test {
                : QRhiShaderResourceBinding::bufferLoad(3, compute,
                                                        markers.get()),
          QRhiShaderResourceBinding::bufferLoadStore(4, compute,
-                                                    caustics.get())});
+                                                    caustics.get()),
+         QRhiShaderResourceBinding::bufferLoad(5, compute, waves.get())});
       EXPECT_TRUE(b->create());
       return b;
     };
@@ -271,6 +298,9 @@ class LiquidField : public testing::Test {
     batch->uploadStaticBuffer(field.get(), stale.data());
     batch->uploadStaticBuffer(caustics.get(), stale.data());
     batch->uploadStaticBuffer(centers.get(), centers_.data());
+    if(!waves_.empty()) {
+      batch->uploadStaticBuffer(waves.get(), waves_.data());
+    }
     if(!boundary.empty()) {
       batch->updateDynamicBuffer(walls_ubo.get(), 0, sizeof(walls), &walls);
       batch->uploadStaticBuffer(markers.get(), 0,
@@ -318,6 +348,7 @@ class LiquidField : public testing::Test {
   std::unique_ptr<QRhi> rhi_;
   LiquidFieldUniforms u_ = {};
   std::vector<float> centers_;
+  std::vector<float> waves_; /* the elevations of the still water's waves */
   std::vector<float> field_;
   std::vector<float> bricks_;
   std::vector<uint32_t> caustics_;
@@ -478,6 +509,58 @@ TEST_F(LiquidField, StillWaterBeyondTheBox) {
       EXPECT_LE(value, bricks_[4 * size_t(b) + 1] + 1e-4);
     }
   }
+}
+
+/* waves on the still water (still_waves.glsl): beyond the box the field is
+1/2 on the surface the waves raise and lower, a wave of half a spacing
+along x, in the grid's margin (the passes) and past the grid (liquid.glsl's
+LiquidVoxel); away from the waves' grid, the level */
+TEST_F(LiquidField, StillWaterWavesBeyondTheBox) {
+  const float width = 2.f * kSpacing;
+  const float still[4] = {0.f, 1.f, width, 0.f};
+  const float extent[4] = {-1.f, 1.f, -1.f, 1.f};
+  const float box[4] = {0.f, kSide * kSpacing, -1.f, 1.f};
+  for(int k = 0; k < 4; k++) {
+    u_.still[k] = still[k];
+    u_.still_extent[k] = extent[k];
+    u_.still_box[k] = box[k];
+  }
+  /* cells of a spacing over x, y in [-0.4, 0.4] */
+  const int n = 40;
+  const float amplitude = 0.5f * kSpacing;
+  const float wavelength = 10.f * kSpacing;
+  waves_.assign(size_t(n * n), 0.f);
+  for(int j = 0; j < n; j++) {
+    for(int i = 0; i < n; i++) {
+      const float x = -0.4f + (i + 0.5f) * kSpacing;
+      waves_[size_t(i + n * j)] =
+        amplitude * std::sin(2.f * float(M_PI) * x / wavelength);
+    }
+  }
+  const float grid[4] = {-0.4f, -0.4f, kSpacing, amplitude};
+  const float dims[4] = {float(n), float(n), 1.f, 0.f};
+  for(int k = 0; k < 4; k++) {
+    u_.wave_grid[k] = grid[k];
+    u_.wave_dims[k] = dims[k];
+  }
+  Build({});
+  const double middle = 0.5 * kSide * kSpacing;
+  /* in the margin of the field's grid, then past it */
+  for(double x : {-1.0 * kSpacing, -3.25 * kSpacing, -7.5 * kSpacing}) {
+    const double elevation = WaveElevation(float(x), float(middle));
+    EXPECT_GT(std::fabs(elevation), 0.2 * amplitude) << x;
+    const double surface[3] = {x, middle, -elevation};
+    /* within 0.03 of 1/2, the surface within 0.06 of a voxel (an eighth
+    of the amplitude) of the waves': the trilinear interpolation of the
+    voxels */
+    EXPECT_NEAR(Trilinear(surface), 0.5, 0.03) << x;
+    /* the level is not the surface there */
+    const double level[3] = {x, middle, 0.0};
+    EXPECT_GT(std::fabs(Trilinear(level) - 0.5), 0.15) << x;
+  }
+  /* beyond the waves' grid, the level */
+  const double far[3] = {-0.6, middle, 0.0};
+  EXPECT_NEAR(Trilinear(far), 0.5, 1e-3);
 }
 
 } // namespace test

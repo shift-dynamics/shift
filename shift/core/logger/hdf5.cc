@@ -220,7 +220,7 @@ void shift::core::logger::HDF5::WriteStates(const double t,
   }
   AppendTerrainLogs();
   AppendDemLogs();
-  AppendSphFluidLogs();
+  AppendSphFluidLogs(t);
   AppendWetnessLogs();
   Append(time_, &t);
   for(size_t k = 0; k < states_.size(); k++) {
@@ -508,11 +508,37 @@ void shift::core::logger::HDF5::CreateSphFluidLogs() {
     log.marker_row_start =
       CreateList(node, "marker_row_start", H5::PredType::NATIVE_INT64);
     log.node = node;
+    if(const shift::core::sph::StillWaves* waves = fluid->get_still_waves()) {
+      if(waves->get_nx() > 0) {
+        const int64_t dims[2] = {waves->get_nx(), waves->get_ny()};
+        const hsize_t two = 2;
+        node.createAttribute("wave_dims", H5::PredType::NATIVE_INT64,
+                             H5::DataSpace(1, &two))
+          .write(H5::PredType::NATIVE_INT64, dims);
+        const std::array<double, 2> origin = waves->get_origin();
+        node.createAttribute("wave_origin", H5::PredType::NATIVE_DOUBLE,
+                             H5::DataSpace(1, &two))
+          .write(H5::PredType::NATIVE_DOUBLE, origin.data());
+        const double spacing = waves->get_resolution();
+        node.createAttribute("wave_spacing", H5::PredType::NATIVE_DOUBLE,
+                             H5::DataSpace(H5S_SCALAR))
+          .write(H5::PredType::NATIVE_DOUBLE, &spacing);
+        const double level = waves->get_level();
+        node.createAttribute("wave_level", H5::PredType::NATIVE_DOUBLE,
+                             H5::DataSpace(H5S_SCALAR))
+          .write(H5::PredType::NATIVE_DOUBLE, &level);
+        log.has_waves = true;
+        log.wave_cells = hsize_t(dims[0]) * hsize_t(dims[1]);
+        log.wave_elevation =
+          CreateParticleSeries(node, "wave_elevation", log.wave_cells, 1,
+                               H5::PredType::NATIVE_FLOAT);
+      }
+    }
     sph_fluid_logs_.push_back(std::move(log));
   }
 }
 
-void shift::core::logger::HDF5::AppendSphFluidLogs() {
+void shift::core::logger::HDF5::AppendSphFluidLogs(double t) {
   for(auto& log : sph_fluid_logs_) {
     const shift::core::sph::State& s = log.fluid->get_positions();
     /* the particles in the order of their ids, the same particle in each
@@ -647,6 +673,12 @@ void shift::core::logger::HDF5::AppendSphFluidLogs() {
     }
     AppendParticleRow(log.position, rows_, log.particles, 3,
                       log.positions.data(), H5::PredType::NATIVE_FLOAT);
+    if(log.has_waves) {
+      log.fluid->get_still_waves()->Elevation(t,
+                                              log.elevation);
+      AppendParticleRow(log.wave_elevation, rows_, log.wave_cells, 1,
+                        log.elevation.data(), H5::PredType::NATIVE_FLOAT);
+    }
     if(log.has_body_markers) {
       AppendParticleRow(log.body_marker_position, rows_, log.body_markers, 3,
                         log.body_marker_positions.data(),

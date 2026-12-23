@@ -1244,6 +1244,25 @@ private:
   std::unique_ptr<QRhiBuffer> liquid_field_buffer_;
   std::unique_ptr<QRhiBuffer> liquid_brick_buffer_;
   std::unique_ptr<QRhiBuffer> caustic_buffer_;
+  /*! the elevations of the waves on the still water around the liquid
+   * (ParticleUpdate::waves, SceneParticles::waves), one float a cell, or a
+   * placeholder; read by the passes that finish the liquid's field, the ray
+   * tracer and the raster surface of the liquid */
+  std::unique_ptr<QRhiBuffer> wave_buffer_;
+  size_t wave_cells_ = 0;
+  float wave_peak_ = 0.f; /*!< the greatest |elevation| uploaded (m) */
+  bool wave_clear_ = false; /*!< the buffer to be set to the level */
+  /*! \brief the buffer of the waves of the scene's first liquid that has
+   * them (a placeholder if none) */
+  void CreateWaveBuffer();
+  /*! \brief the uniforms of the waves: x0, y0, the side of a cell and the
+   * peak elevation; nx, ny, 1 if any; and the rectangle x0, x1, y0, y1 of
+   * the still water whose caustics are traced (all 0 without waves) */
+  void WaveUniforms(float grid[4], float dims[4], float area[4]) const;
+  /*! the bindings of the passes that finish the field (liquid_finalize and
+   * liquid_bricks), with the waves */
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_wave_bindings_;
+  int photon_side_ = 0; /*!< photons along a side of the sun's rectangle */
   std::unique_ptr<QRhiBuffer> liquid_ubo_; /*!< clear, finalize, bricks */
   std::unique_ptr<QRhiBuffer> liquid_no_centers_; /*!< their binding 3 */
   std::unique_ptr<QRhiShaderResourceBindings> liquid_field_bindings_;

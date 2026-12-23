@@ -29,6 +29,8 @@ layout(std140, binding = FLUID_BINDING) uniform Fluid {
   vec4 still_extent;    // x0, x1, y0, y1 of the still water
   vec4 still_box;       // x0, x1, y0, y1 of the liquid's box, which it is
                         // not in
+  vec4 wave_grid;       // the waves on the still water (still_waves.glsl)
+  vec4 wave_dims;
 } fluid;
 
 // the reach of a particle's cell, in radii of its sphere: the particles

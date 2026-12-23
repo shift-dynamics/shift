@@ -466,6 +466,10 @@ private:
      * boundary) */
     std::vector<qfloat16> initial_boundary;
     std::vector<std::vector<qfloat16>> knot_boundaries;
+    /*! of a liquid with waves on its still water: their elevations at the
+     * start and at each knot point (SnapshotWaves) */
+    std::vector<qfloat16> initial_waves;
+    std::vector<std::vector<qfloat16>> knot_waves;
     long shown = -1;      /*!< the knot shown, -1 for initial (GUI thread) */
     bool changed = true;  /*!< since TakeParticleUpdates */
     /*! of a liquid, from a log that has them: its fixed markers' x and y,
@@ -518,6 +522,10 @@ private:
    * that bound it now, in the inertial frame (none for an SPH soil) */
   static void Snapshot(SphView& view, std::vector<qfloat16>& positions,
                        std::vector<qfloat16>& boundary);
+  /*! \brief and the elevations of the waves on the still water of a
+   * liquid at time t (none without them) */
+  static void SnapshotWaves(SphView& view, double t,
+                            std::vector<qfloat16>& elevation);
   /*! \brief show knot (-1 for the start) of each SPH soil */
   void ShowParticles(long knot);
 

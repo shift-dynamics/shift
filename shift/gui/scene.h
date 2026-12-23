@@ -304,6 +304,18 @@ struct SceneParticles {
   float still_extent[4] = {0.f, 0.f, 0.f, 0.f};
   float still_box[4] = {0.f, 0.f, 0.f, 0.f};
   float still_blend = 0.f;
+  /*! of a liquid with still water: the waves on it (SphFluid::
+   * get_still_waves), a grid of wave_dims cells of side wave_spacing from
+   * the corner wave_origin (x, y), whose elevations (up from the level)
+   * change with the time shown (ParticleUpdate::waves) */
+  bool waves = false;
+  float wave_origin[2] = {0.f, 0.f};
+  float wave_spacing = 0.f;
+  int wave_dims[2] = {0, 0};
+  /*! how far beyond the sides of still_box the caustics of the still water
+   * are traced (still_water's waves' caustic_reach), negative for all of
+   * the waves' grid */
+  float caustic_reach = -1.f;
 };
 
 /*! \brief a material of the ground (shift::core::environment::
@@ -690,6 +702,9 @@ struct ParticleUpdate {
    * field (liquid_field.glsl), so that the field does not thin out along
    * the walls */
   std::vector<float> boundary;
+  /*! of a liquid with waves on its still water (SceneParticles::waves): the
+   * elevation of each of their cells, i + nx j (m, up from the level) */
+  std::vector<float> waves;
 };
 
 /*! \brief the deformation of a deformable mesh (SceneMesh::deformable)

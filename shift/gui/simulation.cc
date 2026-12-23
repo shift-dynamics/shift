@@ -1985,8 +1985,19 @@ void shift::gui::Simulation::LoadModel(
           particles.still_box[k] = float(box[size_t(k)]);
         }
         particles.still_blend = float(blend);
+        const shift::core::sph::StillWaves* waves = fluid->get_still_waves();
+        if(waves && waves->get_nx() > 0) {
+          particles.waves = true;
+          particles.wave_origin[0] = float(waves->get_origin()[0]);
+          particles.wave_origin[1] = float(waves->get_origin()[1]);
+          particles.wave_spacing = float(waves->get_resolution());
+          particles.wave_dims[0] = int(waves->get_nx());
+          particles.wave_dims[1] = int(waves->get_ny());
+          particles.caustic_reach = float(waves->caustic_reach);
+        }
       }
       Snapshot(view, view.initial, view.initial_boundary);
+      SnapshotWaves(view, 0.0, view.initial_waves);
       sph_views_.push_back(std::move(view));
     }
   }
@@ -2170,6 +2181,10 @@ void shift::gui::Simulation::Observe(double time,
       view.knot_boundaries.emplace_back();
     }
     Snapshot(view, view.knots.back(), view.knot_boundaries.back());
+    if(view.knot_waves.size() < view.knots.size()) {
+      view.knot_waves.emplace_back();
+    }
+    SnapshotWaves(view, time, view.knot_waves.back());
   }
   // the levels changed, with the knot point just recorded (or the last one,
   // at a repeated time)
@@ -2221,6 +2236,7 @@ void shift::gui::Simulation::Reset() {
       view.fluid->Restart();
     }
     Snapshot(view, view.initial, view.initial_boundary);
+    SnapshotWaves(view, 0.0, view.initial_waves);
   }
   ClearResults();
   std::memcpy(context_->get_q().data(), initial_state_.data(),
@@ -2274,6 +2290,7 @@ void shift::gui::Simulation::ClearResults() {
   for(auto& view : sph_views_) {
     view.knots.clear();
     view.knot_boundaries.clear();
+    view.knot_waves.clear();
     view.shown = -1;
     view.changed = true;
   }
@@ -4226,6 +4243,19 @@ void shift::gui::Simulation::Snapshot(SphView& view,
   }
 }
 
+void shift::gui::Simulation::SnapshotWaves(SphView& view, double t,
+                                           std::vector<qfloat16>& elevation) {
+  elevation.clear();
+  const shift::core::sph::StillWaves* waves =
+    view.fluid ? view.fluid->get_still_waves() : nullptr;
+  if(!waves || waves->get_nx() == 0) {
+    return;
+  }
+  std::vector<float> values;
+  waves->Elevation(t, values);
+  elevation = std::vector<qfloat16>(values.begin(), values.end());
+}
+
 void shift::gui::Simulation::ShowParticles(long knot) {
   // GUI thread, mutex_ held
   for(SphView& view : sph_views_) {
@@ -4273,6 +4303,14 @@ void shift::gui::Simulation::TakeParticleUpdates(
         update.centers[4 * k + c] = world.at[c];
       }
       update.centers[4 * k + 3] = 0.f;
+    }
+    const std::vector<qfloat16>& waves =
+      view.shown >= 0 && size_t(view.shown) < view.knot_waves.size()
+        ? view.knot_waves[size_t(view.shown)]
+        : view.initial_waves;
+    update.waves.resize(waves.size());
+    for(size_t k = 0; k < waves.size(); k++) {
+      update.waves[k] = float(waves[k]);
     }
     update.boundary.resize(boundary.size() / 3 * 4);
     for(size_t k = 0; 3 * k < boundary.size(); k++) {
@@ -5543,6 +5581,9 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     std::vector<H5::DataSet> sph_marker_rows(sph_views_.size());
     std::vector<size_t> sph_markers(sph_views_.size(), 0);
     std::vector<bool> sph_logged(sph_views_.size(), false);
+    /* the waves on their still water, where logged (wave_elevation) */
+    std::vector<H5::DataSet> sph_wave_rows(sph_views_.size());
+    std::vector<size_t> sph_wave_cells(sph_views_.size(), 0);
     /* the fixed markers of each liquid, of its walls and terrains, which
     with the markers on its bodies of a row bound it as the ray tracer draws
     it (SphView::knot_boundaries) */
@@ -5598,6 +5639,22 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         for(int c = 0; c < 3; c++) {
           sph_fixed[v].push_back(qfloat16(p[c]));
         }
+      }
+      const shift::core::sph::StillWaves* waves =
+        view.fluid->get_still_waves();
+      if(waves && waves->get_nx() > 0 && group.nameExists("wave_elevation")) {
+        sph_wave_rows[v] = group.openDataSet("wave_elevation");
+        int64_t dims[2] = {0, 0};
+        group.openAttribute("wave_dims")
+          .read(H5::PredType::NATIVE_INT64, dims);
+        if(dims[0] != waves->get_nx() || dims[1] != waves->get_ny() ||
+           Rows(sph_wave_rows[v]) < rows) {
+          throw shift::core::Exception(error_prefix + path +
+                                       "/wave_elevation does not match the "
+                                       "waves of the model's still water, "
+                                       "or is incomplete");
+        }
+        sph_wave_cells[v] = size_t(dims[0] * dims[1]);
       }
       sph_logged[v] = true;
       /* the fixed markers' changes, for set_liquid_leaks */
@@ -5723,6 +5780,15 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         }
         view.knot_boundaries.resize(view.knots.size() - 1);
         view.knot_boundaries.push_back(std::move(boundary));
+        view.knot_waves.resize(view.knots.size() - 1);
+        view.knot_waves.emplace_back();
+        if(sph_wave_cells[v] > 0) {
+          sph_positions.resize(sph_wave_cells[v]);
+          read_row(sph_wave_rows[v], r, sph_wave_cells[v], 1,
+                   sph_positions.data(), H5::PredType::NATIVE_FLOAT);
+          view.knot_waves.back() =
+            std::vector<qfloat16>(sph_positions.begin(), sph_positions.end());
+        }
       }
       times_.push_back(times[r]);
       states_.insert(states_.end(), states.begin() + r * state_size_,
