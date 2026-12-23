@@ -372,6 +372,9 @@ public:
    * that a model that follows the surface, such as the markers of a liquid
    * over it (force_module::SphFluid), updates them alone */
   void ChangedNodes(std::vector<std::array<long, 2>>& nodes) const;
+  /*! \brief the nodes (i, j) a body is on, as of the last accepted step,
+   * in no order; a change of them increments get_revision */
+  void ContactNodes(std::vector<std::array<long, 2>>& nodes) const;
   /*! \brief incremented by each AcceptStep that changes a node, so that a
    * viewer or a logger can tell when the surface changed */
   long get_revision() const {

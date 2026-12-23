@@ -231,8 +231,9 @@ void shift::core::sph::State::RemoveParticles(
   resize(kept);
 }
 
-void shift::core::sph::State::LiftParticles(
+size_t shift::core::sph::State::LiftParticles(
   const std::vector<RaisedColumns>& raised) {
+  size_t lifted = 0;
   for(const RaisedColumns& r : raised) {
     if(r.columns.empty() || !(r.spacing > 0.0)) {
       continue;
@@ -264,9 +265,11 @@ void shift::core::sph::State::LiftParticles(
       if(p[2] > (r.under_only ? surface : top)) {
         p[2] = top;
         velocity[k][2] = std::min(velocity[k][2], 0.f);
+        lifted++;
       }
     }
   }
+  return lifted;
 }
 
 /*!

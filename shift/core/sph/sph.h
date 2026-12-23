@@ -232,7 +232,8 @@ struct State {
    * particle deeper than half a spacing above the surface z_s of its
    * column (z down), or with RaisedColumns::under_only deeper than z_s, to
    * half a spacing above it, its speed into the surface stopped */
-  void LiftParticles(const std::vector<RaisedColumns>& raised);
+  /*! \return the number of particles lifted */
+  size_t LiftParticles(const std::vector<RaisedColumns>& raised);
 };
 
 /*! \brief the pose and velocity of a body in the frame of the positions:
@@ -351,7 +352,8 @@ public:
   /*! \brief lift the particles out of the columns of raised
    * (State::LiftParticles), such as those that the liquid's pressure pushed
    * under the surface of a soil */
-  virtual void LiftParticles(const std::vector<RaisedColumns>& raised) = 0;
+  /*! \return the number of particles lifted */
+  virtual size_t LiftParticles(const std::vector<RaisedColumns>& raised) = 0;
   /*! \brief the number of particles and markers */
   virtual size_t size() const = 0;
   /*! \brief set the bodies' impulses to zero */

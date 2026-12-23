@@ -44,7 +44,7 @@ public:
                    const std::vector<RaisedColumns>& raised) override;
   /*! \brief a pass over the particles for each RaisedColumns, its columns
    * and their surfaces sent to the device */
-  void LiftParticles(const std::vector<RaisedColumns>& raised) override;
+  size_t LiftParticles(const std::vector<RaisedColumns>& raised) override;
   size_t size() const override {
     return count_;
   }
@@ -92,7 +92,7 @@ private:
   uint32_t move_stamp_ = 0;
   std::unique_ptr<gpu::Kernel> marker_targets_, move_markers_, lift_;
   std::unique_ptr<gpu::Buffer> targets_, move_list_, lift_columns_,
-    lift_surfaces_;
+    lift_surfaces_, lift_count_;
   size_t move_list_capacity_ = 0, lift_columns_capacity_ = 0,
          lift_surfaces_capacity_ = 0;
 };

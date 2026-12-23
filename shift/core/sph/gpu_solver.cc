@@ -195,7 +195,7 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
     device, kMarkerTargets, sizeof(kMarkerTargets), 2, sizeof(MoveConstants));
   move_markers_ = std::make_unique<gpu::Kernel>(
     device, kMoveMarkers, sizeof(kMoveMarkers), 5, sizeof(MoveConstants));
-  lift_ = std::make_unique<gpu::Kernel>(device, kLift, sizeof(kLift), 5,
+  lift_ = std::make_unique<gpu::Kernel>(device, kLift, sizeof(kLift), 6,
                                         sizeof(LiftConstants));
   targets_ = std::make_unique<gpu::Buffer>(
     device, std::max<size_t>(1, fixed_range_) * 16);
@@ -432,9 +432,10 @@ void shift::core::sph::GpuSolver::MoveMarkers(
   LiftParticles(raised);
 }
 
-void shift::core::sph::GpuSolver::LiftParticles(
+size_t shift::core::sph::GpuSolver::LiftParticles(
   const std::vector<RaisedColumns>& raised) {
   /* the particles in the columns that rose, a set at a time */
+  size_t total = 0;
   for(const RaisedColumns& r : raised) {
     if(r.columns.empty() || !(r.spacing > 0.0)) {
       continue;
@@ -455,12 +456,22 @@ void shift::core::sph::GpuSolver::LiftParticles(
                              r.under_only
                                ? 0.f
                                : 0.5f * static_cast<float>(r.spacing)};
+    if(!lift_count_) {
+      lift_count_ = std::make_unique<gpu::Buffer>(device_, 16);
+    }
+    const uint32_t zero = 0;
+    lift_count_->Upload(&zero, 4);
     commands_->Dispatch(*lift_,
                         {a_.position.get(), a_.velocity.get(), a_.kind.get(),
-                         lift_columns_.get(), lift_surfaces_.get()},
+                         lift_columns_.get(), lift_surfaces_.get(),
+                         lift_count_.get()},
                         &lift, sizeof(lift), Groups(count_));
     commands_->Submit();
+    uint32_t lifted = 0;
+    lift_count_->Download(&lifted, 4);
+    total += lifted;
   }
+  return total;
 }
 
 void shift::core::sph::GpuSolver::GetState(State& state) {

@@ -448,6 +448,15 @@ void shift::core::terrain::Scm::ChangedNodes(
   }
 }
 
+void shift::core::terrain::Scm::ContactNodes(
+  std::vector<std::array<long, 2>>& nodes) const {
+  nodes.clear();
+  nodes.reserve(contacts_.size());
+  for(long long key : contacts_) {
+    nodes.push_back({KeyI(key), KeyJ(key)});
+  }
+}
+
 void shift::core::terrain::Scm::UpdateOutput() {
   output_changes_.clear();
   output_changes_.reserve(dirty_.size());

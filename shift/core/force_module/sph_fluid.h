@@ -276,6 +276,17 @@ public:
   size_t get_lost_particles() const {
     return lost_particles_;
   }
+  /*! \brief the particles KeepAboveSoil lifted out of the soil, summed over
+   * the steps since the start: those the soil's markers did not hold */
+  size_t get_soil_lifts() const {
+    return soil_lifts_;
+  }
+  /*! \brief whether the particles that went under an SCM terrain's
+   * surface are lifted out after each step (KeepAboveSoil), true by
+   * default; false to see what the markers alone hold */
+  void set_keeps_above_soil(bool keeps) {
+    keeps_above_soil_ = keeps;
+  }
 
   /*! \brief the fixed markers under the terrains' surfaces */
   const std::vector<std::array<float, 3>>& get_terrain_markers() {
@@ -343,8 +354,20 @@ private:
   /*! \brief the bodies' loads from the impulses over duration */
   void UpdateBodyLoads(double duration);
   /*! \brief the columns over the nodes of the SCM terrains that changed in
-   * the last accepted step, added to those pending */
+   * the last accepted step, and those a body began or stopped pressing
+   * (UpdatePressed), added to those pending */
   void FindChangedColumns();
+  struct SurfaceColumns;
+  /*! \brief the columns of columns whose centres lie within reach of the
+   * inertial x, y of a point: i0 to i1 along x and j0 to j1 along y, empty
+   * (i0 > i1 or j0 > j1) if none */
+  static void ColumnsNear(const SurfaceColumns& columns, double spacing,
+                          double x, double y, double reach, long& i0,
+                          long& i1, long& j0, long& j1);
+  /*! \brief mark the columns of columns_[c] over the nodes bodies are on
+   * now (terrain::Scm::ContactNodes) as pressed, those they left not, and
+   * add those that changed to the pending columns */
+  void UpdatePressed(size_t c);
   /*! \brief place the markers of the pending columns under the surface
    * again, in terrain_markers_ and, if started, in the solver; all columns
    * if all */
@@ -363,6 +386,14 @@ private:
     std::vector<uint32_t> first; //!< each column's first marker, j nx + i
     std::vector<uint32_t> count; //!< and its number of markers
     std::vector<float> z;        //!< the surface its markers lie under
+    /*! whether a body presses the column, whose top marker is then at the
+     * surface, not half a spacing under it (UpdatePressed) */
+    std::vector<uint8_t> pressed;
+    /*! how far the column's markers lie above their place under a free
+     * surface: half a spacing while pressed when last moved, else 0 */
+    std::vector<float> lift;
+    std::vector<size_t> pressed_list; //!< the columns pressed
+    std::vector<uint8_t> marks;       //!< scratch of UpdatePressed, all 0
     std::vector<const shift::core::terrain::Scm*> scms;
     std::vector<long> revisions; //!< of the scms, as last followed
   };
@@ -390,6 +421,10 @@ private:
   std::array<float, 5> domain_ = {0.f, 0.f, 0.f, 0.f, 0.f}; //!< get_domain
   bool has_domain_ = false;
   size_t lost_particles_ = 0; //!< get_lost_particles
+  size_t soil_lifts_ = 0;     //!< get_soil_lifts
+  bool keeps_above_soil_ = true;
+  /* the outputs of get_lost_particles and get_soil_lifts */
+  double lost_output_ = 0.0, soil_lifts_output_ = 0.0;
   std::vector<SurfaceColumns> columns_;
   /*! the columns waiting to be moved: (index in columns_, column) */
   std::vector<std::array<size_t, 2>> pending_columns_;

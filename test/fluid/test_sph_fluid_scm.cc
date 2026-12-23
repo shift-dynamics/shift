@@ -108,6 +108,10 @@ protected:
 
   /* the shallowest marker of each column over the box, by its centre in
   spacings */
+  /* the plate pressed into the soil under the water for 0.1 s, the
+  particles under the soil afterward checked, with KeepAboveSoil or not */
+  static void Squeeze(bool keeps);
+
   static std::map<std::pair<int, int>, float> Tops(
     const std::vector<std::array<float, 3>>& markers) {
     std::map<std::pair<int, int>, float> tops;
@@ -152,7 +156,8 @@ TEST_F(SphFluidScmTest, MarkersFollowTheRut) {
   EXPECT_GT(rut, 0.005);
 
   /* each column's markers start half a spacing under the surface at its
-  centre: in the fluid's list and in the solver */
+  centre, or at it where the plate presses it (SphFluid::UpdatePressed): in
+  the fluid's list and in the solver */
   const auto listed = Tops(water->get_terrain_markers());
   shift::core::sph::State state;
   water->GetParticles(state);
@@ -176,30 +181,51 @@ TEST_F(SphFluidScmTest, MarkersFollowTheRut) {
   const auto solved = Tops(fixed);
   ASSERT_EQ(listed.size(), 40u * 40u);
   ASSERT_EQ(solved.size(), listed.size());
-  size_t moved = 0;
+  size_t moved = 0, pressed = 0;
   for(const auto& [column, z] : listed) {
     const double x = (column.first + 0.5) * 0.01;
     const double y = (column.second + 0.5) * 0.01;
-    EXPECT_NEAR(z, surface_z(x, y) + 0.005, 1e-5)
-      << column.first << " " << column.second;
+    const double surface = surface_z(x, y);
+    const bool at = std::fabs(z - surface) < 1e-5;
+    if(!at) {
+      EXPECT_NEAR(z, surface + 0.005, 1e-5)
+        << column.first << " " << column.second;
+    }
+    /* pressed only under the plate (0.15 to 0.25), within a column */
+    const bool under = std::fabs(x - 0.2) < 0.065 && std::fabs(y - 0.2) < 0.065;
+    if(at) {
+      EXPECT_TRUE(under) << column.first << " " << column.second;
+    }
+    pressed += at;
     EXPECT_FLOAT_EQ(solved.at(column), z);
-    moved += z > 0.005f + 0.002f;
+    moved += surface > 0.002;
   }
-  /* the plate's 10 by 10 columns at least went down with the rut */
+  /* the plate's 10 by 10 columns at least went down with the rut, pressed */
   EXPECT_GE(moved, 100u);
+  EXPECT_GE(pressed, 100u);
   EXPECT_EQ(count, particles);
   EXPECT_EQ(under, 0u);
 }
 
 /* the plate bounds the water too, with its own markers: the water caught
 between it and the soil as it presses its rut is squeezed against the
-soil's markers, and none of it goes through them, under the soil, nor out of
-the liquid's domain (SphFluid::KeepAboveSoil, get_lost_particles) */
+soil's markers, risen under it to meet the plate's (SphFluid::UpdatePressed),
+and none of it goes through them, under the soil, nor out of the liquid's
+domain (get_lost_particles); the markers hold it alone, without lifting it
+out (SphFluid::KeepAboveSoil), and with the lifting none is lifted */
 TEST_F(SphFluidScmTest, SqueezedWaterStaysOutOfTheSoil) {
+  for(bool keeps : {false, true}) {
+    SCOPED_TRACE(keeps ? "lifted" : "markers alone");
+    Squeeze(keeps);
+  }
+}
+
+void SphFluidScmTest::Squeeze(bool keeps) {
   shift::core::Context context;
   Load(context, 0.1, true);
   shift::core::force_module::SphFluid* water = GetWater(context);
   ASSERT_NE(water, nullptr);
+  water->set_keeps_above_soil(keeps);
   auto* scm =
     dynamic_cast<shift::core::terrain::Scm*>(context.get_active_terrain()[0]);
   ASSERT_NE(scm, nullptr);
@@ -207,18 +233,10 @@ TEST_F(SphFluidScmTest, SqueezedWaterStaysOutOfTheSoil) {
   ASSERT_TRUE(water->get_domain(domain));
   context.Simulate();
   ASSERT_GT(scm->get_changed_node_count(), 0u);
-  /* in the solver: the top marker of each column of the soil, half a
-  spacing under its surface, and the particles */
+  /* in the solver: the particles under the surface of their column, at
+  its centre, which its markers lie under */
   shift::core::sph::State state;
   water->GetParticles(state);
-  std::vector<std::array<float, 3>> fixed;
-  for(size_t k = 0; k < state.size(); k++) {
-    if(state.kind[k] == shift::core::sph::State::kMarker) {
-      const auto& p = state.position[k];
-      fixed.push_back({p[0], p[1], p[2]});
-    }
-  }
-  const auto tops = Tops(fixed);
   size_t under = 0, out = 0;
   double deepest = -1.0;
   for(size_t k = 0; k < state.size(); k++) {
@@ -228,11 +246,13 @@ TEST_F(SphFluidScmTest, SqueezedWaterStaysOutOfTheSoil) {
     const auto& p = state.position[k];
     out += shift::core::force_module::SphFluid::IsOutOfDomain(domain, p[0],
                                                               p[1], p[2]);
-    const auto top = tops.find({int(std::floor(p[0] / 0.01f)),
-                                int(std::floor(p[1] / 0.01f))});
-    if(top != tops.end()) {
-      /* under the column's surface, among its markers */
-      const double below = double(p[2]) - (double(top->second) - 0.005);
+    if(p[0] > 0.f && p[0] < 0.4f && p[1] > 0.f && p[1] < 0.4f) {
+      const double x = (std::floor(p[0] / 0.01f) + 0.5) * 0.01;
+      const double y = (std::floor(p[1] / 0.01f) + 0.5) * 0.01;
+      const ksl_vec3_t point = {{x, y, 0.0}};
+      ksl_vec3_t surface, normal;
+      ASSERT_TRUE(scm->Query(point, surface, normal));
+      const double below = double(p[2]) - surface.z;
       deepest = std::max(deepest, below);
       under += below > 1e-4;
     }
@@ -241,6 +261,7 @@ TEST_F(SphFluidScmTest, SqueezedWaterStaysOutOfTheSoil) {
   EXPECT_EQ(out, 0u);
   (void)water->get_positions();
   EXPECT_EQ(water->get_lost_particles(), 0u);
+  EXPECT_EQ(water->get_soil_lifts(), 0u);
 }
 
 /* the GPU moves the fixed markers and lifts the particles out of raised

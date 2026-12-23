@@ -39,9 +39,9 @@ void shift::core::sph::CpuSolver::MoveMarkers(
   state_.MoveMarkers(ids, positions, raised);
 }
 
-void shift::core::sph::CpuSolver::LiftParticles(
+size_t shift::core::sph::CpuSolver::LiftParticles(
   const std::vector<RaisedColumns>& raised) {
-  state_.LiftParticles(raised);
+  return state_.LiftParticles(raised);
 }
 
 int shift::core::sph::CpuSolver::NeighborCells(const std::array<float, 4>& x,

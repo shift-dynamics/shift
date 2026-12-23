@@ -156,6 +156,13 @@ void shift::core::force_module::SphFluid::DeclareParameters() {
                 "y of the centre of mass of the liquid (m)");
   DeclareOutput("center_z", &center_z_,
                 "z of the centre of mass of the liquid (m)");
+  DeclareOutput("lost_particles", &lost_output_,
+                "the particles out of the liquid's domain, lost to it "
+                "(get_lost_particles)");
+  DeclareOutput("soil_lifts", &soil_lifts_output_,
+                "the particles lifted out of the soil of the SCM terrains "
+                "since the start, those its markers did not hold "
+                "(get_soil_lifts)");
 }
 
 void shift::core::force_module::SphFluid::Load() {
@@ -411,6 +418,9 @@ void shift::core::force_module::SphFluid::Bound() {
       columns.count = counts;
       columns.first.resize(counts.size());
       columns.z.resize(counts.size());
+      columns.pressed.assign(counts.size(), 0);
+      columns.lift.assign(counts.size(), 0.f);
+      columns.marks.assign(counts.size(), 0);
       uint32_t next = static_cast<uint32_t>(first);
       for(size_t c = 0; c < counts.size(); c++) {
         columns.first[c] = next;
@@ -486,7 +496,10 @@ void shift::core::force_module::SphFluid::Start() {
   const std::string prefix = "SPH fluid " + get_name() + ": ";
   Bound();
   /* the markers under the surface as it is now, such as after a restart
-  with the SCM terrains undisturbed again */
+  with the SCM terrains undisturbed again, raised where bodies press it */
+  for(size_t c = 0; c < columns_.size(); c++) {
+    UpdatePressed(c);
+  }
   MoveColumns(true);
   shift::core::sph::State state = initial_state_;
   /* the terrains' markers, after the particles and before the bodies' */
@@ -568,15 +581,32 @@ void shift::core::force_module::SphFluid::AcceptStep() {
   }
 }
 
+void shift::core::force_module::SphFluid::ColumnsNear(
+  const SurfaceColumns& columns, double spacing, double x, double y,
+  double reach, long& i0, long& i1, long& j0, long& j1) {
+  i0 = std::max(0L, static_cast<long>(std::ceil(
+                      (x - reach - columns.x[0]) / spacing - 0.5)));
+  i1 = std::min(columns.nx - 1,
+                static_cast<long>(std::floor(
+                  (x + reach - columns.x[0]) / spacing - 0.5)));
+  j0 = std::max(0L, static_cast<long>(std::ceil(
+                      (y - reach - columns.y[0]) / spacing - 0.5)));
+  j1 = std::min(columns.ny - 1,
+                static_cast<long>(std::floor(
+                  (y + reach - columns.y[0]) / spacing - 0.5)));
+}
+
 void shift::core::force_module::SphFluid::FindChangedColumns() {
   std::vector<std::array<long, 2>> nodes;
   for(size_t c = 0; c < columns_.size(); c++) {
     SurfaceColumns& columns = columns_[c];
+    bool changed = false;
     for(size_t s = 0; s < columns.scms.size(); s++) {
       const shift::core::terrain::Scm& scm = *columns.scms[s];
       if(scm.get_revision() == columns.revisions[s]) {
         continue;
       }
+      changed = true;
       columns.revisions[s] = scm.get_revision();
       scm.ChangedNodes(nodes);
       /* the surface changes within a spacing of a node (bilinear in each
@@ -588,20 +618,8 @@ void shift::core::force_module::SphFluid::FindChangedColumns() {
                                    0.0}};
         ksl_vec3_t p;
         ksl_product_dv(&pose, &local, &p);
-        const long i0 = std::max(
-          0L, static_cast<long>(
-                std::ceil((p.x - h - columns.x[0]) / spacing_ - 0.5)));
-        const long i1 = std::min(
-          columns.nx - 1,
-          static_cast<long>(
-            std::floor((p.x + h - columns.x[0]) / spacing_ - 0.5)));
-        const long j0 = std::max(
-          0L, static_cast<long>(
-                std::ceil((p.y - h - columns.y[0]) / spacing_ - 0.5)));
-        const long j1 = std::min(
-          columns.ny - 1,
-          static_cast<long>(
-            std::floor((p.y + h - columns.y[0]) / spacing_ - 0.5)));
+        long i0, i1, j0, j1;
+        ColumnsNear(columns, spacing_, p.x, p.y, h, i0, i1, j0, j1);
         for(long j = j0; j <= j1; j++) {
           for(long i = i0; i <= i1; i++) {
             const size_t column = size_t(j) * size_t(columns.nx) + size_t(i);
@@ -614,7 +632,68 @@ void shift::core::force_module::SphFluid::FindChangedColumns() {
         }
       }
     }
+    if(changed) {
+      UpdatePressed(c);
+    }
   }
+}
+
+/*!
+A body on an SCM terrain stands on its surface, its markers half a spacing
+inside its geometry; on a rigid terrain it presses its markers into those of
+the terrain, half a spacing under the surface, and leaves no room for the
+liquid between them. Under a body the column's markers rise half a spacing,
+the top one at the surface, so that the body's meet them as they meet a
+rigid terrain's: a column within half a spacing of the terrain's nodes of
+a node a body is on is pressed.
+*/
+void shift::core::force_module::SphFluid::UpdatePressed(size_t c) {
+  SurfaceColumns& columns = columns_[c];
+  std::vector<std::array<long, 2>> nodes;
+  std::vector<size_t> now;
+  for(const shift::core::terrain::Scm* scm : columns.scms) {
+    scm->ContactNodes(nodes);
+    const double reach = 0.5 * scm->get_spacing() + 0.5 * spacing_;
+    const ksl_SE3_t& pose = scm->get_pose();
+    for(const auto& node : nodes) {
+      const ksl_vec3_t local = {{scm->NodeX(node[0]), scm->NodeY(node[1]),
+                                 0.0}};
+      ksl_vec3_t p;
+      ksl_product_dv(&pose, &local, &p);
+      long i0, i1, j0, j1;
+      ColumnsNear(columns, spacing_, p.x, p.y, reach, i0, i1, j0, j1);
+      for(long j = j0; j <= j1; j++) {
+        for(long i = i0; i <= i1; i++) {
+          const size_t column = size_t(j) * size_t(columns.nx) + size_t(i);
+          if(!columns.marks[column] && columns.count[column] > 0) {
+            columns.marks[column] = 1;
+            now.push_back(column);
+          }
+        }
+      }
+    }
+  }
+  auto pend = [&](size_t column) {
+    uint8_t& flag = pending_flags_[pending_offsets_[c] + column];
+    if(!flag) {
+      flag = 1;
+      pending_columns_.push_back({c, column});
+    }
+  };
+  for(size_t column : columns.pressed_list) {
+    if(!columns.marks[column]) {
+      columns.pressed[column] = 0;
+      pend(column);
+    }
+  }
+  for(size_t column : now) {
+    if(!columns.pressed[column]) {
+      columns.pressed[column] = 1;
+      pend(column);
+    }
+    columns.marks[column] = 0;
+  }
+  columns.pressed_list.swap(now);
 }
 
 /*!
@@ -656,21 +735,27 @@ void shift::core::force_module::SphFluid::MoveColumns(bool all) {
     const double cy = columns.y[0] + (j + 0.5) * spacing_;
     const ksl_vec3_t point = {{cx, cy, 0.0}};
     ksl_vec3_t surface, normal;
+    const float lift =
+      columns.pressed[column] ? 0.5f * float(spacing_) : 0.f;
     if(!columns.terrain->Query(point, surface, normal) ||
        !std::isfinite(surface.z) ||
-       std::fabs(float(surface.z) - columns.z[column]) < 1e-5f) {
+       (std::fabs(float(surface.z) - columns.z[column]) < 1e-5f &&
+        lift == columns.lift[column])) {
       continue;
     }
-    /* z down: risen, the rim of a rut */
-    if(float(surface.z) < columns.z[column]) {
+    /* z down: risen, the rim of a rut, or pressed; the particles rest a
+    spacing over the top marker */
+    const float base = float(surface.z) - lift;
+    if(base < columns.z[column] - columns.lift[column]) {
       raised[c].columns.push_back(long(column));
-      raised[c].surface.push_back(float(surface.z));
+      raised[c].surface.push_back(base);
     }
     columns.z[column] = float(surface.z);
+    columns.lift[column] = lift;
     for(uint32_t k = 0; k < columns.count[column]; k++) {
       const uint32_t marker = columns.first[column] + k;
       std::array<float, 3>& p = terrain_markers_[marker];
-      p[2] = float(surface.z + (k + 0.5) * spacing_);
+      p[2] = float(surface.z + (k + 0.5) * spacing_) - lift;
       domain_[4] = std::max(domain_[4], p[2] + float(spacing_));
       ids.push_back(first_id + marker);
       positions.push_back(p);
@@ -696,7 +781,7 @@ spacing above it, their speed into it stopped; those resting on it, about
 half a spacing above it, are not moved.
 */
 void shift::core::force_module::SphFluid::KeepAboveSoil() {
-  if(columns_.empty() || !solver_) {
+  if(columns_.empty() || !solver_ || !keeps_above_soil_) {
     return;
   }
   if(soil_dirty_) {
@@ -718,7 +803,16 @@ void shift::core::force_module::SphFluid::KeepAboveSoil() {
     }
     soil_dirty_ = false;
   }
-  solver_->LiftParticles(soil_);
+  const size_t lifted = solver_->LiftParticles(soil_);
+  if(lifted > 0) {
+    if(soil_lifts_ == 0) {
+      SHIFT_INFO("SPH fluid " + get_name() + ": " + std::to_string(lifted) +
+                 " particles lifted out of the soil at t = " +
+                 std::to_string(time_) + " s (get_soil_lifts)");
+    }
+    soil_lifts_ += lifted;
+    positions_read_ = false;
+  }
 }
 
 /*!
@@ -778,12 +872,15 @@ void shift::core::force_module::SphFluid::UpdateOutputs(double, const double*) {
     center_y_ = moment[1] / mass;
     center_z_ = moment[2] / mass;
   }
+  lost_output_ = double(lost_particles_);
+  soil_lifts_output_ = double(soil_lifts_);
 }
 
 void shift::core::force_module::SphFluid::Restart() {
   solver_.reset();
   positions_read_ = false;
   lost_particles_ = 0;
+  soil_lifts_ = 0;
   device_ptr_.reset();
   started_ = false;
   time_ = last_time_ = 0.0;

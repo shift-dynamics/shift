@@ -174,16 +174,23 @@ particles stay on the device, and the CPU's work grows with the number of
 changed columns, not with the number of particles. A viewer playing a log back draws the markers where they
 were at the start.
 
-The markers, a few layers of a lattice, hold the liquid that rests on
-them, but not all of the liquid a body squeezes against the soil: under a
-wheel that sinks into the soil between the rims it bulldozes up, water
-caught in the thin gap between the wheel's markers and the soil's is pushed
-through the soil's markers and falls under the terrain. A wheel on a rigid
-terrain presses into the terrain's markers, and leaves no water under it.
-The soil lets no water through, so after each step every particle under the
-surface of an SCM column is lifted to half a spacing above it, its speed
-into the surface stopped, in one more pass on the GPU; the particles that
-rest on the surface, about half a spacing above it, are not moved.
+A body on an SCM terrain stands on its surface, its own markers half a
+spacing inside its geometry, so half a spacing or more above the soil's top
+markers: water caught in that gap under a wheel that sinks into the soil,
+between the rims it bulldozes up, would be pushed through the soil's
+markers and fall under the terrain. A wheel on a rigid terrain presses into
+the terrain's markers, and leaves no water under it. So the markers of a
+column a body presses (one within half a node's and half a lattice's spacing
+of a node of the SCM terrain in contact) rise half a spacing, the top one
+at the surface, and the body's markers meet them as they meet a rigid
+terrain's; they go back down when the body leaves. The water rests a
+spacing above the top marker, as everywhere. As a safety net, after each
+step any particle under the surface of an SCM column is lifted to half a
+spacing above it, its speed into the surface stopped, in one more pass on
+the GPU; the particles resting on the surface are not moved. The output
+``soil_lifts`` counts the particles so lifted since the start, none where
+the markers hold the water, and ``lost_particles`` those out of the
+liquid's domain.
 
 The liquid's domain is the box of the terrains' fixed markers, a spacing
 beyond them, with no bound above. A particle out of it, such as one that
