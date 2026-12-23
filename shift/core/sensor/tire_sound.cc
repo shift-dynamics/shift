@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "shift/core/assembly.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -376,4 +377,20 @@ void shift::core::sensor::TireSound::Synthesize(double t0, double t1,
                       accelerations_.data(), samples_.data(),
                       stones_.data());
   last_ = now;
+}
+
+void shift::core::sensor::TireSound::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sensor::Sound::Checkpoint(archive);
+  archive.Value("last", last_);
+  archive.Values("patch", patch_);
+  archive.Value("patch_at", patch_at_);
+  archive.Value("patch_count", patch_count_);
+  archive.Value("patch_sum", patch_sum_);
+  archive.Value("distance", distance_);
+  archive.Value("next_station", next_station_);
+  archive.Values("profile_s", profile_s_);
+  archive.Values("profile_h", profile_h_);
+  shift::core::checkpoint::Archive synthesizer = archive.Group("synthesizer");
+  synthesizer_.Checkpoint(synthesizer);
 }

@@ -8,6 +8,7 @@
 #include "ksl/screw.h"
 #include "ksl/vec3.h"
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -153,4 +154,10 @@ void shift::core::sensor::Marker::UpdateOutputs(double, const double*) {
       out[13 + i] = angular.at[i];
     }
   }
+}
+
+void shift::core::sensor::Marker::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sensor::Base::Checkpoint(archive);
+  archive.Values("values", values_.data(), values_.size());
 }

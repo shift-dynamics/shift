@@ -60,6 +60,8 @@ public:
   void Update(const double*) override {}
 
   void UpdateOutputs(double t, const double* y) override;
+  /*! \brief the loads of the last outputs, held until the next */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 protected:
   void DeclareParameters() override;

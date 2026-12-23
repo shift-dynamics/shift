@@ -2,6 +2,7 @@
 
 #include "ksl/vec3.h"
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -65,4 +66,10 @@ void shift::core::sensor::BodyLoad::UpdateOutputs(double, const double*) {
       loads_[6 * k + 3 + c] = load.ang.at[c] - arm.at[c];
     }
   }
+}
+
+void shift::core::sensor::BodyLoad::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sensor::Base::Checkpoint(archive);
+  archive.Values("loads", loads_.data(), loads_.size());
 }

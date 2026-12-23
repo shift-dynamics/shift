@@ -7,6 +7,7 @@
 
 #include "ksl/vec3.h"
 #include "shift/core/assembly.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -300,6 +301,14 @@ void shift::core::controller::Schedule::Service(const double*, double*) {
   assert(context_);
   value_ = Evaluate(context_->get_force_time());
   SetTargets();
+}
+
+void shift::core::controller::Schedule::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Value("value", value_);
+  if(archive.is_loading()) {
+    SetTargets();
+  }
 }
 
 } // namespace controller

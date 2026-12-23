@@ -1,7 +1,10 @@
 #include "shift/core/sound/synthesis.h"
 
+#include "shift/core/checkpoint.h"
+
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <stdexcept>
 
 namespace shift {
@@ -491,6 +494,96 @@ void shift::core::sound::WavWriter::Close() {
   PutU32(file_, bytes);
   std::fclose(file_);
   file_ = nullptr;
+}
+
+void shift::core::sound::WavWriter::Flush() {
+  if(file_) {
+    std::fflush(file_);
+  }
+}
+
+void shift::core::sound::WavWriter::Resume(const std::string& filename,
+                                           int sample_rate, uint32_t samples) {
+  Close();
+  std::error_code error;
+  if(!std::filesystem::exists(filename, error)) {
+    Open(filename, sample_rate);
+    Close();
+  }
+  /* the header and the samples, the last filled with zeros if missing */
+  std::filesystem::resize_file(filename, 44 + 4 * uintmax_t(samples), error);
+  if(error) {
+    throw std::runtime_error("could not resume " + filename + ": " +
+                             error.message());
+  }
+  file_ = std::fopen(filename.c_str(), "r+b");
+  if(!file_) {
+    throw std::runtime_error("could not write " + filename);
+  }
+  std::fseek(file_, 0, SEEK_END);
+  samples_ = samples;
+}
+
+void shift::core::sound::EngineSynthesizer::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Value("random", random_);
+  archive.Value("cycle_phase", cycle_phase_);
+  archive.Value("pulse_age", pulse_age_);
+  archive.Value("pulse_size", pulse_size_);
+  archive.Values("pipe", pipe_);
+  uint64_t pipe_at = pipe_at_;
+  archive.Value("pipe_at", pipe_at);
+  pipe_at_ = pipe_at;
+  Biquad filters[7] = {muffler_, muffler2_,    radiation_,      intake_,
+                       valves_,  pop_filter_, blow_off_filter_};
+  archive.Value("filters", filters);
+  muffler_ = filters[0];
+  muffler2_ = filters[1];
+  radiation_ = filters[2];
+  intake_ = filters[3];
+  valves_ = filters[4];
+  pop_filter_ = filters[5];
+  blow_off_filter_ = filters[6];
+  archive.Value("last_flow", last_flow_);
+  archive.Value("boost", boost_);
+  archive.Value("turbo_phase", turbo_phase_);
+  archive.Value("blow_off", blow_off_);
+  archive.Value("last_load", last_load_);
+  archive.Value("anti_lag_left", anti_lag_left_);
+  archive.Value("pop_age", pop_age_);
+  archive.Value("pop_size", pop_size_);
+  archive.Values("bangs", bangs_);
+  archive.Value("cut", cut_);
+  archive.Value("cut_banged", cut_banged_);
+  archive.Value("cut_load", cut_load_);
+}
+
+void shift::core::sound::TireSynthesizer::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Value("random", random_);
+  archive.Value("stone_random", stone_random_);
+  Biquad filters[10] = {rolling_,    rolling2_,  squeal_,
+                        cavity_,     impact_high_, crunch_[0],
+                        crunch_[1],  crunch_[2], rumble_,
+                        scrub_};
+  archive.Value("filters", filters);
+  rolling_ = filters[0];
+  rolling2_ = filters[1];
+  squeal_ = filters[2];
+  cavity_ = filters[3];
+  impact_high_ = filters[4];
+  for(int k = 0; k < 3; k++) {
+    crunch_[k] = filters[5 + k];
+  }
+  rumble_ = filters[8];
+  scrub_ = filters[9];
+  archive.Value("squeal_phase", squeal_phase_);
+  archive.Value("burst", burst_);
+  archive.Value("unevenness", unevenness_);
+  archive.Value("hits", hits_);
+  uint64_t next_hit = next_hit_;
+  archive.Value("next_hit", next_hit);
+  next_hit_ = next_hit;
 }
 
 } // namespace sound
