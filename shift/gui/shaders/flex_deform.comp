@@ -61,6 +61,14 @@ void main() {
   float value = 0.0;
   if(params.stress.x > 0.5) {
     float s[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    if(params.counts.z == 1u) {
+      // the stress of the vertex itself, after the displacements
+      // (SceneMesh::flex_direct_stress)
+      uint k = 3u * params.counts.x + 6u * v;
+      for(uint c = 0u; c < 6u; c++) {
+        s[c] = coefficients[k + c];
+      }
+    }
     uint stress_base = 6u * v * columns;
     for(uint j = 0u; j < columns; j++) {
       float b = coefficients[columns + j];

@@ -718,6 +718,17 @@ public:
   void LayeredSurfacePointMap(
     unsigned int k, double xi, double zeta, double z,
     std::vector<std::pair<unsigned int, ksl_vec3_t>>* map) const;
+  /*! \brief bicubic layered shell: the stress at the faces of element
+   * \p k, at \p count places (\p xi, \p zeta) (0 to 1 each) of it, on
+   * the face \p side (1: +t/2, -1: -t/2) of each: \p stress is 6 values
+   * a place, sigma_xx, sigma_yy, sigma_zz, tau_xy, tau_yz, tau_zx, in the
+   * coordinates of the body's origin at rest. It is the stress of the
+   * strain energy (the second Piola-Kirchhoff stress of the Green strains),
+   * in the layer at the face, in plane stress with the transverse shears
+   * and the stretch; the damping's is not in it */
+  void LayeredFaceStresses(unsigned int k, size_t count, const double* xi,
+                           const double* zeta, const int* side,
+                           const double* eta, double* stress) const;
   /*! \brief whether the element is the beam (7 coordinates per node) */
   bool is_beam() const {
     return beam_;
@@ -1172,12 +1183,19 @@ private:
                                  ksl_vec3_t e_dot[20]) const;
   /*! the 9 strains (membrane 11, 22, 12; bending 11, 22, 12; shears x, y;
    * stretch) at (xi, zeta) of element k, less their values at rest given in
-   * \p point, and their gradients in the 60 coordinates of e (9 x 60) */
+   * \p point, and, if \p gradient (with \p tying_gradient) is not
+   * nullptr, their gradients in the 60 coordinates of e (9 x 60) */
   void BicubicStrains(unsigned int k, double xi, double zeta,
                       const BicubicPoint& point, const ksl_vec3_t e[20],
                       const double tying[kBicubicTying],
                       const double tying_gradient[kBicubicTying][48],
                       double strain[9], double gradient[540]) const;
+  /*! the basis of the mid-surface at (xi, zeta) of an element of vectors
+   * \p e: r_x, r_y, the unit normal and its derivatives in x and y, and the
+   * curvatures (11, 22, 12) */
+  void BicubicBasis(const ksl_vec3_t e[20], double xi, double zeta,
+                    ksl_vec3_t* a1, ksl_vec3_t* a2, ksl_vec3_t* normal,
+                    ksl_vec3_t* n1, ksl_vec3_t* n2, double b[3]) const;
   /*! the stresses of the strains \p strain at \p point: C strain */
   static void BicubicStress(const BicubicPoint& point, const double strain[9],
                             double stress[9]);
@@ -1195,7 +1213,8 @@ private:
                          unsigned int stacks);
   std::vector<std::array<double, kBicubicTying>> bicubic_membrane_rest_;
   /*! the membrane strains of element k at its tying points, less their
-   * values at rest, and their gradients in its 16 Hermite vectors (48) */
+   * values at rest, and, if \p gradient is not nullptr, their gradients in
+   * its 16 Hermite vectors (48) */
   void BicubicMembraneTying(unsigned int k, const ksl_vec3_t e[20],
                             double tying[kBicubicTying],
                             double gradient[kBicubicTying][48]) const;

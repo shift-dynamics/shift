@@ -484,8 +484,22 @@ float DeformFlexMesh(const SceneMesh& mesh,
         vertices[v].position[c] += update.coefficients[3 * v + size_t(c)];
       }
     }
+    float largest = 0.f;
+    if(mesh.flex_direct_stress &&
+       update.stress != FlexUpdate::Stress::kNone &&
+       update.stress_coefficients.size() == 6 * vertices.size()) {
+      std::vector<float> stress(vertices.size());
+      for(size_t v = 0; v < vertices.size(); v++) {
+        stress[v] = FlexStressValue(update.stress_coefficients.data() + 6 * v,
+                                    update.quantity);
+        largest = std::max(largest, std::fabs(stress[v]));
+      }
+      for(size_t v = 0; v < vertices.size(); v++) {
+        vertices[v].uv[0] = FlexStressMapped(update, stress[v], largest);
+      }
+    }
     ComputeNormals(vertices, mesh.indices);
-    return 0.f;
+    return largest;
   }
   if(update.coefficients.size() != columns ||
      mesh.flex_basis.size() != 3 * columns * vertices.size()) {

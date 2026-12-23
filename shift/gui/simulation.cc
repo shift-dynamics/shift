@@ -3603,6 +3603,13 @@ void shift::gui::Simulation::AddShellView(
       }
     }
   }
+  if(shell->is_bicubic_shell()) {
+    mesh.flex_direct_stress = true;
+    view.element_vertices.resize(size_t(nx) * ny);
+    for(size_t v = 0; v < view.vertex_element.size(); v++) {
+      view.element_vertices[view.vertex_element[v]].push_back(uint32_t(v));
+    }
+  }
   mesh.vertices.resize(view.vertex_element.size());
   view.rest = ShellVertices(view, zero.data());
   for(size_t v = 0; v < mesh.vertices.size(); v++) {
@@ -3642,6 +3649,10 @@ void shift::gui::Simulation::CableCoefficients(const FlexView& view,
         update.coefficients[3 * v + size_t(c)] =
           float(x.at[c] - view.rest[v].at[c]);
       }
+    }
+    SetFlexStress(view, update);
+    if(update.stress != FlexUpdate::Stress::kNone) {
+      update.stress_coefficients = ShellStresses(view, view.eta.data());
     }
     return;
   }
@@ -3729,7 +3740,8 @@ void shift::gui::Simulation::set_flex_stress_peak(bool peak) {
 bool shift::gui::Simulation::has_flex_stresses(int body) const {
   for(const auto& view : flex_views_) {
     if(view.body == body) {
-      return !scene_.meshes[size_t(view.mesh)].flex_stress_basis.empty();
+      const SceneMesh& mesh = scene_.meshes[size_t(view.mesh)];
+      return mesh.flex_direct_stress || !mesh.flex_stress_basis.empty();
     }
   }
   return false;
@@ -3767,6 +3779,58 @@ void shift::gui::Simulation::ClearShapePreview() {
   preview_view_ = -1;
 }
 
+void shift::gui::Simulation::SetFlexStress(const FlexView& view,
+                                           FlexUpdate& update) const {
+  const bool stress = size_t(view.body) < stress_bodies_.size() &&
+                      stress_bodies_[size_t(view.body)] &&
+                      has_flex_stresses(view.body);
+  update.stress = !stress              ? FlexUpdate::Stress::kNone
+                  : stress_automatic_ ? FlexUpdate::Stress::kAutomatic
+                                      : FlexUpdate::Stress::kRange;
+  update.stress_range[0] = float(stress_range_[0]);
+  update.stress_range[1] = float(stress_range_[1]);
+  update.quantity = stress_quantity_;
+  const double yield_strength = view.flex->get_yield_strength();
+  update.yield_strength = float(yield_strength);
+  if(stress_quantity_ == FlexUpdate::Quantity::kSafetyFactor) {
+    /* none without a yield strength; always over its own range */
+    if(!(yield_strength > 0.0)) {
+      update.stress = FlexUpdate::Stress::kNone;
+    } else if(update.stress != FlexUpdate::Stress::kNone) {
+      update.stress = FlexUpdate::Stress::kRange;
+      update.stress_range[0] = float(safety_range_[0]);
+      update.stress_range[1] = float(safety_range_[1]);
+    }
+  }
+}
+
+std::vector<float>
+shift::gui::Simulation::ShellStresses(const FlexView& view,
+                                      const double* eta) const {
+  std::vector<float> stress(6 * view.vertex_element.size());
+  const int elements = int(view.element_vertices.size());
+#pragma omp parallel for schedule(static)
+  for(int k = 0; k < elements; k++) {
+    const std::vector<uint32_t>& vertices = view.element_vertices[size_t(k)];
+    const size_t count = vertices.size();
+    std::vector<double> xi(count), zeta(count), s(6 * count);
+    std::vector<int> side(count);
+    for(size_t i = 0; i < count; i++) {
+      xi[i] = view.vertex_xi[vertices[i]];
+      zeta[i] = view.vertex_zeta[vertices[i]];
+      side[i] = view.vertex_side[vertices[i]];
+    }
+    view.cable->LayeredFaceStresses((unsigned int)k, count, xi.data(),
+                                    zeta.data(), side.data(), eta, s.data());
+    for(size_t i = 0; i < count; i++) {
+      for(size_t c = 0; c < 6; c++) {
+        stress[6 * size_t(vertices[i]) + c] = float(s[6 * i + c]);
+      }
+    }
+  }
+  return stress;
+}
+
 void shift::gui::Simulation::FlexCoefficients(const FlexView& view,
                                               FlexUpdate& update) const {
   update.mesh = view.mesh;
@@ -3785,27 +3849,7 @@ void shift::gui::Simulation::FlexCoefficients(const FlexView& view,
   /* the stress: of the elastic coordinates, or of the shape previewed (its
   coefficients set below), not magnified */
   update.stress_coefficients.assign(n + computed, 0.f);
-  const bool stress =
-    size_t(view.body) < stress_bodies_.size() &&
-    stress_bodies_[size_t(view.body)] &&
-    !scene_.meshes[size_t(view.mesh)].flex_stress_basis.empty();
-  update.stress = !stress              ? FlexUpdate::Stress::kNone
-                  : stress_automatic_ ? FlexUpdate::Stress::kAutomatic
-                                      : FlexUpdate::Stress::kRange;
-  update.stress_range[0] = float(stress_range_[0]);
-  update.stress_range[1] = float(stress_range_[1]);
-  update.quantity = stress_quantity_;
-  update.yield_strength = float(flex.get_yield_strength());
-  if(stress_quantity_ == FlexUpdate::Quantity::kSafetyFactor) {
-    /* none without a yield strength; always over its own range */
-    if(!(flex.get_yield_strength() > 0.0)) {
-      update.stress = FlexUpdate::Stress::kNone;
-    } else if(update.stress != FlexUpdate::Stress::kNone) {
-      update.stress = FlexUpdate::Stress::kRange;
-      update.stress_range[0] = float(safety_range_[0]);
-      update.stress_range[1] = float(safety_range_[1]);
-    }
-  }
+  SetFlexStress(view, update);
   /* the peak of the motion recorded, not of a shape previewed */
   update.peak = update.stress != FlexUpdate::Stress::kNone && stress_peak_ &&
                 !preview;
