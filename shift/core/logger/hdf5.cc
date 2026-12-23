@@ -502,6 +502,11 @@ void shift::core::logger::HDF5::CreateSphFluidLogs() {
     a.write(H5::PredType::NATIVE_INT64, &count);
     log.position = CreateParticleSeries(node, "position", log.particles, 3,
                                         H5::PredType::NATIVE_FLOAT);
+    log.marker_index =
+      CreateList(node, "marker_index", H5::PredType::NATIVE_INT32);
+    log.marker_z = CreateList(node, "marker_z", H5::PredType::NATIVE_FLOAT);
+    log.marker_row_start =
+      CreateList(node, "marker_row_start", H5::PredType::NATIVE_INT64);
     log.node = node;
     sph_fluid_logs_.push_back(std::move(log));
   }
@@ -510,20 +515,108 @@ void shift::core::logger::HDF5::CreateSphFluidLogs() {
 void shift::core::logger::HDF5::AppendSphFluidLogs() {
   for(auto& log : sph_fluid_logs_) {
     const shift::core::sph::State& s = log.fluid->get_positions();
-    log.positions.clear();
-    log.positions.reserve(3 * log.particles);
+    /* the particles in the order of their ids, the same particle in each
+    row; the solver holds them in the order of its last sort */
+    log.positions.assign(3 * log.particles, NAN);
     log.body_marker_positions.clear();
     log.body_marker_positions.reserve(3 * log.body_markers);
+    size_t particles = 0;
+    uint32_t first_marker = UINT32_MAX, last_marker = 0;
     for(size_t k = 0; k < s.size(); k++) {
-      std::vector<float>* to = &log.positions;
       if(IsBodyMarker(s.kind[k])) {
-        to = &log.body_marker_positions;
+        for(int c = 0; c < 3; c++) {
+          log.body_marker_positions.push_back(s.position[k][c]);
+        }
       } else if(s.kind[k] & shift::core::sph::State::kMarker) {
-        continue;
+        first_marker = std::min(first_marker, s.id[k]);
+        last_marker = std::max(last_marker, s.id[k]);
+      } else {
+        if(s.id[k] >= log.particles) {
+          throw shift::core::Exception(
+            "HDF5 logger: SPH liquid " + log.fluid->get_name() +
+            ": a particle's id is not under the number of particles");
+        }
+        for(int c = 0; c < 3; c++) {
+          log.positions[3 * size_t(s.id[k]) + c] = s.position[k][c];
+        }
+        particles++;
       }
-      for(int c = 0; c < 3; c++) {
-        to->push_back(s.position[k][c]);
+    }
+    if(particles != log.particles) {
+      throw shift::core::Exception("HDF5 logger: SPH liquid " +
+                                   log.fluid->get_name() +
+                                   " changed its number of particles");
+    }
+    /* the fixed markers that moved, all of them on the first row */
+    log.marker_indices.clear();
+    log.marker_changes.clear();
+    if(first_marker != UINT32_MAX) {
+      const size_t markers = size_t(last_marker - first_marker) + 1;
+      if(rows_ == 0 || log.marker_zs.empty()) {
+        log.first_marker = first_marker;
+        log.marker_zs.assign(markers, NAN);
+        std::vector<float> xy(2 * markers, NAN);
+        for(size_t k = 0; k < s.size(); k++) {
+          if(s.kind[k] == shift::core::sph::State::kMarker) {
+            const size_t m = s.id[k] - first_marker;
+            xy[2 * m] = s.position[k][0];
+            xy[2 * m + 1] = s.position[k][1];
+          }
+        }
+        const hsize_t dims[2] = {markers, 2};
+        H5::DSetCreatPropList properties;
+        const hsize_t chunk[2] = {std::min<hsize_t>(markers, 65536), 2};
+        properties.setChunk(2, chunk);
+        properties.setDeflate(1);
+        H5::DataSet dataset =
+          log.node.createDataSet("marker_xy", H5::PredType::NATIVE_FLOAT,
+                                 H5::DataSpace(2, dims), properties);
+        dataset.write(xy.data(), H5::PredType::NATIVE_FLOAT);
       }
+      if(first_marker != log.first_marker ||
+         markers != log.marker_zs.size()) {
+        throw shift::core::Exception("HDF5 logger: SPH liquid " +
+                                     log.fluid->get_name() +
+                                     " changed its fixed markers");
+      }
+      for(size_t k = 0; k < s.size(); k++) {
+        if(s.kind[k] == shift::core::sph::State::kMarker) {
+          const size_t m = s.id[k] - first_marker;
+          const float z = s.position[k][2];
+          if(!(z == log.marker_zs[m])) {
+            log.marker_zs[m] = z;
+            log.marker_indices.push_back(int32_t(m));
+            log.marker_changes.push_back(z);
+          }
+        }
+      }
+      /* in the order of the index, as a row of the terrain's */
+      std::vector<size_t> order(log.marker_indices.size());
+      for(size_t k = 0; k < order.size(); k++) {
+        order[k] = k;
+      }
+      std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return log.marker_indices[a] < log.marker_indices[b];
+      });
+      std::vector<int32_t> indices(order.size());
+      std::vector<float> zs(order.size());
+      for(size_t k = 0; k < order.size(); k++) {
+        indices[k] = log.marker_indices[order[k]];
+        zs[k] = log.marker_changes[order[k]];
+      }
+      log.marker_indices.swap(indices);
+      log.marker_changes.swap(zs);
+    }
+    {
+      const int64_t start = int64_t(log.marker_length);
+      AppendList(log.marker_row_start, rows_, 1, &start,
+                 H5::PredType::NATIVE_INT64);
+      const hsize_t count = log.marker_indices.size();
+      AppendList(log.marker_index, log.marker_length, count,
+                 log.marker_indices.data(), H5::PredType::NATIVE_INT32);
+      AppendList(log.marker_z, log.marker_length, count,
+                 log.marker_changes.data(), H5::PredType::NATIVE_FLOAT);
+      log.marker_length += count;
     }
     /* the markers on the bodies are placed when the liquid starts, which
     may be after the first row: their dataset is made on the first row that
@@ -546,12 +639,11 @@ void shift::core::logger::HDF5::AppendSphFluidLogs() {
       }
       log.has_body_markers = true;
     }
-    if(log.positions.size() != 3 * log.particles ||
-       (log.has_body_markers && markers != log.body_markers)) {
+    if(log.has_body_markers && markers != log.body_markers) {
       throw shift::core::Exception("HDF5 logger: SPH liquid " +
                                    log.fluid->get_name() +
-                                   " changed its number of particles or "
-                                   "of markers on bodies");
+                                   " changed its number of markers on "
+                                   "bodies");
     }
     AppendParticleRow(log.position, rows_, log.particles, 3,
                       log.positions.data(), H5::PredType::NATIVE_FLOAT);

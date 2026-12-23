@@ -213,6 +213,19 @@ private:
     H5::DataSet body_marker_position; //!< float32, rows x body_markers x 3
     std::vector<float> positions;
     std::vector<float> body_marker_positions;
+    /*! the fixed markers that moved since the last row, such as those
+     * under an SCM terrain: their index from the first fixed marker's id
+     * (int32) and z (float32), all of them on the first row, the first
+     * change of each row at row_start (int64); marker_xy (float32, markers
+     * x 2) their x and y, which do not change */
+    H5::DataSet marker_index;
+    H5::DataSet marker_z;
+    H5::DataSet marker_row_start;
+    hsize_t marker_length = 0; //!< changes written
+    uint32_t first_marker = 0;  //!< the id of the first fixed marker
+    std::vector<float> marker_zs; //!< of the last row, by index
+    std::vector<int32_t> marker_indices;
+    std::vector<float> marker_changes;
   };
   /*! \brief /sph_fluid/\<assembly\>__\<name\> for each SPH liquid, on
    * the first row */

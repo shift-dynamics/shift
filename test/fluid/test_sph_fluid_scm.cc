@@ -14,6 +14,7 @@ water goes under the deformed surface. */
 #include <utility>
 #include <vector>
 
+#include <H5Cpp.h>
 #include <gtest/gtest.h>
 
 #include "shift/core/context.h"
@@ -38,7 +39,8 @@ protected:
   down at 0.3 m/s, presses a rut about 2 cm deep (Bekker's law of the soil
   under its weight) */
   static void Load(shift::core::Context& context, double time_span,
-                   bool bounding = false, double tracking_time = 0.0) {
+                   bool bounding = false, double tracking_time = 0.0,
+                   const std::string& logfile = "") {
     const std::string path = testing::TempDir() + "/sph_fluid_scm.json";
     std::ostringstream model;
     model << R"({
@@ -50,7 +52,13 @@ protected:
     "solvers": [{"type": "rnca"}],
     "integrators": [{"type": "ode113", "time_span": )"
           << time_span << R"(,
-                     "time_step": 0.01, "hmax": 0.002}]
+                     "time_step": 0.01, "hmax": 0.002}])"
+          << (logfile.empty() ? std::string()
+                              : ",\n    \"loggers\": [{\"type\": \"hdf5\", "
+                                "\"logfile\": \"" +
+                                  logfile +
+                                  "\", \"timestamp_logfile\": false}]")
+          << R"(
   },
   "terrain": [{"type": "scm", "name": "soil", "x": [0, 0.4], "y": [0, 0.4],
                "spacing": 0.01, "damping": 0.1,
@@ -860,6 +868,100 @@ TEST_F(SphFluidScmTest, MarkersLagTheSoilByTheTrackingTime) {
       EXPECT_LT(lag, 1e-6);
     }
   }
+}
+
+/* the HDF5 log of the liquid holds its particles in the order of their
+ids, so that a row's k-th is the same particle in each row, and the fixed
+markers that moved since the last row (marker_index, marker_z,
+marker_row_start), all of them on the first: applied row after row, they
+are the solver's markers under the rut where the run left them */
+TEST_F(SphFluidScmTest, LogsTheParticlesByIdAndTheMovedMarkers) {
+  const std::string h5 = testing::TempDir() + "/sph_fluid_scm_log.h5";
+  shift::core::Context context;
+  Load(context, 0.03, true, 0.0, h5);
+  shift::core::force_module::SphFluid* water = GetWater(context);
+  ASSERT_NE(water, nullptr);
+  context.Simulate();
+  shift::core::sph::State state;
+  water->GetParticles(state);
+  const std::vector<std::array<float, 3>> markers =
+    water->get_terrain_markers();
+
+  H5::H5File file(h5, H5F_ACC_RDONLY);
+  const H5::Group group = file.openGroup("/sph_fluid/a__water");
+  auto read = [&](const std::string& name, const H5::PredType& type,
+                  auto& values) {
+    H5::DataSet dataset = group.openDataSet(name);
+    const H5::DataSpace space = dataset.getSpace();
+    values.resize(size_t(space.getSimpleExtentNpoints()));
+    dataset.read(values.data(), type);
+    std::vector<hsize_t> dims(size_t(space.getSimpleExtentNdims()));
+    space.getSimpleExtentDims(dims.data());
+    return dims;
+  };
+  std::vector<float> position;
+  const std::vector<hsize_t> dims =
+    read("position", H5::PredType::NATIVE_FLOAT, position);
+  ASSERT_EQ(dims.size(), 3u);
+  const size_t rows = size_t(dims[0]), particles = size_t(dims[1]);
+  ASSERT_GT(rows, 2u);
+  size_t checked = 0;
+  for(size_t k = 0; k < state.size(); k++) {
+    if(state.kind[k] & shift::core::sph::State::kMarker) {
+      continue;
+    }
+    ASSERT_LT(state.id[k], particles);
+    const float* logged =
+      &position[3 * ((rows - 1) * particles + size_t(state.id[k]))];
+    for(int c = 0; c < 3; c++) {
+      ASSERT_EQ(logged[c], state.position[k][c]);
+    }
+    checked++;
+  }
+  EXPECT_EQ(checked, particles);
+  std::vector<float> xy, z;
+  std::vector<int32_t> index;
+  std::vector<int64_t> row_start;
+  read("marker_xy", H5::PredType::NATIVE_FLOAT, xy);
+  read("marker_z", H5::PredType::NATIVE_FLOAT, z);
+  read("marker_index", H5::PredType::NATIVE_INT32, index);
+  read("marker_row_start", H5::PredType::NATIVE_INT64, row_start);
+  ASSERT_EQ(xy.size(), 2 * markers.size());
+  ASSERT_EQ(row_start.size(), rows);
+  /* all of them on the first row the solver had started by, some moved
+  after it */
+  size_t first = 0;
+  while(first + 1 < rows && row_start[first + 1] == 0) {
+    first++;
+  }
+  ASSERT_LT(first + 1, rows);
+  EXPECT_EQ(row_start[first + 1], int64_t(markers.size()));
+  EXPECT_GT(index.size(), markers.size());
+  std::vector<float> now(markers.size(), NAN);
+  for(size_t k = 0; k < index.size(); k++) {
+    ASSERT_LT(size_t(index[k]), now.size());
+    now[size_t(index[k])] = z[k];
+  }
+  uint32_t first_marker = UINT32_MAX;
+  for(size_t k = 0; k < state.size(); k++) {
+    if(state.kind[k] == shift::core::sph::State::kMarker) {
+      first_marker = std::min(first_marker, state.id[k]);
+    }
+  }
+  size_t compared = 0;
+  for(size_t k = 0; k < state.size(); k++) {
+    if(state.kind[k] != shift::core::sph::State::kMarker) {
+      continue;
+    }
+    const size_t m = state.id[k] - first_marker;
+    ASSERT_LT(m, markers.size());
+    ASSERT_EQ(xy[2 * m], state.position[k][0]);
+    ASSERT_EQ(xy[2 * m + 1], state.position[k][1]);
+    ASSERT_EQ(now[m], state.position[k][2]) << m;
+    compared++;
+  }
+  EXPECT_EQ(compared, markers.size());
+  std::remove(h5.c_str());
 }
 
 } // namespace test

@@ -205,6 +205,33 @@ of any row can be written as one to start another model from:
        r = -1  # the last row
        position, orientation = g["position"][r], g["orientation"][r]
 
+The particles of an ``sph_fluid`` force module are logged whole at every row
+in ``/sph_fluid/<assembly>__<name>``, in the order of their ids, so that the
+``k``-th of a row is the same particle in every row; the fixed markers under
+its terrains, which move where a body deforms an SCM terrain, are logged as
+their changes, as the terrain's nodes are.
+
+.. list-table::
+   :header-rows: 1
+
+   * - entry
+     - contents
+   * - attribute ``particle_count``
+     - the number of particles ``n``
+   * - ``position``
+     - rows x ``n`` x 3 (float32): the centre of each particle (m)
+   * - attribute ``body_marker_count``, ``body_marker_position``
+     - rows x the markers on the bodies x 3 (float32), from the first row
+       that has them
+   * - ``marker_xy``
+     - the fixed markers ``m`` x 2 (float32): their x and y (m), which do not
+       change, written on the first row the liquid has them
+   * - ``marker_index``, ``marker_z``
+     - (int32, float32) the index of each fixed marker that moved since the
+       last row and its z (m); all of them on the first row that has them
+   * - ``marker_row_start``
+     - one per row (int64): the first change of the row in ``marker_index``
+
 .. shift-parameters:: shift/core/logger/hdf5.cc
 
 Reading the results
