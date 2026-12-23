@@ -967,6 +967,19 @@ public:
   /*! \brief the contact pairs and the broad phase, the coordinates and the
    * history of the context */
   virtual void Checkpoint(checkpoint::Archive& archive) override;
+
+  /*! \brief start a logger the model file does not give, after LoadJSON, as
+   * LoadJSON starts those it gives: it is connected to the outputs it
+   * records and initialized, and records from the next Simulate on. With a
+   * restart set (set_restart), an HDF5 logger continues the log of the
+   * restart, as one of the model file would. For a viewer that loads the
+   * model of a log without its loggers and continues the log later
+   * (gui::Simulation). The caller keeps the logger, and stops it
+   * (StopLogger) before it is destroyed; throws, leaving it stopped, if it
+   * cannot start. */
+  void StartLogger(logger::Base& logger);
+  /*! \brief stop a logger started by StartLogger: it records no more */
+  void StopLogger(logger::Base& logger);
   /*! @} */
 
   /*! \brief pairs of collision geometry found in contact by the most recent

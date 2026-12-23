@@ -2,6 +2,7 @@
 
 #include <H5Cpp.h>
 
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -552,6 +553,71 @@ void shift::core::checkpoint::Archive::Finish() const {
       node->record = child->second;
       Archive(node, saving_).Finish();
     }
+  }
+}
+
+void shift::core::checkpoint::FindLatest(const std::string& filename,
+                                         double time, double& found_time,
+                                         int& index) {
+  H5::Exception::dontPrint();
+  try {
+    H5::H5File file(filename, H5F_ACC_RDONLY);
+    if(!file.nameExists("/checkpoints")) {
+      throw shift::core::Exception(filename +
+                                   " holds no checkpoints (set checkpoint in "
+                                   "the model's hdf5 logger)");
+    }
+    H5::Group checkpoints = file.openGroup("/checkpoints");
+    int32_t format = 0;
+    if(checkpoints.attrExists("format_version")) {
+      checkpoints.openAttribute("format_version")
+        .read(H5::PredType::NATIVE_INT32, &format);
+    }
+    if(format != kFormatVersion) {
+      throw shift::core::Exception(
+        "the checkpoints of " + filename +
+        (format == 0
+           ? std::string(" have no format version: they hold the bytes of one "
+                         "build of an earlier shift and cannot be read")
+           : " are of format " + std::to_string(format) +
+               ", this shift reads format " +
+               std::to_string(kFormatVersion) +
+               (format < kFormatVersion
+                  ? " (shift-cli --migrate-checkpoint brings them up to date)"
+                  : " (they were written by a newer shift)")));
+    }
+    bool found = false;
+    int best = -1;
+    double best_time = 0.0;
+    for(hsize_t k = 0; k < checkpoints.getNumObjs(); k++) {
+      const std::string name = checkpoints.getObjnameByIdx(k);
+      H5::Group group = checkpoints.openGroup(name);
+      if(!group.attrExists("time") || !group.attrExists("complete")) {
+        continue; /* interrupted while it was written */
+      }
+      double t = 0.0;
+      group.openAttribute("time").read(H5::PredType::NATIVE_DOUBLE, &t);
+      const int index = std::stoi(name);
+      if(!std::isnan(time) && t > time) {
+        continue;
+      }
+      if(!found || t > best_time || (t == best_time && index > best)) {
+        found = true;
+        best = index;
+        best_time = t;
+      }
+    }
+    if(!found) {
+      throw shift::core::Exception(
+        filename + " holds no complete checkpoint" +
+        (std::isnan(time) ? std::string()
+                          : " at or before t = " + std::to_string(time)));
+    }
+    found_time = best_time;
+    index = best;
+  } catch(const H5::Exception& e) {
+    throw shift::core::Exception("cannot read the checkpoints of " + filename +
+                                 ": " + e.getDetailMsg());
   }
 }
 

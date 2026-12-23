@@ -5287,71 +5287,20 @@ void shift::core::Context::set_restart(const std::string& filename,
   if(filename.empty()) {
     return;
   }
-  H5::Exception::dontPrint();
+  int index = -1;
+  double found = 0.0;
   try {
-    H5::H5File file(filename, H5F_ACC_RDONLY);
-    if(!file.nameExists("/checkpoints")) {
-      throw shift::core::Exception("--restart: " + filename +
-                                   " holds no checkpoints (set checkpoint in "
-                                   "the model's hdf5 logger)");
-    }
-    H5::Group checkpoints = file.openGroup("/checkpoints");
-    int32_t format = 0;
-    if(checkpoints.attrExists("format_version")) {
-      checkpoints.openAttribute("format_version")
-        .read(H5::PredType::NATIVE_INT32, &format);
-    }
-    if(format != shift::core::checkpoint::kFormatVersion) {
-      throw shift::core::Exception(
-        "--restart: the checkpoints of " + filename +
-        (format == 0
-           ? std::string(" have no format version: they hold the bytes of one "
-                         "build of an earlier shift and cannot be read")
-           : " are of format " + std::to_string(format) +
-               ", this shift reads format " +
-               std::to_string(shift::core::checkpoint::kFormatVersion) +
-               (format < shift::core::checkpoint::kFormatVersion
-                  ? " (shift-cli --migrate-checkpoint brings them up to date)"
-                  : " (they were written by a newer shift)")));
-    }
-    bool found = false;
-    int best = -1;
-    double best_time = 0.0;
-    for(hsize_t k = 0; k < checkpoints.getNumObjs(); k++) {
-      const std::string name = checkpoints.getObjnameByIdx(k);
-      H5::Group group = checkpoints.openGroup(name);
-      if(!group.attrExists("time") || !group.attrExists("complete")) {
-        continue; /* interrupted while it was written */
-      }
-      double t = 0.0;
-      group.openAttribute("time").read(H5::PredType::NATIVE_DOUBLE, &t);
-      const int index = std::stoi(name);
-      if(!std::isnan(time) && t > time) {
-        continue;
-      }
-      if(!found || t > best_time || (t == best_time && index > best)) {
-        found = true;
-        best = index;
-        best_time = t;
-      }
-    }
-    if(!found) {
-      throw shift::core::Exception(
-        "--restart: " + filename + " holds no complete checkpoint" +
-        (std::isnan(time) ? std::string()
-                          : " at or before t = " + std::to_string(time)));
-    }
-    restart_filename_ = filename;
-    restart_time_ = best_time;
-    restart_group_ = "/checkpoints/" + std::to_string(best);
-    std::ostringstream ss;
-    ss << std::setprecision(17) << "Restarting from checkpoint "
-       << restart_group_ << " of " << filename << " at t = " << best_time;
-    SHIFT_INFO(ss.str());
-  } catch(const H5::Exception& e) {
-    throw shift::core::Exception("--restart: cannot read the checkpoints of " +
-                                 filename + ": " + e.getDetailMsg());
+    shift::core::checkpoint::FindLatest(filename, time, found, index);
+  } catch(const shift::core::Exception& e) {
+    throw shift::core::Exception(std::string("--restart: ") + e.what());
   }
+  restart_filename_ = filename;
+  restart_time_ = found;
+  restart_group_ = "/checkpoints/" + std::to_string(index);
+  std::ostringstream ss;
+  ss << std::setprecision(17) << "Restarting from checkpoint "
+     << restart_group_ << " of " << filename << " at t = " << found;
+  SHIFT_INFO(ss.str());
 }
 
 void shift::core::Context::CheckpointStep(double t) {
@@ -5409,6 +5358,23 @@ void shift::core::Context::Restore() {
                                  e.getDetailMsg());
   }
   SHIFT_INFO("Restored the state at t = " + std::to_string(restart_time_));
+}
+
+void shift::core::Context::StartLogger(shift::core::logger::Base& logger) {
+  logger.set_parent(this);
+  logger.ActivateObjects(true);
+  try {
+    logger.Connect();
+    logger.ConnectOutputs();
+    logger.Initialize();
+  } catch(...) {
+    StopLogger(logger);
+    throw;
+  }
+}
+
+void shift::core::Context::StopLogger(shift::core::logger::Base& logger) {
+  RemoveActiveObject(&logger);
 }
 
 void shift::core::Context::Checkpoint(

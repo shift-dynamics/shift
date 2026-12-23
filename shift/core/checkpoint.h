@@ -34,6 +34,13 @@ namespace checkpoint {
  * one build of shift and is not read. */
 constexpr int kFormatVersion = 1;
 
+/*! \brief the latest complete checkpoint of the HDF5 log filename at or
+ * before time, or the last one if time is not a number: its time and its
+ * index k, the group /checkpoints/\<k\>; throws if the log holds none, or
+ * holds checkpoints of another format (kFormatVersion) */
+void FindLatest(const std::string& filename, double time, double& found_time,
+                int& index);
+
 /*!
 @brief the description of the type of a value of a checkpoint: a number, a
 boolean, an enumeration by name, a fixed size array, or a struct of named
