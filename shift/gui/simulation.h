@@ -593,9 +593,8 @@ private:
   DustGround GroundAt(const ksl_vec3_t& point) const;
   /*! \brief whether point is in a liquid: within two spacings of a
    * particle of an SPH liquid now, or under the level of its still water
-   * (SphFluid's still_water), over the liquid's box too. The wet ground by
-   * it is the ground's own (DustGround::IsWet, its surface material's
-   * moisture) */
+   * (SphFluid's still_water), over the liquid's box too; the moisture of
+   * the ground by it is its surface material's */
   bool InLiquid(const ksl_vec3_t& point) const;
   /*! \brief the ground's reflectance: the texture's mean (linear RGB)
    * times color, or color without a texture */

@@ -157,8 +157,9 @@ TEST(DustPlayback, TheFrictionOfTheTireRaisesTheSameDustPlayedBack) {
 /* a material raises dust from its keys, not its name: named
 "gravel_wet_mud" with none it raises none; with silt and loose_depth, dust
 that rises with its silt (in proportion in its mass, Dust.FineDustGoesAsTheSilt;
-the faintest parcels are not drawn), and none once its moisture passes what its clay
-holds (Fecan et al.'s w'), which wets the tread; below w' as much as dry */
+the faintest parcels are not drawn); the moisture is Dust's
+(Dust.MoistGroundRaisesLessWithoutAStep), the soil a sliding tread throws,
+most of what shows here, as much moist as dry */
 TEST(DustPlayback, TheMaterialsKeysNotItsNameRaiseTheDust) {
   DustPlayback::WriteTiff(testing::TempDir() + "/dust_elevation.tiff", 41, 0);
   DustPlayback::WriteTiff(testing::TempDir() + "/dust_materials.tiff", 41, 0);
@@ -181,8 +182,7 @@ TEST(DustPlayback, TheMaterialsKeysNotItsNameRaiseTheDust) {
   EXPECT_GT(half, 0.0);
   EXPECT_GT(dusty, 1.2 * half);
   /* the clay's 5 percent holds 0.885 percent of water */
-  EXPECT_NEAR(with(0.08, 0.008), dusty, 1e-6 * dusty);
-  EXPECT_EQ(with(0.08, 0.03), 0.0);
+  EXPECT_LE(with(0.08, 0.3), dusty);
 }
 
 } // namespace test

@@ -35,7 +35,8 @@ struct DustGround {
   /*! the water of the soil, percent by mass of the dry soil (the surface
    * material's moisture times 100), 0 dry: beyond what the clay holds
    * (HeldWater) it raises the threshold of the wind that lifts the dust
-   * (Dust::ThresholdFriction), and the ground is wet (IsWet) */
+   * (Dust::ThresholdFriction) and the binding the impacts must overcome
+   * (Dust::Binding), continuously */
   float moisture = 0.f;
   /*! percent of clay by mass: the water the clay holds before the
    * threshold rises */
@@ -48,12 +49,6 @@ struct DustGround {
    * clay c (percent; Fecan, Marticorena and Bergametti, 1999) */
   float HeldWater() const {
     return 0.0014f * clay * clay + 0.17f * clay;
-  }
-  /*! \brief whether the ground is wet: its moisture beyond what its clay
-   * holds (HeldWater), which binds its fine dust; a tire leaves it with a
-   * wet tread (DustWheel::wet), and soil pressed there raises none */
-  bool IsWet() const {
-    return moisture > HeldWater();
   }
 
   /*! \brief the single-scattering albedo of the fine dust of a ground of
@@ -229,11 +224,15 @@ efficiency of dust per J, nearly constant for a given dry soil: Kok et al.,
 Findlater, 1993): kEfficiency per J of the energy with which they land,
 \f$\frac{1}{2} m v_i^2\f$ at the speed ImpactSpeed of their flight from the
 speed they are thrown at. Thrown slowly, at the walking pace of the tread,
-they land slowly and loosen little.
+they land slowly and loosen little. The efficiency is that of the dry soil:
+moist, it falls as the energy to free a particle grows, as the force that
+binds it, of which the threshold's square is the measure, by the factor
+\f$(u_{*t,\mathrm{dry}} / u_{*t})^2\f$ (Binding), continuous in the
+moisture.
 
 <b>Impacts.</b> Soil pressed down loosens dust in the same proportion to the
-work done on it, of which the air lofts the share \f$\eta\f$ of the
-friction velocity of the body's speed where it meets the soil: a wheel that
+work done on it (times Binding), of which the air lofts the share
+\f$\eta\f$ of the friction velocity of the body's speed where it meets the soil: a wheel that
 rolls into soft soil, its tread at rest on the ground, lofts none. Where
 it is struck fast it is also thrown out, as a curtain. With the radius \f$a\f$ of the body, its speed \f$U\f$, and the
 radius \f$R\f$ of the crater in the gravity regime,
@@ -374,6 +373,14 @@ public:
   /*! \brief the share of the loosened silt that the air lofts at the
    * friction velocity \p u over the threshold \p threshold, see Dust */
   static float Entrained(float u, float threshold);
+  /*! \brief the share of the dust the energy of the soil the tread throws,
+   * or of a body pressing the soil, frees from the ground, against that it
+   * frees from the ground dry: (u_t,dry / u_t)^2, the energy to free a
+   * particle growing as the force that binds it, which the square of the
+   * threshold friction velocity measures (Shao and Lu, 2000), raised by the
+   * ground's moisture (ThresholdFriction); 1 where the moisture is no more
+   * than the clay holds */
+  static float Binding(const DustGround& ground);
   /*! \brief the speed (m/s) at which a particle thrown from the ground at
    * \p along (m/s, along the ground) and \p up (m/s, up from it) lands
    * again, slowed by the air over its response time \p settling / \p

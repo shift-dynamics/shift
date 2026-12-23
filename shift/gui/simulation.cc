@@ -2846,7 +2846,7 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       }
       if(wheel.contact) {
         wheel.ground = GroundAt(contact);
-        wheel.wet = wheel.ground.IsWet() || InLiquid(contact);
+        wheel.wet = InLiquid(contact);
       }
       if(row >= 0) {
         if(size_t(row) < tire.recorded_tread_water.size()) {
@@ -2964,8 +2964,9 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       impact.work = float(share * work);
       impact.velocity = to_float(striking);
       impact.ground = GroundAt(point);
-      /* soil pressed down under the water or wet raises none */
-      if(impact.ground.IsWet() || InLiquid(point)) {
+      /* soil pressed down under the water raises none; moist soil the
+      less, the moister (Dust::Binding, Dust::ThresholdFriction) */
+      if(InLiquid(point)) {
         continue;
       }
       dust_.AddImpact(t0, t, impact);

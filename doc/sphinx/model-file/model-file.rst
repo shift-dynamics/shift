@@ -1480,8 +1480,8 @@ raises no dust and makes no sound of stones.
      - kg/kg, 0 to 1
      - 0
      - water per dry soil by mass (gravimetric): beyond :math:`w'` it raises
-       the threshold :cite:`fecan1999`, and the ground is wet: it raises no
-       dust and wets the treads that roll over it
+       the threshold :cite:`fecan1999` and the binding of the dust, which
+       falls continuously as the ground gets wetter
    * - ``stones``
      - share, 0 to 1
      - 0

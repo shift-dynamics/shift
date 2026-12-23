@@ -3,6 +3,7 @@ ejection speeds of impacts, and its motion */
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -65,7 +66,6 @@ TEST(Dust, DefaultGroundRaisesNone) {
   wheel.ground = shift::gui::DustGround();
   EXPECT_EQ(shift::gui::Dust::WheelRate(wheel), 0.f);
   EXPECT_EQ(shift::gui::Dust::LooseRate(wheel), 0.f);
-  EXPECT_FALSE(wheel.ground.IsWet());
 }
 
 /* the fine dust a wheel raises goes as the silt of the ground: the share
@@ -83,28 +83,60 @@ TEST(Dust, FineDustGoesAsTheSilt) {
   }
 }
 
-/* moist ground raises less fine dust than dry, the less the wetter, and is
-wet (IsWet) once its moisture passes what its clay holds (Fecan et al.'s
-w') */
-TEST(Dust, MoistGroundRaisesLess) {
-  auto wheel = RollingWheel(25.f, 3.f);
-  wheel.ground = Loam();
-  const float held = wheel.ground.HeldWater();
-  EXPECT_GT(held, 0.f);
-  const float dry = shift::gui::Dust::WheelRate(wheel);
-  EXPECT_GT(dry, 0.f);
-  float last = dry;
-  for(float w : {0.5f * held, held + 2.f, held + 8.f, held + 20.f}) {
-    wheel.ground.moisture = w;
-    const float rate = shift::gui::Dust::WheelRate(wheel);
-    if(w <= held) {
-      EXPECT_EQ(rate, dry);
-      EXPECT_FALSE(wheel.ground.IsWet());
-    } else {
-      EXPECT_LT(rate, last);
-      EXPECT_TRUE(wheel.ground.IsWet());
+/* the ford's saturated grounds, the wet band of dirt of 15 percent clay at 55
+percent moisture and the river's gravel bed at 43 percent, raise little:
+under a fifteenth of the dust of the same ground dry, from a walking pace
+to 10 m/s, by the threshold and the binding their water raises alone */
+TEST(Dust, SaturatedGroundRaisesLittle) {
+  for(float speed : {0.5f, 2.f, 5.f, 10.f}) {
+    auto wheel = RollingWheel(speed, 0.2f * speed);
+    for(auto [ground, moisture] :
+        {std::pair{Ground(8.5f, 1500.f, 0.3e-3f, 15.f,
+                          ksl_vec3f(0.25f, 0.18f, 0.12f)),
+                   55.f},
+         std::pair{Gravel(), 43.f}}) {
+      wheel.ground = ground;
+      const float dry = shift::gui::Dust::WheelRate(wheel);
+      ASSERT_GT(dry, 0.f);
+      wheel.ground.moisture = moisture;
+      EXPECT_LT(shift::gui::Dust::WheelRate(wheel), dry / 15.f) << speed;
     }
-    last = rate;
+  }
+}
+/* moist ground raises less dust than dry, falling as the moisture rises
+past what the clay holds (Fecan et al.'s w'), without a step: as much as dry
+up to w', then non-increasing, and just past w' the closer to dry the closer
+the moisture is to w', at a walking pace and a run */
+TEST(Dust, MoistGroundRaisesLessWithoutAStep) {
+  for(float speed : {1.5f, 25.f}) {
+    auto wheel = RollingWheel(speed, 0.2f * speed);
+    wheel.ground = Loam();
+    const float held = wheel.ground.HeldWater();
+    ASSERT_GT(held, 0.f);
+    const float dry = shift::gui::Dust::WheelRate(wheel);
+    ASSERT_GT(dry, 0.f) << speed;
+    float last = dry;
+    const float step = 0.01f;
+    for(float w = step; w <= 60.f; w += step) {
+      wheel.ground.moisture = w;
+      const float rate = shift::gui::Dust::WheelRate(wheel);
+      if(w <= held) {
+        EXPECT_EQ(rate, dry) << speed << " " << w;
+      } else {
+        EXPECT_LE(rate, last * (1.f + 1e-6f)) << speed << " " << w;
+      }
+      last = rate;
+    }
+    EXPECT_LT(last, 0.2f * dry) << speed;
+    float drop = 1.f;
+    for(float past : {1e-1f, 1e-2f, 1e-3f, 1e-4f}) {
+      wheel.ground.moisture = held + past;
+      const float now = 1.f - shift::gui::Dust::WheelRate(wheel) / dry;
+      EXPECT_GE(now, 0.f) << speed << " " << past;
+      EXPECT_LT(now, drop) << speed << " " << past;
+      drop = now;
+    }
+    EXPECT_LT(drop, 5e-3f) << speed;
   }
 }
 

@@ -186,6 +186,13 @@ float Dust::ThresholdFriction(const DustGround& ground) {
            : dry;
 }
 
+float Dust::Binding(const DustGround& ground) {
+  DustGround dry = ground;
+  dry.moisture = 0.f;
+  const float ratio = ThresholdFriction(dry) / ThresholdFriction(ground);
+  return ratio * ratio;
+}
+
 float Dust::Entrained(float u, float threshold) {
   if(!(u > threshold)) {
     return 0.f;
@@ -256,7 +263,8 @@ float Dust::WheelRate(const DustWheel& wheel) {
     SettlingSpeed(kGrit, 9.81f), 9.81f);
   const float energy = 0.5f * (thrown * thrown_speed * thrown_speed +
                                grit * grit_speed * grit_speed);
-  return lofted + kEfficiency * (wheel.ground.silt / kGravelSilt) * energy;
+  return lofted + kEfficiency * (wheel.ground.silt / kGravelSilt) *
+                    Binding(wheel.ground) * energy;
 }
 
 float Dust::ReleaseSpeed(const DustWheel& wheel) {
@@ -611,7 +619,7 @@ void Dust::AddImpact(double t0, double t1, const DustImpact& impact) {
   soil (none under a rolling wheel, whose tread is at rest on the ground) */
   const float mass =
     kEfficiency * (impact.ground.silt / kGravelSilt) *
-    std::max(impact.work, 0.f) *
+    Binding(impact.ground) * std::max(impact.work, 0.f) *
     Entrained(WakeFriction(Length(impact.velocity)),
               ThresholdFriction(impact.ground));
   const float crater = CraterRadius(a, impact.speed, gravity_);
