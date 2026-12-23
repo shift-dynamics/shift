@@ -174,6 +174,27 @@ particles stay on the device, and the CPU's work grows with the number of
 changed columns, not with the number of particles. A viewer playing a log back draws the markers where they
 were at the start.
 
+The markers, a few layers of a lattice, hold the liquid that rests on
+them, but not all of the liquid a body squeezes against the soil: under a
+wheel that sinks into the soil between the rims it bulldozes up, water
+caught in the thin gap between the wheel's markers and the soil's is pushed
+through the soil's markers and falls under the terrain. A wheel on a rigid
+terrain presses into the terrain's markers, and leaves no water under it.
+The soil lets no water through, so after each step every particle under the
+surface of an SCM column is lifted to half a spacing above it, its speed
+into the surface stopped, in one more pass on the GPU; the particles that
+rest on the surface, about half a spacing above it, are not moved.
+
+The liquid's domain is the box of the terrains' fixed markers, a spacing
+beyond them, with no bound above. A particle out of it, such as one that
+fell through a terrain's markers or off its sides, is lost to the liquid:
+``get_lost_particles`` counts them each time the particles are read, as
+at each output, with a warning the first time. They stay in the solver and
+in the log, which keeps its number of particles; they are left out of the
+liquid's centre and out of the liquid the viewer draws, so that a few of
+them falling under the terrain do not stretch the grid of its field and
+coarsen its voxels.
+
 A stretch of a river is simulated in a box whose bed runs on past it, up
 and down stream. ``walls`` (with ``top``) closes the box: fixed markers on
 the columns of the lattice continued ``marker_layers`` rows outside each
@@ -249,6 +270,15 @@ whose wheel a wetness sensor tracks raises the share :math:`1 - w` of its
 dust, :math:`w` the water on its tread (``<wheel>_tread_wetness``); any
 other, leaving the liquid or the wet ground, raises none for the next 10 m it rolls, its dust then rising to the
 full over another 10 m as the tread dries.
+
+On dry ground the air lofts the fine dust a wheel loosens only where the
+friction velocity of the air the vehicle drags over the ground exceeds the
+threshold of the soil :cite:`shao2000` (of a dry soil; moisture beyond
+what its clay holds raises it :cite:`fecan1999`); the soil the tread throws
+knocks more dust loose where it lands, in proportion to its kinetic energy
+:cite:`shao1993,kok2012`. A vehicle crawling out of the water at walking
+pace raises no cloud, only low clods, and its dust rises with its speed, as
+measured on unpaved roads :cite:`gillies2005`.
 
 A wetness sensor (:ref:`sensors`) tracks where the liquid and its spray
 wet the surfaces of bodies and how they dry off; the viewer draws those

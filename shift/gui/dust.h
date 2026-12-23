@@ -32,6 +32,15 @@ struct DustGround {
   /*! wet ground, whose name says so (wet, mud, water): it raises no dust,
    * and a tire leaves it with a wet tread (DustWheel::wet) */
   bool wet = false;
+  /*! the water of the soil, percent by mass, 0 (dry) unless set: it raises
+   * the threshold of the wind that lofts the dust (Dust::ThresholdFriction).
+   * The table of soils gives the moisture of each soil as it was tested
+   * (shift::core::force_module::SoilMoisture), not that of a scene's
+   * ground, which wet ground (wet) marks instead */
+  float moisture = 0.f;
+  /*! percent of clay by mass, by the words of the name (an estimate of the
+   * texture class's): the water the clay holds before the threshold rises */
+  float clay = 10.f;
 
   /*! \brief the single-scattering albedo of the fine dust of a ground of
    * the reflectance \p r (per channel)
@@ -142,39 +151,83 @@ of a run are recorded. Where a parcel is, and how far it has spread, follows
 from its emission and its age alone, so a run can be shown at any time, in
 any order, and looks the same at each.
 
-<b>Wheels.</b> A rolling wheel raises the dust of the U.S. EPA's emission
-factor of unpaved public roads (AP-42, section 13.2.2, equation 1b, PM-30),
-for a car's four wheels together, in lb per mile,
+<b>Wheels.</b> A rolling wheel loosens the soil of its path, and the air
+lofts the fine dust of it only where its shear exceeds the soil's threshold;
+the particles the tread throws knock more loose as they land. The mass
+loosened per metre of a car's four wheels together is that whose silt, the
+share \f$s\f$ (percent) finer than 75 micrometres, is the dust of the U.S.
+EPA's emission factor of unpaved public roads (AP-42, section 13.2.2,
+equation 1b, PM-30), in lb per mile,
 
 \f[
 E = 6.0 \, \frac{s}{12} \left(\frac{S}{30}\right)^{0.3}
-    \left(\frac{M}{0.5}\right)^{-0.3}
 \f]
 
-with the silt content \f$s\f$ (percent), the speed \f$S\f$ (mph) and the
-moisture \f$M\f$ (percent, taken as a dry road's 0.5). The factor is fitted
-to speeds of 10 to 45 mph; below kSlowestFitted the dust per distance falls in
-proportion to the speed, as measured behind vehicles on unpaved roads
-(Gillies et al., 2005, Atmospheric Environment 39, 2341-2347), so a wheel at
-walking pace raises little and a stopped one none. It was measured with
-traffic, whose wheels slip little, by kTrafficSlip of their speed or less. A
-wheel that slips more, sliding or spinning, does more work on the ground, and
-the mass of dust raised by a given energy is nearly constant for a given dry
-soil (Shao et al., 1993, as reviewed by Kok et al., 2012, section 4.1.2): the
-friction's power times kEfficiency is added: that of the tire's force
-along the ground \f$\underline{f}_t\f$ against the tread's velocity over the
-ground \f$\underline{v}_s\f$, \f$|\underline{f}_t \cdot \underline{v}_s|\f$,
-the force the tire applies in the run or recorded in a recording (its
-outputs normal_force, longitudinal_force and lateral_force), or for a tire or
-recording without them \f$0.6\,N\,|\underline{v}_s|\f$ of a share \f$N\f$
-of the weight, times the share of the slip
-\f$s = |\underline{v}_s| / \max(|\underline{v}|, |\underline{v}_s|)\f$
-beyond that of traffic, \f$(s - s_t) / (1 - s_t)\f$, none at or below
-\f$s_t\f$.
+at the speed \f$S\f$ (mph), held at its value at kSlowestFitted below the
+speeds the factor is fitted to (10 to 45 mph): a slow wheel loosens as much
+per metre. A wheel that slips beyond the slip of traffic, kTrafficSlip of
+its speed, does more work on the ground and loosens more: the power of the
+tire's force along the ground \f$\underline{f}_t\f$ against the tread's
+velocity over the ground \f$\underline{v}_s\f$,
+\f$|\underline{f}_t \cdot \underline{v}_s|\f$ (or, for a tire or a
+recording without its forces, \f$0.6\,N\,|\underline{v}_s|\f$ of a share
+\f$N\f$ of the weight), times the share of the slip beyond that of traffic,
+\f$(s_w - s_t) / (1 - s_t)\f$ with
+\f$s_w = |\underline{v}_s| / \max(|\underline{v}|, |\underline{v}_s|)\f$,
+loosens kEfficiency kg of the dust of gravel per J.
 
-<b>Impacts.</b> Soil pressed down raises dust in the same proportion to the
-work done on it. Where it is struck fast it is also thrown out, as a
-curtain. With the radius \f$a\f$ of the body, its speed \f$U\f$, and the
+Of the silt loosened, the wake lofts the share
+
+\f[
+\eta = \max\left(1 - \frac{u_{*t}^2}{u_*^2}, 0\right)
+\f]
+
+the share of the shear stress \f$\rho_a u_*^2\f$ beyond the threshold
+\f$\rho_a u_{*t}^2\f$, which none but the threshold sets to zero. The
+friction velocity of the air dragged over the ground under and behind the
+vehicle is that of a turbulent boundary layer of the length kWakeLength,
+\f$u_* = U \sqrt{C_f / 2}\f$ with the skin friction of a flat plate,
+\f$C_f = 0.074 \, Re^{-1/5}\f$, \f$Re = U L / \nu\f$ (Prandtl's
+one-fifth power law), an estimate: no measurement of the
+friction velocity of a vehicle's wake was found. \f$U\f$ is the larger of
+the hub's speed and the tread's surface speed \f$\omega r\f$ (ReleaseSpeed),
+which drags the air where the wheel spins. The threshold of the soil
+loosened, of particles of the diameter \f$d\f$ (kThrown) and the density
+\f$\rho_p\f$, is that of Shao and Lu (2000, J. Geophys. Res.
+105(D17):22437)
+
+\f[
+u_{*t} = \sqrt{A_N \left(\frac{\rho_p - \rho_a}{\rho_a} g d +
+         \frac{\gamma}{\rho_a d}\right)}
+\f]
+
+with \f$A_N = 0.0123\f$ and \f$\gamma = 3 \times 10^{-4}\f$ N/m (within
+their 1.65 to 5 \f$\times 10^{-4}\f$), raised by the water \f$w\f$ of the
+soil (percent by mass) beyond that the clay holds,
+\f$w' = 0.0014 \, c^2 + 0.17 \, c\f$ of the clay \f$c\f$ (percent), by the
+factor \f$\sqrt{1 + 1.21 (w - w')^{0.68}}\f$ (Fecan, Marticorena and
+Bergametti, 1999, Ann. Geophys. 17:149; both as quoted by Yu et al., 2017,
+arXiv:1706.09986). For a dry loam the threshold is about 0.25 m/s, which
+the wake reaches at about 5 m/s: a wheel at walking pace lofts none, and the
+dust rises with the speed, measured to rise in proportion to it from 10 to
+20 km/h up to 64 km/h (Gillies et al., 2005, Atmospheric Environment 39,
+2341-2347).
+
+The particles the tread throws (thrown and grit) knock dust loose where they
+land, in proportion to their kinetic energy (the vertical flux of dust is the
+flux of the impacting particles times their mean kinetic energy times an
+efficiency of dust per J, nearly constant for a given dry soil: Kok et al.,
+2012, Rep. Prog. Phys. 75 106901, equation 4.7, after Shao, Raupach and
+Findlater, 1993): kEfficiency per J of the energy with which they land,
+\f$\frac{1}{2} m v_i^2\f$ at the speed ImpactSpeed of their flight from the
+speed they are thrown at. Thrown slowly, at the walking pace of the tread,
+they land slowly and loosen little.
+
+<b>Impacts.</b> Soil pressed down loosens dust in the same proportion to the
+work done on it, of which the air lofts the share \f$\eta\f$ of the
+friction velocity of the body's speed where it meets the soil: a wheel that
+rolls into soft soil, its tread at rest on the ground, lofts none. Where
+it is struck fast it is also thrown out, as a curtain. With the radius \f$a\f$ of the body, its speed \f$U\f$, and the
 radius \f$R\f$ of the crater in the gravity regime,
 
 \f[
@@ -293,8 +346,32 @@ public:
     return mass_;
   }
 
-  /*! \brief kg of dust a wheel raises per second */
+  /*! \brief kg of fine dust a wheel raises per second: the share
+   * Entrained of the silt of the soil it loosens (LooseRate) and the dust
+   * its thrown particles knock loose as they land (see Dust) */
   static float WheelRate(const DustWheel& wheel);
+  /*! \brief kg of soil a wheel loosens per second, rolling and slipping
+   * (see Dust) */
+  static float LooseRate(const DustWheel& wheel);
+  /*! m, the length of the boundary layer of the air the vehicle drags over
+   * the ground, about a car's: the friction velocity goes as its -1/10th
+   * power */
+  static constexpr float kWakeLength = 4.f;
+  /*! \brief the friction velocity (m/s) of the air dragged over the ground
+   * by a vehicle at \p speed (m/s), see Dust */
+  static float WakeFriction(float speed);
+  /*! \brief the threshold friction velocity (m/s) of the loosened soil of
+   * a ground, raised by its water, see Dust */
+  static float ThresholdFriction(const DustGround& ground);
+  /*! \brief the share of the loosened silt that the air lofts at the
+   * friction velocity \p u over the threshold \p threshold, see Dust */
+  static float Entrained(float u, float threshold);
+  /*! \brief the speed (m/s) at which a particle thrown from the ground at
+   * \p along (m/s, along the ground) and \p up (m/s, up from it) lands
+   * again, slowed by the air over its response time \p settling / \p
+   * gravity: linear drag, falling at most at \p settling */
+  static float ImpactSpeed(float along, float up, float settling,
+                           float gravity);
   /*! the sines of the angles above the ground at which the tread lets go
    * of the soil it carries, for the soil thrown (kThrown) and the stones
    * (kGrit), each drawn evenly between the two: soil is let go of near the

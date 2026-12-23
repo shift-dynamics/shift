@@ -143,6 +143,11 @@ default to 0.01 m and 16 kN/m^3, and should be set for the soil at hand.
 */
 bool LookupSoil(const std::string& name, SoilProperties& soil);
 
+/*! \brief the moisture of a soil of the table, percent by mass, as the
+ * table of LookupSoil gives it (the soil as it was tested); NaN for a name
+ * not in the table or a soil it gives none for */
+double SoilMoisture(const std::string& name);
+
 /*! \brief the names of the soils of the table */
 std::vector<std::string> SoilNames();
 
