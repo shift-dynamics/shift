@@ -7353,29 +7353,6 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
       uniforms.caustic_grid[1] = Halton(index, 7u) * grid.voxel;
       uniforms.caustic_grid[2] = Halton(index, 11u) * grid.voxel;
       uniforms.caustic_grid[3] = float(caustic_entries_);
-      // the photons as dense over the still water whose caustics are
-      // traced as over the liquid's grid: more of them, by the square root
-      // of the share of the area they cover, up to kMostCausticSide
-      {
-        const float grid_x = float(grid.dims[0]) * grid.voxel;
-        const float grid_y = float(grid.dims[1]) * grid.voxel;
-        const float* a = uniforms.caustic_area;
-        float x0 = grid.origin[0], x1 = grid.origin[0] + grid_x;
-        float y0 = grid.origin[1], y1 = grid.origin[1] + grid_y;
-        if(a[1] > a[0] && a[3] > a[2]) {
-          x0 = std::min(x0, a[0]);
-          x1 = std::max(x1, a[1]);
-          y0 = std::min(y0, a[2]);
-          y1 = std::max(y1, a[3]);
-        }
-        const float share =
-          (x1 - x0) * (y1 - y0) / std::max(grid_x * grid_y, 1e-12f);
-        photon_side_ = std::min(
-          kMostCausticSide,
-          int(std::ceil(float(kCausticSide) * std::sqrt(std::max(share, 1.f)))));
-      }
-      uniforms.liquid_control[1] =
-        uniforms.sun_direction[3] > 0.f ? photon_side_ : 0;
       // dispersion only where enough samples average its colours
       uniforms.liquid_control[3] =
         optics.abbe_number > 0.f && offscreen_samples_ >= kDispersionSamples
@@ -7415,6 +7392,30 @@ void shift::gui::Viewport::RenderRayTraced(QRhiCommandBuffer* cb,
         CopyArray(uniforms.wave_grid, field.wave_grid);
         CopyArray(uniforms.wave_dims, field.wave_dims);
       }
+      // the photons as dense over the still water whose caustics are
+      // traced (caustic_area, set above) as over the liquid's grid: more
+      // of them, by the square root of the share of the area they cover,
+      // up to kMostCausticSide
+      {
+        const float grid_x = float(grid.dims[0]) * grid.voxel;
+        const float grid_y = float(grid.dims[1]) * grid.voxel;
+        const float* a = uniforms.caustic_area;
+        float x0 = grid.origin[0], x1 = grid.origin[0] + grid_x;
+        float y0 = grid.origin[1], y1 = grid.origin[1] + grid_y;
+        if(a[1] > a[0] && a[3] > a[2]) {
+          x0 = std::min(x0, a[0]);
+          x1 = std::max(x1, a[1]);
+          y0 = std::min(y0, a[2]);
+          y1 = std::max(y1, a[3]);
+        }
+        const float share =
+          (x1 - x0) * (y1 - y0) / std::max(grid_x * grid_y, 1e-12f);
+        photon_side_ = std::min(
+          kMostCausticSide,
+          int(std::ceil(float(kCausticSide) * std::sqrt(std::max(share, 1.f)))));
+      }
+      uniforms.liquid_control[1] =
+        uniforms.sun_direction[3] > 0.f ? photon_side_ : 0;
       batch->updateDynamicBuffer(liquid_ubo_.get(), 0, sizeof(field), &field);
       for(auto& gpu : gpu_particles_) {
         if(!gpu.liquid || gpu.count == 0 || !gpu.centers ||
