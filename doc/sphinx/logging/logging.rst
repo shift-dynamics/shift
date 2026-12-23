@@ -274,6 +274,72 @@ history. The values of a large terrain or of many particles are compressed,
 and a terrain stores only the nodes that differ from its undisturbed
 surface.
 
+The format of a checkpoint
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A checkpoint is written in a portable form that any HDF5 tool (``h5dump``,
+``h5ls``, h5py, HDFView) reads, and that does not depend on the computer or
+the build of Shift that wrote it:
+
+- ``/checkpoints`` carries the attributes ``format_version`` (an integer,
+  currently 1), ``shift_version`` and ``git_commit``, the release and the
+  commit of the Shift that wrote the first checkpoint.
+- Each checkpoint ``/checkpoints/<k>`` holds a group per part of the
+  simulation: ``context`` (the coordinates and the contact pairs),
+  ``jacobian``, and ``integrators``, ``solvers``, ``force_modules``,
+  ``controllers``, ``sensors`` and ``terrain``, with a group per object named
+  by its fully qualified name, or ``#<i> <name>`` where the name is empty or
+  repeated, ``i`` being its position among the active objects of its kind.
+- Each value is a dataset of its own name. Floating point numbers are
+  little-endian IEEE 754 numbers of 64 or 32 bits, integers are little-endian
+  integers of a fixed width, booleans are an HDF5 enumeration of one byte
+  with the values ``FALSE`` = 0 and ``TRUE`` = 1, and strings are UTF-8.
+  An enumeration of the code is stored by the names of its values.
+- A struct is stored as an HDF5 compound type whose members carry the names
+  of its fields: a KSL vector as ``x``, ``y``, ``z``; a rotation matrix as
+  its columns ``column0`` to ``column2``; a transform as ``R`` and ``t``; a
+  screw or coscrew as ``lin`` and ``ang``; a quaternion as ``x``, ``y``,
+  ``z``, ``w``. Nothing is stored as the bytes of a struct in memory.
+- An object refers to another by its position in a list that the model
+  fixes, such as the contact geometry of the model in the order it is
+  loaded, never by an address.
+
+Each object states the version of what it saves as an attribute
+``version:<class>`` of its group, for example ``version:integrator::ODE113``,
+one for each class of its hierarchy that saves values. A class increases its
+version whenever it changes what it saves: a value added, removed or
+renamed, or a change of units. When it loads, it reads the version the
+checkpoint holds and may read an older layout, in which case it fills what
+the older version lacks with a default stated in its code. Loading is by
+name, and strict: a value that is missing, of another type or of another
+size, and a value of the checkpoint that the class does not read, are
+errors whose message names the value and both versions, that of the
+checkpoint and that of the running Shift. A checkpoint of a newer version
+than the running Shift reads is refused.
+
+A checkpoint of an older version is brought up to date by a *migration*,
+which edits the file: it renames datasets, adds datasets with their default
+values, removes datasets or scales values for a change of units, and sets
+the versions it reaches. ``shift-cli`` applies every migration the running
+Shift knows:
+
+.. code:: bash
+
+   build/shift/main/shift-cli --migrate-checkpoint excavator.h5
+   build/shift/main/shift-cli --migrate-checkpoint excavator.h5 --migrate-output excavator-migrated.h5
+
+The first form edits the log in place; the second writes the migrated log to
+another file and leaves the original as it was. A migration is a step from
+one version of one class to the next, registered in the C++ code of Shift
+(``shift::core::checkpoint::Migration::Register``); since the checkpoint is
+an ordinary HDF5 file, the same edits can also be made with any HDF5 tool.
+
+A restart with a later release of Shift restores the state of the
+simulation exactly. The continued results match those of the release that
+wrote the checkpoint only if the physics of the model did not change between
+the two releases: a correction of a force law, for example, changes the
+results from the restart on, as it would change those of a new run.
+
 Reading the results
 -------------------
 
