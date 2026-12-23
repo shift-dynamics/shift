@@ -231,6 +231,15 @@ their changes, as the terrain's nodes are.
        last row and its z (m); all of them on the first row that has them
    * - ``marker_row_start``
      - one per row (int64): the first change of the row in ``marker_index``
+   * - attributes ``wave_dims``, ``wave_origin``, ``wave_spacing``,
+       ``wave_level``
+     - with waves on its ``still_water``: the cells of their grid
+       ``nx``, ``ny`` (int64), the corner of the grid of least x and y (m),
+       the side of a cell (m) and the still water's level (z, m)
+   * - ``wave_elevation``
+     - rows x ``nx`` ``ny`` x 1 (float32): the elevation of the still
+       water's surface above its level (m, up, against z) at the centre of
+       each cell, x fastest
 
 .. shift-parameters:: shift/core/logger/hdf5.cc
 
