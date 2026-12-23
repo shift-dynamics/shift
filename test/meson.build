@@ -299,6 +299,13 @@ example_models = run_command(
   check: true,
 ).stdout().strip().split('\n')
 
+# models that are demonstrations only, never tests nor benchmarks: the
+# gravity cloud is a long n-body run, and even three of its output
+# intervals take hours in a debug build (keep in step with NotTests() in test/test_examples.cc)
+not_tests = [
+  'dem/gravity_cloud/gravity_cloud.json',
+]
+
 # models known not to run yet; they are expected to fail so the suite stays
 # green, and meson reports an unexpected pass once they are fixed
 known_failures = {}
@@ -351,7 +358,9 @@ foreach model_path : example_models
     case = case.replace(c, '_')
   endforeach
   args = ['--gtest_filter=Examples/Model.Simulates/' + case]
-  if model in stress_models
+  if model in not_tests
+    # not a test
+  elif model in stress_models
     benchmark(model, shift_test, args: args, suite: 'examples', timeout: 0)
   elif model in short_models
     test(
