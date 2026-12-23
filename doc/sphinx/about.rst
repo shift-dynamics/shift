@@ -239,6 +239,21 @@ deformation in a moving frame can describe. Bodies of the absolute nodal
 coordinate formulation (ANCF) take any large rotation and bending, and
 make contact with friction along their length.
 
+.. raw:: html
+
+    <video src="_static/raptor_ancf_tire.webm" width="640" controls>
+    </video>
+
+
+**ANCF tires.** The tire model uses ANCF shell elements. The carcass of each
+tire is a mesh of layered shell elements, with the plies of cord and rubber
+of each part of the tire, under inflation pressure and in contact with the
+ground with friction. The viewer colors the tires by the von Mises stress at
+their surface.
+
+The truck is the Ford F-150 Raptor R by VTX credited above (CC-BY-NC-SA-4.0),
+modified: its body is removed and its suspension parts are recolored.
+
 
 Tracked vehicles
 ****************
