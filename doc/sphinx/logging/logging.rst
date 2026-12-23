@@ -269,6 +269,50 @@ checkpoint of another model, or one whose values do not match the model, is
 refused with a message. A CSV logger starts a new file at the time of the
 checkpoint.
 
+Resuming an interrupted run
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An interrupted run is resumed in the same way from the command line and in
+the viewer; both use the same restart of the simulation core, and both
+continue the log in place.
+
+From the command line, ``shift-cli --restart <log.h5>`` with the model file
+continues the run from the last complete checkpoint of the log, as described
+above.
+
+In the viewer, the log is opened like any other (``build/shift/main/shift
+log.h5``, or File > Open). The viewer builds the model from the copy of the
+model and of its files that the log holds, so the model file need not be at
+hand. The rows of the log play back as usual: they can be scrubbed, reviewed
+and plotted. When the log holds a complete checkpoint and its last row is
+before the end of the time span, the status bar notes that the run is
+unfinished, and a tick on the time slider marks the checkpoint it continues
+from. Playing up to the last row, or pressing Play there, continues the run:
+the rows and checkpoints of the log after the checkpoint are removed at that
+moment, never when the log is merely opened, the simulation is restored
+from the checkpoint and computes on, and its rows are appended to the log.
+The rows removed are computed again, identically, so that the drawn motion
+continues without a jump at the hand-over; until the run passes the last row
+that was read, the viewer shows the rows as they were read. Once the run
+continues, the viewer behaves as during any run it computes: pausing pauses
+the playback while the computation goes on, scrubbing back plays back the
+part already logged, and Stop ends the computation, after which Play at the
+end continues again from the last checkpoint. ``--image`` and ``--video``
+with a ``--time`` past the last row of an unfinished log continue it in the
+same way.
+
+The viewer does not continue a log that is read-only, or one that another
+program has open for writing, such as a ``shift-cli`` still running; the
+status bar gives the reason, and the log still plays back.
+
+A run of a model with flexible bodies integrated by an implicit integrator
+(``hht``, ``generalized_alpha``) is a known exception to an exact restart:
+the factors of the elastic blocks of its iteration matrix are not saved, and
+are computed again at the first step after the restart, so that the
+continued results agree with those of the uninterrupted run only to within
+the integrator's tolerances. A warning is printed when such a checkpoint is
+taken.
+
 The size of a checkpoint grows with the parts of the model that carry
 history. The values of a large terrain or of many particles are compressed,
 and a terrain stores only the nodes that differ from its undisturbed
