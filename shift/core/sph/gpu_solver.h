@@ -37,11 +37,14 @@ public:
   /*! \brief on the device: the targets of the markers go up as a list,
    * which a pass writes to a table of the fixed markers by id with a stamp
    * of this move; a pass over the particles moves the fixed markers whose
-   * entry has it, and one for each RaisedColumns lifts the particles in its
-   * columns. Only the list and the raised columns cross to the device */
+   * entry has it, or with a duration starts them on their way, which a pass
+   * at the start of each substep follows; and one for each RaisedColumns
+   * lifts the particles in its columns. Only the list and the raised
+   * columns cross to the device */
   void MoveMarkers(const std::vector<uint32_t>& ids,
                    const std::vector<std::array<float, 3>>& positions,
-                   const std::vector<RaisedColumns>& raised) override;
+                   const std::vector<RaisedColumns>& raised,
+                   double duration) override;
   /*! \brief a pass over the particles for each RaisedColumns, its columns
    * and their surfaces sent to the device */
   size_t LiftParticles(const std::vector<RaisedColumns>& raised) override;
@@ -58,8 +61,9 @@ private:
       kind;
   };
 
-  /* a substep; substep is its index in the batch, for the bodies' poses */
-  void Record(float dt, uint32_t substep);
+  /* a substep from time; substep is its index in the batch, for the
+  bodies' poses */
+  void Record(float dt, uint32_t substep, double time);
   /* the bodies' poses at the substeps of a batch, n from time_ */
   void UploadPoses(float dt, long n);
   /* buffer of at least bytes, made again larger if it is smaller */
@@ -90,7 +94,11 @@ private:
   uint32_t first_fixed_ = 0;
   uint32_t fixed_range_ = 0;
   uint32_t move_stamp_ = 0;
-  std::unique_ptr<gpu::Kernel> marker_targets_, move_markers_, lift_;
+  std::unique_ptr<gpu::Kernel> marker_targets_, move_markers_,
+    travel_markers_, lift_;
+  /*! the end of the last way of a travelling marker; the substeps up to
+   * the one after it run sph_travel_markers.comp */
+  double travel_until_ = -1e300;
   std::unique_ptr<gpu::Buffer> targets_, move_list_, lift_columns_,
     lift_surfaces_, lift_count_;
   size_t move_list_capacity_ = 0, lift_columns_capacity_ = 0,

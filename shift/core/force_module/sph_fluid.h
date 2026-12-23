@@ -110,6 +110,7 @@ public:
   double top = NAN;
   bool walls = false;
   double absorbing = 0.0;
+  double soil_tracking_time = 0.0;
 
 protected:
   virtual void DeclareParameters() override;
@@ -158,7 +159,14 @@ deform it: after each accepted step, the columns of markers over the nodes
 that changed (terrain::Scm::ChangedNodes) are placed under the surface
 again, before the particles next move (sph::Solver::MoveMarkers), so that
 the liquid flows into the ruts and over the rims, and none leaks under
-them.
+them. The markers travel to their new places at a steady speed over the
+substeps of the next step, that speed their velocity in the liquid's
+equations (sph::Travel), rather than jumping there at rest: the liquid
+then feels the soil move as it feels a body move. With
+soil_tracking_time \f$\tau\f$ they close the distance \f$d\f$ to the
+surface as a first order lag, \f$d (1 - e^{-\Delta t / \tau})\f$ of it
+over a step \f$\Delta t\f$, and keep following it over the steps after;
+with 0 (the default) they reach it in the step.
 With walls, fixed markers around the sides of its box close the liquid in
 it where the surface runs on past it (sph::AddWallMarkers), such as a
 river's bed up and down stream of the stretch the liquid fills; with
@@ -266,6 +274,11 @@ public:
     return !(x >= domain[0] && x <= domain[1] && y >= domain[2] &&
              y <= domain[3] && z <= domain[4]);
   }
+  /*! \brief the share of the distance to the soil's surface that the
+   * markers under it close over a step of duration, with the
+   * soil_tracking_time tau: \f$1 - e^{-\Delta t / \tau}\f$, all of it (1)
+   * with no tau or no duration */
+  static double TrackingShare(double duration, double tau);
   /*! \brief the particles out of the domain (get_domain) when their
    * positions were last read (get_positions, as at each output): through
    * the markers under a terrain or off its sides, they fall without end and
@@ -370,10 +383,12 @@ private:
    * now (terrain::Scm::ContactNodes) as pressed, those they left not, and
    * add those that changed to the pending columns */
   void UpdatePressed(size_t c);
-  /*! \brief place the markers of the pending columns under the surface
-   * again, in terrain_markers_ and, if started, in the solver; all columns
-   * if all */
-  void MoveColumns(bool all);
+  /*! \brief move the markers of the pending columns toward their places
+   * under the surface, in terrain_markers_ and, if started, in the solver,
+   * over the duration of the step to come (0: at once); all columns, at
+   * once, if all. The columns still short of their places after it stay
+   * pending */
+  void MoveColumns(bool all, double duration);
   /*! \brief lift the particles that went under the surface of a column
    * of columns_ out again (sph::Solver::LiftParticles, under_only) */
   void KeepAboveSoil();
@@ -387,7 +402,9 @@ private:
     long nx = 0, ny = 0;
     std::vector<uint32_t> first; //!< each column's first marker, j nx + i
     std::vector<uint32_t> count; //!< and its number of markers
-    std::vector<float> z;        //!< the surface its markers lie under
+    /*! the surface its markers lie under, which follows the terrain's
+     * with soil_tracking_time */
+    std::vector<float> z;
     /*! whether a body presses the column, whose top marker is then at the
      * surface, not half a spacing under it (UpdatePressed) */
     std::vector<uint8_t> pressed;
@@ -398,6 +415,7 @@ private:
     std::vector<uint8_t> marks;       //!< scratch of UpdatePressed, all 0
     std::vector<const shift::core::terrain::Scm*> scms;
     std::vector<long> revisions; //!< of the scms, as last followed
+    double tracking_time = 0.0; //!< soil_tracking_time of its terrain
   };
 
   std::string device_ = "gpu";

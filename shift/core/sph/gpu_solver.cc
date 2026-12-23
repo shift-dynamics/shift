@@ -43,6 +43,9 @@ static const uint32_t kMarkerTargets[] =
 static const uint32_t kMoveMarkers[] =
 #include "shift/core/sph/sph_move_markers.comp.inc"
   ;
+static const uint32_t kTravelMarkers[] =
+#include "shift/core/sph/sph_travel_markers.comp.inc"
+  ;
 static const uint32_t kLift[] =
 #include "shift/core/sph/sph_lift.comp.inc"
   ;
@@ -64,12 +67,17 @@ struct SphConstants {
   float absorbing[4];     // width, greatest rate
 };
 
-/* the push constants of sph_marker_targets.comp and sph_move_markers.comp */
+/* the push constants of sph_marker_targets.comp, sph_move_markers.comp and
+sph_travel_markers.comp */
 struct MoveConstants {
   uint32_t count;
   uint32_t first;
   uint32_t range;
   uint32_t stamp;
+  float t0;       //!< the time of the move
+  float duration; //!< of the way, 0 for at once
+  float t_begin;  //!< of the substep (sph_travel_markers.comp)
+  float t_end;
 };
 
 /* the push constants of sph_lift.comp */
@@ -197,10 +205,12 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
     device, kMarkerTargets, sizeof(kMarkerTargets), 2, sizeof(MoveConstants));
   move_markers_ = std::make_unique<gpu::Kernel>(
     device, kMoveMarkers, sizeof(kMoveMarkers), 5, sizeof(MoveConstants));
+  travel_markers_ = std::make_unique<gpu::Kernel>(
+    device, kTravelMarkers, sizeof(kTravelMarkers), 5, sizeof(MoveConstants));
   lift_ = std::make_unique<gpu::Kernel>(device, kLift, sizeof(kLift), 6,
                                         sizeof(LiftConstants));
   targets_ = std::make_unique<gpu::Buffer>(
-    device, std::max<size_t>(1, fixed_range_) * 16);
+    device, std::max<size_t>(1, fixed_range_) * 48);
   commands_ = std::make_unique<gpu::Commands>(device);
   commands_->Fill(*targets_, 0u); // stamp 0: none, the first move's is 1
   ClearImpulses();
@@ -209,7 +219,8 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
 
 shift::core::sph::GpuSolver::~GpuSolver() {}
 
-void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep) {
+void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep,
+                                         double time) {
   SphConstants c{};
   c.bodies[0] = first_body_marker_;
   c.bodies[1] = body_markers_;
@@ -233,6 +244,22 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep) {
   const void* p = &c;
   const size_t size = sizeof(c);
   gpu::Commands& commands = *commands_;
+  /* the travelling fixed markers on their way, until the substep after the
+  last way's end */
+  if(time - dt < travel_until_) {
+    const MoveConstants travel{count_,
+                               first_fixed_,
+                               fixed_range_,
+                               move_stamp_,
+                               0.0f,
+                               0.0f,
+                               static_cast<float>(time),
+                               static_cast<float>(time + dt)};
+    commands.Dispatch(*travel_markers_,
+                      {a_.position.get(), a_.velocity.get(), a_.id.get(),
+                       a_.kind.get(), targets_.get()},
+                      &travel, sizeof(travel), Groups(count_));
+  }
   /* the bodies' markers on their poses */
   if(placed_) {
     commands.Dispatch(*bodies_kernel_,
@@ -328,8 +355,11 @@ void shift::core::sph::GpuSolver::Steps(float dt, long n) {
   for(long first = 0; first < n; first += kBatch) {
     const long count = std::min(kBatch, n - first);
     UploadPoses(dt, count);
+    /* the time of each substep as the CPU solver's, a sum of the steps */
+    double time = time_;
     for(long k = 0; k < count; k++) {
-      Record(dt, static_cast<uint32_t>(k));
+      Record(dt, static_cast<uint32_t>(k), time);
+      time += dt;
     }
     commands_->Submit();
     for(long k = 0; k < count; k++) {
@@ -396,7 +426,7 @@ void shift::core::sph::GpuSolver::Reserve(
 void shift::core::sph::GpuSolver::MoveMarkers(
   const std::vector<uint32_t>& ids,
   const std::vector<std::array<float, 3>>& positions,
-  const std::vector<RaisedColumns>& raised) {
+  const std::vector<RaisedColumns>& raised, double duration) {
   if(ids.size() != positions.size()) {
     throw shift::core::Exception("SPH: a position for each marker to move");
   }
@@ -420,8 +450,18 @@ void shift::core::sph::GpuSolver::MoveMarkers(
   }
   Reserve(move_list_, move_list_capacity_, list.size() * 4);
   move_list_->Upload(list.data(), list.size() * 4);
-  MoveConstants move{static_cast<uint32_t>(ids.size()), first_fixed_,
-                     fixed_range_, move_stamp_};
+  const float span = duration > 0.0 ? static_cast<float>(duration) : 0.0f;
+  MoveConstants move{static_cast<uint32_t>(ids.size()),
+                     first_fixed_,
+                     fixed_range_,
+                     move_stamp_,
+                     static_cast<float>(time_),
+                     span,
+                     0.0f,
+                     0.0f};
+  if(span > 0.0f) {
+    travel_until_ = std::max(travel_until_, time_ + duration);
+  }
   commands_->Dispatch(*marker_targets_, {move_list_.get(), targets_.get()},
                       &move, sizeof(move),
                       Groups(static_cast<uint32_t>(ids.size())));

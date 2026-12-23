@@ -76,6 +76,15 @@ void shift::core::force_module::SphFluidTerrain::DeclareParameters() {
                    "slows the particles, so that waves fade there instead "
                    "of coming back from the walls; default 0, none",
                    false);
+  DeclareParameter("soil_tracking_time", &soil_tracking_time,
+                   "time constant (s) with which the markers under an SCM "
+                   "terrain follow its surface as bodies deform it: they "
+                   "close the distance to it as a first order lag, at a "
+                   "steady speed over each step; default 0, all of it in "
+                   "the step. Keep it small next to the time a wheel takes "
+                   "to cross a column (spacing / speed): a larger one lets "
+                   "the markers lag behind the soil under a tyre",
+                   false);
 }
 
 void shift::core::force_module::SphFluidStillWater::DeclareParameters() {
@@ -389,8 +398,14 @@ void shift::core::force_module::SphFluid::Bound() {
     const size_t removed = shift::core::sph::RemoveUnderSurface(
       surface_z, x, y, spacing_, initial_state_);
     /* the SCM terrains over the box, whose surface the markers follow */
+    if(!(t->soil_tracking_time >= 0.0)) {
+      throw shift::core::Exception(prefix + "terrain " + t->terrain +
+                                   ": soil_tracking_time must not be "
+                                   "negative");
+    }
     SurfaceColumns columns;
     columns.terrain = found;
+    columns.tracking_time = t->soil_tracking_time;
     columns.x = x;
     columns.y = y;
     std::vector<shift::core::terrain::Base*> open = {found};
@@ -500,7 +515,7 @@ void shift::core::force_module::SphFluid::Start() {
   for(size_t c = 0; c < columns_.size(); c++) {
     UpdatePressed(c);
   }
-  MoveColumns(true);
+  MoveColumns(true, 0.0);
   shift::core::sph::State state = initial_state_;
   /* the terrains' markers, after the particles and before the bodies' */
   for(const auto& p : terrain_markers_) {
@@ -560,7 +575,7 @@ void shift::core::force_module::SphFluid::AcceptStep() {
   if(!(duration >= (1.0 - 1e-6) * step_)) {
     return;
   }
-  MoveColumns(false);
+  MoveColumns(false, duration);
   std::vector<shift::core::sph::BodyPose> poses;
   if(!bodies_.empty()) {
     BodyPoses(poses);
@@ -701,7 +716,13 @@ A column keeps its number of markers: they move down into a rut and up onto
 a rim by the change of the surface at its centre. The particles in a column
 that rose are lifted out of it (sph::RaisedColumns).
 */
-void shift::core::force_module::SphFluid::MoveColumns(bool all) {
+double shift::core::force_module::SphFluid::TrackingShare(double duration,
+                                                         double tau) {
+  return duration > 0.0 && tau > 0.0 ? -std::expm1(-duration / tau) : 1.0;
+}
+
+void shift::core::force_module::SphFluid::MoveColumns(bool all,
+                                                      double duration) {
   if(all) {
     pending_columns_.clear();
     for(size_t c = 0; c < columns_.size(); c++) {
@@ -711,6 +732,7 @@ void shift::core::force_module::SphFluid::MoveColumns(bool all) {
         }
       }
     }
+    duration = 0.0;
   }
   if(pending_columns_.empty()) {
     return;
@@ -725,6 +747,7 @@ void shift::core::force_module::SphFluid::MoveColumns(bool all) {
     raised[c].nx = columns_[c].nx;
     raised[c].ny = columns_[c].ny;
   }
+  std::vector<std::array<size_t, 2>> short_of;
   std::sort(pending_columns_.begin(), pending_columns_.end());
   for(const auto& [c, column] : pending_columns_) {
     SurfaceColumns& columns = columns_[c];
@@ -743,28 +766,44 @@ void shift::core::force_module::SphFluid::MoveColumns(bool all) {
         lift == columns.lift[column])) {
       continue;
     }
-    /* z down: risen, the rim of a rut, or pressed; the particles rest a
-    spacing over the top marker */
-    const float base = float(surface.z) - lift;
-    if(base < columns.z[column] - columns.lift[column]) {
+    /* z down: the top of the markers' place, a spacing under the particles
+    resting on it, and where it is now; the share of the way to it that
+    the step closes, the first order lag of the tracking time */
+    const float target = float(surface.z) - lift;
+    const float from = columns.z[column] - columns.lift[column];
+    const float share =
+      static_cast<float>(TrackingShare(duration, columns.tracking_time));
+    float base = from + share * (target - from);
+    if(std::fabs(target - base) < 1e-5f) {
+      base = target;
+    } else {
+      short_of.push_back({c, column});
+    }
+    /* risen, the rim of a rut, or pressed */
+    if(base < from) {
       raised[c].columns.push_back(long(column));
       raised[c].surface.push_back(base);
     }
-    columns.z[column] = float(surface.z);
+    columns.z[column] = base + lift;
     columns.lift[column] = lift;
     for(uint32_t k = 0; k < columns.count[column]; k++) {
       const uint32_t marker = columns.first[column] + k;
       std::array<float, 3>& p = terrain_markers_[marker];
-      p[2] = float(surface.z + (k + 0.5) * spacing_) - lift;
+      p[2] = base + float((k + 0.5) * spacing_);
       domain_[4] = std::max(domain_[4], p[2] + float(spacing_));
       ids.push_back(first_id + marker);
       positions.push_back(p);
     }
   }
+  /* those short of their places follow on over the next steps */
   pending_columns_.clear();
+  for(const auto& [c, column] : short_of) {
+    pending_flags_[pending_offsets_[c] + column] = 1;
+    pending_columns_.push_back({c, column});
+  }
   soil_dirty_ = soil_dirty_ || !ids.empty();
   if(solver_ && !ids.empty()) {
-    solver_->MoveMarkers(ids, positions, raised);
+    solver_->MoveMarkers(ids, positions, raised, duration);
     positions_read_ = false;
   }
 }

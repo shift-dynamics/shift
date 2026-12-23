@@ -1,0 +1,64 @@
+#version 450
+
+layout(local_size_x = 128) in;
+
+// The fixed markers travelling (GpuSolver::MoveMarkers with a duration), at
+// the start of a substep: a fixed marker whose entry in the table of the
+// fixed markers is flagged travelling goes the fraction of the way from its
+// start to its target that the end of the substep reaches, at the velocity
+// of the whole way, as shift::core::sph::Travel; it is at rest from the
+// first substep after the way's end, and travels no more
+
+layout(std430, binding = 0) buffer Position { vec4 position[]; };
+layout(std430, binding = 1) buffer Velocity { vec4 velocity[]; };
+layout(std430, binding = 2) readonly buffer Id { uint id[]; };
+layout(std430, binding = 3) readonly buffer Kind { uint kind[]; };
+// three entries per fixed marker: the target and the move's stamp; the
+// start and 1 while travelling; t0 and the duration
+layout(std430, binding = 4) buffer Targets { uvec4 targets[]; };
+
+layout(push_constant) uniform Constants {
+  uint count; // particles and markers
+  uint first; // the id of the table's first entry
+  uint range; // entries of the table
+  uint stamp;
+  float t0;       // unused here
+  float duration; // unused here
+  float t_begin;  // of the substep
+  float t_end;
+};
+
+const uint kMarker = 0x80000000u;
+
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  if(i >= count || kind[i] != kMarker) {
+    return;
+  }
+  const uint k = id[i] - first;
+  if(k >= range) {
+    return;
+  }
+  const uvec4 from = targets[3 * k + 1];
+  if(from.w != 1u) {
+    return;
+  }
+  const vec3 target = uintBitsToFloat(targets[3 * k].xyz);
+  const vec3 start = uintBitsToFloat(from.xyz);
+  const uvec4 times = targets[3 * k + 2];
+  const float t0 = uintBitsToFloat(times.x);
+  const float duration = uintBitsToFloat(times.y);
+  const bool moving =
+    duration > 0.0 && t_begin - t0 < duration - 0.5 * (t_end - t_begin);
+  const float s =
+    duration > 0.0 ? min(1.0, max(0.0, (t_end - t0) / duration)) : 1.0;
+  for(int c = 0; c < 3; c++) {
+    const float d = target[c] - start[c];
+    // at the end of the way exactly there
+    position[i][c] = s < 1.0 ? start[c] + d * s : target[c];
+    velocity[i][c] = moving ? d / duration : 0.0;
+  }
+  if(!moving) {
+    targets[3 * k + 1].w = 0u;
+  }
+}

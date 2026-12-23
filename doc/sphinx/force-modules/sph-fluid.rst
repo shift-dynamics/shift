@@ -162,14 +162,52 @@ again by the change :math:`\Delta z_s` at its centre, keeping their number,
 
    z_k \leftarrow z_k + \Delta z_s .
 
+The markers do not jump to their new places. Each travels there from where
+it is at a steady speed over the substeps of the next step, of duration
+:math:`\Delta t`, at the fraction of the way that the end of each substep
+reaches,
+
+.. math::
+
+   \underline{x}(t) = \underline{x}_0 + \min\left(1,
+   \frac{t - t_0}{\Delta t}\right) (\underline{x}_1 - \underline{x}_0),
+   \quad \underline{v} = \frac{\underline{x}_1 - \underline{x}_0}{\Delta t},
+
+and that velocity is the wall's in the liquid's equations, as a body's
+markers have their body's: the liquid feels the soil move as it feels a body
+move, rather than finding markers at rest in new places. They are at rest
+from the substep after the way's end. Markers that jumped to their places at rest let water through the soil
+behind the wheels of a vehicle fording a river, where the columns the
+wheels press rise and fall back each step; with the markers travelling,
+none went through over the same drive. The jumps are the likely cause, not
+a proven one: the water went through columns that had not moved for a
+while, not through those that jumped.
+
+``soil_tracking_time`` :math:`\tau` (s, default 0) makes the markers follow
+the surface as a first order lag: over a step they close the share
+
+.. math::
+
+   1 - e^{-\Delta t / \tau}
+
+of the distance to their places under it, and the columns still short of
+them keep following over the steps after. With 0 they reach them in the
+step. Keep it small next to the time a wheel takes to cross a column (the
+spacing over its speed): a larger one lets the markers lag behind the soil
+under a tyre, and opens the gap between the tyre's markers and the soil's
+that the markers of a pressed column close (below).
+
 Where the surface rose (:math:`\Delta z_s < 0`, :math:`z` down), the rim
 of a rut, a particle of the column less than half a spacing above the new
-surface is lifted to half a spacing above it, its speed into the surface
-stopped, as the soil rising under it would lift it. On the GPU, only the
-markers that move and the columns that rose go to the device: one pass
-writes the new positions into a table of the fixed markers by id, a pass
-over the particles moves each marker whose entry was written for this
-move, and a pass lifts the particles in the columns that rose. The
+surface is lifted to half a spacing above it at once, its speed into the
+surface stopped, as the soil rising under it would lift it; the rising
+markers alone, at the speed of a step's way, do not push all of them out.
+On the GPU, only the markers that move and the columns that rose go to the
+device: one pass writes the new positions, the time of the move and its
+duration into a table of the fixed markers by id, a pass over the particles
+starts each marker whose entry was written for this move on its way, a pass
+at the start of each substep moves those on their way, and a pass lifts the
+particles in the columns that rose. The
 particles stay on the device, and the CPU's work grows with the number of
 changed columns, not with the number of particles. A viewer playing a log back draws the markers where they
 were at the start.
@@ -354,6 +392,15 @@ Examples and tests
   box the field is the still water's, 1 under the level and 1/2 on it, and
   joins the liquid's on the box's side; deeper in than the absorbing zone it
   is the liquid's own.
+* :source:`test/fluid/test_sph_fluid_scm.cc`: water over an SCM terrain a
+  plate presses: the markers follow the rut and no water goes under it; the
+  GPU moves the markers as the CPU does, in any order, twice in a step, and
+  on their way over two substeps; a stream at no pressure, stretched as one
+  falling into a tyre's wake, stays over moved columns; a patch of the soil
+  lowered under water at rest travels down at the speed of its way, the
+  water following it with no void and none under it; with
+  ``soil_tracking_time`` the markers lag the surface by
+  :math:`e^{-t / \tau}`.
 * :source:`test/fluid/test_sph_fluid_terrain.cc`: the markers under a cliff
   reach under its foot; the fill under a slope is left out; water in a pool
   of a basic terrain, filled from a box over all of it, stays in the pool at

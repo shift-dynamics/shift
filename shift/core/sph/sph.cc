@@ -472,6 +472,25 @@ float KernelDerivative(float r, float h) {
          h;
 }
 
+void Travel(const std::array<float, 3>& start,
+            const std::array<float, 3>& target, float t0, float duration,
+            float t_begin, float t_end, std::array<float, 4>& position,
+            std::array<float, 4>& velocity) {
+  /* the substep begins more than half of itself before the way's end, so
+  that the rounding of the times does not add a substep to the way */
+  const bool moving =
+    duration > 0.0f && t_begin - t0 < duration - 0.5f * (t_end - t_begin);
+  const float s =
+    duration > 0.0f ? std::min(1.0f, std::max(0.0f, (t_end - t0) / duration))
+                    : 1.0f;
+  for(int k = 0; k < 3; k++) {
+    const float d = target[k] - start[k];
+    /* at the end of the way exactly there */
+    position[k] = s < 1.0f ? start[k] + d * s : target[k];
+    velocity[k] = moving ? d / duration : 0.0f;
+  }
+}
+
 float StableStep(const Settings& settings,
                  const std::vector<Material>& materials) {
   float c = settings.sound_speed;

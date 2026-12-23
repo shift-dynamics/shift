@@ -284,6 +284,21 @@ float Absorbing(const Settings& settings, float x, float y, float dt);
 float Kernel(float r, float h);
 float KernelDerivative(float r, float h);
 
+/*!
+@brief the place and velocity of a fixed marker travelling from start, at
+time t0, to target, duration later (Solver::MoveMarkers), over the substep
+from t_begin to t_end: at the fraction \f$s = (t_{end} - t_0) / T\f$ (no
+more than 1) of the way, so that it reaches the target at the end of the
+last substep, with the velocity \f$(\underline{x}_{target} -
+\underline{x}_{start}) / T\f$ while the substep begins more than half of
+itself before t0 + T (the rounding of the times adds no substep to the
+way), 0 after; as both solvers compute it
+*/
+void Travel(const std::array<float, 3>& start,
+            const std::array<float, 3>& target, float t0, float duration,
+            float t_begin, float t_end, std::array<float, 4>& position,
+            std::array<float, 4>& velocity);
+
 /*! \brief throw unless the bodies' markers of state are laid out as
  * State::AddBodyMarker lays them out */
 void CheckBodyMarkers(const State& state);
@@ -349,13 +364,18 @@ public:
   /*! \brief remove the particles of ids (State::RemoveParticles), such as
    * those that left the soil; the ids of the rest stay */
   virtual void RemoveParticles(const std::vector<uint32_t>& ids) = 0;
-  /*! \brief place the fixed markers of ids at positions (one each, in the
+  /*! \brief move the fixed markers of ids to positions (one each, in the
    * frame of the positions), such as those under a terrain whose surface a
    * body deforms, and lift the particles out of the columns that rose
-   * (State::MoveMarkers); throws if an id is not a fixed marker's */
+   * (State::MoveMarkers); throws if an id is not a fixed marker's. With a
+   * duration of 0 the markers are placed there at once, at rest; with a
+   * duration, each travels there from where it is at a constant velocity
+   * over the substeps from now to duration later, the velocity of its wall
+   * in the liquid's equations, and stays (Travel) */
   virtual void MoveMarkers(const std::vector<uint32_t>& ids,
                            const std::vector<std::array<float, 3>>& positions,
-                           const std::vector<RaisedColumns>& raised) = 0;
+                           const std::vector<RaisedColumns>& raised,
+                           double duration) = 0;
   /*! \brief lift the particles out of the columns of raised
    * (State::LiftParticles), such as those that the liquid's pressure pushed
    * under the surface of a soil */

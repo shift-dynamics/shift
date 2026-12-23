@@ -38,7 +38,7 @@ protected:
   down at 0.3 m/s, presses a rut about 2 cm deep (Bekker's law of the soil
   under its weight) */
   static void Load(shift::core::Context& context, double time_span,
-                   bool bounding = false) {
+                   bool bounding = false, double tracking_time = 0.0) {
     const std::string path = testing::TempDir() + "/sph_fluid_scm.json";
     std::ostringstream model;
     model << R"({
@@ -79,7 +79,9 @@ protected:
                        : "")
           << R"(
        "terrain": [{"terrain": "soil", "x": [0, 0.4], "y": [0, 0.4],
-                    "top": -0.05, "walls": true}]}]
+                    "top": -0.05, "walls": true,
+                    "soil_tracking_time": )"
+          << tracking_time << R"(}]}]
   }]
 })";
     {
@@ -331,7 +333,7 @@ TEST_F(SphFluidScmTest, GpuMovesMarkersAsTheCpu) {
   shift::core::sph::Solver* solvers[2] = {&cpu, &gpu};
   shift::core::sph::State after[2];
   for(int k = 0; k < 2; k++) {
-    solvers[k]->MoveMarkers(ids, positions, {rim});
+    solvers[k]->MoveMarkers(ids, positions, {rim}, 0.0);
     solvers[k]->GetState(after[k]);
   }
   ASSERT_EQ(after[0].size(), after[1].size());
@@ -361,6 +363,91 @@ TEST_F(SphFluidScmTest, GpuMovesMarkersAsTheCpu) {
   EXPECT_EQ(moved, ids.size());
   /* the particles of the 20 raised columns' bottom layer at least */
   EXPECT_GE(lifted, 20u);
+  /* again, the ids in another order, then the rim's columns once more in
+  the same step; then every moved marker on its way over two substeps, a
+  third of the way at the end of the first and there at the end of the
+  second, at the speed of the way, and at rest after it */
+  std::vector<uint32_t> shuffled;
+  std::vector<std::array<float, 3>> placed;
+  for(size_t k = 0; k < ids.size(); k++) {
+    const size_t m = (k * 7) % ids.size(); // 7 and the count are coprime
+    shuffled.push_back(ids[m]);
+    placed.push_back({positions[m][0], positions[m][1],
+                      positions[m][2] + 0.25f * s});
+  }
+  ASSERT_NE(ids.size() % 7, 0u);
+  std::vector<uint32_t> rim_ids;
+  std::vector<std::array<float, 3>> rim_placed;
+  for(size_t k = 0; k < shuffled.size(); k++) {
+    if(placed[k][2] < 0.f) {
+      rim_ids.push_back(shuffled[k]);
+      rim_placed.push_back({placed[k][0], placed[k][1], placed[k][2] - 0.1f * s});
+    }
+  }
+  ASSERT_FALSE(rim_ids.empty());
+  const float dt = shift::core::sph::StableStep(settings, {water});
+  cpu.set_time(gpu.get_time());
+  std::vector<std::array<float, 3>> ways = placed;
+  for(auto& w : ways) {
+    w[2] += 0.3f * s;
+  }
+  for(int k = 0; k < 2; k++) {
+    solvers[k]->MoveMarkers(shuffled, placed, {}, 0.0);
+    solvers[k]->MoveMarkers(rim_ids, rim_placed, {}, 0.0);
+    solvers[k]->GetState(after[k]);
+  }
+  std::map<uint32_t, std::array<float, 3>> expected;
+  for(size_t k = 0; k < shuffled.size(); k++) {
+    expected[shuffled[k]] = placed[k];
+  }
+  for(size_t k = 0; k < rim_ids.size(); k++) {
+    expected[rim_ids[k]] = rim_placed[k];
+  }
+  for(int k = 0; k < 2; k++) {
+    SCOPED_TRACE(k == 0 ? "CPU" : "GPU");
+    size_t checked = 0;
+    for(size_t m = 0; m < after[k].size(); m++) {
+      const auto found = expected.find(after[k].id[m]);
+      if(found == expected.end()) {
+        continue;
+      }
+      for(int c = 0; c < 3; c++) {
+        EXPECT_EQ(after[k].position[m][c], found->second[c]);
+      }
+      checked++;
+    }
+    EXPECT_EQ(checked, expected.size());
+  }
+  for(int k = 0; k < 2; k++) {
+    solvers[k]->MoveMarkers(shuffled, ways, {}, 2.0 * double(dt));
+  }
+  for(int step = 1; step <= 3; step++) {
+    for(int k = 0; k < 2; k++) {
+      solvers[k]->Step(dt);
+      solvers[k]->GetState(after[k]);
+    }
+    std::map<uint32_t, std::array<float, 6>> on[2];
+    for(int k = 0; k < 2; k++) {
+      for(size_t m = 0; m < after[k].size(); m++) {
+        const auto& p = after[k].position[m];
+        const auto& v = after[k].velocity[m];
+        on[k][after[k].id[m]] = {p[0], p[1], p[2], v[0], v[1], v[2]};
+      }
+    }
+    for(size_t k = 0; k < shuffled.size(); k++) {
+      const std::array<float, 6>& c = on[0][shuffled[k]];
+      const std::array<float, 6>& g = on[1][shuffled[k]];
+      const float from = expected[shuffled[k]][2], to = ways[k][2];
+      const float share = std::min(1.0f, float(step) / 2.0f);
+      EXPECT_NEAR(c[2], from + share * (to - from), 1e-6f) << step;
+      EXPECT_NEAR(c[5], step <= 2 ? (to - from) / (2.0f * dt) : 0.0f,
+                  1e-3f)
+        << step;
+      for(int q = 0; q < 6; q++) {
+        EXPECT_NEAR(g[q], c[q], 1e-5f) << step << " " << q;
+      }
+    }
+  }
 }
 
 /* lifting only the particles under the surface (RaisedColumns::under_only)
@@ -484,6 +571,294 @@ TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheDeepestSurfaceAround) {
     const long m = lifted.Find(on_gpu.id[k]);
     ASSERT_GE(m, 0);
     EXPECT_FLOAT_EQ(on_gpu.position[k][2], lifted.position[size_t(m)][2]);
+  }
+}
+
+/* a stream at no pressure, falling at 2 m/s at its tail and 4 m/s at its
+head (stretched, as the stream into the wake of a tyre in a ford), into a
+floor of soil whose columns the soil lowered half a spacing (moved markers,
+as in a rut): no particle goes under the top markers, on the CPU and the GPU
+alike */
+TEST_F(SphFluidScmTest, StreamStaysAboveTheMovedSoil) {
+  const float s = 0.065f;
+  shift::core::sph::Material water;
+  water.fluid = true;
+  water.density = 1000.0f;
+  water.viscosity = 0.001f;
+  shift::core::sph::Settings settings;
+  settings.spacing = s;
+  settings.sound_speed = 30.0f;
+  shift::core::sph::State state;
+  const double lo = 8.0 * s, hi = 12.0 * s;
+  state.AddLiquidBox({lo, lo, -12.5 * s}, {hi, hi, -0.5 * s}, 0, water,
+                     settings);
+  const size_t particles = state.size();
+  ASSERT_EQ(particles, 4u * 4u * 12u);
+  for(size_t k = 0; k < particles; k++) {
+    const float head = (state.position[k][2] + 12.5f * s) / (12.0f * s);
+    state.velocity[k] = {0.0f, 0.0f, 2.0f + 2.0f * head, 0.0f};
+    state.density[k] = water.density;
+    state.stress[k] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  }
+  const long n = 20;
+  std::vector<uint32_t> counts;
+  const shift::core::sph::SurfaceZ flat = [](double, double) { return 0.0; };
+  shift::core::sph::AddSurfaceMarkers(flat, {0.0, n * s}, {0.0, n * s}, NAN,
+                                      s, 5, water, state, &counts);
+  ASSERT_EQ(counts.size(), size_t(n * n));
+  /* every column down half a spacing */
+  const float surface = 0.5f * s, top = surface + 0.5f * s;
+  std::vector<uint32_t> ids;
+  std::vector<std::array<float, 3>> positions;
+  uint32_t id = static_cast<uint32_t>(particles);
+  for(size_t c = 0; c < counts.size(); c++) {
+    for(uint32_t k = 0; k < counts[c]; k++, id++) {
+      ids.push_back(id);
+      positions.push_back({(float(c % n) + 0.5f) * s, (float(c / n) + 0.5f) * s,
+                           surface + (float(k) + 0.5f) * s});
+    }
+  }
+  /* the device outlives the GPU's solver */
+  std::unique_ptr<shift::core::gpu::Device> device;
+  std::vector<std::unique_ptr<shift::core::sph::Solver>> solvers;
+  solvers.push_back(std::make_unique<shift::core::sph::CpuSolver>(
+    settings, std::vector<shift::core::sph::Material>{water}, state));
+  if(shift::core::gpu::Device::is_built()) {
+    try {
+      device = std::make_unique<shift::core::gpu::Device>();
+      solvers.push_back(std::make_unique<shift::core::sph::GpuSolver>(
+        *device, settings, std::vector<shift::core::sph::Material>{water},
+        state));
+    } catch(const shift::core::Exception& e) {
+      if(shift::test::Options::is_gpu_required()) {
+        ADD_FAILURE() << e.what();
+      }
+    }
+  }
+  for(size_t k = 0; k < solvers.size(); k++) {
+    SCOPED_TRACE(k == 0 ? "CPU" : "GPU");
+    shift::core::sph::Solver& solver = *solvers[k];
+    solver.MoveMarkers(ids, positions, {}, 0.0);
+    /* the head through the five layers and more at its speed */
+    solver.Advance(0.35);
+    shift::core::sph::State after;
+    solver.GetState(after);
+    size_t under = 0;
+    float deepest = -1e30f;
+    for(size_t m = 0; m < after.size(); m++) {
+      const auto& p = after.position[m];
+      if((after.kind[m] & shift::core::sph::State::kMarker) || p[0] < 0.f ||
+         p[0] > n * s || p[1] < 0.f || p[1] > n * s) {
+        continue;
+      }
+      deepest = std::max(deepest, (p[2] - top) / s);
+      under += p[2] > top;
+    }
+    EXPECT_EQ(under, 0u) << "deepest " << deepest << " spacings under the top "
+                         << "markers";
+  }
+}
+
+/* the markers of a patch of columns lowered a spacing under
+water at rest, over 0.02 s (sph::Solver::MoveMarkers with a duration,
+sph::Travel): halfway through they are halfway there at the speed of the
+move, at the end of it there, at rest; the water follows them down and
+keeps its pressure over them, that of the water around at the same height
+over the soil and the head of the drop, with none under the top markers,
+on the CPU and the GPU alike */
+TEST_F(SphFluidScmTest, LoweredSoilTravelsUnderRestingWater) {
+  const float s = 0.065f;
+  shift::core::sph::Material water;
+  water.fluid = true;
+  water.density = 1000.0f;
+  water.viscosity = 0.001f;
+  shift::core::sph::Settings settings;
+  settings.spacing = s;
+  settings.sound_speed = 30.0f;
+  const long n = 10;
+  const double side = n * s, depth = 0.4;
+  shift::core::sph::State state;
+  state.AddLiquidBox({0.0, 0.0, -depth}, {side, side, 0.0}, 0, water,
+                     settings);
+  const size_t particles = state.size();
+  std::vector<uint32_t> counts;
+  const shift::core::sph::SurfaceZ flat = [](double, double) { return 0.0; };
+  shift::core::sph::AddSurfaceMarkers(flat, {0.0, side}, {0.0, side},
+                                      -depth - 0.2, s, 5, water, state,
+                                      &counts);
+  shift::core::sph::AddWallMarkers(flat, {0.0, side}, {0.0, side},
+                                   -depth - 0.2, s, 3, water, state);
+  /* the patch: columns 3 to 6 along x and y */
+  const float drop = s;
+  const double duration = 0.02;
+  auto in_patch = [](long i, long j) {
+    return i >= 3 && i < 7 && j >= 3 && j < 7;
+  };
+  std::vector<uint32_t> ids;
+  std::vector<std::array<float, 3>> targets;
+  uint32_t id = static_cast<uint32_t>(particles);
+  for(size_t c = 0; c < counts.size(); c++) {
+    const long i = long(c) % n, j = long(c) / n;
+    for(uint32_t k = 0; k < counts[c]; k++, id++) {
+      if(in_patch(i, j)) {
+        ids.push_back(id);
+        targets.push_back({(float(i) + 0.5f) * s, (float(j) + 0.5f) * s,
+                           drop + (float(k) + 0.5f) * s});
+      }
+    }
+  }
+  /* the device outlives the GPU's solver */
+  std::unique_ptr<shift::core::gpu::Device> device;
+  std::vector<std::unique_ptr<shift::core::sph::Solver>> solvers;
+  solvers.push_back(std::make_unique<shift::core::sph::CpuSolver>(
+    settings, std::vector<shift::core::sph::Material>{water}, state));
+  if(shift::core::gpu::Device::is_built()) {
+    try {
+      device = std::make_unique<shift::core::gpu::Device>();
+      solvers.push_back(std::make_unique<shift::core::sph::GpuSolver>(
+        *device, settings, std::vector<shift::core::sph::Material>{water},
+        state));
+    } catch(const shift::core::Exception& e) {
+      if(shift::test::Options::is_gpu_required()) {
+        ADD_FAILURE() << e.what();
+      }
+    }
+  }
+  const float step = shift::core::sph::StableStep(settings, {water});
+  for(size_t k = 0; k < solvers.size(); k++) {
+    SCOPED_TRACE(k == 0 ? "CPU" : "GPU");
+    shift::core::sph::Solver& solver = *solvers[k];
+    solver.Advance(0.1);
+    solver.MoveMarkers(ids, targets, {}, duration);
+    /* halfway, in whole substeps */
+    const long half = long(std::ceil(0.5 * duration / step));
+    solver.Steps(float(0.5 * duration / double(half)), half);
+    shift::core::sph::State now;
+    solver.GetState(now);
+    size_t moving = 0;
+    for(size_t m = 0; m < now.size(); m++) {
+      const uint32_t marker = now.id[m];
+      if(now.kind[m] != shift::core::sph::State::kMarker) {
+        continue;
+      }
+      const auto found = std::lower_bound(ids.begin(), ids.end(), marker);
+      if(found == ids.end() || *found != marker) {
+        continue;
+      }
+      const auto& target = targets[size_t(found - ids.begin())];
+      /* the fraction of the way the end of the substep reached: about half,
+      the velocity that of the whole way */
+      EXPECT_NEAR(now.position[m][2] - (target[2] - drop), 0.5f * drop,
+                  0.05f * drop);
+      EXPECT_NEAR(now.velocity[m][2], drop / float(duration),
+                  1e-3f * drop / float(duration));
+      moving++;
+    }
+    EXPECT_EQ(moving, ids.size());
+    solver.Steps(float(0.5 * duration / double(half)), half);
+    /* the substep after the way's end places them, at rest */
+    solver.Steps(step, 1);
+    solver.GetState(now);
+    for(size_t m = 0; m < now.size(); m++) {
+      const auto found = std::lower_bound(ids.begin(), ids.end(), now.id[m]);
+      if(now.kind[m] != shift::core::sph::State::kMarker ||
+         found == ids.end() || *found != now.id[m]) {
+        continue;
+      }
+      EXPECT_EQ(now.position[m][2], targets[size_t(found - ids.begin())][2]);
+      EXPECT_EQ(now.velocity[m][2], 0.0f);
+    }
+    /* the pressure over the patch and around it, within two spacings of
+    its top markers, a while after; and none under them */
+    double over[2] = {0.0, 0.0};
+    long counted[2] = {0, 0};
+    size_t under = 0;
+    solver.Advance(0.2);
+    for(int sample = 0; sample < 5; sample++) {
+      solver.Advance(0.02);
+      solver.GetState(now);
+      for(size_t m = 0; m < now.size(); m++) {
+        if(now.kind[m] & shift::core::sph::State::kMarker) {
+          continue;
+        }
+        const auto& q = now.position[m];
+        const long i = long(std::floor(q[0] / s)), j = long(std::floor(q[1] / s));
+        if(i < 0 || j < 0 || i >= n || j >= n) {
+          continue;
+        }
+        const bool patch = in_patch(i, j);
+        const float top = (patch ? drop : 0.0f) + 0.5f * s;
+        under += q[2] > top;
+        const float height = (top - q[2]) / s;
+        if(height > 0.5f && height < 2.5f && i >= 1 && j >= 1 &&
+           i < n - 1 && j < n - 1) {
+          over[patch] += -(now.stress[m][0] + now.stress[m][1] +
+                           now.stress[m][2]) / 3.0f;
+          counted[patch]++;
+        }
+      }
+    }
+    ASSERT_GT(counted[0], 0);
+    ASSERT_GT(counted[1], 0);
+    const double around = over[0] / double(counted[0]);
+    const double patch = over[1] / double(counted[1]);
+    /* deeper by the drop: rho g drop more, no void over the patch; the
+    water in the pit, walled by the columns around, settles toward it */
+    const double expected = around + 1000.0 * 9.81 * drop;
+    EXPECT_GT(patch, around);
+    EXPECT_NEAR(patch, expected, 0.3 * expected)
+      << "around " << around << " Pa";
+    EXPECT_EQ(under, 0u);
+  }
+}
+
+/* with a soil_tracking_time, the markers under the soil close the distance
+to its surface as a first order lag: over steps of any lengths the distance
+left is exp(-t / tau) of it (SphFluid::TrackingShare), and with none they
+close it in the step; in the soil a plate presses, the markers then lag
+behind its surface */
+TEST_F(SphFluidScmTest, MarkersLagTheSoilByTheTrackingTime) {
+  const double tau = 0.05;
+  const double steps[5] = {0.001, 0.004, 0.0025, 0.01, 0.0005};
+  double left = 1.0, time = 0.0;
+  for(double dt : steps) {
+    left -= left * shift::core::force_module::SphFluid::TrackingShare(dt, tau);
+    time += dt;
+  }
+  EXPECT_NEAR(left, std::exp(-time / tau), 1e-12);
+  EXPECT_EQ(shift::core::force_module::SphFluid::TrackingShare(0.01, 0.0),
+            1.0);
+  EXPECT_EQ(shift::core::force_module::SphFluid::TrackingShare(0.0, tau), 1.0);
+  /* the column at the middle of the plate, pressed: its top marker's place
+  is at the surface, which sinks under the plate; the markers there, which
+  start half a spacing under the surface, follow it at once without a
+  tracking time, and lag with one */
+  for(double tracking : {0.0, tau}) {
+    SCOPED_TRACE(tracking);
+    shift::core::Context context;
+    Load(context, 0.01, true, tracking);
+    auto* scm = dynamic_cast<shift::core::terrain::Scm*>(
+      context.get_active_terrain()[0]);
+    ASSERT_NE(scm, nullptr);
+    shift::core::force_module::SphFluid* water = GetWater(context);
+    ASSERT_NE(water, nullptr);
+    context.Simulate();
+    const ksl_vec3_t point = {{0.205, 0.205, 0.0}};
+    ksl_vec3_t surface, normal;
+    ASSERT_TRUE(scm->Query(point, surface, normal));
+    ASSERT_GT(surface.z, 1e-3);
+    float top = 1e30f;
+    for(const auto& m : water->get_terrain_markers()) {
+      if(m[0] > 0.2f && m[0] < 0.21f && m[1] > 0.2f && m[1] < 0.21f) {
+        top = std::min(top, m[2]);
+      }
+    }
+    const double lag = std::fabs(double(top) - surface.z);
+    if(tracking > 0.0) {
+      EXPECT_GT(lag, 5e-4);
+    } else {
+      EXPECT_LT(lag, 1e-6);
+    }
   }
 }
 

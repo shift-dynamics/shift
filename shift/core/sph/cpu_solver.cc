@@ -21,6 +21,17 @@ shift::core::sph::CpuSolver::CpuSolver(const Settings& settings,
   h_ = settings.smoothing_ratio * settings.spacing;
   cell_ = 2.0f * h_;
   mask_ = HashTableSize(state.size()) - 1;
+  uint32_t lowest = UINT32_MAX, highest = 0;
+  for(size_t k = 0; k < state.size(); k++) {
+    if(state.kind[k] == State::kMarker) {
+      lowest = std::min(lowest, state.id[k]);
+      highest = std::max(highest, state.id[k]);
+    }
+  }
+  if(lowest != UINT32_MAX) {
+    first_fixed_ = lowest;
+    travel_slot_.assign(size_t(highest - lowest) + 1, -1);
+  }
 }
 
 void shift::core::sph::CpuSolver::GetState(State& state) {
@@ -35,8 +46,104 @@ void shift::core::sph::CpuSolver::RemoveParticles(
 void shift::core::sph::CpuSolver::MoveMarkers(
   const std::vector<uint32_t>& ids,
   const std::vector<std::array<float, 3>>& positions,
-  const std::vector<RaisedColumns>& raised) {
-  state_.MoveMarkers(ids, positions, raised);
+  const std::vector<RaisedColumns>& raised, double duration) {
+  if(ids.size() != positions.size()) {
+    throw shift::core::Exception("SPH: a position for each marker to move");
+  }
+  for(uint32_t id : ids) {
+    if(id < first_fixed_ || id - first_fixed_ >= travel_slot_.size()) {
+      throw shift::core::Exception("SPH: only a fixed marker can be moved");
+    }
+  }
+  if(!(duration > 0.0)) {
+    /* at once: no longer travelling */
+    for(uint32_t id : ids) {
+      const int32_t slot = travel_slot_[id - first_fixed_];
+      if(slot >= 0) {
+        travel_[size_t(slot)][7] = 0.0f;
+      }
+    }
+    state_.MoveMarkers(ids, positions, raised);
+    return;
+  }
+  state_.LiftParticles(raised);
+  /* from where each is now */
+  std::vector<int64_t> found(ids.size(), -1);
+  std::vector<int64_t> index(travel_slot_.size(), -1);
+  for(size_t k = 0; k < ids.size(); k++) {
+    index[ids[k] - first_fixed_] = int64_t(k);
+  }
+  for(size_t i = 0; i < state_.size(); i++) {
+    if(state_.kind[i] == State::kMarker && state_.id[i] >= first_fixed_ &&
+       state_.id[i] - first_fixed_ < index.size()) {
+      const int64_t k = index[state_.id[i] - first_fixed_];
+      if(k >= 0) {
+        found[size_t(k)] = int64_t(i);
+      }
+    }
+  }
+  const float t0 = static_cast<float>(time_);
+  for(size_t k = 0; k < ids.size(); k++) {
+    if(found[k] < 0) {
+      throw shift::core::Exception("SPH: a marker to move is not there");
+    }
+    const std::array<float, 4>& p = state_.position[size_t(found[k])];
+    int32_t& slot = travel_slot_[ids[k] - first_fixed_];
+    if(slot < 0) {
+      slot = static_cast<int32_t>(travel_.size());
+      travel_.push_back({});
+      travel_ids_.push_back(ids[k]);
+    }
+    travel_[size_t(slot)] = {p[0],
+                             p[1],
+                             p[2],
+                             positions[k][0],
+                             positions[k][1],
+                             positions[k][2],
+                             t0,
+                             static_cast<float>(duration)};
+  }
+}
+
+void shift::core::sph::CpuSolver::TravelMarkers(float dt) {
+  if(travel_ids_.empty()) {
+    return;
+  }
+  const float t_begin = static_cast<float>(time_);
+  const float t_end = static_cast<float>(time_ + dt);
+  for(size_t i = 0; i < state_.size(); i++) {
+    if(state_.kind[i] != State::kMarker || state_.id[i] < first_fixed_ ||
+       state_.id[i] - first_fixed_ >= travel_slot_.size()) {
+      continue;
+    }
+    const int32_t slot = travel_slot_[state_.id[i] - first_fixed_];
+    if(slot < 0) {
+      continue;
+    }
+    const std::array<float, 8>& t = travel_[size_t(slot)];
+    if(!(t[7] > 0.0f)) {
+      continue;
+    }
+    Travel({t[0], t[1], t[2]}, {t[3], t[4], t[5]}, t[6], t[7], t_begin,
+           t_end, state_.position[i], state_.velocity[i]);
+  }
+  /* those that arrived travel no more */
+  size_t kept = 0;
+  for(size_t k = 0; k < travel_ids_.size(); k++) {
+    const uint32_t id = travel_ids_[k];
+    int32_t& slot = travel_slot_[id - first_fixed_];
+    const std::array<float, 8> t = travel_[size_t(slot)];
+    if(t[7] > 0.0f && t_begin - t[6] < t[7] - 0.5f * (t_end - t_begin)) {
+      slot = static_cast<int32_t>(kept);
+      travel_[kept] = t;
+      travel_ids_[kept] = id;
+      kept++;
+    } else {
+      slot = -1;
+    }
+  }
+  travel_.resize(kept);
+  travel_ids_.resize(kept);
 }
 
 size_t shift::core::sph::CpuSolver::LiftParticles(
@@ -535,6 +642,7 @@ void shift::core::sph::CpuSolver::BodyMarker(size_t i, float dt) {
 
 void shift::core::sph::CpuSolver::Step(float dt) {
   PlaceBodies();
+  TravelMarkers(dt);
   Sort();
   Markers();
   Rates(dt);
