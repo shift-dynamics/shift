@@ -14,7 +14,9 @@ void shift::core::sph::StillWaves::DeclareParameters() {
                    false);
   DeclareParameter("resolution", &resolution,
                    "side of the cells of the waves' grid (m); default the "
-                   "spacing of the particles",
+                   "smoothing length of the liquid's surface that drives "
+                   "them (smoothing times the particles' smoothing length), "
+                   "the finest detail it holds",
                    false);
   DeclareParameter("generation_width", &generation_width,
                    "width (m) of the zone inside the inner edge of the "
@@ -73,7 +75,7 @@ void shift::core::sph::StillWaves::Setup(const Region& region,
   region_ = region;
   set_up_ = true;
   started_ = false;
-  dx_ = resolution > 0.0 ? resolution : region.spacing;
+  dx_ = resolution > 0.0 ? resolution : smoothing * region.smoothing;
   const double w = region.absorbing;
   generation_ = generation_width > 0.0 ? generation_width
                 : w > 0.0              ? w
@@ -201,8 +203,12 @@ void shift::core::sph::StillWaves::Setup(const Region& region,
   const double high = std::isfinite(most) ? std::min(most, deep) : deep;
   const double low =
     std::isfinite(least) ? std::min(std::max(least, 0.05 * dx_), high) : high;
+  /* sqrt(2) apart, or wider to keep to kMostLevels */
   levels_.clear();
-  for(double h = low; h < high * (1.0 - 1e-9); h *= std::sqrt(2.0)) {
+  const double ratio = std::max(
+    std::sqrt(2.0),
+    std::pow(high / low, 1.0 / double(kMostLevels - 1)) * (1.0 + 1e-12));
+  for(double h = low; h < high * (1.0 - 1e-9); h *= ratio) {
     levels_.push_back(h);
   }
   levels_.push_back(high);
@@ -314,6 +320,7 @@ void shift::core::sph::StillWaves::Step(
     const size_t b = a + 1;
     const double ha = levels_[a];
     const double hb = b < levels_.size() ? levels_[b] : 0.0;
+#pragma omp parallel for schedule(static)
     for(long j = 0; j < py_; j++) {
       const long mj = j < py_ / 2 ? j : j - py_;
       const double ky = double(mj) * ky_unit;
@@ -328,6 +335,7 @@ void shift::core::sph::StillWaves::Step(
       }
     }
     Fourier(work_, px_, py_, true);
+#pragma omp parallel for schedule(static)
     for(size_t c = 0; c < n; c++) {
       const size_t m = lower_[c];
       const double s = share_[c];
@@ -446,9 +454,11 @@ void shift::core::sph::StillWaves::FourierLine(std::complex<double>* data,
 
 void shift::core::sph::StillWaves::Fourier(
   std::vector<std::complex<double>>& data, long nx, long ny, bool inverse) {
+#pragma omp parallel for schedule(static)
   for(long j = 0; j < ny; j++) {
     FourierLine(data.data() + j * nx, nx, 1, inverse);
   }
+#pragma omp parallel for schedule(static)
   for(long i = 0; i < nx; i++) {
     FourierLine(data.data() + i, ny, nx, inverse);
   }
@@ -502,8 +512,9 @@ void shift::core::sph::StillWaves::SurfaceZ(
   }
   const double volume = spacing * spacing * spacing;
   const double alpha = 21.0 / (16.0 * M_PI * h * h * h);
-  std::vector<std::array<double, 2>> near; // squared horizontal distance, z
+#pragma omp parallel for schedule(dynamic, 64)
   for(size_t q = 0; q < points.size(); q++) {
+    std::vector<std::array<double, 2>> near; // squared r along x, y, and z
     const double px = points[q][0], py = points[q][1];
     const long i = long((px - x0) / support);
     const long j = long((py - y0) / support);

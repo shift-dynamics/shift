@@ -38,7 +38,8 @@ iWave equation of Tessendorf 2004) and in shallow (\f$\omega = k \sqrt{g
 h}\f$) alike. \f$G_h\f$ acts by fast Fourier transforms (Cooley and Tukey
 1965) of a grid over the still water. The depth \f$h\f$ is that of the bed
 (the terrain) under each cell; \f$G_h \eta\f$ is computed for a set of
-depths \f$h_m\f$, a factor of \f$\sqrt{2}\f$ apart, and taken at each cell
+depths \f$h_m\f$, a factor of \f$\sqrt{2}\f$ apart (wider if more than
+kMostLevels would be needed), and taken at each cell
 by interpolating linearly in \f$h\f$ between the two depths around the
 cell's, exactly so in shallow water, where \f$k \tanh(k h) \approx h k^2\f$
 is linear in \f$h\f$, and in deep water, where it does not depend on it.
@@ -77,6 +78,8 @@ class StillWaves : public shift::core::parameter::List {
 public:
   /*! the most cells of the grid, with its margin to powers of 2 */
   static constexpr int64_t kMostCells = int64_t(1) << 24;
+  /*! the most depths of G_h */
+  static constexpr size_t kMostLevels = 8;
 
   StillWaves() {
     DeclareParameters();
