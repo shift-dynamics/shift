@@ -200,6 +200,80 @@ of any row can be written as one to start another model from:
 
 .. shift-parameters:: shift/core/logger/hdf5.cc
 
+Checkpoints and restarts
+------------------------
+
+A long simulation that stops midway, for example when the computer is
+switched off, can be continued from where it stopped, with no loss of
+information, if its HDF5 logger saves *checkpoints*. A checkpoint is the
+whole state of the simulation at one instant: the coordinates, velocities
+and internal states, the history the integrator keeps of its last steps
+(for ``ode113``, the differences of the past derivatives, the step size and
+the order), the partition of the coordinates chosen by the solver, and
+every quantity a force module, controller, sensor or terrain carries from
+one step to the next, such as the tangential displacements of contacts, the
+relaxation states of tires, the sinkage of a deformable terrain, the
+particles of a DEM and the integrators of controllers. A simulation
+restarted from a checkpoint continues exactly as it would have without the
+interruption: its results agree with those of the uninterrupted run to the
+last digit.
+
+Checkpoints are off by default and exist only in HDF5 logs. Two keys of the
+``hdf5`` logger control them:
+
+.. list-table::
+   :header-rows: 1
+
+   * - key
+     - meaning
+   * - ``checkpoint``
+     - ``true`` to save checkpoints; ``false`` by default
+   * - ``checkpoint_rate``
+     - checkpoints per second of simulated time; 1 by default
+
+.. code:: javascript
+
+   "loggers": [
+     {"type": "hdf5", "logfile": "excavator.h5",
+      "checkpoint": true, "checkpoint_rate": 0.5}
+   ]
+
+A checkpoint is taken at the first step the integrator accepts at or after
+each multiple of ``1 / checkpoint_rate``, and records the time of that step
+exactly. It is not taken at the multiple itself: landing a step there would
+change the steps the integrator chooses, and so the results. Each checkpoint
+is a group ``/checkpoints/<k>``, k = 0, 1, ..., with the attributes ``time``,
+``row`` (the number of rows of the log up to and including that time) and
+``complete``, which is written last, so that a checkpoint interrupted while
+it was written is never used. Programs that read the other datasets of the
+log, such as the viewer, ignore the group.
+
+To restart, give ``shift-cli`` the same model file and the log:
+
+.. code:: bash
+
+   build/shift/main/shift-cli --restart excavator.h5 examples/excavator/excavator.json
+
+``--restart`` continues from the last complete checkpoint of the log;
+``--restart-time <t>`` chooses the latest one at or before time ``t``. The
+model is loaded as usual, its state is then set from the checkpoint, and the
+simulation runs to the end of its ``time_span``. The log is continued: its
+rows and checkpoints after the time of the checkpoint are removed, and the
+continued run appends to it, so that the restarted log holds the same rows as
+that of a run never interrupted, and plays back without a seam. When the
+logger's ``logfile`` is the log restarted from, it is continued in place;
+otherwise (another name, or ``timestamp_logfile``) the log restarted from is
+copied to the logger's file, and the copy is continued, leaving the original
+as it was. The model must be the one the checkpoint was taken of: a
+checkpoint of another model, or one whose values do not match the model, is
+refused with a message. A CSV logger starts a new file at the time of the
+checkpoint.
+
+The size of a checkpoint grows with the parts of the model that carry
+history. The values of a large terrain or of many particles are compressed,
+and a terrain stores only the nodes that differ from its undisturbed
+surface.
+
 Reading the results
 -------------------
 

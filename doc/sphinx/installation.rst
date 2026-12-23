@@ -337,7 +337,9 @@ relative to the current directory or absolute.
 
 ``shift-cli --help`` lists the options: ``-d`` writes the graph of bodies
 and joints and exits, ``-f`` the graph of frames, ``-V`` only checks the
-model file, and ``-v`` sets how much is printed. Files the model refers to
+model file, ``-v`` sets how much is printed, and ``--restart <log.h5>``
+(with ``--restart-time <t>``) continues a simulation from a checkpoint of
+its HDF5 log (see :ref:`logging`). Files the model refers to
 (meshes, terrain, tire property files) are found next to the model file or
 in its ``include_directories``, wherever you start from: a relative include
 directory is taken from the directory of the model file. A log file is
