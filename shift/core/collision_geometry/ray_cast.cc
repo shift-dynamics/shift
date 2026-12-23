@@ -454,25 +454,33 @@ bool shift::core::collision_geometry::Cad::RayCast(
 /* ------------------------------------------------------------------------ */
 /* grids of parallel rays */
 
+/* the rays of a grid from which Base::RayCastGrid casts them on several
+threads */
+static const long kParallelRays = 256;
+
 void shift::core::collision_geometry::Base::RayCastGrid(const RayGrid& grid,
                                                         double* distances) const {
-  for(long j = 0; j < grid.count_j; j++) {
-    for(long i = 0; i < grid.count_i; i++) {
-      const long k = i + j * grid.count_i;
-      distances[k] = HUGE_VAL;
-      const double offset = grid.offsets[k];
-      if(std::isnan(offset)) {
-        continue;
-      }
-      const ksl_vec3_t origin =
-        Sub(Add(grid.corner, Add(Scale(double(i), grid.step_i),
-                                 Scale(double(j), grid.step_j))),
-            Scale(offset, grid.direction));
-      double t;
-      ksl_vec3_t normal;
-      if(RayCast(origin, grid.direction, grid.reach, t, normal)) {
-        distances[k] = t;
-      }
+  /* the rays are independent, each writing its own distance, so that they
+  are cast on several threads with the same results as on one; a grid of
+  few rays stays on one, which costs less than starting the others */
+  const long count = grid.count_i * grid.count_j;
+#pragma omp parallel for schedule(static) if(count >= kParallelRays)
+  for(long k = 0; k < count; k++) {
+    const long i = k % grid.count_i;
+    const long j = k / grid.count_i;
+    distances[k] = HUGE_VAL;
+    const double offset = grid.offsets[k];
+    if(std::isnan(offset)) {
+      continue;
+    }
+    const ksl_vec3_t origin =
+      Sub(Add(grid.corner, Add(Scale(double(i), grid.step_i),
+                               Scale(double(j), grid.step_j))),
+          Scale(offset, grid.direction));
+    double t;
+    ksl_vec3_t normal;
+    if(RayCast(origin, grid.direction, grid.reach, t, normal)) {
+      distances[k] = t;
     }
   }
 }
