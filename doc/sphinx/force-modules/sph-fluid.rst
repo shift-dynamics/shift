@@ -347,6 +347,42 @@ from one simulation.
      --time 6 --samples 256 --view 90,15 --frame 0,0,-0.08,0.12 \
      --section z-x,+,0
 
+``--liquid-leaks X0,X1,Y0,Y1[,TRAIL]``, with ``--particle-spheres``, draws
+a liquid's particles in the box :math:`x_0 \le x \le x_1`,
+:math:`y_0 \le y \le y_1` of the inertial frame from an HDF5 log, to show
+where water reaches the soil. It reads the log's marker record
+(``marker_xy``, ``marker_index``, ``marker_z``, ``marker_row_start``; see
+:doc:`../logging/logging`) for the markers' depths at each output time, and
+colours each particle by where it is against the markers of its column:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Drawn
+     - Meaning
+   * - pale and small
+     - free liquid, above the column's top marker
+   * - orange
+     - among the markers, between the top and the deepest marker
+   * - red
+     - under the column's deepest marker, in the soil
+   * - red and large, with a trail
+     - a particle that is under the deepest marker at some time of the log,
+       drawn so throughout, with where it was over the ``TRAIL`` seconds
+       before (0.5 s if not given)
+   * - small grey points
+     - the markers in the box; the top marker of a column a body presses
+       is cyan
+   * - dotted lines, yellow points
+     - the grid of an SCM terrain in the box, and the centres of the
+       columns on its surface
+
+.. code:: bash
+
+   # where the water goes under the soil behind the left front wheel
+   build/shift/main/shift jltv_ford.h5 --image leaks.png --time 5.3 \
+     --particle-spheres --liquid-leaks -11,-8,0,2,0.5
+
 Parameters
 ----------
 

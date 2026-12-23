@@ -1042,6 +1042,13 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
         {float(x[0]), float(y[0]), float(x[1]), float(y[1])});
     }
   }
+  /* the box set_liquid_leaks draws the liquid's particles over, the
+  markers under the soil and the grid of an SCM terrain in, open */
+  if(shift::gui::Simulation::has_liquid_leaks()) {
+    const std::array<float, 4>& box =
+      shift::gui::Simulation::get_liquid_leak_box();
+    mesh.holes.push_back({box[0], box[2], box[1], box[3]});
+  }
   /* twice the resolution of the control points, and at least
   kMinimumMeshSamples a side so that the curvature of a small map is drawn
   smoothly, at most kMaximumMeshSamples a side */
@@ -4249,6 +4256,12 @@ void shift::gui::Simulation::TakeParticleUpdates(
       view.sph ? ToPose(view.sph->get_particle_frame()) : Identity();
     ParticleUpdate update;
     update.particles = view.particles;
+    if(leaks_ && view.fluid && !view.marker_xy.empty() &&
+       !view.marker_row_start.empty()) {
+      LeakInstances(view, update.centers);
+      updates.push_back(std::move(update));
+      continue;
+    }
     update.centers.resize(positions.size() / 3 * 4);
     for(size_t k = 0; 3 * k < positions.size(); k++) {
       const ksl_vec3f_t local =
@@ -4269,6 +4282,274 @@ void shift::gui::Simulation::TakeParticleUpdates(
       update.boundary[4 * k + 3] = 0.f;
     }
     updates.push_back(std::move(update));
+  }
+}
+
+bool shift::gui::Simulation::leaks_ = false;
+std::array<float, 4> shift::gui::Simulation::leak_box_ = {0.f, 0.f, 0.f, 0.f};
+float shift::gui::Simulation::leak_trail_ = 0.5f;
+
+void shift::gui::Simulation::set_liquid_leaks(const std::array<float, 4>& box,
+                                              float trail) {
+  leaks_ = true;
+  leak_box_ = box;
+  leak_trail_ = trail;
+}
+
+float shift::gui::Simulation::PackTint(int red, int green, int blue,
+                                       float scale) {
+  /* 1 to 126 in the high byte: neither a subnormal nor a NaN */
+  const uint32_t size = uint32_t(std::clamp(int(scale * 32.f + 0.5f), 1, 126));
+  const uint32_t bits = uint32_t(std::clamp(red, 0, 255)) |
+                        uint32_t(std::clamp(green, 0, 255)) << 8 |
+                        uint32_t(std::clamp(blue, 0, 255)) << 16 | size << 24;
+  float value;
+  std::memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+void shift::gui::Simulation::MarkersAtRow(const SphView& view, long row,
+                                          std::vector<float>& z, long& at) {
+  const size_t markers = view.marker_xy.size() / 2;
+  if(z.size() != markers || row < at) {
+    z.assign(markers, NAN);
+    at = -1;
+  }
+  const long rows = long(view.marker_row_start.size());
+  for(long r = at + 1; r <= row && r < rows; r++) {
+    const int64_t end = r + 1 < rows ? view.marker_row_start[size_t(r + 1)]
+                                     : int64_t(view.marker_index.size());
+    for(int64_t k = view.marker_row_start[size_t(r)]; k < end; k++) {
+      const int32_t m = view.marker_index[size_t(k)];
+      if(m >= 0 && size_t(m) < markers) {
+        z[size_t(m)] = view.marker_z[size_t(k)];
+      }
+    }
+  }
+  at = std::max(at, std::min(row, rows - 1));
+}
+
+int32_t shift::gui::Simulation::ColumnAt(const SphView& view, float spacing,
+                                         float x, float y) {
+  const int64_t i = std::lround((x - view.origin[0]) / spacing);
+  const int64_t j = std::lround((y - view.origin[1]) / spacing);
+  const auto found = view.column_of_cell.find(i * 1000003 + j);
+  return found == view.column_of_cell.end() ? -1 : found->second;
+}
+
+void shift::gui::Simulation::ColumnBounds(const SphView& view,
+                                          const std::vector<float>& z,
+                                          std::vector<float>& top,
+                                          std::vector<float>& deep) {
+  top.assign(view.columns, 1e30f);
+  deep.assign(view.columns, -1e30f);
+  for(size_t m = 0; m < view.marker_column.size(); m++) {
+    const int32_t c = view.marker_column[m];
+    if(c < 0 || !(z[m] == z[m])) {
+      continue;
+    }
+    top[size_t(c)] = std::min(top[size_t(c)], z[m]);
+    deep[size_t(c)] = std::max(deep[size_t(c)], z[m]);
+  }
+}
+
+void shift::gui::Simulation::LeakInstances(SphView& view,
+                                           std::vector<float>& centers) {
+  // mutex_ held
+  centers.clear();
+  const float s = float(view.fluid->get_settings().spacing);
+  const std::array<float, 4>& box = leak_box_;
+  const auto inside = [&](float x, float y, float margin) {
+    return x >= box[0] - margin && x <= box[1] + margin &&
+           y >= box[2] - margin && y <= box[3] + margin;
+  };
+  const auto add = [&](float x, float y, float z, float tint) {
+    centers.insert(centers.end(), {x, y, z, tint});
+  };
+  /* the columns of the markers in the box, once */
+  const size_t markers = view.marker_xy.size() / 2;
+  if(view.marker_column.size() != markers) {
+    view.origin[0] = view.marker_xy[0];
+    view.origin[1] = view.marker_xy[1];
+    view.marker_column.assign(markers, -1);
+    view.column_of_cell.clear();
+    for(size_t m = 0; m < markers; m++) {
+      const float x = view.marker_xy[2 * m], y = view.marker_xy[2 * m + 1];
+      if(!inside(x, y, s)) {
+        continue;
+      }
+      const int64_t i = std::lround((x - view.origin[0]) / s);
+      const int64_t j = std::lround((y - view.origin[1]) / s);
+      const auto [found, added] = view.column_of_cell.try_emplace(
+        i * 1000003 + j, int32_t(view.column_of_cell.size()));
+      view.marker_column[m] = found->second;
+    }
+    view.columns = view.column_of_cell.size();
+    view.escapes.assign(view.fluid->get_particle_count(), 0);
+    view.scanned = 0;
+    view.scan_row = -1;
+  }
+  /* the particles that go under the deepest marker of their column, over
+  the knots loaded since */
+  std::vector<float> top, deep;
+  for(; view.scanned < view.knots.size() &&
+        view.scanned < view.knot_rows.size();
+      view.scanned++) {
+    MarkersAtRow(view, long(view.knot_rows[view.scanned]), view.scan_z,
+                 view.scan_row);
+    ColumnBounds(view, view.scan_z, top, deep);
+    const std::vector<qfloat16>& p = view.knots[view.scanned];
+    for(size_t k = 0; 3 * k < p.size() && k < view.escapes.size(); k++) {
+      const float x = float(p[3 * k]), y = float(p[3 * k + 1]);
+      if(view.escapes[k] || !inside(x, y, 0.f)) {
+        continue;
+      }
+      const int32_t c = ColumnAt(view, s, x, y);
+      if(c >= 0 && deep[size_t(c)] > -1e29f &&
+         float(p[3 * k + 2]) > deep[size_t(c)] + 0.5f * s) {
+        view.escapes[k] = 1;
+      }
+    }
+  }
+  if(view.shown < 0 || size_t(view.shown) >= view.knot_rows.size()) {
+    return;
+  }
+  const size_t knot = size_t(view.shown);
+  MarkersAtRow(view, long(view.knot_rows[knot]), view.shown_z,
+               view.shown_row);
+  ColumnBounds(view, view.shown_z, top, deep);
+  /* the SCM terrain in the box: its surface, bilinear between its nodes */
+  const ScmView* scm = nullptr;
+  for(const ScmView& v : scm_views_) {
+    const double x0 = v.scm->NodeX(0), y0 = v.scm->NodeY(0);
+    const double x1 = v.scm->NodeX(v.nx - 1), y1 = v.scm->NodeY(v.ny - 1);
+    if(x0 <= box[1] && x1 >= box[0] && y0 <= box[3] && y1 >= box[2]) {
+      scm = &v;
+      break;
+    }
+  }
+  const ksl_SE3f_t pose = scm ? ToPose(scm->scm->get_pose()) : Identity();
+  const auto node_z = [&](long i, long j) {
+    return scm->undisturbed[size_t(j * scm->nx + i)] +
+           scm->shown[size_t(j * scm->nx + i)];
+  };
+  const auto world = [&](float x, float y, float z) {
+    const ksl_vec3f_t local = ksl_vec3f(x, y, z);
+    ksl_vec3f_t w;
+    ksl_product_dvf(&pose, &local, &w);
+    return w;
+  };
+  const auto surface = [&](float x, float y, float& z) {
+    if(!scm) {
+      return false;
+    }
+    const float h = float(scm->scm->get_spacing());
+    const float u = (x - float(scm->scm->NodeX(0))) / h;
+    const float v = (y - float(scm->scm->NodeY(0))) / h;
+    const long i = long(std::floor(u)), j = long(std::floor(v));
+    if(i < 0 || j < 0 || i + 1 >= scm->nx || j + 1 >= scm->ny) {
+      return false;
+    }
+    const float a = u - float(i), b = v - float(j);
+    z = (1.f - a) * (1.f - b) * node_z(i, j) + a * (1.f - b) * node_z(i + 1, j) +
+        (1.f - a) * b * node_z(i, j + 1) + a * b * node_z(i + 1, j + 1);
+    return true;
+  };
+  /* the fixed markers in the box; the top one of a pressed column, at the
+  surface, cyan */
+  for(size_t m = 0; m < markers; m++) {
+    const int32_t c = view.marker_column[m];
+    const float z = view.shown_z[m];
+    if(c < 0 || !(z == z)) {
+      continue;
+    }
+    const float x = view.marker_xy[2 * m], y = view.marker_xy[2 * m + 1];
+    float ground = 0.f;
+    const bool pressed = z == top[size_t(c)] && surface(x, y, ground) &&
+                         z - ground < 0.25f * s;
+    add(x, y, z,
+        pressed ? PackTint(0, 200, 220, 0.5f) : PackTint(125, 125, 125, 0.32f));
+    /* the column's centre on the surface: one sample of it per column */
+    if(z == top[size_t(c)] && surface(x, y, ground)) {
+      const ksl_vec3f_t w = world(x, y, ground);
+      add(w.x, w.y, w.z - 0.002f, PackTint(240, 215, 0, 0.22f));
+    }
+  }
+  /* the grid of the SCM terrain in the box, dotted */
+  if(scm) {
+    const float h = float(scm->scm->get_spacing());
+    const long i0 = std::max(0L, long(std::floor((box[0] - float(scm->scm->NodeX(0))) / h)));
+    const long i1 = std::min(scm->nx - 1, long(std::ceil((box[1] - float(scm->scm->NodeX(0))) / h)));
+    const long j0 = std::max(0L, long(std::floor((box[2] - float(scm->scm->NodeY(0))) / h)));
+    const long j1 = std::min(scm->ny - 1, long(std::ceil((box[3] - float(scm->scm->NodeY(0))) / h)));
+    const int dots = 6;
+    const float wire = PackTint(30, 30, 30, 0.07f);
+    for(long j = j0; j <= j1; j++) {
+      for(long i = i0; i <= i1; i++) {
+        const float x = float(scm->scm->NodeX(i)), y = float(scm->scm->NodeY(j));
+        for(int d = 0; d < dots; d++) {
+          const float f = float(d) / float(dots);
+          if(i < i1) {
+            const float z = (1.f - f) * node_z(i, j) + f * node_z(i + 1, j);
+            const ksl_vec3f_t w = world(x + f * h, y, z);
+            add(w.x, w.y, w.z - 0.001f, wire);
+          }
+          if(j < j1) {
+            const float z = (1.f - f) * node_z(i, j) + f * node_z(i, j + 1);
+            const ksl_vec3f_t w = world(x, y + f * h, z);
+            add(w.x, w.y, w.z - 0.001f, wire);
+          }
+        }
+      }
+    }
+  }
+  /* the particles in the box by where they are; those that go under,
+  large and red, with their trails */
+  const std::vector<qfloat16>& p = view.knots[knot];
+  const float free_tint = PackTint(165, 200, 240, 0.4f);
+  const float layer_tint = PackTint(255, 145, 20, 0.75f);
+  const float under_tint = PackTint(225, 20, 20, 1.15f);
+  for(size_t k = 0; 3 * k < p.size(); k++) {
+    const float x = float(p[3 * k]), y = float(p[3 * k + 1]);
+    const float z = float(p[3 * k + 2]);
+    if(!inside(x, y, 0.f)) {
+      continue;
+    }
+    const bool escapes = k < view.escapes.size() && view.escapes[k];
+    int32_t c = ColumnAt(view, s, x, y);
+    if(c >= 0 && !(deep[size_t(c)] > -1e29f)) {
+      c = -1; // no markers logged yet
+    }
+    float tint = free_tint;
+    if(escapes) {
+      tint = under_tint;
+    } else if(c >= 0 && z > deep[size_t(c)] + 0.5f * s) {
+      tint = under_tint;
+    } else if(c >= 0 && z > top[size_t(c)]) {
+      tint = layer_tint;
+    }
+    add(x, y, z, tint);
+  }
+  /* the trails, older fainter and smaller */
+  const double now = times_[knot];
+  for(size_t back = knot; back-- > 0;) {
+    const double age = now - times_[back];
+    if(!(age <= double(leak_trail_)) || leak_trail_ <= 0.f) {
+      break;
+    }
+    const float f = float(age / double(leak_trail_));
+    const float tint =
+      PackTint(225, int(20 + 180 * f), int(20 + 180 * f), 0.6f - 0.4f * f);
+    const std::vector<qfloat16>& q = view.knots[back];
+    for(size_t k = 0; k < view.escapes.size() && 3 * k < q.size(); k++) {
+      if(!view.escapes[k]) {
+        continue;
+      }
+      const float x = float(q[3 * k]), y = float(q[3 * k + 1]);
+      if(inside(x, y, 0.f)) {
+        add(x, y, float(q[3 * k + 2]), tint);
+      }
+    }
   }
 }
 
@@ -5319,6 +5600,29 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         }
       }
       sph_logged[v] = true;
+      /* the fixed markers' changes, for set_liquid_leaks */
+      SphView& changes = sph_views_[v];
+      changes.marker_xy.clear();
+      changes.marker_index.clear();
+      changes.marker_z.clear();
+      changes.marker_row_start.clear();
+      changes.knot_rows.clear();
+      if(leaks_ && group.nameExists("marker_xy")) {
+        const auto read_all = [&](const char* name, auto& values,
+                                  const H5::PredType& type) {
+          H5::DataSet dataset = group.openDataSet(name);
+          values.resize(size_t(dataset.getSpace().getSimpleExtentNpoints()));
+          if(!values.empty()) {
+            dataset.read(values.data(), type);
+          }
+        };
+        read_all("marker_xy", changes.marker_xy, H5::PredType::NATIVE_FLOAT);
+        read_all("marker_index", changes.marker_index,
+                 H5::PredType::NATIVE_INT32);
+        read_all("marker_z", changes.marker_z, H5::PredType::NATIVE_FLOAT);
+        read_all("marker_row_start", changes.marker_row_start,
+                 H5::PredType::NATIVE_INT64);
+      }
     }
 
     RecordLogSounds(file, times, states);
@@ -5406,6 +5710,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         read_row(sph_rows[v], r, n, 3, sph_positions.data(),
                  H5::PredType::NATIVE_FLOAT);
         view.knots.emplace_back(sph_positions.begin(), sph_positions.end());
+        view.knot_rows.push_back(r);
         std::vector<qfloat16> boundary = sph_fixed[v];
         const size_t m = sph_markers[v];
         if(m > 0) {

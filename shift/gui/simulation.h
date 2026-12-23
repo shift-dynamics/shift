@@ -13,6 +13,7 @@
 
 #include <json/json.h>
 
+#include <array>
 #include <condition_variable>
 #include <map>
 #include <cstdint>
@@ -284,6 +285,30 @@ public:
    * since the previous call, or all */
   void TakeParticleUpdates(std::vector<ParticleUpdate>& updates,
                            bool all = false);
+  /*! \brief draw the liquids played back from an HDF5 log that has their
+   * fixed markers (marker_xy, ...) as their particles over the box x0, x1,
+   * y0, y1 of the inertial frame, colored by where each is against the
+   * markers under the soil of its column: free water pale and small,
+   * between the top and the deepest marker orange, under the deepest red;
+   * the particles that are ever under the deepest marker red and large
+   * throughout, with a trail of where they were over the trail seconds
+   * before; the fixed markers in the box as small grey points (the top one
+   * of a column a body presses cyan), the grid of an SCM terrain in the box
+   * as dotted lines and the centres of the columns on its surface yellow.
+   * For a video of how water goes through the soil; with the view's SPH
+   * soil surface off (particles drawn as spheres). Set before Load */
+  static void set_liquid_leaks(const std::array<float, 4>& box, float trail);
+  /*! \brief whether set_liquid_leaks was called, and its box */
+  static bool has_liquid_leaks() {
+    return leaks_;
+  }
+  static const std::array<float, 4>& get_liquid_leak_box() {
+    return leak_box_;
+  }
+  /*! \brief an instance's tint of red, green and blue (0 to 255) and the
+   * factor of its sphere's radius (to 1/32, below 4), as the bits of the w
+   * of its centre (particle.vert) */
+  static float PackTint(int red, int green, int blue, float scale);
 
   // ---------------------------------------------------- flexible bodies
   /*! \brief the flexible bodies built from a mesh, drawn by the surface of
@@ -443,7 +468,46 @@ private:
     std::vector<std::vector<qfloat16>> knot_boundaries;
     long shown = -1;      /*!< the knot shown, -1 for initial (GUI thread) */
     bool changed = true;  /*!< since TakeParticleUpdates */
+    /*! of a liquid, from a log that has them: its fixed markers' x and y,
+     * the changes of their z (index, z) and the first change of each row
+     * of the log, and the row of each knot (set_liquid_leaks) */
+    std::vector<float> marker_xy;
+    std::vector<int32_t> marker_index;
+    std::vector<float> marker_z;
+    std::vector<int64_t> marker_row_start;
+    std::vector<size_t> knot_rows;
+    /*! the columns of the markers in the box: each marker's column (-1 out
+     * of the box), the column of each lattice cell by key */
+    std::vector<int32_t> marker_column;
+    std::map<int64_t, int32_t> column_of_cell;
+    size_t columns = 0;
+    float origin[2] = {0.f, 0.f}; //!< the centre of column (0, 0)
+    /*! the markers' z at scan_row, and the knots scanned for the particles
+     * that go under the deepest marker (escapes, by particle) */
+    std::vector<float> scan_z;
+    long scan_row = -1;
+    size_t scanned = 0;
+    std::vector<uint8_t> escapes;
+    std::vector<float> shown_z; //!< the markers' z at shown_row
+    long shown_row = -1;
   };
+  /*! \brief the z of the fixed markers of view at row of its log, from z at
+   * row at (-1: none applied) */
+  static void MarkersAtRow(const SphView& view, long row, std::vector<float>& z,
+                           long& at);
+  /*! \brief the top and the deepest marker of each column of view
+   * (set_liquid_leaks) for the markers' z */
+  static void ColumnBounds(const SphView& view, const std::vector<float>& z,
+                           std::vector<float>& top, std::vector<float>& deep);
+  /*! \brief the column of view under x, y, -1 for none */
+  static int32_t ColumnAt(const SphView& view, float spacing, float x,
+                          float y);
+  /*! \brief the instances that set_liquid_leaks draws of view at its knot
+   * shown, into centers (x, y, z, PackTint) */
+  void LeakInstances(SphView& view, std::vector<float>& centers);
+  static bool leaks_;
+  static std::array<float, 4> leak_box_;
+  static float leak_trail_;
   /*! \brief the particles' positions of an SPH soil now */
   static void Snapshot(const shift::core::terrain::Sph& sph,
                        std::vector<qfloat16>& positions);
