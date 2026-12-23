@@ -413,6 +413,108 @@ static double PinchedRing(const std::string& interpolation, int ny,
   return closing / ((M_PI / 4.0 - 2.0 / M_PI) / ei);
 }
 
+/* the stress at the faces: of a cantilever plate of one material and of a
+sandwich, under an edge load, the bending stress E z M / EI of the face's
+layer (compression on the side it bends to); of a closed cylinder under a
+pressure, away from its held root, the hoop stress p R / t along the
+circumference, in the body's coordinates */
+TEST(AncfBicubicShell, FaceStresses) {
+  for(int sandwich = 0; sandwich < 2; sandwich++) {
+    BicubicOptions o;
+    o.nx = 3;
+    o.ny = 1;
+    o.b = 0.2;
+    o.tip1 = "[1.0, 0.2, 0.0]";
+    o.poisson_ratio = 0.0;
+    o.clamped_edge = "x0";
+    double face = o.youngs_modulus, ei = 0.0;
+    const double t = o.thickness;
+    if(sandwich) {
+      o.layers = R"([
+  {"thickness": 0.01, "density": 2000, "youngs_moduli": [5e7, 5e7, 5e7],
+   "poisson_ratios": [0, 0, 0], "shear_moduli": [2e7, 2e7, 2e7]},
+  {"thickness": 0.03, "density": 100, "youngs_moduli": [1e5, 1e5, 1e5],
+   "poisson_ratios": [0, 0, 0], "shear_moduli": [4e4, 4e4, 4e4]},
+  {"thickness": 0.01, "density": 2000, "youngs_moduli": [5e7, 5e7, 5e7],
+   "poisson_ratios": [0, 0, 0], "shear_moduli": [2e7, 2e7, 2e7]}])";
+      const double tc = 0.03;
+      face = 5e7;
+      ei = o.b * (5e7 * (t * t * t - tc * tc * tc) + 1e5 * tc * tc * tc) /
+           12.0;
+    } else {
+      ei = o.youngs_modulus * o.b * t * t * t / 12.0;
+    }
+    auto context = LoadBicubic(o, "bicubic_face_stress");
+    auto shell = Shell(*context);
+    ASSERT_NE(shell, nullptr);
+    /* small enough to be linear */
+    const double load = 1e-7;
+    std::vector<double> f(shell->get_elastic_count(), 0.0);
+    AddLineLoad(*shell, 2u, false, 1.0, o.b,
+                ksl_vec3(0.0, 0.0, load / o.b), &f);
+    const std::vector<double> x = Static(*shell, f);
+    const double xi[4] = {0.2, 0.7, 0.2, 0.7}, zeta[4] = {0.5, 0.1, 0.5, 0.1};
+    const int side[4] = {1, 1, -1, -1};
+    for(unsigned int k = 0; k < 3; k++) {
+      double stress[24];
+      shell->LayeredFaceStresses(k, 4, xi, zeta, side, x.data(), stress);
+      for(int p = 0; p < 4; p++) {
+        const double moment = load * (1.0 - (k + xi[p]) / 3.0);
+        const double expected = -side[p] * face * 0.5 * t * moment / ei;
+        EXPECT_NEAR(stress[6 * p], expected, 1e-4 * std::fabs(expected))
+          << sandwich << " " << k << " " << p;
+        for(int c : {1, 3}) {
+          EXPECT_NEAR(stress[6 * p + c], 0.0, 1e-4 * std::fabs(expected))
+            << sandwich << " " << k << " " << p << " " << c;
+        }
+      }
+    }
+  }
+  BicubicOptions o;
+  const double radius = 0.2;
+  o.thickness = 0.005;
+  o.surface = R"({"cylinder": 0.2})";
+  o.a = 0.5;
+  o.b = 2.0 * M_PI * radius;
+  o.nx = 3;
+  o.ny = 12;
+  o.poisson_ratio = 0.0;
+  o.tip0 = "[0.5, 0.0, 0.0]";
+  o.tip1 = "[0.5, 0.0, -0.4]";
+  auto context = LoadBicubic(o, "bicubic_hoop_stress");
+  auto shell = Shell(*context);
+  ASSERT_NE(shell, nullptr);
+  const size_t n = shell->get_elastic_count();
+  const std::vector<double> zero(n, 0.0);
+  std::vector<double> f(n, 0.0);
+  const double pressure = 0.01;
+  shell->AddPressureForces(pressure, zero.data(), f.data());
+  const std::vector<double> x = Static(*shell, f);
+  const double hoop = pressure * radius / o.thickness;
+  /* the middle of the length, a sixth to five sixths of the way round */
+  for(unsigned int j = 2; j < 10; j++) {
+    const unsigned int k = 1u * 12u + j;
+    const double xi[2] = {0.5, 0.5}, zeta[2] = {0.5, 0.5};
+    const int side[2] = {1, -1};
+    double stress[12];
+    shell->LayeredFaceStresses(k, 2, xi, zeta, side, x.data(), stress);
+    /* the circumference's direction, from the surface at rest */
+    ksl_vec3_t a, b, normal;
+    shell->ShellPoint(k, 0.5, 0.49, zero.data(), &a, &normal);
+    shell->ShellPoint(k, 0.5, 0.51, zero.data(), &b, &normal);
+    ksl_axpy_vv(-1.0, &a, &b);
+    ksl_vec3_scale(&b, 1.0 / ksl_vec3_l2norm(&b));
+    const double expected[6] = {b.x * b.x, b.y * b.y, b.z * b.z,
+                                b.x * b.y, b.y * b.z, b.z * b.x};
+    for(int c = 0; c < 6; c++) {
+      /* the mean of the faces: without the bending */
+      EXPECT_NEAR(0.5 * (stress[c] + stress[6 + c]), hoop * expected[c],
+                  0.03 * hoop)
+        << j << " " << c;
+    }
+  }
+}
+
 /* the assumed membrane strains relax the membrane locking of the coarse
 ring (full integration closes it by 0.70 of the thin ring's on eight
 elements, the MITC16 tying by 0.83) and the closing converges to the thin

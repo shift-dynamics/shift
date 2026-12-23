@@ -372,6 +372,9 @@ private:
     std::vector<unsigned int> vertex_element;
     std::vector<double> vertex_xi, vertex_zeta;
     std::vector<int> vertex_side;
+    /*! of a bicubic layered shell, whose stress is drawn, the vertices of
+     * each element (ShellStresses) */
+    std::vector<std::vector<uint32_t>> element_vertices;
   };
   /*! \brief the views of the flexible bodies (in LoadModel) */
   void AddFlexViews();
@@ -394,6 +397,13 @@ private:
    * through the nodes and their faces' points exactly */
   std::vector<ksl_vec3_t> ShellVertices(const FlexView& view,
                                         const double* eta) const;
+  /*! \brief the stress of each vertex of an ANCF shell's view at its
+   * elastic coordinates \p eta, on the face of its side
+   * (body::Ancf::LayeredFaceStresses), as SceneMesh::flex_direct_stress */
+  std::vector<float> ShellStresses(const FlexView& view,
+                                   const double* eta) const;
+  /*! \brief whether and how the stress of \p view is drawn, in \p update */
+  void SetFlexStress(const FlexView& view, FlexUpdate& update) const;
   /*! \brief the displacement of each vertex of a cable's tube for the
    * elastic coordinates shown (FlexUpdate coefficients, SceneMesh::
    * flex_direct); drawn as computed, not by the deformation scale, the
