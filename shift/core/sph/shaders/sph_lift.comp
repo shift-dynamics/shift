@@ -3,9 +3,10 @@
 layout(local_size_x = 128) in;
 
 // The particles in the columns of a lattice whose surface rose
-// (sph::RaisedColumns, State::MoveMarkers): a particle in such a column
-// deeper than half a spacing above the surface (z down) is lifted to that
-// height, its speed into the surface stopped. The columns are in increasing
+// (sph::RaisedColumns, State::LiftParticles): a particle in such a column
+// deeper than below above the surface (z down: half a spacing, or 0 to
+// lift only those under it) is lifted to half a spacing above it, its speed
+// into the surface stopped. The columns are in increasing
 // order, found by bisection
 
 layout(std430, binding = 0) buffer Position { vec4 position[]; };
@@ -23,6 +24,7 @@ layout(push_constant) uniform Constants {
   float y0;
   float spacing;
   float half_spacing;
+  float below;
 };
 
 const uint kMarker = 0x80000000u;
@@ -53,7 +55,7 @@ void main() {
     return;
   }
   const float top = surfaces[lo] - half_spacing;
-  if(p.z > top) {
+  if(p.z > surfaces[lo] - below) {
     position[i].z = top;
     velocity[i].z = min(velocity[i].z, 0.0);
   }

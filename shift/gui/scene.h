@@ -294,6 +294,12 @@ struct SceneParticles {
    * liquid's surface faded to the level across still_blend (m) inside the
    * box's sides */
   bool still = false;
+  /*! of a liquid: its domain (SphFluid::get_domain: x0, x1, y0, y1 and the
+   * deepest z), if bounded; the particles out of it, lost to the liquid,
+   * are left out of the field of the liquid drawn, so that a few of them
+   * falling under the terrain do not stretch it and coarsen its voxels */
+  bool bounded = false;
+  float domain[5] = {0.f, 0.f, 0.f, 0.f, 0.f};
   float still_level = 0.f;
   float still_extent[4] = {0.f, 0.f, 0.f, 0.f};
   float still_box[4] = {0.f, 0.f, 0.f, 0.f};

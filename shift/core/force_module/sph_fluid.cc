@@ -345,6 +345,7 @@ void shift::core::force_module::SphFluid::Bound() {
   initial_state_ = fill_state_;
   terrain_markers_.clear();
   columns_.clear();
+  soil_dirty_ = true;
   pending_columns_.clear();
   pending_flags_.clear();
   pending_offsets_.clear();
@@ -440,6 +441,19 @@ void shift::core::force_module::SphFluid::Bound() {
   terrain_markers_.reserve(markers.size());
   for(const auto& p : markers.position) {
     terrain_markers_.push_back({p[0], p[1], p[2]});
+  }
+  /* the domain: the markers' box, a spacing beyond them */
+  has_domain_ = !terrain_markers_.empty();
+  if(has_domain_) {
+    const float s = float(spacing_);
+    domain_ = {1e30f, -1e30f, 1e30f, -1e30f, -1e30f};
+    for(const auto& p : terrain_markers_) {
+      domain_[0] = std::min(domain_[0], p[0] - s);
+      domain_[1] = std::max(domain_[1], p[0] + s);
+      domain_[2] = std::min(domain_[2], p[1] - s);
+      domain_[3] = std::max(domain_[3], p[1] + s);
+      domain_[4] = std::max(domain_[4], p[2] + s);
+    }
   }
 }
 
@@ -543,6 +557,7 @@ void shift::core::force_module::SphFluid::AcceptStep() {
   const long n =
     std::max(1L, static_cast<long>(std::ceil(duration / step_ - 1e-9)));
   solver_->Steps(static_cast<float>(duration / n), n);
+  KeepAboveSoil();
   positions_read_ = false;
   /* the float substeps sum to about duration; the time is t */
   solver_->set_time(t);
@@ -656,15 +671,54 @@ void shift::core::force_module::SphFluid::MoveColumns(bool all) {
       const uint32_t marker = columns.first[column] + k;
       std::array<float, 3>& p = terrain_markers_[marker];
       p[2] = float(surface.z + (k + 0.5) * spacing_);
+      domain_[4] = std::max(domain_[4], p[2] + float(spacing_));
       ids.push_back(first_id + marker);
       positions.push_back(p);
     }
   }
   pending_columns_.clear();
+  soil_dirty_ = soil_dirty_ || !ids.empty();
   if(solver_ && !ids.empty()) {
     solver_->MoveMarkers(ids, positions, raised);
     positions_read_ = false;
   }
+}
+
+/*!
+The markers under an SCM terrain's surface are a few layers of a lattice,
+which hold the liquid where it rests on them; they do not stop all of it
+where a body squeezes it against the soil, such as under a wheel that sinks
+into it with its rims bulldozed up on either side (a wheel on a rigid
+terrain presses into its markers, and no liquid is left between them). The
+soil lets no water through, so after each step the particles under the
+surface of a column, the surface its markers lie under, are lifted half a
+spacing above it, their speed into it stopped; those resting on it, about
+half a spacing above it, are not moved.
+*/
+void shift::core::force_module::SphFluid::KeepAboveSoil() {
+  if(columns_.empty() || !solver_) {
+    return;
+  }
+  if(soil_dirty_) {
+    soil_.assign(columns_.size(), {});
+    for(size_t c = 0; c < columns_.size(); c++) {
+      const SurfaceColumns& columns = columns_[c];
+      shift::core::sph::RaisedColumns& soil = soil_[c];
+      soil.origin = {columns.x[0], columns.y[0]};
+      soil.spacing = spacing_;
+      soil.nx = columns.nx;
+      soil.ny = columns.ny;
+      soil.under_only = true;
+      for(size_t column = 0; column < columns.count.size(); column++) {
+        if(columns.count[column] > 0 && std::isfinite(columns.z[column])) {
+          soil.columns.push_back(long(column));
+          soil.surface.push_back(columns.z[column]);
+        }
+      }
+    }
+    soil_dirty_ = false;
+  }
+  solver_->LiftParticles(soil_);
 }
 
 /*!
@@ -711,6 +765,9 @@ void shift::core::force_module::SphFluid::UpdateOutputs(double, const double*) {
       continue;
     }
     const std::array<float, 4>& p = state.position[k];
+    if(has_domain_ && IsOutOfDomain(domain_, p[0], p[1], p[2])) {
+      continue;
+    }
     mass += p[3];
     for(int c = 0; c < 3; c++) {
       moment[c] += p[3] * p[c];
@@ -726,6 +783,7 @@ void shift::core::force_module::SphFluid::UpdateOutputs(double, const double*) {
 void shift::core::force_module::SphFluid::Restart() {
   solver_.reset();
   positions_read_ = false;
+  lost_particles_ = 0;
   device_ptr_.reset();
   started_ = false;
   time_ = last_time_ = 0.0;
@@ -752,6 +810,22 @@ shift::core::force_module::SphFluid::get_positions() {
   if(!positions_read_) {
     solver_->GetPositions(positions_);
     positions_read_ = true;
+    if(has_domain_) {
+      size_t lost = 0;
+      for(size_t k = 0; k < positions_.size(); k++) {
+        const std::array<float, 4>& p = positions_.position[k];
+        lost += !(positions_.kind[k] & shift::core::sph::State::kMarker) &&
+                IsOutOfDomain(domain_, p[0], p[1], p[2]);
+      }
+      if(lost > 0 && lost_particles_ == 0) {
+        SHIFT_WARNING("SPH fluid " + get_name() + ": " +
+                      std::to_string(lost) +
+                      " particles left the domain, through the markers under "
+                      "a terrain or off its sides; they are lost to the "
+                      "liquid (get_lost_particles)");
+      }
+      lost_particles_ = lost;
+    }
   }
   return positions_;
 }

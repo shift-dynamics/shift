@@ -37,7 +37,8 @@ protected:
   plate of 100 kg, 10 cm square, set on the soil in the middle and moving
   down at 0.3 m/s, presses a rut about 2 cm deep (Bekker's law of the soil
   under its weight) */
-  static void Load(shift::core::Context& context, double time_span) {
+  static void Load(shift::core::Context& context, double time_span,
+                   bool bounding = false) {
     const std::string path = testing::TempDir() + "/sph_fluid_scm.json";
     std::ostringstream model;
     model << R"({
@@ -72,7 +73,11 @@ protected:
        "spacing": 0.01, "sound_speed": 10,
        "materials": [{"name": "water", "density": 1000, "viscosity": 0.001}],
        "fill": [{"material": "water", "min": [0, 0, -0.03],
-                 "max": [0.4, 0.4, 0]}],
+                 "max": [0.4, 0.4, 0]}],)"
+          << (bounding ? R"(
+       "bodies": [{"body": "plate", "geometry": ["plate"]}],)"
+                       : "")
+          << R"(
        "terrain": [{"terrain": "soil", "x": [0, 0.4], "y": [0, 0.4],
                     "top": -0.05, "walls": true}]}]
   }]
@@ -186,6 +191,58 @@ TEST_F(SphFluidScmTest, MarkersFollowTheRut) {
   EXPECT_EQ(under, 0u);
 }
 
+/* the plate bounds the water too, with its own markers: the water caught
+between it and the soil as it presses its rut is squeezed against the
+soil's markers, and none of it goes through them, under the soil, nor out of
+the liquid's domain (SphFluid::KeepAboveSoil, get_lost_particles) */
+TEST_F(SphFluidScmTest, SqueezedWaterStaysOutOfTheSoil) {
+  shift::core::Context context;
+  Load(context, 0.1, true);
+  shift::core::force_module::SphFluid* water = GetWater(context);
+  ASSERT_NE(water, nullptr);
+  auto* scm =
+    dynamic_cast<shift::core::terrain::Scm*>(context.get_active_terrain()[0]);
+  ASSERT_NE(scm, nullptr);
+  std::array<float, 5> domain;
+  ASSERT_TRUE(water->get_domain(domain));
+  context.Simulate();
+  ASSERT_GT(scm->get_changed_node_count(), 0u);
+  /* in the solver: the top marker of each column of the soil, half a
+  spacing under its surface, and the particles */
+  shift::core::sph::State state;
+  water->GetParticles(state);
+  std::vector<std::array<float, 3>> fixed;
+  for(size_t k = 0; k < state.size(); k++) {
+    if(state.kind[k] == shift::core::sph::State::kMarker) {
+      const auto& p = state.position[k];
+      fixed.push_back({p[0], p[1], p[2]});
+    }
+  }
+  const auto tops = Tops(fixed);
+  size_t under = 0, out = 0;
+  double deepest = -1.0;
+  for(size_t k = 0; k < state.size(); k++) {
+    if(state.kind[k] & shift::core::sph::State::kMarker) {
+      continue;
+    }
+    const auto& p = state.position[k];
+    out += shift::core::force_module::SphFluid::IsOutOfDomain(domain, p[0],
+                                                              p[1], p[2]);
+    const auto top = tops.find({int(std::floor(p[0] / 0.01f)),
+                                int(std::floor(p[1] / 0.01f))});
+    if(top != tops.end()) {
+      /* under the column's surface, among its markers */
+      const double below = double(p[2]) - (double(top->second) - 0.005);
+      deepest = std::max(deepest, below);
+      under += below > 1e-4;
+    }
+  }
+  EXPECT_EQ(under, 0u) << "deepest " << deepest;
+  EXPECT_EQ(out, 0u);
+  (void)water->get_positions();
+  EXPECT_EQ(water->get_lost_particles(), 0u);
+}
+
 /* the GPU moves the fixed markers and lifts the particles out of raised
 columns as the CPU does (State::MoveMarkers, the reference): water over a
 floor of markers, the particles stepped on the GPU so that they are in the
@@ -283,6 +340,65 @@ TEST_F(SphFluidScmTest, GpuMovesMarkersAsTheCpu) {
   EXPECT_EQ(moved, ids.size());
   /* the particles of the 20 raised columns' bottom layer at least */
   EXPECT_GE(lifted, 20u);
+}
+
+/* lifting only the particles under the surface (RaisedColumns::under_only)
+leaves those resting on it, about half a spacing above it, where they are,
+and lifts those under it to half a spacing above it, on the CPU and the
+GPU alike */
+TEST_F(SphFluidScmTest, LiftsOnlyThoseUnderTheSoil) {
+  const float s = 0.01f;
+  shift::core::sph::Material water;
+  water.fluid = true;
+  water.density = 1000.0f;
+  water.viscosity = 0.001f;
+  shift::core::sph::Settings settings;
+  settings.spacing = s;
+  settings.sound_speed = 10.0f;
+  shift::core::sph::State state;
+  state.AddLiquidBox({0.0, 0.0, -0.02}, {0.02, 0.02, 0.0}, 0, water,
+                     settings);
+  ASSERT_EQ(state.size(), 8u);
+  /* the soil's surface at 0: two particles under it, the rest above */
+  state.position[0][2] = 0.003f;
+  state.position[1][2] = 0.0004f;
+  shift::core::sph::RaisedColumns soil;
+  soil.origin = {0.0, 0.0};
+  soil.spacing = s;
+  soil.nx = 2;
+  soil.ny = 2;
+  soil.columns = {0, 1, 2, 3};
+  soil.surface = {0.f, 0.f, 0.f, 0.f};
+  soil.under_only = true;
+  shift::core::sph::State lifted = state;
+  lifted.LiftParticles({soil});
+  for(size_t k = 0; k < state.size(); k++) {
+    EXPECT_FLOAT_EQ(lifted.position[k][2],
+                    k < 2 ? -0.5f * s : state.position[k][2])
+      << k;
+  }
+  if(!shift::core::gpu::Device::is_built()) {
+    return;
+  }
+  std::unique_ptr<shift::core::gpu::Device> device;
+  try {
+    device = std::make_unique<shift::core::gpu::Device>();
+  } catch(const shift::core::Exception& e) {
+    if(shift::test::Options::is_gpu_required()) {
+      ADD_FAILURE() << e.what();
+    }
+    return;
+  }
+  shift::core::sph::GpuSolver gpu(*device, settings, {water}, state);
+  gpu.LiftParticles({soil});
+  shift::core::sph::State on_gpu;
+  gpu.GetState(on_gpu);
+  ASSERT_EQ(on_gpu.size(), state.size());
+  for(size_t k = 0; k < on_gpu.size(); k++) {
+    const long m = lifted.Find(on_gpu.id[k]);
+    ASSERT_GE(m, 0);
+    EXPECT_EQ(on_gpu.position[k][2], lifted.position[size_t(m)][2]);
+  }
 }
 
 } // namespace test

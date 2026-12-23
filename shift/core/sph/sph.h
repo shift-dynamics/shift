@@ -155,6 +155,11 @@ struct RaisedColumns {
    * each */
   std::vector<long> columns;
   std::vector<float> surface;
+  /*! lift only the particles under the surface, deeper than z_s, rather
+   * than those deeper than half a spacing above it: to keep the particles
+   * out of a surface that does not let them through, without moving those
+   * that rest on it */
+  bool under_only = false;
 };
 
 struct State {
@@ -223,6 +228,11 @@ struct State {
   void MoveMarkers(const std::vector<uint32_t>& ids,
                    const std::vector<std::array<float, 3>>& positions,
                    const std::vector<RaisedColumns>& raised);
+  /*! \brief lift the particles in the columns of raised out of them: a
+   * particle deeper than half a spacing above the surface z_s of its
+   * column (z down), or with RaisedColumns::under_only deeper than z_s, to
+   * half a spacing above it, its speed into the surface stopped */
+  void LiftParticles(const std::vector<RaisedColumns>& raised);
 };
 
 /*! \brief the pose and velocity of a body in the frame of the positions:
@@ -338,6 +348,10 @@ public:
   virtual void MoveMarkers(const std::vector<uint32_t>& ids,
                            const std::vector<std::array<float, 3>>& positions,
                            const std::vector<RaisedColumns>& raised) = 0;
+  /*! \brief lift the particles out of the columns of raised
+   * (State::LiftParticles), such as those that the liquid's pressure pushed
+   * under the surface of a soil */
+  virtual void LiftParticles(const std::vector<RaisedColumns>& raised) = 0;
   /*! \brief the number of particles and markers */
   virtual size_t size() const = 0;
   /*! \brief set the bodies' impulses to zero */

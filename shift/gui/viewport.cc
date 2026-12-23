@@ -4840,7 +4840,24 @@ void shift::gui::Viewport::UploadParticleUpdates(
       if(gpu.liquid) {
         ksl_vec3f_t lo = ksl_vec3f(1e30f, 1e30f, 1e30f);
         ksl_vec3f_t hi = ksl_vec3f(-1e30f, -1e30f, -1e30f);
+        // of the particles in the liquid's domain: those out of it are
+        // lost, and outside the field's grid add nothing to it
+        const Scene& scene = simulation_->get_scene();
+        const SceneParticles* bounds =
+          gpu.particles_index >= 0 &&
+              gpu.particles_index < int(scene.particles.size()) &&
+              scene.particles[size_t(gpu.particles_index)].bounded
+            ? &scene.particles[size_t(gpu.particles_index)]
+            : nullptr;
         for(size_t k = 0; k + 3 < update.centers.size(); k += 4) {
+          const float* p = &update.centers[k];
+          if(bounds && !(p[0] >= bounds->domain[0] &&
+                         p[0] <= bounds->domain[1] &&
+                         p[1] >= bounds->domain[2] &&
+                         p[1] <= bounds->domain[3] &&
+                         p[2] <= bounds->domain[4])) {
+            continue;
+          }
           for(int c = 0; c < 3; c++) {
             lo.at[c] = std::min(lo.at[c], update.centers[k + size_t(c)]);
             hi.at[c] = std::max(hi.at[c], update.centers[k + size_t(c)]);

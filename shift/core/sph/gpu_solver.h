@@ -42,6 +42,9 @@ public:
   void MoveMarkers(const std::vector<uint32_t>& ids,
                    const std::vector<std::array<float, 3>>& positions,
                    const std::vector<RaisedColumns>& raised) override;
+  /*! \brief a pass over the particles for each RaisedColumns, its columns
+   * and their surfaces sent to the device */
+  void LiftParticles(const std::vector<RaisedColumns>& raised) override;
   size_t size() const override {
     return count_;
   }

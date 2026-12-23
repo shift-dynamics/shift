@@ -1954,6 +1954,15 @@ void shift::gui::Simulation::LoadModel(
           ksl_vec3f(float(absorption[0]), float(absorption[1]),
                     float(absorption[2]));
       }
+      /* the domain, out of which particles are lost */
+      std::array<float, 5> domain;
+      if(view.particles >= 0 && fluid->get_domain(domain)) {
+        SceneParticles& particles = scene_.particles[size_t(view.particles)];
+        particles.bounded = true;
+        for(int k = 0; k < 5; k++) {
+          particles.domain[k] = domain[size_t(k)];
+        }
+      }
       /* the still water around it */
       const auto* still = fluid->get_still_water();
       std::array<double, 4> box;

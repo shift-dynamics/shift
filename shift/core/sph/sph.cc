@@ -231,22 +231,8 @@ void shift::core::sph::State::RemoveParticles(
   resize(kept);
 }
 
-/*!
-In O(N + M) for N particles and M markers moved: the moved markers in a
-table by id over the range of their ids, and each set of raised columns in
-a table of its lattice.
-*/
-void shift::core::sph::State::MoveMarkers(
-  const std::vector<uint32_t>& ids,
-  const std::vector<std::array<float, 3>>& positions,
+void shift::core::sph::State::LiftParticles(
   const std::vector<RaisedColumns>& raised) {
-  if(ids.size() != positions.size()) {
-    throw shift::core::Exception("SPH: a position for each marker to move");
-  }
-  if(ids.empty()) {
-    return;
-  }
-  /* the particles in the columns that rose, lifted out of them */
   for(const RaisedColumns& r : raised) {
     if(r.columns.empty() || !(r.spacing > 0.0)) {
       continue;
@@ -275,12 +261,31 @@ void shift::core::sph::State::MoveMarkers(
         continue;
       }
       const float top = surface - half;
-      if(p[2] > top) {
+      if(p[2] > (r.under_only ? surface : top)) {
         p[2] = top;
         velocity[k][2] = std::min(velocity[k][2], 0.f);
       }
     }
   }
+}
+
+/*!
+In O(N + M) for N particles and M markers moved: the moved markers in a
+table by id over the range of their ids, and each set of raised columns in
+a table of its lattice.
+*/
+void shift::core::sph::State::MoveMarkers(
+  const std::vector<uint32_t>& ids,
+  const std::vector<std::array<float, 3>>& positions,
+  const std::vector<RaisedColumns>& raised) {
+  if(ids.size() != positions.size()) {
+    throw shift::core::Exception("SPH: a position for each marker to move");
+  }
+  if(ids.empty()) {
+    return;
+  }
+  /* the particles in the columns that rose, lifted out of them */
+  LiftParticles(raised);
   /* the moved markers by id */
   const auto [lowest, highest] = std::minmax_element(ids.begin(), ids.end());
   std::vector<int64_t> table(size_t(*highest - *lowest) + 1, -1);

@@ -81,6 +81,7 @@ struct LiftConstants {
   float y0;
   float spacing;
   float half_spacing;
+  float below; // a particle deeper than surface - below is lifted
 };
 
 static const long kBatch = 64; // substeps per submission
@@ -428,6 +429,11 @@ void shift::core::sph::GpuSolver::MoveMarkers(
                        a_.kind.get(), targets_.get()},
                       &move, sizeof(move), Groups(count_));
   commands_->Submit();
+  LiftParticles(raised);
+}
+
+void shift::core::sph::GpuSolver::LiftParticles(
+  const std::vector<RaisedColumns>& raised) {
   /* the particles in the columns that rose, a set at a time */
   for(const RaisedColumns& r : raised) {
     if(r.columns.empty() || !(r.spacing > 0.0)) {
@@ -445,7 +451,10 @@ void shift::core::sph::GpuSolver::MoveMarkers(
                              static_cast<float>(r.origin[0]),
                              static_cast<float>(r.origin[1]),
                              static_cast<float>(r.spacing),
-                             0.5f * static_cast<float>(r.spacing)};
+                             0.5f * static_cast<float>(r.spacing),
+                             r.under_only
+                               ? 0.f
+                               : 0.5f * static_cast<float>(r.spacing)};
     commands_->Dispatch(*lift_,
                         {a_.position.get(), a_.velocity.get(), a_.kind.get(),
                          lift_columns_.get(), lift_surfaces_.get()},

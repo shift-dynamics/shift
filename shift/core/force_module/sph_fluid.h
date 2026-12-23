@@ -251,6 +251,32 @@ public:
    * without terrains */
   bool get_terrain_box(std::array<double, 4>& box, double& absorbing) const;
 
+  /*! \brief the domain of the liquid: x0, x1, y0, y1 and the deepest z
+   * (z down), the box of the terrains' fixed markers (under their surfaces
+   * and on their walls) a spacing beyond them, deepened as the markers of
+   * SCM columns go down; no bound above. False without terrains */
+  bool get_domain(std::array<float, 5>& domain) {
+    Bound();
+    domain = domain_;
+    return has_domain_;
+  }
+  /*! \brief whether a point is out of a domain (get_domain) */
+  static bool IsOutOfDomain(const std::array<float, 5>& domain, float x,
+                            float y, float z) {
+    return !(x >= domain[0] && x <= domain[1] && y >= domain[2] &&
+             y <= domain[3] && z <= domain[4]);
+  }
+  /*! \brief the particles out of the domain (get_domain) when their
+   * positions were last read (get_positions, as at each output): through
+   * the markers under a terrain or off its sides, they fall without end and
+   * are lost to the liquid, with a warning the first time. They stay in the
+   * solver, and in the log, which keeps its number of particles; they are
+   * left out of the liquid's centre (center_x, ...) and a viewer leaves
+   * them out of the liquid it draws */
+  size_t get_lost_particles() const {
+    return lost_particles_;
+  }
+
   /*! \brief the fixed markers under the terrains' surfaces */
   const std::vector<std::array<float, 3>>& get_terrain_markers() {
     Bound();
@@ -323,6 +349,9 @@ private:
    * again, in terrain_markers_ and, if started, in the solver; all columns
    * if all */
   void MoveColumns(bool all);
+  /*! \brief lift the particles that went under the surface of a column
+   * of columns_ out again (sph::Solver::LiftParticles, under_only) */
+  void KeepAboveSoil();
 
   /*! \brief the columns of markers of a terrain of terrain over which SCM
    * terrains lie (sph::AddSurfaceMarkers' columns), whose markers follow
@@ -358,11 +387,18 @@ private:
   /*! the fill, before the terrains left out the particles under them */
   shift::core::sph::State fill_state_;
   std::vector<std::array<float, 3>> terrain_markers_;
+  std::array<float, 5> domain_ = {0.f, 0.f, 0.f, 0.f, 0.f}; //!< get_domain
+  bool has_domain_ = false;
+  size_t lost_particles_ = 0; //!< get_lost_particles
   std::vector<SurfaceColumns> columns_;
   /*! the columns waiting to be moved: (index in columns_, column) */
   std::vector<std::array<size_t, 2>> pending_columns_;
   std::vector<uint8_t> pending_flags_; //!< per column of each, pending
   std::vector<size_t> pending_offsets_; //!< of each in pending_flags_
+  /*! the columns of each of columns_ that have markers, at their surfaces
+   * (KeepAboveSoil), made again when soil_dirty_ */
+  std::vector<shift::core::sph::RaisedColumns> soil_;
+  bool soil_dirty_ = true;
   bool bounded_ = false; //!< whether Bound has run since Connect
   std::vector<std::vector<double>> absorption_;
   /* the device outlives the solver on it, which is destroyed first */
