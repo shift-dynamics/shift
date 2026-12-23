@@ -39,6 +39,9 @@ class Flex;
 namespace force_module {
 class Dem;
 }
+namespace logger {
+class Base;
+}
 namespace light {
 class Base;
 }
@@ -204,6 +207,32 @@ public:
 
   /*! \brief simulated time over wall-clock time of the current run */
   double get_real_time_factor();
+
+  // ------------------------------------------------------------- resume
+
+  /*! \brief whether the results shown are those of an HDF5 log loaded
+   * (Load) whose run stopped before the end of its time span and that
+   * holds a complete checkpoint, so that Resume continues it; false while
+   * computing, and once a Run, Reset or jog has replaced the results */
+  bool is_resumable();
+  /*! \brief the time of the last complete checkpoint of the log loaded,
+   * from which Resume continues; NaN if it has none */
+  double get_resume_time();
+  /*! \brief why the run of the log loaded cannot be continued, empty if it
+   * can (or if it is not resumable at all): the log is read-only, another
+   * program has it open (a shift-cli still writing it), or its checkpoints
+   * are of a format this shift does not read */
+  std::string ResumeRefusal();
+  /*! \brief continue the run of the log loaded from its last complete
+   * checkpoint, as shift-cli --restart does (Context::set_restart): its
+   * HDF5 logger is started again (Context::StartLogger), which drops the
+   * rows and checkpoints of the log after the checkpoint, and the run
+   * appends to the log in place. The knot points read from the log stay
+   * shown until the run passes the last of them; the run computes the
+   * dropped rows again, and a knot point it computes differently from the
+   * log is reported once (SHIFT_WARNING). Returns false, with the reason in
+   * error, if it cannot be continued (ResumeRefusal). */
+  bool Resume(std::string& error);
 
   // ----------------------------------------------------------- playback
 
@@ -591,6 +620,30 @@ private:
   double preview_amplitude_ = 0.0;
   std::string filename_;
   std::string log_directory_; /*!< files taken out of a log */
+  /*! the log loaded, as an absolute path, empty for a model file */
+  std::string log_path_;
+  /*! the entry of the log's model's loggers that wrote it, an hdf5 logger
+   * with checkpoints, its logfile the log: the logger Resume starts; null
+   * if the model has none */
+  Json::Value log_logger_;
+  /*! the time of the last complete checkpoint of the log (see
+   * get_resume_time); NaN if none */
+  double resume_time_ = 0.0;
+  /*! why the log's checkpoints cannot be read, if they cannot */
+  std::string resume_problem_;
+  /*! whether the results are those of the log (and its continuations) */
+  bool log_results_ = false;
+  /*! the logger of a run Resume continues, started and stopped by it */
+  std::unique_ptr<shift::core::logger::Base> resume_logger_;
+  /*! Resume: the last time of the knot points read from the log; the run
+   * records knot points after it only, computing those before again */
+  double replay_until_ = 0.0;
+  bool replay_differed_ = false; /*!< reported once */
+  double run_start_time_ = 0.0;  /*!< the simulated time a run started at */
+  /*! \brief the end of a run Resume continued: its logger stopped and
+   * destroyed, the restart cleared, and the time of the log's last
+   * checkpoint found again; by the worker as it ends, or with it joined */
+  void EndResume();
   /*! the path and file map of the model loaded last, even if it failed to
    * load, see Context::set_file_map */
   std::string model_path_;
