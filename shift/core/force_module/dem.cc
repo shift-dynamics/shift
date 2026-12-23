@@ -10,6 +10,7 @@
 #include <assimp/scene.h>
 
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/collision_geometry/convex_hull.h"
 #include "shift/core/context.h"
 #include "shift/core/dem/cpu_solver.h"
@@ -969,6 +970,57 @@ void shift::core::force_module::Dem::SetParticles(
   body_loads_.assign(bodies_.size(), ksl_coscrew_t{});
   body_impulses_.assign(bodies_.size(), ksl_coscrew_t{});
   owed_impulses_.assign(bodies_.size(), ksl_coscrew_t{});
+}
+
+/* the arrays of the particles of state */
+static void CheckpointParticles(shift::core::checkpoint::Archive& archive,
+                                shift::core::dem::State& state) {
+  archive.Values("template_index", state.template_index);
+  archive.Values("position", state.position);
+  archive.Values("orientation", state.orientation);
+  archive.Values("velocity", state.velocity);
+  archive.Values("angular_velocity", state.angular_velocity);
+  archive.Values("frozen", state.frozen);
+}
+
+/*!
+The settings, materials, templates, walls and bodies are those of the model;
+the substep and the time to save at are found again by Start, from the
+model. The particles a started solver holds are its own, not state_
+*/
+void shift::core::force_module::Dem::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::force_module::Base::Checkpoint(archive);
+  archive.Value("started", started_);
+  archive.Value("saved", saved_);
+  if(!started_) {
+    /* the particles to start from, which SetParticles may have changed */
+    shift::core::dem::State state = state_;
+    CheckpointParticles(archive, state);
+    if(archive.is_loading()) {
+      /* SetParticles starts over, unsaved */
+      const bool saved = saved_;
+      SetParticles(state);
+      saved_ = saved;
+    }
+    return;
+  }
+  if(archive.is_loading()) {
+    solver_.reset();
+    Start();
+  }
+  archive.Value("time", time_);
+  archive.Value("last_time", last_time_);
+  archive.Value("path_time", path_time_);
+  archive.Value("pending", pending_);
+  archive.Values("body_loads", body_loads_.data(), body_loads_.size());
+  archive.Values("body_impulses", body_impulses_.data(),
+                 body_impulses_.size());
+  archive.Values("owed_impulses", owed_impulses_.data(),
+                 owed_impulses_.size());
+  archive.Values("last_poses", last_poses_.data(), last_poses_.size());
+  shift::core::checkpoint::Archive solver = archive.Group("solver");
+  solver_->Checkpoint(solver);
 }
 
 shift::core::dem::Statistics

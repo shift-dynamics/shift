@@ -27,6 +27,13 @@ public:
   Statistics GetStatistics() override;
   void ClearImpulses() override;
   void GetImpulses(std::vector<std::array<double, 6>>& impulses) override;
+  /*! \brief Solver's, then the particles (anchor, offset, velocity,
+   * angular velocity, orientation), where the spheres and triangles were at
+   * the last search, the spheres' lists of neighbors and triangles and the
+   * histories of their contacts with them and with the walls, the
+   * particles' gravity and its steps, whether the next step searches, and
+   * the statistics */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 private:
   /* the passes of a step */

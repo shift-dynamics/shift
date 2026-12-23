@@ -8,8 +8,11 @@
 
 shift::core::sph::CpuSolver::CpuSolver(const Settings& settings,
                                        const std::vector<Material>& materials,
-                                       const State& state)
-  : Solver(settings, materials, state.body_count()), state_(state) {
+                                       const State& state,
+                                       size_t table_count)
+  : Solver(settings, materials, state.body_count(),
+           table_count > 0 ? table_count : state.size()),
+    state_(state) {
   CheckBodyMarkers(state);
   table_ = MaterialTable(settings, materials);
   impulse_.assign(6 * state.body_local.size(), 0.0f);
@@ -20,7 +23,7 @@ shift::core::sph::CpuSolver::CpuSolver(const Settings& settings,
   }
   h_ = settings.smoothing_ratio * settings.spacing;
   cell_ = 2.0f * h_;
-  mask_ = HashTableSize(state.size()) - 1;
+  mask_ = HashTableSize(table_count_) - 1;
 }
 
 void shift::core::sph::CpuSolver::GetState(State& state) {

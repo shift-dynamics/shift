@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/dem/gravity.h"
 #include "shift/core/exception.h"
 
@@ -1406,6 +1407,79 @@ void shift::core::dem::CpuSolver::GetState(State& state) {
     }
     state.orientation[g] = quaternion_[g];
   }
+}
+
+/* throws unless each of counts, just loaded, is at most most */
+static void CheckCounts(const shift::core::checkpoint::Archive& archive,
+                        const std::vector<uint32_t>& counts, uint32_t most) {
+  for(uint32_t count : counts) {
+    if(count > most) {
+      throw shift::core::Exception(
+        "DEM: a list of the checkpoint " + archive.get_path() + " has " +
+        std::to_string(count) + " entries, more than the solver's " +
+        std::to_string(most));
+    }
+  }
+}
+
+void shift::core::dem::CpuSolver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::dem::Solver::Checkpoint(archive);
+  Layout& l = layout_;
+  const size_t particles = l.anchor.size(), spheres = l.spheres;
+  archive.Values("anchor", l.anchor.data(), particles);
+  archive.Values("offset", l.offset.data(), particles);
+  archive.Values("velocity", velocity_.data(), particles);
+  archive.Values("omega", omega_.data(), particles);
+  archive.Values("quaternion", quaternion_.data(), particles);
+  archive.Values("reference_anchor", reference_anchor_.data(), spheres);
+  archive.Values("reference_offset", reference_offset_.data(), spheres);
+  /* the lists of neighbors, max_neighbors slots per sphere */
+  const uint32_t K = settings_.max_neighbors, M = settings_.max_triangles;
+  std::vector<uint32_t> start(spheres);
+  for(size_t s = 0; s < spheres; s++) {
+    start[s] = static_cast<uint32_t>(s * K);
+  }
+  archive.Values("neighbor_count", neighbor_count_.data(), spheres);
+  if(archive.is_loading()) {
+    CheckCounts(archive, neighbor_count_, K);
+  }
+  CheckpointLists(archive, "neighbor", start, neighbor_count_, neighbor_);
+  CheckpointLists(archive, "history", start, neighbor_count_, history_);
+  /* the walls' histories, kMaxWalls slots per sphere, of which the walls
+  use the first */
+  const std::vector<uint32_t> walls(
+    spheres, static_cast<uint32_t>(l.wall_normal.size()));
+  for(size_t s = 0; s < spheres; s++) {
+    start[s] = static_cast<uint32_t>(s * kMaxWalls);
+  }
+  CheckpointLists(archive, "wall_history", start, walls, wall_history_);
+  /* the triangles' lists, max_triangles slots per sphere */
+  if(l.triangles > 0) {
+    archive.Values("reference_triangle_anchor",
+                   reference_triangle_anchor_.data(), l.triangles);
+    archive.Values("reference_triangle_vertex",
+                   reference_triangle_vertex_.data(), 3 * size_t(l.triangles));
+    for(size_t s = 0; s < spheres; s++) {
+      start[s] = static_cast<uint32_t>(s * M);
+    }
+    archive.Values("triangle_count", triangle_count_.data(), spheres);
+    if(archive.is_loading()) {
+      CheckCounts(archive, triangle_count_, M);
+    }
+    CheckpointLists(archive, "triangle_list", start, triangle_count_,
+                    triangle_list_);
+    CheckpointLists(archive, "triangle_history", start, triangle_count_,
+                    triangle_history_);
+  }
+  /* the particles' gravity: evaluated every interval-th step, and kept
+  between */
+  archive.Value("gravity_steps", gravity_steps_);
+  if(settings_.self_gravity.enabled && settings_.self_gravity.interval > 1) {
+    archive.Values("gravity_acceleration", gravity_acceleration_);
+  }
+  archive.Value("search", search_);
+  archive.Value("statistics", statistics_);
 }
 
 shift::core::dem::Statistics shift::core::dem::CpuSolver::GetStatistics() {

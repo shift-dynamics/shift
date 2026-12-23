@@ -289,6 +289,15 @@ public:
   void Connect() override {}
   void Service(const double* y, double* dy) override;
   void AcceptStep() override;
+  /*! \brief whether the particles have started and whether they were
+   * saved (save); before the start, the particles to start from; once
+   * started, the times of the particles, of the last step and of the start
+   * of the bodies' path, the time not yet advanced, the bodies' loads,
+   * impulses and impulses owed (NSC) and poses at the start of the path,
+   * and the solver's state (dem::Solver::Checkpoint). Loading a started
+   * checkpoint makes the solver as the first accepted step does (Start),
+   * then loads its state into it */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
   /*! \brief the particles now, read from the solver, or before the first
    * accepted step those the solver will start from */

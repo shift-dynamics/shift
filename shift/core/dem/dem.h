@@ -583,10 +583,37 @@ public:
    * of the particles */
   virtual void GetImpulses(std::vector<std::array<double, 6>>& impulses) = 0;
 
+  /*! \brief the state the steps carry from one to the next: here the time
+   * and the bodies' paths; in each solver also the particles, the lists of
+   * neighbors and triangles of the spheres and the histories of their
+   * contacts, where the spheres were at the last search, the particles'
+   * gravity and the counts of the steps. Loading needs a solver made from
+   * the same model (particles, templates, frozen particles, bodies and
+   * settings), and restores it as the solver that saved it was, so that
+   * the steps continue bit for bit. The impulses on the bodies are not
+   * kept: they are cleared before the steps whose impulses are read */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive);
+
 protected:
   Solver(const Settings& settings, const std::vector<Material>& materials,
          const std::vector<Template>& templates, const State& state,
          const std::vector<Body>& bodies);
+
+  /*! \brief lists in slots: the list of sphere s is count[s] slots from
+   * start[s]. Saving writes the slots of the lists, one list after another;
+   * loading sets every other slot to 0 and the lists' to those saved, and
+   * throws unless they fit. start and count are those of the lists saved,
+   * already loaded */
+  static void CheckpointLists(shift::core::checkpoint::Archive& archive,
+                              const std::string& name,
+                              const std::vector<uint32_t>& start,
+                              const std::vector<uint32_t>& count,
+                              std::vector<uint32_t>& slots);
+  static void CheckpointLists(shift::core::checkpoint::Archive& archive,
+                              const std::string& name,
+                              const std::vector<uint32_t>& start,
+                              const std::vector<uint32_t>& count,
+                              std::vector<std::array<float, 4>>& slots);
 
   /*! \brief the poses of the bodies at time, on their paths, anchored as
    * the shaders read them: per body the anchor of the origin (w unused), its

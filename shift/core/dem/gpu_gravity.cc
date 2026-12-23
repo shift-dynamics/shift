@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "shift/config.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/dem/gravity.h"
 #include "shift/core/exception.h"
 
@@ -217,6 +218,20 @@ void GpuGravity::RecordKick(gpu::Commands& commands,
   commands.Dispatch(*kick_,
                     {&anchor, &mass, acceleration_.get(), &velocity, &flags},
                     &c, sizeof(c), GravityGroups(particles_));
+#endif
+}
+
+void shift::core::dem::GpuGravity::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+#if SHIFT_HAVE_GPU
+  std::vector<std::array<float, 4>> acceleration(particles_);
+  if(archive.is_saving() && particles_ > 0) {
+    acceleration_->Download(acceleration.data(), size_t(particles_) * 16);
+  }
+  archive.Values("gravity_acceleration", acceleration.data(), particles_);
+  if(archive.is_loading() && particles_ > 0) {
+    acceleration_->Upload(acceleration.data(), size_t(particles_) * 16);
+  }
 #endif
 }
 
