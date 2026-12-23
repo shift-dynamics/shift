@@ -368,6 +368,12 @@ public:
   }
   virtual void Connect() override {}
 
+  /*! \brief the shared sets of bristles of stick_slip_all (the pair that
+   * holds each, its friction coefficients and whether it was in contact),
+   * and the outputs of the last UpdateOutputs; the history of the pairs
+   * themselves is that of the context's contact pairs */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   /*! \brief the contact model of the environment, which this module
    * overrides, or nullptr: at Load, the materials and pairs of root with
    * names (or, for a pair, materials) that this module does not give are

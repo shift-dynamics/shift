@@ -5,6 +5,7 @@
 #include "ksl/SE3.h"
 
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -121,4 +122,11 @@ void shift::core::force_module::AerodynamicDrag::UpdateOutputs(double,
   Airflow(pose, u);
   airspeed_ = std::sqrt(ksl_dot_vv(&u, &u));
   drag_ = 0.5 * air_density_ * drag_area_ * scale_ * airspeed_ * airspeed_;
+}
+
+void shift::core::force_module::AerodynamicDrag::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::force_module::Base::Checkpoint(archive);
+  archive.Value("airspeed", airspeed_);
+  archive.Value("drag", drag_);
 }

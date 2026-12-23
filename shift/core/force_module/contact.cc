@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <map>
 
 #include "shift/core/body/base.h"
 #include "shift/core/body/free.h"
@@ -14,6 +16,7 @@
 #include "shift/core/collision_geometry/hertz.h"
 #include "shift/core/collision_geometry/plane.h"
 #include "shift/core/collision_geometry/sphere.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -1081,6 +1084,97 @@ void shift::core::force_module::Contact::Service(const double* y,
     }
   }
   ReleaseShared(y);
+}
+
+/* a shared set of bristles: the indices of the geometries of the pair that
+holds it among the context's contact geometry (-1 for a free set), the
+friction coefficients it was given and whether the pair was in contact */
+struct ContactSharedSetCheckpoint {
+  int32_t a, b;
+  double mu_coulomb, mu_static;
+  uint8_t touched;
+};
+
+void shift::core::force_module::Contact::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::force_module::Base::Checkpoint(archive);
+  /* in place: the outputs point into them; their sizes follow from the
+  model */
+  if(!worn_.empty()) {
+    archive.Values("worn", worn_.data(), worn_.size());
+  }
+  if(!stick_ratios_.empty()) {
+    archive.Values("stick_ratios", stick_ratios_.data(), stick_ratios_.size());
+  }
+  if(shared_.empty()) {
+    return;
+  }
+  uint8_t warned = shared_warned_;
+  archive.Value("shared_warned", warned);
+  shared_warned_ = warned;
+  const auto& geometry = context_->get_contact_geometry();
+  std::vector<ContactSharedSetCheckpoint> sets(shared_.size());
+  if(archive.is_saving()) {
+    std::map<const collision_geometry::Base*, int32_t> index;
+    for(size_t k = 0; k < geometry.size(); k++) {
+      index[geometry[k]] = static_cast<int32_t>(k);
+    }
+    auto find = [&](const collision_geometry::Base* g) {
+      if(!g) {
+        return int32_t(-1);
+      }
+      auto found = index.find(g);
+      if(found == index.end()) {
+        throw shift::core::Exception("Contact " + get_name() +
+                                     ": checkpoint: a shared set held by a "
+                                     "geometry the context does not know");
+      }
+      return found->second;
+    };
+    for(size_t i = 0; i < shared_.size(); i++) {
+      ContactSharedSetCheckpoint& v = sets[i];
+      v = ContactSharedSetCheckpoint{};
+      v.a = find(shared_owner_[i].first);
+      v.b = find(shared_owner_[i].second);
+      v.mu_coulomb = shared_[i].mu_coulomb;
+      v.mu_static = shared_[i].mu_static;
+      v.touched = shared_touched_[i] ? 1 : 0;
+    }
+  }
+  archive.Values("shared", sets);
+  if(archive.is_loading()) {
+    if(sets.size() != shared_.size()) {
+      throw shift::core::Exception(
+        "Contact " + get_name() + ": checkpoint: " +
+        std::to_string(sets.size()) + " shared sets of bristles, not " +
+        std::to_string(shared_.size()));
+    }
+    auto pointer = [&](int32_t k) -> const collision_geometry::Base* {
+      if(k < 0) {
+        return nullptr;
+      }
+      if(size_t(k) >= geometry.size()) {
+        throw shift::core::Exception("Contact " + get_name() +
+                                     ": checkpoint: a shared set held by "
+                                     "geometry " + std::to_string(k) + " of " +
+                                     std::to_string(geometry.size()));
+      }
+      return geometry[size_t(k)];
+    };
+    shared_index_.clear();
+    for(size_t i = 0; i < shared_.size(); i++) {
+      const ContactSharedSetCheckpoint& v = sets[i];
+      shared_owner_[i] = {pointer(v.a), pointer(v.b)};
+      shared_[i].mu_coulomb = v.mu_coulomb;
+      shared_[i].mu_static = v.mu_static;
+      shared_touched_[i] = v.touched ? 1 : 0;
+      if(shared_owner_[i].first) {
+        const GeometryPair& pair = shared_owner_[i];
+        shared_index_[pair] = static_cast<int>(i);
+        shared_index_[{pair.second, pair.first}] = static_cast<int>(i);
+      }
+    }
+  }
 }
 
 /* a point's 3 x 3 derivatives X act between the bodies through the point

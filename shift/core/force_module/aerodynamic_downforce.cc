@@ -5,6 +5,7 @@
 #include "ksl/SE3.h"
 
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -151,4 +152,11 @@ void shift::core::force_module::AerodynamicDownforce::UpdateOutputs(
   ksl_SE3_t pose;
   airspeed_ = Airspeed(pose);
   downforce_ = Downforce(airspeed_);
+}
+
+void shift::core::force_module::AerodynamicDownforce::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::force_module::Base::Checkpoint(archive);
+  archive.Value("airspeed", airspeed_);
+  archive.Value("downforce", downforce_);
 }

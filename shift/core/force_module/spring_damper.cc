@@ -7,6 +7,7 @@
 #include "ksl/mat3x3.h"
 
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -546,4 +547,10 @@ void shift::core::force_module::SpringDamper::UpdateOutputs(double t,
                                                             const double* y) {
   (void)t;
   Compute(y, nullptr);
+}
+
+void shift::core::force_module::SpringDamper::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::force_module::Base::Checkpoint(archive);
+  archive.Value("direction", direction_);
 }
