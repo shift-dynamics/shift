@@ -211,7 +211,6 @@ private:
     bool has_body_markers = false; //!< body_marker_position made
     hsize_t body_markers = 0;
     H5::DataSet body_marker_position; //!< float32, rows x body_markers x 3
-    shift::core::sph::State state;
     std::vector<float> positions;
     std::vector<float> body_marker_positions;
   };

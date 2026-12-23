@@ -509,8 +509,7 @@ void shift::core::logger::HDF5::CreateSphFluidLogs() {
 
 void shift::core::logger::HDF5::AppendSphFluidLogs() {
   for(auto& log : sph_fluid_logs_) {
-    log.fluid->GetParticles(log.state);
-    const shift::core::sph::State& s = log.state;
+    const shift::core::sph::State& s = log.fluid->get_positions();
     log.positions.clear();
     log.positions.reserve(3 * log.particles);
     log.body_marker_positions.clear();

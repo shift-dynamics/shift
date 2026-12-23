@@ -309,6 +309,12 @@ public:
   long Advance(double duration);
   /*! \brief the particles and markers now */
   virtual void GetState(State& state) = 0;
+  /*! \brief the positions, ids and kinds of the particles and markers now;
+   * the other arrays are of their size, with nothing set (all of the state
+   * unless a solver reads less, as the GPU's does) */
+  virtual void GetPositions(State& state) {
+    GetState(state);
+  }
 
   /*! \brief the bodies' path from time t0, at start, to t1, at end (one
    * pose per body): the substeps from t0 on place the markers on it.

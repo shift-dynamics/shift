@@ -543,6 +543,7 @@ void shift::core::force_module::SphFluid::AcceptStep() {
   const long n =
     std::max(1L, static_cast<long>(std::ceil(duration / step_ - 1e-9)));
   solver_->Steps(static_cast<float>(duration / n), n);
+  positions_read_ = false;
   /* the float substeps sum to about duration; the time is t */
   solver_->set_time(t);
   time_ = last_time_ = t;
@@ -662,6 +663,7 @@ void shift::core::force_module::SphFluid::MoveColumns(bool all) {
   pending_columns_.clear();
   if(solver_ && !ids.empty()) {
     solver_->MoveMarkers(ids, positions, raised);
+    positions_read_ = false;
   }
 }
 
@@ -702,8 +704,7 @@ void shift::core::force_module::SphFluid::Service(const double*, double*) {
 }
 
 void shift::core::force_module::SphFluid::UpdateOutputs(double, const double*) {
-  shift::core::sph::State state;
-  GetParticles(state);
+  const shift::core::sph::State& state = get_positions();
   double mass = 0.0, moment[3] = {0.0, 0.0, 0.0};
   for(size_t k = 0; k < state.size(); k++) {
     if(state.kind[k] & shift::core::sph::State::kMarker) {
@@ -724,6 +725,7 @@ void shift::core::force_module::SphFluid::UpdateOutputs(double, const double*) {
 
 void shift::core::force_module::SphFluid::Restart() {
   solver_.reset();
+  positions_read_ = false;
   device_ptr_.reset();
   started_ = false;
   time_ = last_time_ = 0.0;
@@ -739,4 +741,17 @@ void shift::core::force_module::SphFluid::GetParticles(
     Bound();
     state = initial_state_;
   }
+}
+
+const shift::core::sph::State&
+shift::core::force_module::SphFluid::get_positions() {
+  if(!solver_) {
+    Bound();
+    return initial_state_;
+  }
+  if(!positions_read_) {
+    solver_->GetPositions(positions_);
+    positions_read_ = true;
+  }
+  return positions_;
 }

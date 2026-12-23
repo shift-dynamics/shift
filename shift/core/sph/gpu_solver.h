@@ -30,6 +30,8 @@ public:
   /*! \brief n substeps of dt, run in submissions of up to 64 */
   void Steps(float dt, long n) override;
   void GetState(State& state) override;
+  /*! \brief only the positions, ids and kinds read from the device */
+  void GetPositions(State& state) override;
   /*! \brief by a round trip through the host: for occasional removals */
   void RemoveParticles(const std::vector<uint32_t>& ids) override;
   /*! \brief on the device: the targets of the markers go up as a list,

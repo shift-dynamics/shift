@@ -465,6 +465,14 @@ void shift::core::sph::GpuSolver::GetState(State& state) {
   a_.kind->Download(state.kind.data(), n * 4);
 }
 
+void shift::core::sph::GpuSolver::GetPositions(State& state) {
+  const size_t n = count_;
+  state.resize(n);
+  a_.position->Download(state.position.data(), n * 16);
+  a_.id->Download(state.id.data(), n * 4);
+  a_.kind->Download(state.kind.data(), n * 4);
+}
+
 } // namespace sph
 } // namespace core
 } // namespace shift

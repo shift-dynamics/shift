@@ -397,13 +397,13 @@ void shift::core::sensor::Wetness::Mark() {
     }
   }
   /* the particles */
-  liquid_->GetParticles(particles_);
+  const shift::core::sph::State& particles = liquid_->get_positions();
   const double r = reach / h;
-  for(size_t k = 0; k < particles_.size(); k++) {
-    if(particles_.kind[k] & shift::core::sph::State::kMarker) {
+  for(size_t k = 0; k < particles.size(); k++) {
+    if(particles.kind[k] & shift::core::sph::State::kMarker) {
       continue;
     }
-    const auto& x = particles_.position[k];
+    const auto& x = particles.position[k];
     for(size_t g = 0; g < grids_.size(); g++) {
       const Placed& p = placed[g];
       if(x[0] < p.lo[0] || x[0] > p.hi[0] || x[1] < p.lo[1] ||

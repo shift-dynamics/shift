@@ -230,7 +230,6 @@ private:
   bool started_ = false;
   double last_time_ = 0.0;
   std::vector<Change> changes_;
-  shift::core::sph::State particles_;
   /* wet_area, film and tread_wetness of each grid, as declared */
   std::vector<double> outputs_;
   std::vector<int> output_of_grid_; /* first output of each grid */

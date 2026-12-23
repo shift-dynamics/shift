@@ -232,6 +232,11 @@ public:
    * the first accepted step the particles the solver will start from (with
    * no markers); positions in the inertial frame */
   void GetParticles(shift::core::sph::State& state);
+  /*! \brief the positions, ids and kinds of the particles and markers now
+   * (as GetParticles, the other arrays not set), read from the solver once
+   * after each change of the particles, however many read them, such as a
+   * logger, a sensor and the outputs at the same step */
+  const shift::core::sph::State& get_positions();
   /*! \brief the particles as the fill placed them, less those under the
    * terrains' surfaces */
   const shift::core::sph::State& get_initial_particles() {
@@ -363,6 +368,8 @@ private:
   /* the device outlives the solver on it, which is destroyed first */
   std::shared_ptr<shift::core::gpu::Device> device_ptr_;
   std::unique_ptr<shift::core::sph::Solver> solver_;
+  shift::core::sph::State positions_; //!< get_positions, when read
+  bool positions_read_ = false;       //!< whether positions_ is now
   double step_ = 0.0;      //!< the stable substep
   double time_ = 0.0;      //!< reached by the particles
   double last_time_ = 0.0; //!< of the last accepted step
