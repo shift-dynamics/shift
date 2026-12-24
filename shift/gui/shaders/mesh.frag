@@ -522,7 +522,10 @@ void main() {
     vec3 x;
     bool surface = FluidPoint(p, size, x);
 #ifdef LIQUID
-    // the liquid's own surface in the box's interior only
+    // the liquid's own surface in the box's interior, and elsewhere only
+    // where the line of sight meets no still water (the liquid's side at
+    // the box's walls, seen past the still water's surface)
+    bool own = surface;
     if(surface && fluid.still.y > 0.0 && !InBoxInterior(x.xy)) {
       surface = false;
     }
@@ -535,6 +538,7 @@ void main() {
       x = level;
       surface = true;
     }
+    surface = surface || own;
 #endif
     if(!surface) {
       discard;
