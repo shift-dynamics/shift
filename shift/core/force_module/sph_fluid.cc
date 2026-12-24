@@ -168,10 +168,10 @@ void shift::core::force_module::SphFluid::DeclareParameters() {
   DeclareOutput("lost_particles", &lost_output_,
                 "the particles out of the liquid's domain, lost to it "
                 "(get_lost_particles)");
-  DeclareOutput("soil_lifts", &soil_lifts_output_,
-                "the particles lifted out of the soil of the SCM terrains "
-                "since the start, those its markers did not hold "
-                "(get_soil_lifts)");
+  DeclareOutput("particles_below_terrain", &below_output_,
+                "the particles below the surface of a terrain under the "
+                "liquid, 0 but for a failure of the sweep that keeps them "
+                "above it (get_particles_below_terrain)");
 }
 
 void shift::core::force_module::SphFluid::Load() {
@@ -361,7 +361,9 @@ void shift::core::force_module::SphFluid::Bound() {
   initial_state_ = fill_state_;
   terrain_markers_.clear();
   columns_.clear();
-  soil_dirty_ = true;
+  height_grids_.clear();
+  height_terrains_.clear();
+  walls_.clear();
   pending_columns_.clear();
   pending_flags_.clear();
   pending_offsets_.clear();
@@ -405,6 +407,7 @@ void shift::core::force_module::SphFluid::Bound() {
     }
     SurfaceColumns columns;
     columns.terrain = found;
+    columns.height_grid = height_grids_.size();
     columns.tracking_time = t->soil_tracking_time;
     columns.x = x;
     columns.y = y;
@@ -420,6 +423,8 @@ void shift::core::force_module::SphFluid::Bound() {
         columns.revisions.push_back(scm->get_revision());
       }
     }
+    const std::vector<const shift::core::terrain::Scm*> entry_scms =
+      columns.scms;
     const size_t first = markers.size();
     std::vector<uint32_t> counts;
     const size_t count = shift::core::sph::AddSurfaceMarkers(
@@ -448,6 +453,54 @@ void shift::core::force_module::SphFluid::Bound() {
       pending_offsets_.push_back(pending_flags_.size());
       pending_flags_.resize(pending_flags_.size() + counts.size(), 0);
       columns_.push_back(std::move(columns));
+    }
+    /* the height grid of the terrain's surface, a spacing beyond the box:
+    on the nodes of its SCM terrain where it has one, level in the
+    inertial frame, else at half the liquid's spacing */
+    {
+      double h = 0.5 * spacing_;
+      double gx = x[0] - spacing_, gy = y[0] - spacing_;
+      const std::vector<const shift::core::terrain::Scm*>& scms =
+        entry_scms;
+      if(scms.size() == 1) {
+        const ksl_SE3_t& pose = scms[0]->get_pose();
+        const bool level = std::fabs(pose.R.v[0].at[0] - 1.0) < 1e-12 &&
+                           std::fabs(pose.R.v[1].at[1] - 1.0) < 1e-12 &&
+                           std::fabs(pose.R.v[2].at[2] - 1.0) < 1e-12;
+        if(level) {
+          h = scms[0]->get_spacing();
+          const double nx0 = pose.t.x + scms[0]->NodeX(0);
+          const double ny0 = pose.t.y + scms[0]->NodeY(0);
+          gx = nx0 + std::floor((gx - nx0) / h) * h;
+          gy = ny0 + std::floor((gy - ny0) / h) * h;
+        } else {
+          h = std::min(h, scms[0]->get_spacing());
+        }
+      }
+      shift::core::sph::HeightGrid grid;
+      grid.x0 = static_cast<float>(gx);
+      grid.y0 = static_cast<float>(gy);
+      grid.spacing = static_cast<float>(h);
+      grid.nx = static_cast<uint32_t>(
+        std::ceil((x[1] + spacing_ - gx) / h - 1e-9) + 1);
+      grid.ny = static_cast<uint32_t>(
+        std::ceil((y[1] + spacing_ - gy) / h - 1e-9) + 1);
+      grid.offset = height_grids_.empty()
+                      ? 0u
+                      : height_grids_.back().offset +
+                          2u * height_grids_.back().nx *
+                            height_grids_.back().ny;
+      height_grids_.push_back(grid);
+      height_terrains_.push_back(found);
+    }
+    if(t->walls) {
+      shift::core::sph::WallBox box;
+      box.x0 = static_cast<float>(x[0]);
+      box.x1 = static_cast<float>(x[1]);
+      box.y0 = static_cast<float>(y[0]);
+      box.y1 = static_cast<float>(y[1]);
+      box.top = static_cast<float>(t->top);
+      walls_.push_back(box);
     }
     const size_t walls =
       t->walls ? shift::core::sph::AddWallMarkers(
@@ -546,6 +599,26 @@ void shift::core::force_module::SphFluid::Start() {
     solver_ = std::make_unique<shift::core::sph::CpuSolver>(settings_,
                                                             materials_, state);
   }
+  /* the terrains' surfaces as they are now, which no particle crosses */
+  height_levels_.clear();
+  for(size_t g = 0; g < height_grids_.size(); g++) {
+    const shift::core::sph::HeightGrid& grid = height_grids_[g];
+    for(uint32_t j = 0; j < grid.ny; j++) {
+      for(uint32_t i = 0; i < grid.nx; i++) {
+        const float z =
+          SurfaceLevel(*height_terrains_[g],
+                       double(grid.x0) + i * double(grid.spacing),
+                       double(grid.y0) + j * double(grid.spacing));
+        height_levels_.push_back(z);
+        height_levels_.push_back(z);
+      }
+    }
+  }
+  height_pending_.clear();
+  height_flags_.assign(height_levels_.size() / 2, 0);
+  solver_->set_time(time_);
+  solver_->SetHeightGrids(height_grids_, height_levels_);
+  solver_->SetWalls(walls_);
   SHIFT_INFO(prefix + std::to_string(initial_state_.size()) +
              " particles, " + std::to_string(terrain_markers_.size()) +
              " markers of terrains, " +
@@ -576,6 +649,7 @@ void shift::core::force_module::SphFluid::AcceptStep() {
     return;
   }
   MoveColumns(false, duration);
+  MoveHeights(t);
   std::vector<shift::core::sph::BodyPose> poses;
   if(!bodies_.empty()) {
     BodyPoses(poses);
@@ -585,7 +659,6 @@ void shift::core::force_module::SphFluid::AcceptStep() {
   const long n =
     std::max(1L, static_cast<long>(std::ceil(duration / step_ - 1e-9)));
   solver_->Steps(static_cast<float>(duration / n), n);
-  KeepAboveSoil();
   positions_read_ = false;
   /* the float substeps sum to about duration; the time is t */
   solver_->set_time(t);
@@ -633,6 +706,30 @@ void shift::core::force_module::SphFluid::FindChangedColumns() {
                                    0.0}};
         ksl_vec3_t p;
         ksl_product_dv(&pose, &local, &p);
+        /* the height grid's nodes within a spacing of the node */
+        {
+          const shift::core::sph::HeightGrid& grid =
+            height_grids_[columns.height_grid];
+          const double gh = grid.spacing;
+          const long gi0 =
+            std::max(0L, long(std::floor((p.x - h - grid.x0) / gh)));
+          const long gi1 = std::min(
+            long(grid.nx) - 1, long(std::ceil((p.x + h - grid.x0) / gh)));
+          const long gj0 =
+            std::max(0L, long(std::floor((p.y - h - grid.y0) / gh)));
+          const long gj1 = std::min(
+            long(grid.ny) - 1, long(std::ceil((p.y + h - grid.y0) / gh)));
+          for(long gj = gj0; gj <= gj1; gj++) {
+            for(long gi = gi0; gi <= gi1; gi++) {
+              const size_t node =
+                grid.offset / 2 + size_t(gj) * grid.nx + size_t(gi);
+              if(!height_flags_.empty() && !height_flags_[node]) {
+                height_flags_[node] = 1;
+                height_pending_.push_back(static_cast<uint32_t>(node));
+              }
+            }
+          }
+        }
         long i0, i1, j0, j1;
         ColumnsNear(columns, spacing_, p.x, p.y, h, i0, i1, j0, j1);
         for(long j = j0; j <= j1; j++) {
@@ -801,63 +898,8 @@ void shift::core::force_module::SphFluid::MoveColumns(bool all,
     pending_flags_[pending_offsets_[c] + column] = 1;
     pending_columns_.push_back({c, column});
   }
-  soil_dirty_ = soil_dirty_ || !ids.empty();
   if(solver_ && !ids.empty()) {
     solver_->MoveMarkers(ids, positions, raised, duration);
-    positions_read_ = false;
-  }
-}
-
-/*!
-A safety net: the soil lets no water through, so after each step the
-particles that went through all the soil's markers, deeper than the
-deepest marker of their column and the eight around it, are lifted half a
-spacing above their column's surface, their speed into it stopped. Those
-resting on it, pressed into its markers by the liquid's pressure or thrown
-into them by the flow, as over any markers, are not moved: lifting them
-would add to the liquid a momentum it does not have. Nor are those beside
-the wall of a rut, under the wall's column's markers but over the rut's. Not where a
-body presses the soil (UpdatePressed): there its markers and the risen ones
-of the soil meet as over a rigid terrain, and a particle lifted between
-them would be pushed back at once, step after step, its pressure on the
-body growing with it.
-*/
-void shift::core::force_module::SphFluid::KeepAboveSoil() {
-  if(columns_.empty() || !solver_ || !keeps_above_soil_) {
-    return;
-  }
-  if(soil_dirty_) {
-    soil_.assign(columns_.size(), {});
-    for(size_t c = 0; c < columns_.size(); c++) {
-      const SurfaceColumns& columns = columns_[c];
-      shift::core::sph::RaisedColumns& soil = soil_[c];
-      soil.origin = {columns.x[0], columns.y[0]};
-      soil.spacing = spacing_;
-      soil.nx = columns.nx;
-      soil.ny = columns.ny;
-      soil.under_only = true;
-      /* not under a body, whose markers hold the water there */
-      for(size_t column = 0; column < columns.count.size(); column++) {
-        if(columns.count[column] > 0 && std::isfinite(columns.z[column]) &&
-           columns.lift[column] == 0.f) {
-          soil.columns.push_back(long(column));
-          soil.surface.push_back(columns.z[column]);
-          soil.bottom.push_back(
-            columns.z[column] +
-            (float(columns.count[column]) - 0.5f) * float(spacing_));
-        }
-      }
-    }
-    soil_dirty_ = false;
-  }
-  const size_t lifted = solver_->LiftParticles(soil_);
-  if(lifted > 0) {
-    if(soil_lifts_ == 0) {
-      SHIFT_INFO("SPH fluid " + get_name() + ": " + std::to_string(lifted) +
-                 " particles lifted out of the soil at t = " +
-                 std::to_string(time_) + " s (get_soil_lifts)");
-    }
-    soil_lifts_ += lifted;
     positions_read_ = false;
   }
 }
@@ -920,14 +962,13 @@ void shift::core::force_module::SphFluid::UpdateOutputs(double, const double*) {
     center_z_ = moment[2] / mass;
   }
   lost_output_ = double(lost_particles_);
-  soil_lifts_output_ = double(soil_lifts_);
+  below_output_ = double(particles_below_);
 }
 
 void shift::core::force_module::SphFluid::Restart() {
   solver_.reset();
   positions_read_ = false;
   lost_particles_ = 0;
-  soil_lifts_ = 0;
   device_ptr_.reset();
   started_ = false;
   time_ = last_time_ = 0.0;
@@ -970,6 +1011,71 @@ shift::core::force_module::SphFluid::get_positions() {
       }
       lost_particles_ = lost;
     }
+    /* the check of the sweep: none below a terrain's surface, beyond the
+    rounding of floats */
+    const std::vector<shift::core::sph::HeightGrid>& grids =
+      solver_->get_height_grids();
+    const float alpha = solver_->HeightBlend(solver_->get_time());
+    size_t below = 0;
+    for(size_t k = 0; k < positions_.size(); k++) {
+      if(positions_.kind[k] & shift::core::sph::State::kMarker) {
+        continue;
+      }
+      const std::array<float, 4>& p = positions_.position[k];
+      for(const shift::core::sph::HeightGrid& grid : grids) {
+        float z, z_x, z_y, z_a;
+        if(shift::core::sph::HeightAt(grid,
+                                      solver_->get_height_levels().data(),
+                                      p[0], p[1], alpha, z, z_x, z_y, z_a) &&
+           p[2] > z + 1e-6f * (1.0f + std::fabs(z))) {
+          below++;
+          break;
+        }
+      }
+    }
+    particles_below_ = below;
   }
   return positions_;
+}
+
+float shift::core::force_module::SphFluid::SurfaceLevel(
+  const shift::core::terrain::Base& terrain, double x, double y) {
+  const ksl_vec3_t point = {{x, y, 0.0}};
+  ksl_vec3_t surface, normal;
+  if(!terrain.Query(point, surface, normal) || !std::isfinite(surface.z)) {
+    /* none: far below, so no particle meets it */
+    return 1e30f;
+  }
+  return static_cast<float>(surface.z);
+}
+
+void shift::core::force_module::SphFluid::MoveHeights(double t) {
+  if(!solver_) {
+    return;
+  }
+  std::vector<uint32_t> nodes;
+  std::vector<float> levels;
+  for(uint32_t node : height_pending_) {
+    height_flags_[node] = 0;
+    /* the grid of the node */
+    size_t g = 0;
+    while(g + 1 < height_grids_.size() &&
+          node >= height_grids_[g + 1].offset / 2) {
+      g++;
+    }
+    const shift::core::sph::HeightGrid& grid = height_grids_[g];
+    const uint32_t local = node - grid.offset / 2;
+    const uint32_t i = local % grid.nx, j = local / grid.nx;
+    const float z = SurfaceLevel(*height_terrains_[g],
+                                 double(grid.x0) + i * double(grid.spacing),
+                                 double(grid.y0) + j * double(grid.spacing));
+    if(z != height_levels_[2 * size_t(node) + 1]) {
+      height_levels_[2 * size_t(node)] = height_levels_[2 * size_t(node) + 1];
+      height_levels_[2 * size_t(node) + 1] = z;
+      nodes.push_back(node);
+      levels.push_back(z);
+    }
+  }
+  height_pending_.clear();
+  solver_->MoveHeights(nodes, levels, last_time_, t);
 }

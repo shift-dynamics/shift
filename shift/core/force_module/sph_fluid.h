@@ -289,18 +289,11 @@ public:
   size_t get_lost_particles() const {
     return lost_particles_;
   }
-  /*! \brief the particles KeepAboveSoil lifted out of the soil, summed over
-   * the steps since the start: those the soil's markers did not hold */
-  size_t get_soil_lifts() const {
-    return soil_lifts_;
-  }
-  /*! \brief whether the particles that went under an SCM terrain's
-   * markers are lifted out after each step (KeepAboveSoil); false by
-   * default: the markers hold the liquid, and a particle lifted out of the
-   * soil where water went in falls back in with that water, to be lifted
-   * again step after step */
-  void set_keeps_above_soil(bool keeps) {
-    keeps_above_soil_ = keeps;
+  /*! \brief the particles below the surface of a terrain's height grid
+   * (sph::Sweep), at the last reading of the positions: 0, unless the
+   * sweep failed; a check */
+  size_t get_particles_below_terrain() const {
+    return particles_below_;
   }
 
   /*! \brief the fixed markers under the terrains' surfaces */
@@ -389,9 +382,6 @@ private:
    * once, if all. The columns still short of their places after it stay
    * pending */
   void MoveColumns(bool all, double duration);
-  /*! \brief lift the particles that went under the surface of a column
-   * of columns_ out again (sph::Solver::LiftParticles, under_only) */
-  void KeepAboveSoil();
 
   /*! \brief the columns of markers of a terrain of terrain over which SCM
    * terrains lie (sph::AddSurfaceMarkers' columns), whose markers follow
@@ -416,7 +406,17 @@ private:
     std::vector<const shift::core::terrain::Scm*> scms;
     std::vector<long> revisions; //!< of the scms, as last followed
     double tracking_time = 0.0; //!< soil_tracking_time of its terrain
+    /*! the index of its terrain's height grid in height_grids_ */
+    size_t height_grid = 0;
   };
+  /*! \brief the level of the surface of terrain at the inertial x, y, z
+   * down; a far level where it has none */
+  static float SurfaceLevel(const shift::core::terrain::Base& terrain,
+                            double x, double y);
+  /*! \brief the levels of the pending nodes of the height grids, as the
+   * terrains have them now, to the solver: those that changed move to
+   * them over the step from last_time_ to t */
+  void MoveHeights(double t);
 
   std::string device_ = "gpu";
   double spacing_ = 0.01;
@@ -441,19 +441,24 @@ private:
   std::array<float, 5> domain_ = {0.f, 0.f, 0.f, 0.f, 0.f}; //!< get_domain
   bool has_domain_ = false;
   size_t lost_particles_ = 0; //!< get_lost_particles
-  size_t soil_lifts_ = 0;     //!< get_soil_lifts
-  bool keeps_above_soil_ = false;
-  /* the outputs of get_lost_particles and get_soil_lifts */
-  double lost_output_ = 0.0, soil_lifts_output_ = 0.0;
+  size_t particles_below_ = 0; //!< get_particles_below_terrain
+  double below_output_ = 0.0;
+  /* the height grids of the terrains (sph::HeightGrid), one per terrain
+  entry, the terrain of each, the levels of their nodes as last sent, and
+  the nodes whose levels may have changed since */
+  std::vector<shift::core::sph::HeightGrid> height_grids_;
+  std::vector<const shift::core::terrain::Base*> height_terrains_;
+  std::vector<float> height_levels_;
+  std::vector<uint32_t> height_pending_;
+  /*! the walls of the terrain entries with walls (sph::WallStop) */
+  std::vector<shift::core::sph::WallBox> walls_;
+  std::vector<uint8_t> height_flags_;
+  double lost_output_ = 0.0; //!< the output of get_lost_particles
   std::vector<SurfaceColumns> columns_;
   /*! the columns waiting to be moved: (index in columns_, column) */
   std::vector<std::array<size_t, 2>> pending_columns_;
   std::vector<uint8_t> pending_flags_; //!< per column of each, pending
   std::vector<size_t> pending_offsets_; //!< of each in pending_flags_
-  /*! the columns of each of columns_ that have markers, at their surfaces
-   * (KeepAboveSoil), made again when soil_dirty_ */
-  std::vector<shift::core::sph::RaisedColumns> soil_;
-  bool soil_dirty_ = true;
   bool bounded_ = false; //!< whether Bound has run since Connect
   std::vector<std::vector<double>> absorption_;
   /* the device outlives the solver on it, which is destroyed first */

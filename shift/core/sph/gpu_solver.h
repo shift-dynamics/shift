@@ -54,6 +54,12 @@ public:
   void ClearImpulses() override;
   void GetImpulses(std::vector<std::array<double, 6>>& impulses) override;
 
+protected:
+  void UploadHeights(const std::vector<uint32_t>& nodes) override;
+  void UploadWalls() override;
+
+public:
+
 private:
   /* the arrays of the particles and markers */
   struct Arrays {
@@ -107,6 +113,12 @@ private:
   for none, as last sent */
   std::unique_ptr<gpu::Buffer> soil_lattice_;
   std::vector<float> soil_lattice_host_;
+  /* the height grids (Sweep): their headers, the levels of their nodes,
+  and the list of the changed ones that sph_height_scatter.comp writes */
+  std::unique_ptr<gpu::Kernel> sweep_, height_scatter_;
+  std::unique_ptr<gpu::Buffer> height_grids_buffer_, height_levels_buffer_,
+    height_changes_, walls_buffer_;
+  size_t height_levels_capacity_ = 0, height_changes_capacity_ = 0;
 };
 
 } // namespace sph

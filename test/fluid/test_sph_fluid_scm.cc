@@ -118,9 +118,6 @@ protected:
 
   /* the shallowest marker of each column over the box, by its centre in
   spacings */
-  /* the plate pressed into the soil under the water for 0.1 s, the
-  particles under the soil afterward checked, with KeepAboveSoil or not */
-  static void Squeeze(bool keeps);
 
   static std::map<std::pair<int, int>, float> Tops(
     const std::vector<std::array<float, 3>>& markers) {
@@ -221,21 +218,12 @@ TEST_F(SphFluidScmTest, MarkersFollowTheRut) {
 between it and the soil as it presses its rut is squeezed against the
 soil's markers, risen under it to meet the plate's (SphFluid::UpdatePressed),
 and none of it goes through them, under the soil, nor out of the liquid's
-domain (get_lost_particles); the markers hold it alone, without lifting it
-out (SphFluid::KeepAboveSoil), and with the lifting none is lifted */
+domain (get_lost_particles), nor below the surface (sph::Sweep) */
 TEST_F(SphFluidScmTest, SqueezedWaterStaysOutOfTheSoil) {
-  for(bool keeps : {false, true}) {
-    SCOPED_TRACE(keeps ? "lifted" : "markers alone");
-    Squeeze(keeps);
-  }
-}
-
-void SphFluidScmTest::Squeeze(bool keeps) {
   shift::core::Context context;
   Load(context, 0.1, true);
   shift::core::force_module::SphFluid* water = GetWater(context);
   ASSERT_NE(water, nullptr);
-  water->set_keeps_above_soil(keeps);
   auto* scm =
     dynamic_cast<shift::core::terrain::Scm*>(context.get_active_terrain()[0]);
   ASSERT_NE(scm, nullptr);
@@ -271,7 +259,7 @@ void SphFluidScmTest::Squeeze(bool keeps) {
   EXPECT_EQ(out, 0u);
   (void)water->get_positions();
   EXPECT_EQ(water->get_lost_particles(), 0u);
-  EXPECT_EQ(water->get_soil_lifts(), 0u);
+  EXPECT_EQ(water->get_particles_below_terrain(), 0u);
 }
 
 /* the GPU moves the fixed markers and lifts the particles out of raised
@@ -962,6 +950,326 @@ TEST_F(SphFluidScmTest, LogsTheParticlesByIdAndTheMovedMarkers) {
   }
   EXPECT_EQ(compared, markers.size());
   std::remove(h5.c_str());
+}
+
+/* particles fired at 10 m/s into a height grid, on its own or rising
+and sinking under them, with a solver of a GPU device if there is one: no
+substep leaves a particle below the surface, beyond the rounding of floats,
+and a particle on the surface moves no faster into it than the surface
+itself. On the grid at rest none gains energy */
+static void FireIntoHeights(shift::core::sph::Solver& solver,
+                            const shift::core::sph::HeightGrid& grid,
+                            bool moving, const char* name) {
+  const float dt = 2e-3f; // 2 cm a substep at 10 m/s, a cell
+  const float g = 9.81f;
+  std::vector<float> start_energy;
+  {
+    shift::core::sph::State state;
+    solver.GetState(state);
+    for(size_t k = 0; k < state.size(); k++) {
+      const auto& v = state.velocity[k];
+      start_energy.push_back(
+        0.5f * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) -
+        g * state.position[k][2]);
+    }
+  }
+  std::vector<uint32_t> nodes;
+  for(uint32_t j = 0; j < grid.ny; j++) {
+    for(uint32_t i = 0; i < grid.nx; i++) {
+      /* the band of |x| < 0.5 m */
+      if(std::fabs(grid.x0 + float(i) * grid.spacing) < 0.5f) {
+        nodes.push_back(j * grid.nx + i);
+      }
+    }
+  }
+  float worst_gap = 0.0f, worst_into = 0.0f;
+  size_t contacts = 0;
+  for(int step = 0; step < 150; step++) {
+    const double t = solver.get_time();
+    if(moving && step % 5 == 0) {
+      /* the middle band up 2 cm, then down, over 5 substeps */
+      std::vector<float> levels;
+      const float rise = (step / 5) % 2 == 0 ? -0.02f : 0.02f;
+      for(uint32_t n : nodes) {
+        levels.push_back(solver.get_height_levels()[2 * n + 1] + rise);
+      }
+      solver.MoveHeights(nodes, levels, t, t + 5.0 * dt);
+    }
+    solver.Step(dt);
+    shift::core::sph::State state;
+    solver.GetState(state);
+    const float alpha = solver.HeightBlend(solver.get_time());
+    const float rate =
+      moving ? (solver.HeightBlend(t + dt) - solver.HeightBlend(t)) / dt
+             : 0.0f;
+    for(size_t k = 0; k < state.size(); k++) {
+      const auto& p = state.position[k];
+      const auto& v = state.velocity[k];
+      float z, z_x, z_y, z_a;
+      if(!shift::core::sph::HeightAt(grid, solver.get_height_levels().data(),
+                                     p[0], p[1], alpha, z, z_x, z_y, z_a)) {
+        continue;
+      }
+      /* z down: the liquid at z <= z_surface */
+      worst_gap = std::max(worst_gap, p[2] - z);
+      /* on the surface, to the rounding of floats: one above it, sliding
+      over a ridge along the tangent of an earlier contact, may still
+      approach it, to be stopped in the next substep */
+      if(z - p[2] < 1e-7f) {
+        contacts++;
+        const float norm = std::sqrt(z_x * z_x + z_y * z_y + 1.0f);
+        const float into = -(v[0] * z_x + v[1] * z_y -
+                             (v[2] - z_a * rate)) / norm;
+        worst_into = std::max(worst_into, into);
+      }
+    }
+  }
+  std::printf("%s: deepest below the surface %g m, fastest into it %g m/s, "
+              "%zu contacts\n", name, worst_gap, worst_into, contacts);
+  /* the rounding of floats at the levels here, a few ulps of 1.5e-8: the
+  two solvers round the grid's coordinates alike */
+  EXPECT_LE(worst_gap, 1e-7f) << name;
+  EXPECT_LE(worst_into, 1e-3f) << name;
+  EXPECT_GT(contacts, 0u) << name;
+  if(!moving) {
+    shift::core::sph::State state;
+    solver.GetState(state);
+    for(size_t k = 0; k < state.size(); k++) {
+      const auto& v = state.velocity[k];
+      const float energy =
+        0.5f * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) -
+        g * state.position[k][2];
+      EXPECT_LE(energy, start_energy[k] + 1e-3f) << name << " particle " << k;
+    }
+  }
+}
+
+TEST_F(SphFluidScmTest, FiredParticlesStayAboveTheHeights) {
+  shift::core::sph::Material water;
+  water.fluid = true;
+  water.density = 1000.0f;
+  water.viscosity = 0.0f;
+  shift::core::sph::Settings settings;
+  settings.spacing = 0.01f;
+  settings.sound_speed = 10.0f;
+  settings.artificial_viscosity = 0.0f;
+  /* ridges and hollows, 2 m square at 2 cm; or reaching 12 m back, so that
+  the particles are some 600 cells into it, where a float's rounding of
+  the grid's coordinates is greatest */
+  for(const bool wide : {false, true}) {
+  shift::core::sph::HeightGrid grid;
+  grid.x0 = wide ? -12.0f : -1.0f;
+  grid.y0 = -1.0f;
+  grid.spacing = 0.02f;
+  grid.nx = wide ? 651 : 101;
+  grid.ny = 101;
+  std::vector<float> levels;
+  for(uint32_t j = 0; j < grid.ny; j++) {
+    for(uint32_t i = 0; i < grid.nx; i++) {
+      const float x = grid.x0 + i * grid.spacing;
+      const float y = grid.y0 + j * grid.spacing;
+      const float z = 0.05f * std::sin(x / 0.07f) * std::cos(y / 0.11f);
+      levels.push_back(z);
+      levels.push_back(z);
+    }
+  }
+  /* eight particles, far apart, 0.2 m over it, at 10 m/s down and across */
+  shift::core::sph::State state;
+  for(int k = 0; k < 8; k++) {
+    const float a = 0.785398f * k;
+    state.AddParticle({0.3f * std::cos(a), 0.3f * std::sin(a), -0.2f}, 0,
+                      water, settings.spacing);
+    state.velocity.back() = {4.0f * std::cos(a + 1.0f),
+                             4.0f * std::sin(a + 1.0f), 9.165f, 0.0f};
+  }
+  for(int moving = 0; moving < 2; moving++) {
+    const std::string cpu_name = std::string(wide ? "wide, " : "") +
+                                 (moving ? "cpu, moving" : "cpu");
+    const std::string gpu_name = std::string(wide ? "wide, " : "") +
+                                 (moving ? "gpu, moving" : "gpu");
+    {
+      shift::core::sph::CpuSolver cpu(settings, {water}, state);
+      cpu.SetHeightGrids({grid}, levels);
+      FireIntoHeights(cpu, cpu.get_height_grids()[0], moving,
+                      cpu_name.c_str());
+    }
+    if(!shift::core::gpu::Device::is_built()) {
+      continue;
+    }
+    std::unique_ptr<shift::core::gpu::Device> device;
+    try {
+      device = std::make_unique<shift::core::gpu::Device>();
+    } catch(const shift::core::Exception& e) {
+      if(shift::test::Options::is_gpu_required()) {
+        ADD_FAILURE() << e.what();
+      }
+      continue;
+    }
+    shift::core::sph::GpuSolver gpu(*device, settings, {water}, state);
+    gpu.SetHeightGrids({grid}, levels);
+    FireIntoHeights(gpu, gpu.get_height_grids()[0], moving,
+                    gpu_name.c_str());
+  }
+  }
+}
+
+/* a wheel, 0.25 m in radius, 0.2 m wide and 60 kg on its hanger, driven at
+1 m/s through an SCM bed of wet clay under 0.3 m of water in a box with
+walls: rolling at the spin of no slip, its height held, or digging in at 30 %
+slip, free to sink; logged every millisecond, about each substep */
+static std::string WheelModel(const std::string& device, double span,
+                              double spin, bool hold,
+                              const std::string& log) {
+  const double sink = -0.25;
+  const std::string inertia =
+    R"("Ixx": 1, "Iyy": 1, "Izz": 1, "Ixy": 0, "Iyz": 0, "Izx": 0)";
+  std::ostringstream m;
+  m << R"({
+  "model_parameters": {
+    "version": "0.2",
+    "units": {"angle": "radians", "length": "meters",
+              "mass": "kilograms", "time": "seconds"},
+    "gravity": [0.0, 0.0, 9.81],
+    "solvers": [{"type": "rnca"}],
+    "integrators": [{"type": "ode113", "time_span": )"
+    << span << R"(, "time_step": 0.001, "hmax": 0.002}],
+    "loggers": [{"type": "hdf5", "logfile": ")"
+    << log << R"(",
+                 "timestamp_logfile": false}]
+  },
+  "terrain": [{"type": "scm", "name": "soil", "x": [0, 1.6],
+               "y": [-0.3, 0.3], "spacing": 0.02, "damping": 0.1,
+               "soil": {"name": "clayey_soil_wet"},
+               "bulldozing": {"enable": true}}],
+  "assemblies": [{"name": "a",
+    "bodies": [
+      {"name": "carriage", "center_of_mass": [0, 0, 0],
+       "inertia": {"mass": 100.0, )"
+    << inertia << R"(}},
+      {"name": "hanger", "center_of_mass": [0, 0, 0],
+       "inertia": {"mass": 50.0, )"
+    << inertia << R"(}},
+      {"name": "wheel", "center_of_mass": [0, 0, 0],
+       "inertia": {"mass": 10.0, "Ixx": 0.2, "Iyy": 0.3, "Izz": 0.2,
+                   "Ixy": 0, "Iyz": 0, "Izx": 0},
+       "collision_geometry": [{"name": "tire", "type": "cylinder",
+         "radius": 0.25, "half_length": 0.1, "contact": false,
+         "pose": {"R": [[1, 0, 0], [0, 0, 1], [0, -1, 0]]}}]}],
+    "joints": [
+      {"name": "slide", "type": "prismatic",
+       "parent": [["fixed"], "origin"], "child": [["carriage"], "origin"],
+       "axis": [1, 0, 0], "initial_displacement": 0.35,
+       "initial_velocity": 1.0},
+      {"name": "sink", "type": "prismatic",
+       "parent": [["carriage"], "origin"], "child": [["hanger"], "origin"],
+       "axis": [0, 0, 1], "initial_displacement": )"
+    << sink << R"(, "initial_velocity": 0.0},
+      {"name": "spin", "type": "revolute",
+       "parent": [["hanger"], "origin"], "child": [["wheel"], "origin"],
+       "axis": [0, 1, 0], "initial_velocity": )"
+    << spin << R"(}],
+    "sensors": [
+      {"type": "joint", "name": "carriage_speed", "joint": "slide",
+       "quantity": "velocity"},
+      {"type": "joint", "name": "wheel_speed", "joint": "spin",
+       "quantity": "velocity"},
+      {"type": "joint", "name": "sinkage", "joint": "sink",
+       "quantity": "position"}],
+    "controllers": [
+      {"type": "pid", "name": "carriage_drive", "kp": 20000.0, "ki": 0.0,
+       "kd": 0.0, "target": 1.0, "sensor": "carriage_speed",
+       "joint": "slide"},
+      {"type": "pid", "name": "wheel_drive", "kp": 500.0, "ki": 0.0,
+       "kd": 0.0, "target": )"
+    << spin << R"(, "sensor": "wheel_speed", "joint": "spin"})";
+  if(hold) {
+    m << R"(,
+      {"type": "pid", "name": "hold", "kp": 2.0e6, "ki": 0.0, "kd": 2.0e4,
+       "target": )"
+      << sink << R"(, "sensor": "sinkage", "joint": "sink"})";
+  }
+  m << R"(],
+    "force_modules": [
+      {"type": "soil_contact", "name": "soil", "bodies": ["wheel"]},
+      {"type": "sph_fluid", "name": "water", "device": ")"
+    << device << R"(",
+       "spacing": 0.03, "sound_speed": 15,
+       "materials": [{"name": "water", "density": 1000,
+                      "viscosity": 0.001}],
+       "fill": [{"material": "water", "min": [0, -0.3, -0.3],
+                 "max": [1.6, 0.3, 0]}],
+       "bodies": [{"body": "wheel", "geometry": ["tire"]}],
+       "terrain": [{"terrain": "soil", "x": [0, 1.6], "y": [-0.3, 0.3],
+                    "top": -1.0, "walls": true}]}]
+  }]
+})";
+  return m.str();
+}
+
+/* the wheel through the water and the soil leaves no particle below the
+soil's surface (get_particles_below_terrain, at each output) and none out of
+the liquid's domain, on the CPU and the GPU: the markers alone let hundreds
+through in the rut behind it */
+TEST_F(SphFluidScmTest, WheelLeavesNoWaterUnderTheSoil) {
+  for(const bool digging : {false, true}) {
+    for(const char* device : {"cpu", "gpu"}) {
+      if(std::string(device) == "gpu" &&
+         !shift::core::gpu::Device::is_built()) {
+        continue;
+      }
+      SCOPED_TRACE(std::string(digging ? "digging, " : "rolling, ") +
+                   device);
+      const std::string path = testing::TempDir() + "/wheel_in_water.json";
+      const std::string log = testing::TempDir() + "/wheel_in_water.h5";
+      {
+        std::ofstream file(path);
+        /* no slip at -v / R; 30 % slip at -v / (0.7 R) */
+        file << WheelModel(device, 0.3, digging ? -5.71 : -4.0, !digging,
+                           log);
+      }
+      shift::core::Context context;
+      try {
+        context.LoadJSON(path);
+      } catch(const shift::core::Exception& e) {
+        if(std::string(device) == "gpu" &&
+           !shift::test::Options::is_gpu_required()) {
+          continue;
+        }
+        throw;
+      }
+      shift::core::force_module::SphFluid* water = GetWater(context);
+      ASSERT_NE(water, nullptr);
+      context.Simulate();
+      (void)water->get_positions();
+      EXPECT_EQ(water->get_lost_particles(), 0u);
+      EXPECT_EQ(water->get_particles_below_terrain(), 0u);
+      double below = 0.0, lost = 0.0;
+      size_t rows = 0;
+      {
+        H5::H5File file(log, H5F_ACC_RDONLY);
+        for(const char* name : {"particles_below_terrain", "lost_particles"}) {
+          H5::DataSet set =
+            file.openDataSet(std::string("force_modules/a__water/") + name);
+          std::vector<double> values(
+            set.getSpace().getSimpleExtentNpoints());
+          set.read(values.data(), H5::PredType::NATIVE_DOUBLE);
+          rows = values.size();
+          for(double v : values) {
+            (name[0] == 'p' ? below : lost) =
+              std::max(name[0] == 'p' ? below : lost, v);
+          }
+        }
+      }
+      std::printf("wheel %s on the %s: %zu rows, at most %g below the "
+                  "soil, %g lost\n",
+                  digging ? "digging" : "rolling", device, rows, below, lost);
+      EXPECT_GT(rows, 200u);
+      EXPECT_EQ(below, 0.0);
+      EXPECT_EQ(lost, 0.0);
+      std::remove(path.c_str());
+      std::remove(log.c_str());
+    }
+  }
 }
 
 } // namespace test

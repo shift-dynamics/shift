@@ -647,5 +647,9 @@ void shift::core::sph::CpuSolver::Step(float dt) {
   Markers();
   Rates(dt);
   Momentum(dt);
+  /* no particle crosses the terrains' surfaces: Momentum moved particle i
+  of sorted_ to i of state_ */
+  SweepAll(time_, dt, sorted_.position, state_.position, state_.velocity,
+           state_.kind);
   time_ += dt;
 }

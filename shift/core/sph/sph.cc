@@ -590,3 +590,379 @@ uint32_t CellHash(const std::array<int32_t, 3>& c,
 } // namespace sph
 } // namespace core
 } // namespace shift
+
+/* the level of the surface of a grid's cell (i, j) at grid coordinates u, v
+(those of x, y in spacings from node (0, 0)), at the blend alpha, bilinear in
+the cell even beyond its sides */
+static float CellLevel(const shift::core::sph::HeightGrid& grid,
+                       const float* levels, uint32_t i, uint32_t j, float u,
+                       float v, float alpha) {
+  const float s = u - float(i), t = v - float(j);
+  const float* n00 = levels + grid.offset + 2 * (size_t(j) * grid.nx + i);
+  const float* n10 = n00 + 2;
+  const float* n01 = n00 + 2 * size_t(grid.nx);
+  const float* n11 = n01 + 2;
+  float z[2];
+  for(int e = 0; e < 2; e++) {
+    z[e] = (n00[e] * (1.0f - s) + n10[e] * s) * (1.0f - t) +
+           (n01[e] * (1.0f - s) + n11[e] * s) * t;
+  }
+  return z[0] + alpha * (z[1] - z[0]);
+}
+
+/* the cell of a grid a point at grid coordinates u, v is in; false off the
+grid */
+static bool GridCell(const shift::core::sph::HeightGrid& grid, float u,
+                     float v, uint32_t& i, uint32_t& j) {
+  if(grid.nx < 2 || grid.ny < 2 ||
+     !(u >= 0.0f && v >= 0.0f && u <= float(grid.nx - 1) &&
+       v <= float(grid.ny - 1))) {
+    return false;
+  }
+  i = std::min(static_cast<uint32_t>(u), grid.nx - 2);
+  j = std::min(static_cast<uint32_t>(v), grid.ny - 2);
+  return true;
+}
+
+bool shift::core::sph::HeightAt(const HeightGrid& grid, const float* levels,
+                                float x, float y, float alpha, float& z,
+                                float& z_x, float& z_y, float& z_alpha) {
+  const float u = (x - grid.x0) * grid.inverse;
+  const float v = (y - grid.y0) * grid.inverse;
+  uint32_t i, j;
+  if(!GridCell(grid, u, v, i, j)) {
+    return false;
+  }
+  const float s = u - float(i), t = v - float(j);
+  const float* n00 = levels + grid.offset + 2 * (size_t(j) * grid.nx + i);
+  const float* n10 = n00 + 2;
+  const float* n01 = n00 + 2 * size_t(grid.nx);
+  const float* n11 = n01 + 2;
+  float l[2], lx[2], ly[2];
+  for(int e = 0; e < 2; e++) {
+    l[e] = (n00[e] * (1.0f - s) + n10[e] * s) * (1.0f - t) +
+           (n01[e] * (1.0f - s) + n11[e] * s) * t;
+    lx[e] = ((n10[e] - n00[e]) * (1.0f - t) + (n11[e] - n01[e]) * t) *
+            grid.inverse;
+    ly[e] = ((n01[e] - n00[e]) * (1.0f - s) + (n11[e] - n10[e]) * s) *
+            grid.inverse;
+  }
+  z = l[0] + alpha * (l[1] - l[0]);
+  z_x = lx[0] + alpha * (lx[1] - lx[0]);
+  z_y = ly[0] + alpha * (ly[1] - ly[0]);
+  z_alpha = l[1] - l[0];
+  return true;
+}
+
+/* the cubic c[0] + c[1] s + c[2] s^2 + c[3] s^3 */
+static float Cubic(const float c[4], float s) {
+  return c[0] + s * (c[1] + s * (c[2] + s * c[3]));
+}
+
+/* the first fraction tau of the way from p0 to p1, while the blend goes
+from alpha0 to alpha1, at which the point meets the surface of a grid: the
+gap g(tau) = z_surface - z (z down, the liquid where g >= 0) turns negative;
+-1 if it does not. In each cell the way crosses, g is a cubic in tau
+(bilinear along a line, blended linearly in time): fitted through four of
+its values, cut where it turns, and bisected in the first part whose ends
+change sign. The fraction returned is on the liquid's side of the root */
+static float FirstCrossing(const shift::core::sph::HeightGrid& grid,
+                           const float* levels, const float p0[3],
+                           const float p1[3], float alpha0, float alpha1) {
+  const float u0 = (p0[0] - grid.x0) * grid.inverse;
+  const float v0 = (p0[1] - grid.y0) * grid.inverse;
+  const float du = (p1[0] - p0[0]) * grid.inverse;
+  const float dv = (p1[1] - p0[1]) * grid.inverse;
+  /* where the way crosses the grid's lines, as fractions of it */
+  float cuts[20];
+  int n = 0;
+  cuts[n++] = 0.0f;
+  const float d[2] = {du, dv}, o[2] = {u0, v0};
+  for(int a = 0; a < 2; a++) {
+    if(d[a] == 0.0f) {
+      continue;
+    }
+    const float lo = std::min(o[a], o[a] + d[a]);
+    const float hi = std::max(o[a], o[a] + d[a]);
+    for(float k = std::floor(lo) + 1.0f; k < hi && n < 18; k += 1.0f) {
+      cuts[n++] = (k - o[a]) / d[a];
+    }
+  }
+  cuts[n++] = 1.0f;
+  std::sort(cuts, cuts + n);
+  for(int piece = 0; piece + 1 < n; piece++) {
+    const float ta = cuts[piece], tb = cuts[piece + 1];
+    if(!(tb > ta)) {
+      continue;
+    }
+    const float tm = 0.5f * (ta + tb);
+    uint32_t i, j;
+    if(!GridCell(grid, u0 + tm * du, v0 + tm * dv, i, j)) {
+      continue;
+    }
+    float g[4];
+    for(int k = 0; k < 4; k++) {
+      const float tau = k == 3 ? tb : ta + (tb - ta) * float(k) / 3.0f;
+      const float alpha = alpha0 + tau * (alpha1 - alpha0);
+      const float z = p0[2] + tau * (p1[2] - p0[2]);
+      g[k] = CellLevel(grid, levels, i, j, u0 + tau * du, v0 + tau * dv,
+                       alpha) -
+             z;
+    }
+    if(g[0] < 0.0f) {
+      return ta;
+    }
+    /* the cubic in s = (tau - ta) / (tb - ta), from its forward
+    differences at s = 0, 1/3, 2/3, 1 */
+    const float d1 = g[1] - g[0];
+    const float d2 = g[2] - 2.0f * g[1] + g[0];
+    const float d3 = g[3] - 3.0f * g[2] + 3.0f * g[1] - g[0];
+    const float c[4] = {g[0], 3.0f * d1 - 1.5f * d2 + d3,
+                        4.5f * d2 - 4.5f * d3, 4.5f * d3};
+    /* where it turns: 3 c3 s^2 + 2 c2 s + c1 = 0 */
+    float split[4];
+    int m = 0;
+    split[m++] = 0.0f;
+    const float qa = 3.0f * c[3], qb = 2.0f * c[2], qc = c[1];
+    if(std::fabs(qa) > 1e-12f) {
+      const float disc = qb * qb - 4.0f * qa * qc;
+      if(disc >= 0.0f) {
+        const float r = std::sqrt(disc);
+        float s1 = (-qb - r) / (2.0f * qa), s2 = (-qb + r) / (2.0f * qa);
+        if(s1 > s2) {
+          std::swap(s1, s2);
+        }
+        if(s1 > 0.0f && s1 < 1.0f) {
+          split[m++] = s1;
+        }
+        if(s2 > 0.0f && s2 < 1.0f) {
+          split[m++] = s2;
+        }
+      }
+    } else if(std::fabs(qb) > 1e-12f) {
+      const float s1 = -qc / qb;
+      if(s1 > 0.0f && s1 < 1.0f) {
+        split[m++] = s1;
+      }
+    }
+    split[m++] = 1.0f;
+    for(int k = 0; k + 1 < m; k++) {
+      float lo = split[k], hi = split[k + 1];
+      if(!(Cubic(c, lo) >= 0.0f && Cubic(c, hi) < 0.0f)) {
+        continue;
+      }
+      for(int it = 0; it < 32; it++) {
+        const float mid = 0.5f * (lo + hi);
+        if(Cubic(c, mid) >= 0.0f) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      return ta + lo * (tb - ta);
+    }
+  }
+  return -1.0f;
+}
+
+/* the velocity v of a particle on the surface, its part into the surface
+relative to the surface's own (z_t, along z) removed, the rest kept */
+static void StopIntoSurface(float z_x, float z_y, float z_t,
+                            std::array<float, 4>& v) {
+  /* the normal out of the surface, into the liquid (z down) */
+  const float norm = std::sqrt(z_x * z_x + z_y * z_y + 1.0f);
+  const float n[3] = {z_x / norm, z_y / norm, -1.0f / norm};
+  const float into = v[0] * n[0] + v[1] * n[1] + (v[2] - z_t) * n[2];
+  if(into < 0.0f) {
+    for(int k = 0; k < 3; k++) {
+      v[k] -= into * n[k];
+    }
+  }
+}
+
+bool shift::core::sph::Sweep(const HeightGrid& grid, const float* levels,
+                             float alpha0, float alpha1, float dt,
+                             const std::array<float, 4>& start,
+                             std::array<float, 4>& end,
+                             std::array<float, 4>& v) {
+  /* the surface's rate of rise, dz/dt = dz/dalpha dalpha/dt */
+  const float rate = dt > 0.0f ? (alpha1 - alpha0) / dt : 0.0f;
+  float p0[3] = {start[0], start[1], start[2]};
+  float p1[3] = {end[0], end[1], end[2]};
+  float a0 = alpha0;
+  float left = 1.0f; // of the substep, from p0
+  bool met = false;
+  float z, z_x, z_y, z_a;
+  for(int leg = 0; leg < 4; leg++) {
+    const float tau = FirstCrossing(grid, levels, p0, p1, a0, alpha1);
+    if(tau < 0.0f) {
+      break;
+    }
+    met = true;
+    float x[3];
+    for(int k = 0; k < 3; k++) {
+      x[k] = p0[k] + tau * (p1[k] - p0[k]);
+    }
+    const float alpha = a0 + tau * (alpha1 - a0);
+    if(!HeightAt(grid, levels, x[0], x[1], alpha, z, z_x, z_y, z_a)) {
+      break;
+    }
+    x[2] = std::min(x[2], z);
+    StopIntoSurface(z_x, z_y, z_a * rate, v);
+    left *= 1.0f - tau;
+    for(int k = 0; k < 3; k++) {
+      p0[k] = x[k];
+      /* the rest of the substep with the velocity left, but for the last
+      leg, which stops there */
+      p1[k] = leg < 3 ? x[k] + left * dt * v[k] : x[k];
+    }
+    a0 = alpha;
+  }
+  /* on or above the surface at the substep's end, carried by it where it
+  rose past */
+  if(HeightAt(grid, levels, p1[0], p1[1], alpha1, z, z_x, z_y, z_a) &&
+     p1[2] > z) {
+    p1[2] = z;
+    StopIntoSurface(z_x, z_y, z_a * rate, v);
+    met = true;
+  }
+  end[0] = p1[0];
+  end[1] = p1[1];
+  end[2] = p1[2];
+  return met;
+}
+
+bool shift::core::sph::WallStop(const WallBox& box,
+                                const std::array<float, 4>& start,
+                                std::array<float, 4>& end,
+                                std::array<float, 4>& v) {
+  if(!(end[2] > box.top)) {
+    return false;
+  }
+  bool met = false;
+  const float lo[2] = {box.x0, box.y0}, hi[2] = {box.x1, box.y1};
+  for(int a = 0; a < 2; a++) {
+    if(start[a] >= lo[a] && end[a] < lo[a]) {
+      end[a] = lo[a];
+      v[a] = std::max(v[a], 0.0f);
+      met = true;
+    } else if(start[a] <= hi[a] && end[a] > hi[a]) {
+      end[a] = hi[a];
+      v[a] = std::min(v[a], 0.0f);
+      met = true;
+    }
+  }
+  return met;
+}
+
+void shift::core::sph::Solver::SetWalls(const std::vector<WallBox>& walls) {
+  walls_ = walls;
+  UploadWalls();
+}
+
+void shift::core::sph::Solver::SetHeightGrids(
+  const std::vector<HeightGrid>& grids, const std::vector<float>& levels) {
+  size_t nodes = 0;
+  for(const HeightGrid& g : grids) {
+    if(g.nx < 2 || g.ny < 2 || !(g.spacing > 0.0f) ||
+       g.offset != 2 * nodes) {
+      throw shift::core::Exception(
+        "SPH: a height grid needs 2 by 2 nodes or more, a spacing, and its "
+        "levels after those of the grids before it");
+    }
+    nodes += size_t(g.nx) * g.ny;
+  }
+  if(levels.size() != 2 * nodes) {
+    throw shift::core::Exception("SPH: two levels per node of the height "
+                                 "grids");
+  }
+  height_grids_ = grids;
+  for(HeightGrid& g : height_grids_) {
+    g.inverse = static_cast<float>(1.0 / double(g.spacing));
+  }
+  height_levels_ = levels;
+  height_moving_.clear();
+  height_t0_ = height_t1_ = time_;
+  std::vector<uint32_t> all(nodes);
+  for(size_t k = 0; k < nodes; k++) {
+    all[k] = static_cast<uint32_t>(k);
+  }
+  UploadHeights(all);
+}
+
+void shift::core::sph::Solver::MoveHeights(const std::vector<uint32_t>& nodes,
+                                           const std::vector<float>& levels,
+                                           double t_begin, double t_end) {
+  if(nodes.size() != levels.size()) {
+    throw shift::core::Exception("SPH: a level for each node to move");
+  }
+  std::vector<uint32_t> changed;
+  changed.reserve(height_moving_.size() + nodes.size());
+  /* those of the last interval at its end */
+  for(uint32_t n : height_moving_) {
+    height_levels_[2 * size_t(n)] = height_levels_[2 * size_t(n) + 1];
+    changed.push_back(n);
+  }
+  height_moving_.clear();
+  for(size_t k = 0; k < nodes.size(); k++) {
+    const size_t n = nodes[k];
+    if(2 * n + 1 >= height_levels_.size()) {
+      throw shift::core::Exception("SPH: a node of no height grid");
+    }
+    height_levels_[2 * n] = height_levels_[2 * n + 1];
+    if(height_levels_[2 * n + 1] != levels[k]) {
+      height_levels_[2 * n + 1] = levels[k];
+      height_moving_.push_back(nodes[k]);
+    }
+    changed.push_back(nodes[k]);
+  }
+  height_t0_ = t_begin;
+  height_t1_ = t_end;
+  if(!changed.empty()) {
+    UploadHeights(changed);
+  }
+}
+
+float shift::core::sph::Solver::HeightBlend(double time) const {
+  if(!(height_t1_ > height_t0_)) {
+    return 1.0f;
+  }
+  const double a = (time - height_t0_) / (height_t1_ - height_t0_);
+  return static_cast<float>(std::min(1.0, std::max(0.0, a)));
+}
+
+void shift::core::sph::Solver::SweepAll(
+  double time, float dt, const std::vector<std::array<float, 4>>& start,
+  std::vector<std::array<float, 4>>& end,
+  std::vector<std::array<float, 4>>& v,
+  const std::vector<uint32_t>& kind) const {
+  if(height_grids_.empty() && walls_.empty()) {
+    return;
+  }
+  const float a0 = HeightBlend(time), a1 = HeightBlend(time + dt);
+  for(size_t i = 0; i < end.size(); i++) {
+    if(kind[i] & State::kMarker) {
+      continue;
+    }
+    /* the walls, the surfaces, the walls again for a leg along a surface
+    that went past one, and on or above the surfaces where a wall put it */
+    for(const WallBox& box : walls_) {
+      WallStop(box, start[i], end[i], v[i]);
+    }
+    for(const HeightGrid& grid : height_grids_) {
+      Sweep(grid, height_levels_.data(), a0, a1, dt, start[i], end[i], v[i]);
+    }
+    if(!walls_.empty()) {
+      bool met = false;
+      for(const WallBox& box : walls_) {
+        met = WallStop(box, start[i], end[i], v[i]) || met;
+      }
+      if(met) {
+        const std::array<float, 4> at = end[i];
+        for(const HeightGrid& grid : height_grids_) {
+          Sweep(grid, height_levels_.data(), a1, a1, dt, at, end[i], v[i]);
+        }
+      }
+    }
+  }
+}

@@ -176,12 +176,13 @@ reaches,
 and that velocity is the wall's in the liquid's equations, as a body's
 markers have their body's: the liquid feels the soil move as it feels a body
 move, rather than finding markers at rest in new places. They are at rest
-from the substep after the way's end. Markers that jumped to their places at rest let water through the soil
-behind the wheels of a vehicle fording a river, where the columns the
-wheels press rise and fall back each step; with the markers travelling,
-none went through over the same drive. The jumps are the likely cause, not
-a proven one: the water went through columns that had not moved for a
-while, not through those that jumped.
+from the substep after the way's end. Markers that jumped to their places at rest let much
+more water through the soil behind the wheels of a vehicle fording a river
+than travelling markers do, but travelling markers do not stop it: under a
+wheel rolling or digging through the soil the markers still let water
+through, in the rut behind the wheel. The markers give the liquid its
+pressure on the soil and the soil's load from the liquid; the sweep below
+keeps every particle above the soil.
 
 ``soil_tracking_time`` :math:`\tau` (s, default 0) makes the markers follow
 the surface as a first order lag: over a step they close the share
@@ -222,16 +223,95 @@ column a body presses (one within half a node's and half a lattice's spacing
 of a node of the SCM terrain in contact) rise half a spacing, the top one
 at the surface, and the body's markers meet them as they meet a rigid
 terrain's; they go back down when the body leaves. The water rests a
-spacing above the top marker, as everywhere. No particle is moved out of
-the soil: one lifted where water went through its markers falls back in
-with that water, to be lifted again step after step. The output ``lost_particles`` counts the particles out of
-the liquid's domain, and ``soil_lifts`` stays 0 (SphFluid::KeepAboveSoil,
-a lift of the particles through all the markers of a column no body
-presses, is for tests: ``set_keeps_above_soil``).
+spacing above the top marker, as everywhere.
+
+No particle crosses a terrain's surface
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The markers hold the liquid by its pressure, which a particle can overcome.
+The surface of each terrain under the liquid is therefore also a hard
+boundary that no particle crosses at any instant: in each substep, after
+the particles move, each particle's way is swept against the surface
+(continuous collision detection). The surface is a height map, the level
+:math:`z_{ij}` of the terrain at the nodes of a grid a spacing beyond the
+box, bilinear in each cell: the nodes of the SCM terrain in the box where
+it has one and lies level in the inertial frame, else nodes at half the
+liquid's spacing. An SCM terrain's surface moves: after each accepted step
+the nodes within a node spacing of the SCM nodes that changed are sampled
+again, and over the step's substeps, from :math:`t_0` to :math:`t_1`, the
+surface blends from the levels before to those after,
+
+.. math::
+
+   z_s(x, y, t) = (1 - \alpha)\, z_s^0(x, y) + \alpha\, z_s^1(x, y),
+   \qquad \alpha = \frac{t - t_0}{t_1 - t_0}.
+
+On the GPU the grid stays on the device: only the changed nodes go to it,
+with their levels at both ends of the step, and a pass after the momentum
+pass sweeps the particles. Both solvers find a point's place in the grid as
+:math:`(x - x_0)\, h^{-1}`, with :math:`h^{-1}` rounded once, and interpolate
+without fused operations, so that they round the surface alike: the GPU's
+division is not correctly rounded, and some 600 cells into a grid its
+rounding moved the surface by a micrometre on a slope.
+
+A particle moves in a substep of duration :math:`\Delta t` from
+:math:`\underline{x}_0` along a straight way to :math:`\underline{x}_1 =
+\underline{x}_0 + \Delta t\, \underline{v}`, at the fraction
+:math:`\tau \in [0, 1]` of the substep at :math:`\underline{x}(\tau) =
+\underline{x}_0 + \tau (\underline{x}_1 - \underline{x}_0)`. With
+:math:`z` down, the liquid lies where the gap
+
+.. math::
+
+   g(\tau) = z_s\big(x(\tau), y(\tau), t_0 + \tau \Delta t\big) - z(\tau)
+
+is not negative. In each cell of the grid that the way crosses, :math:`g`
+is a cubic in :math:`\tau`: the bilinear surface along a straight line is
+a quadratic, blended linearly in time. The particle meets the surface at the
+first root of :math:`g`, the time of impact of a point and a moving surface
+found as a root of a cubic, as for cloth :cite:`provot1997,bridson2002`.
+The cubic is fitted through four of its values in the cell, cut where its
+derivative vanishes into pieces on which it is monotone, and the first
+piece whose ends change sign from :math:`g \ge 0` to :math:`g < 0` is
+bisected to the rounding of floats, keeping the end on the liquid's side.
+At the root :math:`\tau^*` the particle is put on the surface, and the part
+of its velocity into the surface relative to the surface's own velocity
+:math:`\underline{w} = (0, 0, \partial z_s / \partial t)` is removed,
+the tangential part kept: an inelastic contact without friction
+:cite:`becker2009,ihmsen2010`,
+
+.. math::
+
+   \underline{n} = \frac{(z_{s,x},\, z_{s,y},\, -1)}{\sqrt{1 + z_{s,x}^2
+   + z_{s,y}^2}}, \qquad
+   v_n = (\underline{v} - \underline{w}) \cdot \underline{n}, \qquad
+   \underline{v} \leftarrow \underline{v} - \min(v_n, 0)\,
+   \underline{n},
+
+with :math:`\underline{n}` the normal out of the soil into the liquid. The
+particle goes the rest of the substep, :math:`(1 - \tau^*) \Delta t`, with
+the velocity left, swept again, up to four times, and stops at the fourth
+contact. Where the surface rises past a particle in the rest of the
+substep, as soil pushed up under a tyre, the particle ends the substep on
+the surface, its velocity into the surface removed in the same way: the
+surface carries it. Removing a velocity's part along :math:`\underline{n}`
+takes kinetic energy away relative to the surface and adds none. Off the
+grid there is no surface.
+
+A box with ``walls`` is closed in the same way below ``top``: a particle
+inside the box at the start of a substep that would leave it through a
+wall's plane is put on the plane and its velocity out through the wall is
+removed. A particle on a wall that a leg along the surface took past one is
+put back on the wall, and on or above the surface there.
+
+The output ``particles_below_terrain`` counts the particles below a
+terrain's surface, beyond the rounding of floats, each time the particles
+are read: 0, a check of the sweep.
 
 The liquid's domain is the box of the terrains' fixed markers, a spacing
-beyond them, with no bound above. A particle out of it, such as one that
-fell through a terrain's markers or off its sides, is lost to the liquid:
+beyond them, with no bound above. A particle out of it, one that went over
+the top of a wall or off an open side of a box without walls, is lost to
+the liquid:
 ``get_lost_particles`` counts them each time the particles are read, as
 at each output, with a warning the first time. They stay in the solver and
 in the log, which keeps its number of particles; they are left out of the
@@ -436,7 +516,12 @@ Examples and tests
   lowered under water at rest travels down at the speed of its way, the
   water following it with no void and none under it; with
   ``soil_tracking_time`` the markers lag the surface by
-  :math:`e^{-t / \tau}`.
+  :math:`e^{-t / \tau}`; particles fired at 10 m/s into a height grid, at
+  rest or rising and sinking under them, are never below it after a
+  substep and leave it no faster than it moves, and on the grid at rest
+  none gains energy; a wheel rolling or digging in at 30 % slip through the
+  soil under water leaves no particle below the soil and none lost, at
+  every millisecond.
 * :source:`test/fluid/test_sph_fluid_terrain.cc`: the markers under a cliff
   reach under its foot; the fill under a slope is left out; water in a pool
   of a basic terrain, filled from a box over all of it, stays in the pool at

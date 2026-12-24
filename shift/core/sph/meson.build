@@ -12,7 +12,8 @@ if gpu_found
   foreach name : ['sph_bodies', 'sph_cell_sort', 'sph_count', 'sph_gather',
                   'sph_lift', 'sph_marker_targets', 'sph_markers',
                   'sph_momentum', 'sph_move_markers', 'sph_rates',
-                  'sph_scatter', 'sph_travel_markers']
+                  'sph_scatter', 'sph_travel_markers', 'sph_sweep',
+                  'sph_height_scatter']
     core_src += custom_target(
       name + '_spirv',
       input: 'shaders' / name + '.comp',

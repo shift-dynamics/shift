@@ -49,7 +49,23 @@ static const uint32_t kTravelMarkers[] =
 static const uint32_t kLift[] =
 #include "shift/core/sph/sph_lift.comp.inc"
   ;
+static const uint32_t kSweep[] =
+#include "shift/core/sph/sph_sweep.comp.inc"
+  ;
+static const uint32_t kHeightScatter[] =
+#include "shift/core/sph/sph_height_scatter.comp.inc"
+  ;
 #endif
+
+/* the push constants of sph_sweep.comp */
+struct SweepConstants {
+  uint32_t count;
+  uint32_t grid_count;
+  uint32_t wall_count;
+  float dt;
+  float alpha0;
+  float alpha1;
+};
 
 /* the push constants of the shaders (sph_common.glsl) */
 struct SphConstants {
@@ -209,6 +225,10 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
     device, kTravelMarkers, sizeof(kTravelMarkers), 5, sizeof(MoveConstants));
   lift_ = std::make_unique<gpu::Kernel>(device, kLift, sizeof(kLift), 6,
                                         sizeof(LiftConstants));
+  sweep_ = std::make_unique<gpu::Kernel>(device, kSweep, sizeof(kSweep), 7,
+                                         sizeof(SweepConstants));
+  height_scatter_ = std::make_unique<gpu::Kernel>(
+    device, kHeightScatter, sizeof(kHeightScatter), 2, sizeof(uint32_t));
   targets_ = std::make_unique<gpu::Buffer>(
     device, std::max<size_t>(1, fixed_range_) * 48);
   commands_ = std::make_unique<gpu::Commands>(device);
@@ -305,6 +325,92 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep,
                      a_.velocity.get(), a_.id.get(), a_.kind.get(),
                      impulse_.get()},
                     p, size, Groups(count_));
+  /* no particle crosses the terrains' surfaces: momentum moved particle i
+  of B to i of A */
+  if(!height_grids_.empty() || !walls_.empty()) {
+    if(!height_levels_buffer_) {
+      UploadHeights({});
+    }
+    if(!walls_buffer_) {
+      UploadWalls();
+    }
+    const SweepConstants sweep{count_,
+                               static_cast<uint32_t>(height_grids_.size()),
+                               static_cast<uint32_t>(walls_.size()), dt,
+                               HeightBlend(time), HeightBlend(time + dt)};
+    commands.Dispatch(*sweep_,
+                      {b_.position.get(), a_.position.get(),
+                       a_.velocity.get(), a_.kind.get(),
+                       height_grids_buffer_.get(),
+                       height_levels_buffer_.get(), walls_buffer_.get()},
+                      &sweep, sizeof(sweep), Groups(count_));
+  }
+}
+
+void shift::core::sph::GpuSolver::UploadWalls() {
+#if SHIFT_HAVE_GPU
+  std::vector<float> table(8 * std::max<size_t>(1, walls_.size()), 0.0f);
+  for(size_t b = 0; b < walls_.size(); b++) {
+    const WallBox& box = walls_[b];
+    table[8 * b] = box.x0;
+    table[8 * b + 1] = box.x1;
+    table[8 * b + 2] = box.y0;
+    table[8 * b + 3] = box.y1;
+    table[8 * b + 4] = box.top;
+  }
+  walls_buffer_ = std::make_unique<gpu::Buffer>(device_, table.size() * 4);
+  walls_buffer_->Upload(table.data(), table.size() * 4);
+#endif
+}
+
+void shift::core::sph::GpuSolver::UploadHeights(
+  const std::vector<uint32_t>& nodes) {
+#if SHIFT_HAVE_GPU
+  const std::vector<float>& levels = height_levels_;
+  if(!height_levels_buffer_ || height_levels_capacity_ < levels.size() * 4 ||
+     2 * nodes.size() == levels.size()) {
+    /* all of them (SetHeightGrids), and the grids' headers */
+    std::vector<uint32_t> headers(8 * std::max<size_t>(1, height_grids_.size()),
+                                  0u);
+    for(size_t g = 0; g < height_grids_.size(); g++) {
+      const HeightGrid& grid = height_grids_[g];
+      std::memcpy(&headers[8 * g], &grid.x0, 4);
+      std::memcpy(&headers[8 * g + 1], &grid.y0, 4);
+      std::memcpy(&headers[8 * g + 2], &grid.spacing, 4);
+      std::memcpy(&headers[8 * g + 3], &grid.inverse, 4);
+      headers[8 * g + 4] = grid.nx;
+      headers[8 * g + 5] = grid.ny;
+      headers[8 * g + 6] = grid.offset;
+    }
+    height_grids_buffer_ =
+      std::make_unique<gpu::Buffer>(device_, headers.size() * 4);
+    height_grids_buffer_->Upload(headers.data(), headers.size() * 4);
+    height_levels_capacity_ = std::max<size_t>(levels.size() * 4, 16);
+    height_levels_buffer_ =
+      std::make_unique<gpu::Buffer>(device_, height_levels_capacity_);
+    if(!levels.empty()) {
+      height_levels_buffer_->Upload(levels.data(), levels.size() * 4);
+    }
+    return;
+  }
+  if(nodes.empty()) {
+    return;
+  }
+  std::vector<uint32_t> list(4 * nodes.size(), 0u);
+  for(size_t k = 0; k < nodes.size(); k++) {
+    list[4 * k] = nodes[k];
+    std::memcpy(&list[4 * k + 1], &levels[2 * size_t(nodes[k])], 8);
+  }
+  Reserve(height_changes_, height_changes_capacity_, list.size() * 4);
+  height_changes_->Upload(list.data(), list.size() * 4);
+  const uint32_t count = static_cast<uint32_t>(nodes.size());
+  commands_->Dispatch(*height_scatter_,
+                      {height_levels_buffer_.get(), height_changes_.get()},
+                      &count, sizeof(count), Groups(count));
+  commands_->Submit();
+#else
+  (void)nodes;
+#endif
 }
 
 /* the poses as sph_bodies.comp reads them: per substep and body, the
@@ -482,7 +588,7 @@ size_t shift::core::sph::GpuSolver::LiftParticles(
     if(r.columns.empty() || !(r.spacing > 0.0)) {
       continue;
     }
-    /* under the soil (KeepAboveSoil, after each step): the lattice whole,
+    /* under the soil (RaisedColumns::under_only): the lattice whole,
     sent again only when it changed */
     gpu::Buffer* surfaces = nullptr;
     if(r.under_only) {

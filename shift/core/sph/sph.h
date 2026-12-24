@@ -168,6 +168,66 @@ struct RaisedColumns {
   bool under_only = false;
 };
 
+/*!
+@brief a height map of the surface of a terrain under the liquid, which no
+particle crosses (Sweep)
+
+The levels z of a grid of nodes, nx along x by ny along y from (x0, y0) at
+a spacing, in the frame of the positions, z down; between the nodes the
+surface is bilinear in each cell. Each node has two levels, at the start and
+the end of an interval of time (Solver::MoveHeights), and the surface in
+between is their linear blend, alpha = 0 at the start and 1 at the end.
+Outside the grid there is no surface.
+*/
+struct HeightGrid {
+  float x0 = 0.0f, y0 = 0.0f; //!< x, y of node (0, 0)
+  float spacing = 0.0f;
+  /*! 1 / spacing, rounded once (SetHeightGrids): the grid coordinates of x,
+   * y are (x - x0) inverse, as both solvers compute them, rounded alike */
+  float inverse = 0.0f;
+  uint32_t nx = 0, ny = 0;
+  /*! of node (0, 0) in the levels of all the grids: two floats per node,
+   * the level at the start and at the end of the interval, node j nx + i */
+  uint32_t offset = 0;
+};
+
+/*!
+@brief the walls of a box of the liquid, which no particle crosses below
+their top (WallStop): the planes x = x0, x = x1, y = y0 and y = y1, from z =
+top down, z down
+*/
+struct WallBox {
+  float x0 = 0.0f, x1 = 0.0f, y0 = 0.0f, y1 = 0.0f;
+  float top = 0.0f;
+};
+
+/*! \brief keep a particle that was inside a box at start from crossing its
+ * walls below their top in a substep: where end is beyond a wall, it is put
+ * on the wall and its velocity out through it removed, the rest kept (the
+ * wall a plane, the rest of its way along it). Returns whether it met a
+ * wall */
+bool WallStop(const WallBox& box, const std::array<float, 4>& start,
+              std::array<float, 4>& end, std::array<float, 4>& v);
+
+/*! \brief the level of a height grid's surface at x, y and the blend alpha,
+ * and its slopes dz/dx and dz/dy, and its rate dz/dalpha; false off the
+ * grid */
+bool HeightAt(const HeightGrid& grid, const float* levels, float x, float y,
+              float alpha, float& z, float& z_x, float& z_y, float& z_alpha);
+
+/*! \brief keep a particle from crossing the surface of a height grid in a
+ * substep: sweep it from start, where it was, to end, where the substep's
+ * velocity v takes it in dt, while the surface blends from alpha0 to alpha1
+ * (continuous collision detection). If it would cross, it stops on the
+ * surface where it first meets it, its velocity into the surface relative
+ * to the surface's own is removed, and it goes the rest of the substep
+ * with the velocity left, swept again, up to four times; at the end it is
+ * on or above the surface as the substep leaves it, carried by a surface
+ * that rises. end and v are updated; returns whether it met the surface */
+bool Sweep(const HeightGrid& grid, const float* levels, float alpha0,
+           float alpha1, float dt, const std::array<float, 4>& start,
+           std::array<float, 4>& end, std::array<float, 4>& v);
+
 struct State {
   /*! x, y, z (m, from the origin) and mass (kg) */
   std::vector<std::array<float, 4>> position;
@@ -381,6 +441,34 @@ public:
    * under the surface of a soil */
   /*! \return the number of particles lifted */
   virtual size_t LiftParticles(const std::vector<RaisedColumns>& raised) = 0;
+  /*! \brief the height grids of the terrains under the liquid, which no
+   * particle crosses (Sweep), and the levels of their nodes (two per node,
+   * HeightGrid::offset), level now at both ends of the interval */
+  void SetHeightGrids(const std::vector<HeightGrid>& grids,
+                      const std::vector<float>& levels);
+  /*! \brief the nodes (index into the levels / 2, as HeightGrid::offset /
+   * 2 + j nx + i) whose levels change to levels from t_begin, now, to
+   * t_end: the surface blends from its levels now to these over the
+   * substeps in between, and stays there after. Called before the substeps
+   * of each interval, with no nodes when none change, so that the nodes of
+   * the last interval stay at its end */
+  void MoveHeights(const std::vector<uint32_t>& nodes,
+                   const std::vector<float>& levels, double t_begin,
+                   double t_end);
+  /*! \brief the walls of the boxes of the liquid (WallStop) */
+  void SetWalls(const std::vector<WallBox>& walls);
+  const std::vector<WallBox>& get_walls() const {
+    return walls_;
+  }
+  const std::vector<HeightGrid>& get_height_grids() const {
+    return height_grids_;
+  }
+  /*! \brief the levels of the height grids, two per node */
+  const std::vector<float>& get_height_levels() const {
+    return height_levels_;
+  }
+  /*! \brief the blend of the height grids' levels at time (HeightGrid) */
+  float HeightBlend(double time) const;
   /*! \brief the number of particles and markers */
   virtual size_t size() const = 0;
   /*! \brief set the bodies' impulses to zero */
@@ -401,6 +489,21 @@ protected:
 
   /*! \brief the poses of the bodies at time, on their paths */
   void PosesAt(double time, std::vector<BodyPose>& poses) const;
+  /*! \brief the levels of the height grids' nodes changed, each node's
+   * at both ends of the interval (index into the levels / 2): for a solver
+   * that keeps a copy of them */
+  virtual void UploadHeights(const std::vector<uint32_t>& nodes) {
+    (void)nodes;
+  }
+  /*! \brief the walls changed: for a solver that keeps a copy */
+  virtual void UploadWalls() {}
+  /*! \brief the particles that would cross the height grids in the substep
+   * from time to time + dt swept (Sweep) from start to end */
+  void SweepAll(double time, float dt,
+                const std::vector<std::array<float, 4>>& start,
+                std::vector<std::array<float, 4>>& end,
+                std::vector<std::array<float, 4>>& v,
+                const std::vector<uint32_t>& kind) const;
 
   Settings settings_;
   std::vector<Material> materials_;
@@ -408,6 +511,12 @@ protected:
   size_t bodies_ = 0;
   std::vector<BodyPose> path_start_, path_end_;
   double path_t0_ = 0.0, path_t1_ = 0.0;
+  std::vector<HeightGrid> height_grids_;
+  std::vector<float> height_levels_;
+  std::vector<WallBox> walls_;
+  /*! the nodes whose levels differ at the two ends of the interval */
+  std::vector<uint32_t> height_moving_;
+  double height_t0_ = 0.0, height_t1_ = 0.0;
 };
 
 } // namespace sph
