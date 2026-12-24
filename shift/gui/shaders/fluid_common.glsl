@@ -25,7 +25,9 @@ layout(std140, binding = FLUID_BINDING) uniform Fluid {
   vec4 absorption;      // of a liquid: the absorption coefficients of the
                         // channels (1/m)
   vec4 still;           // of a liquid: still water around it (SphFluid's
-                        // still_water): x: its level (z, down), y: 1 if any
+                        // still_water): x: its level (z, down), y: 1 if any,
+                        // z: the width of the absorbing zone inside the
+                        // box's sides
   vec4 still_extent;    // x0, x1, y0, y1 of the still water
   vec4 still_box;       // x0, x1, y0, y1 of the liquid's box, which it is
                         // not in

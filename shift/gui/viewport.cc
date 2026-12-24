@@ -114,7 +114,8 @@ struct FluidUniforms {
   float liquid[4];     // 1 for a liquid, the roughness of its surface
   float indices[4];    // a liquid's refractive indices of the channels
   float absorption[4]; // a liquid's absorption coefficients (1/m)
-  float still[4];      // still water around a liquid: level, 1 if any
+  float still[4];      // still water around a liquid: level, 1 if any,
+                       // the absorbing zone's width
   float still_extent[4];
   float still_box[4];
   float wave_grid[4]; // the waves on it (WaveUniforms)
@@ -6518,6 +6519,7 @@ bool shift::gui::Viewport::RenderFluidDepth(
     if(liquid.still) {
       u.still[0] = liquid.still_level;
       u.still[1] = 1.f;
+      u.still[2] = liquid.still_blend;
       CopyArray(liquid.still_extent, u.still_extent);
       CopyArray(liquid.still_box, u.still_box);
       float area[4];

@@ -464,9 +464,25 @@ vec3 LiquidBackground(vec2 q, vec2 size) {
 #endif
 
 #ifdef LIQUID
+// how far q (x, y) is inside the sides of the liquid's box (negative
+// outside it)
+float InsideBox(vec2 q) {
+  return min(min(q.x - fluid.still_box.x, fluid.still_box.y - q.x),
+             min(q.y - fluid.still_box.z, fluid.still_box.w - q.y));
+}
+
+// whether q is in the box deeper than its absorbing zone, where the
+// liquid's own surface is drawn; across the absorbing zone the still
+// water's, whose waves there run on from the liquid's (still_waves.glsl),
+// as the ray tracer fades the liquid's field to the still water's
+// (liquid_field.glsl)
+bool InBoxInterior(vec2 q) {
+  return fluid.still.y > 0.0 && InsideBox(q) >= fluid.still.z;
+}
+
 // the still water around the liquid seen at pixel p: where the line of sight
 // crosses its surface (the level less the elevation of its waves,
-// still_waves.glsl) within its extent and outside the liquid's box, in
+// still_waves.glsl) within its extent and outside the box's interior, in
 // front of the opaque scene (the scene under the level there is the bed
 // under the water); the point, and the distance from it to the scene
 bool StillPoint(ivec2 p, vec2 size, out vec3 point, out float inside) {
@@ -485,8 +501,7 @@ bool StillPoint(ivec2 p, vec2 size, out vec3 point, out float inside) {
   vec2 q = point.xy;
   if(q.x < fluid.still_extent.x || q.x > fluid.still_extent.y ||
      q.y < fluid.still_extent.z || q.y > fluid.still_extent.w ||
-     (q.x >= fluid.still_box.x && q.x <= fluid.still_box.y &&
-      q.y >= fluid.still_box.z && q.y <= fluid.still_box.w)) {
+     InBoxInterior(q)) {
     return false;
   }
   float behind = texelFetch(liquid_distance, p, 0).r;
@@ -507,6 +522,10 @@ void main() {
     vec3 x;
     bool surface = FluidPoint(p, size, x);
 #ifdef LIQUID
+    // the liquid's own surface in the box's interior only
+    if(surface && fluid.still.y > 0.0 && !InBoxInterior(x.xy)) {
+      surface = false;
+    }
     // the still water, if it is nearer than the liquid's surface
     vec3 level;
     if(StillPoint(p, size, level, still_inside) &&
@@ -534,6 +553,19 @@ void main() {
         n = normalize(c);
       }
     }
+#ifdef LIQUID
+    // over the generation zone of the waves, as wide as the absorbing zone
+    // inside it, the liquid's normal turns to the waves', which there
+    // follow the liquid's surface: the same at the absorbing zone's edge
+    if(!still && fluid.still.y > 0.0 && fluid.still.z > 0.0 &&
+       HasWaves()) {
+      float s = clamp((InsideBox(x.xy) - fluid.still.z) / fluid.still.z,
+                      0.0, 1.0);
+      vec3 w = WaveNormal(x.xy);
+      w = dot(w, n) < 0.0 ? -w : w;
+      n = normalize(mix(w, n, s * s * (3.0 - 2.0 * s)));
+    }
+#endif
     world_position = x;
     world_normal = n;
     body_position = x;
@@ -575,11 +607,22 @@ void main() {
                                       (vec2(p) + 0.5) / size, 0.0).r;
     float behind = texelFetch(liquid_distance, p, 0).r;
     float front = distance(camera, world_position);
+    vec3 background = camera + ray * min(behind, 1e6);
+    // the scene behind under the still water's level within its extent
+    // (the bed under a liquid with still water around it) lies in the
+    // liquid: the line of sight runs in it to the scene, as through the
+    // still water, however thin the particles' splats make it
+    if(!still && fluid.still.y > 0.0 && background.z > fluid.still.x &&
+       background.x >= fluid.still_extent.x &&
+       background.x <= fluid.still_extent.y &&
+       background.y >= fluid.still_extent.z &&
+       background.y <= fluid.still_extent.w) {
+      inside = max(behind - front, 0.0);
+    }
     // the light leaves the liquid through its far surface before it
     // reaches the scene (a particle's radius between them), or comes from
     // the scene in the liquid
     bool leaves = behind > front + inside + fluid.particles.x;
-    vec3 background = camera + ray * min(behind, 1e6);
     vec3 transmitted;
     vec3 reflectance;
     for(int k = 0; k < 3; k++) {
