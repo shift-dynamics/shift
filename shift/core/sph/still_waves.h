@@ -212,7 +212,7 @@ public:
   double resolution = 0.0;
   double generation_width = 0.0;
   double damping_width = 0.0;
-  double smoothing = 1.5;
+  double smoothing = 1.0;
   double caustic_reach = -1.0;
 
 protected:

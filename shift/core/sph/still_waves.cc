@@ -14,9 +14,10 @@ void shift::core::sph::StillWaves::DeclareParameters() {
                    false);
   DeclareParameter("resolution", &resolution,
                    "side of the cells of the waves' grid (m); default the "
-                   "smoothing length of the liquid's surface that drives "
-                   "them (smoothing times the particles' smoothing length), "
-                   "the finest detail it holds",
+                   "spacing of the particles, so that the grid carries the "
+                   "short waves of the liquid's surface (with cells of the "
+                   "smoothing length, 2 cm in water at 1.5 cm, they ended "
+                   "at the generation zone, a visible edge)",
                    false);
   DeclareParameter("generation_width", &generation_width,
                    "width (m) of the zone inside the inner edge of the "
@@ -34,7 +35,9 @@ void shift::core::sph::StillWaves::DeclareParameters() {
   DeclareParameter("smoothing", &smoothing,
                    "factor on the particles' smoothing length of the kernel "
                    "of the liquid's surface that drives the waves, which "
-                   "averages out the jitter of the particles; default 1.5",
+                   "averages out the jitter of the particles; default 1 "
+                   "(1.5, the viewer's, smooths away short waves that the "
+                   "liquid shows)",
                    false);
   DeclareParameter("caustic_reach", &caustic_reach,
                    "how far (m) beyond the sides of the liquid's box a "
@@ -75,7 +78,7 @@ void shift::core::sph::StillWaves::Setup(const Region& region,
   region_ = region;
   set_up_ = true;
   started_ = false;
-  dx_ = resolution > 0.0 ? resolution : smoothing * region.smoothing;
+  dx_ = resolution > 0.0 ? resolution : region.spacing;
   const double w = region.absorbing;
   generation_ = generation_width > 0.0 ? generation_width
                 : w > 0.0              ? w

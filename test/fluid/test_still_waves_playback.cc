@@ -164,11 +164,10 @@ TEST_F(StillWavesPlayback, LogsAndSeeksTheWaves) {
     ASSERT_NE(water, nullptr);
     const shift::core::sph::StillWaves* waves = water->get_still_waves();
     ASSERT_NE(waves, nullptr);
-    /* over the pond, cells of the smoothing length of the liquid's
-    surface (1.5 times 1.3 spacings), a generation and a damping zone
+    /* over the pond, cells of a spacing, a generation and a damping zone
     derived from the absorbing zone */
-    EXPECT_NEAR(waves->get_resolution(), 1.5 * 1.3 * 0.01, 1e-12);
-    EXPECT_GT(waves->get_nx(), 40);
+    EXPECT_DOUBLE_EQ(waves->get_resolution(), 0.01);
+    EXPECT_GT(waves->get_nx(), 80);
     EXPECT_DOUBLE_EQ(waves->get_generation_width(), 0.04);
     EXPECT_DOUBLE_EQ(waves->get_damping_width(), 0.08);
     EXPECT_FALSE(waves->get_drive_points().empty());

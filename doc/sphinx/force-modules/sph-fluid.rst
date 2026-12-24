@@ -419,8 +419,11 @@ highest point where the smoothed fraction of liquid,
    h_s), \qquad h_s = \text{smoothing}\; h,
 
 reaches :math:`1/2`, :math:`s` the spacing and :math:`h` the particles'
-smoothing length; ``smoothing`` (1.5, the viewer's own) averages out the
-jitter of the particles at the surface. Its mean elevation at the first
+smoothing length; ``smoothing`` (1 by default) averages out the jitter of
+the particles at the surface. The cells are as wide as the spacing by
+default: the short waves the liquid makes then run on across the still
+water, where cells of the smoothing length end them at the generation
+zone in a visible edge. Its mean elevation at the first
 step is taken as the liquid's rest and subtracted from it after. The waves
 are drawn to the surface :math:`\eta_s` over a generation zone inside the
 inner edge of the absorbing zone, and to the level at the sides of the
