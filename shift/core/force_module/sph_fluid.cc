@@ -542,6 +542,19 @@ void shift::core::force_module::SphFluid::Bound() {
       domain_[3] = std::max(domain_[3], p[1] + s);
       domain_[4] = std::max(domain_[4], p[2] + s);
     }
+    WidenToBoxes();
+  }
+}
+
+void shift::core::force_module::SphFluid::WidenToBoxes() {
+  for(const auto& t : terrain_parameter_.get_data()) {
+    if(t->x.size() != 2 || t->y.size() != 2) {
+      continue;
+    }
+    domain_[0] = std::min(domain_[0], static_cast<float>(t->x[0]));
+    domain_[1] = std::max(domain_[1], static_cast<float>(t->x[1]));
+    domain_[2] = std::min(domain_[2], static_cast<float>(t->y[0]));
+    domain_[3] = std::max(domain_[3], static_cast<float>(t->y[1]));
   }
 }
 
@@ -686,6 +699,11 @@ void shift::core::force_module::SphFluid::Checkpoint(
   /* the terrains' markers and the domain they bound */
   archive.Values("terrain_markers", terrain_markers_);
   archive.Value("domain", domain_);
+  /* the boxes are the model's: a checkpoint of a domain of the markers
+  alone takes them on */
+  if(archive.is_loading() && has_domain_) {
+    WidenToBoxes();
+  }
   /* the columns of each terrain under which SCM terrains lie */
   uint64_t column_sets = columns_.size();
   archive.Value("column_sets", column_sets);

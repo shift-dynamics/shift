@@ -312,10 +312,13 @@ The output ``particles_below_terrain`` counts the particles below a
 terrain's surface, beyond the rounding of floats, each time the particles
 are read: 0, a check of the sweep.
 
-The liquid's domain is the box of the terrains' fixed markers, a spacing
-beyond them, with no bound above. A particle out of it, one that went over
-the top of a wall or off an open side of a box without walls, is lost to
-the liquid:
+The liquid's domain is the terrains' boxes (``x`` by ``y``) and the box of
+their fixed markers, a spacing beyond them, with no bound above. Over the
+ground of a box that stands above ``top``, with no markers under it, a
+particle stays in the domain, held above the ground by its surface: water a
+vehicle carries out of a ford up a track is not lost until it leaves the
+box. A particle out of the domain, one that went over the top of a wall or
+off an open side of a box without walls, is lost to the liquid:
 ``get_lost_particles`` counts them each time the particles are read, as
 at each output, with a warning the first time. They stay in the solver and
 in the log, which keeps its number of particles; they are left out of the
