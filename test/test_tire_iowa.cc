@@ -21,6 +21,7 @@ ground, on a slope and on a step smaller than the contact patch */
 #include "shift/core/force_module/tire/fiala.h"
 #include "shift/core/force_module/tire/iowa.h"
 #include "shift/core/joint/base.h"
+#include "shift/core/sensor/tire_sound.h"
 
 static void Configure(shift::core::force_module::tire::Iowa& tire) {
   tire.unloaded_radius = 0.3;
@@ -990,4 +991,35 @@ TEST(TireGroundFriction, NoStepAtTheEdgeOfAZone) {
   EXPECT_NEAR(c.GroundFriction(0.9), 0.45, 1e-6);
   std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
   std::remove((testing::TempDir() + "/iowa_materials.tiff").c_str());
+}
+
+TEST(TireContact, BeforeTheFirstContactTheFrameIsTheIdentity) {
+  // a tire's contact frame before the tire first looks for the ground: the
+  // tire sound sensor's position outputs read it at the first output
+  const shift::core::force_module::tire::Contact contact;
+  const double identity[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+  for(int k = 0; k < 12; k++) {
+    EXPECT_EQ(contact.w_frame.as_array[k], identity[k]) << k;
+  }
+}
+
+TEST(TireContact, TheTireSoundStartsAtTheOrigin) {
+  // a tire sound sensor's first outputs, before its tire has found the
+  // ground, are the contact frame's origin, not what was in memory
+  const std::string sensor = R"(
+    "sensors": [{"type": "tire_sound", "name": "sound", "tire": "tire",
+                 "frame": ["wheel", "origin"]}],)";
+  shift::core::Context context;
+  LoadWheel(context, R"("segments": 20)",
+            WriteMap2([](double, double) { return 0.0f; }, 0.5, 13, 0.5, 13),
+            0.0, -0.285, 0.0, 0.001,
+            "iowa", "", sensor);
+  auto* sound = dynamic_cast<shift::core::sensor::TireSound*>(
+    context["assemblies"]["rig"]["sensors"]["sound"]
+      .get_data<shift::core::sensor::Base>());
+  ASSERT_NE(sound, nullptr);
+  sound->UpdateOutputs(0.0, nullptr);
+  for(int k = 0; k < 3; k++) {
+    EXPECT_EQ(sound->get_position().at[k], 0.0) << k;
+  }
 }

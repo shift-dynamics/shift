@@ -27,7 +27,9 @@ w frame origin.
 struct Contact {
   bool in_contact = false;
   double depth = 0.0;   //!< penetration of the lowest point of the wheel disc
-  ksl_SE3_t w_frame;    //!< contact frame in the fixed frame
+  /*! contact frame in the fixed frame; the identity before the first
+   * contact is found */
+  ksl_SE3_t w_frame = {{{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}};
   /*! velocity of the material point of the wheel at the contact point, in
    * the w frame (the slip velocities in x and y) */
   ksl_vec3_t contact_velocity_w = {{0.0, 0.0, 0.0}};
