@@ -209,6 +209,14 @@ at the edge of a zone. The Fiala tire scales ``u_max`` and ``u_min`` by the rati
 ground's friction to ``u_max``, and PAC2002 its ``LMUX`` and ``LMUY`` by the ratio to its
 lateral peak at the nominal load, :math:`|p_{Dy1}|\,\lambda_{\mu y}`.
 
+The rally driver and its minimum-time plan take the same friction. The plan's tires, at
+the station :math:`s` and the lateral position :math:`e` of each step, have their forces
+scaled by the ground's friction over the tire's own, :math:`\gamma(s, e) = \mu_g(s, e) / \mu`,
+sampled every 0.25 m across the road; the driver's bounds take :math:`\gamma \mu` under the
+car, among them the yaw rate on grip, :math:`|r_d| \le \gamma \mu g / v`, and its slides,
+of the tire's own friction, at :math:`\sqrt{\gamma}` times their speed and :math:`\gamma` times
+their drive torque, as on a circle the speed scales by the root of the friction.
+
 *The forces.* In SAE axes, with the hub's velocity :math:`(v_x, v_y, v_z)` in the contact
 frame and the spin :math:`\omega` about the hub's y axis (negative rolling forward), the
 load is a spring and a damper that do not pull, :math:`f_n = \max(k\delta + c\,v_z, 0)`.

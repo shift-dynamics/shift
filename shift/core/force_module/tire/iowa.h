@@ -301,6 +301,10 @@ public:
   /*! \brief the friction coefficient under the load normal: \f$\mu\f$, or
    * \f$\mu (f_n / f_0)^{n_\mu}\f$ with a load_sensitivity */
   double Friction(double normal) const;
+  /*! \brief the friction coefficient under the load normal on ground of
+   * scale times friction_coefficient (as get_ground_scale), and the load
+   * sensitivity about it */
+  double Friction(double normal, double scale) const;
 
   /*! \brief the ratio of the friction of the ground under the last
    * contact (Contact::GroundFriction) to friction_coefficient, which
@@ -336,6 +340,10 @@ public:
   void CombinedForces(double kappa, double alpha, double v_x, double v_y,
                       double normal, double* f_x, double* f_y,
                       bool loose = false) const;
+  /*! \brief CombinedForces on ground of scale times friction_coefficient */
+  void CombinedForces(double kappa, double alpha, double v_x, double v_y,
+                      double normal, double* f_x, double* f_y, bool loose,
+                      double scale) const;
 
   /*! \brief the Magic Formula's share of the friction at the slip s of
    * the loose ground's curve, loose_shape */
@@ -365,6 +373,12 @@ public:
   void TreadForces(double kappa, double alpha, double v_x, double v_y,
                    double normal, bool on_soil, double* f_x, double* f_y,
                    double* aligning) const;
+  /*! \brief TreadForces on ground of scale times friction_coefficient, as
+   * a model of the car (controller::SlideEquilibrium) takes them on the
+   * ground ahead, in place of the ground of the last contact */
+  void TreadForces(double kappa, double alpha, double v_x, double v_y,
+                   double normal, bool on_soil, double* f_x, double* f_y,
+                   double* aligning, double scale) const;
 
   /*! \brief the deflection under a steady load, and the force that resists
    * the rolling there: \f$f_n / k\f$ and \f$c_r f_n\f$, and on soft soil

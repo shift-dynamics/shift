@@ -15,6 +15,7 @@ ground, on a slope and on a step smaller than the contact patch */
 
 #include "ksl/coscrew.h"
 #include "shift/core/context.h"
+#include "shift/core/controller/rally_driver.h"
 #include "shift/core/force_module/tire/base.h"
 #include "shift/core/force_module/tire/bekker_wong.h"
 #include "shift/core/force_module/tire/fiala.h"
@@ -280,7 +281,8 @@ static void LoadWheel(shift::core::Context& context, const std::string& tire,
                       const std::string& terrain, double x0, double z0,
                       double v0, double time_span,
                       const std::string& type = "iowa",
-                      const std::string& root = "") {
+                      const std::string& root = "",
+                      const std::string& assembly = "") {
   const std::string path = testing::TempDir() + "/iowa_test.json";
   {
     std::ofstream file(path);
@@ -307,7 +309,7 @@ static void LoadWheel(shift::core::Context& context, const std::string& tire,
          << type << R"(", "wheel_body": "wheel", ")" << type
          << R"(": {"unloaded_radius": 0.3,
        "vertical_stiffness": 2e5, "vertical_damping": 4000, )"
-         << tire << R"(}}],
+         << tire << R"(}}],)" << assembly << R"(
     "bodies": [
       {"name": "cart", "center_of_mass": [0, 0, 0],
        "inertia": {"mass": 1, "Ixx": 1, "Iyy": 1, "Izz": 1, "Ixy": 0,
@@ -936,6 +938,41 @@ TEST(TireGroundFriction, EachZoneGivesItsFriction) {
                 0.5 / 0.6, 0.02)
       << type;
   }
+}
+
+TEST(TireGroundFriction, TheRallyDriversBoundsTakeTheGroundUnderTheCar) {
+  // the zones of WriteZones, 0.3 for x < 3 and 0.6 beyond, under a tire of
+  // 0.5: the rally driver's ground grip is their friction over the tire's,
+  // blended across the edge without a step, and its friction bound, after
+  // outputs over zone 0, that zone's
+  std::string root;
+  const std::string terrain = WriteZones(0.3, 0.6, &root);
+  const std::string driver = R"(
+    "controllers": [{"type": "rally_driver", "name": "driver",
+      "body_frame_pair": ["wheel", "origin"], "path": [0, 0, 100, 0],
+      "wheelbase": 2.5, "mass": 1413, "yaw_inertia": 2100,
+      "center_of_mass": 1.29, "center_of_mass_height": 0.45, "track": 1.5,
+      "tire": "tire"}],)";
+  shift::core::Context context;
+  LoadWheel(context, R"("segments": 20, "friction_coefficient": 0.5)",
+            terrain, 1.8, -0.285, -10.0, 0.05, "iowa", root, driver);
+  auto* rally = dynamic_cast<shift::core::controller::RallyDriver*>(
+    context["assemblies"]["rig"]["controllers"]["driver"]
+      .get_data<shift::core::controller::Base>());
+  ASSERT_NE(rally, nullptr);
+  Simulate(context);
+  EXPECT_NEAR(rally->GroundGrip(1.0, 0.0), 0.6, 1e-12);
+  EXPECT_NEAR(rally->GroundGrip(5.0, 0.0), 1.2, 1e-12);
+  double last = rally->GroundGrip(2.0, 0.0);
+  for(double x = 2.0; x <= 4.0; x += 0.01) {
+    const double grip = rally->GroundGrip(x, 0.0);
+    EXPECT_GE(grip, last - 1e-12);
+    EXPECT_LE(grip - last, 0.02);
+    last = grip;
+  }
+  EXPECT_NEAR(rally->Friction(), 0.3, 1e-12);
+  std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
+  std::remove((testing::TempDir() + "/iowa_materials.tiff").c_str());
 }
 
 TEST(TireGroundFriction, NoStepAtTheEdgeOfAZone) {
