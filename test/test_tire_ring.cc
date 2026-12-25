@@ -27,6 +27,7 @@ log as in the run */
 #include "ksl/SE3.h"
 #include "ksl/screw.h"
 #include "shift/config.h"
+#include "shift/core/force_module/tire/base.h"
 #include "shift/core/context.h"
 #include "shift/core/fea/trap_suspension.h"
 #include "shift/core/force_module/tire/ring.h"
@@ -597,6 +598,135 @@ TEST(RingTire, TheCyclicBlockSolveSolves) {
 /* the four tires of the example car evaluated at once on four threads, as
 one at a time: the same states, bit for bit, at every output (Fiala tires,
 then ring tires) */
+/* a flat tire (0 bar) on a quarter car of 400 kg: dropped on flat ground
+at 6 m/s, and started with the tread 9 cm under the ground, its rim clear:
+no node goes inside the rim by more than 1 mm (the rim's cylinder and the
+ground taken implicitly in the substeps, the nodes started under the ground
+placed on it) */
+TEST(RingTire, ADroppedFlatTireStaysOutsideTheRim) {
+  const auto inside = [](double height, double speed) {
+    Json::Value model;
+    Json::Reader().parse(R"({
+      "model_parameters": {
+        "version": "0.2",
+        "units": {"angle": "radians", "length": "meters",
+                  "mass": "kilograms", "time": "seconds"},
+        "gravity": [0.0, 0.0, 9.81],
+        "solvers": [{"type": "rnca"}],
+        "integrators": [{"type": "ode113", "time_span": 0.1,
+                         "time_step": 0.005, "relative_error": 1e-4,
+                         "absolute_error": 1e-4}]},
+      "assemblies": [{
+        "name": "drop",
+        "bodies": [
+          {"name": "car", "center_of_mass": [0.0, 0.0, 0.0],
+           "inertia": {"mass": 400.0, "Ixx": 10.0, "Iyy": 10.0,
+                       "Izz": 10.0, "Ixy": 0.0, "Iyz": 0.0, "Izx": 0.0}},
+          {"name": "wheel", "center_of_mass": [0.0, 0.0, 0.0],
+           "inertia": {"mass": 20.1, "Ixx": 0.578, "Iyy": 0.931,
+                       "Izz": 0.578, "Ixy": 0.0, "Iyz": 0.0,
+                       "Izx": 0.0}}],
+        "joints": [
+          {"name": "fall", "type": "prismatic",
+           "parent": [["fixed"], "origin"], "child": [["car"], "origin"],
+           "axis": [0, 0, 1]},
+          {"name": "axle", "type": "revolute",
+           "parent": [["car"], "origin"], "child": [["wheel"], "origin"],
+           "axis": [0, 1, 0]}],
+        "force_modules": [{
+          "type": "tire", "name": "tire", "tire_type": "ring",
+          "wheel_body": "wheel",
+          "ring": {"unloaded_radius": 0.344, "width": 0.186,
+                   "rim_radius": 0.233, "tread_mass": 6.0, "pressure": 0.0,
+                   "reference_pressure": 220000.0,
+                   "vertical_stiffness": 250000.0,
+                   "structural_stiffness": 33800.0,
+                   "reference_load": 4000.0}}]}]})",
+                         model);
+    Json::Value& fall = model["assemblies"][0]["joints"][0];
+    fall["initial_displacement"] = -height;
+    fall["initial_velocity"] = speed;
+    shift::core::Context context;
+    context.LoadJSON(model, "drop.json", nullptr);
+    const shift::core::force_module::tire::RingTire* ring = nullptr;
+    for(auto module : context.get_active_force_modules()) {
+      if(auto tire =
+           dynamic_cast<shift::core::force_module::tire::Base*>(module)) {
+        ring = tire->get_ring();
+      }
+    }
+    EXPECT_NE(ring, nullptr);
+    double closest = 1e9;
+    context.set_state_observer([&](double, const std::vector<double>&) {
+      const std::vector<double>& d = ring->get_displacements();
+      const int n = ring->nodes_around, m = ring->nodes_across;
+      for(int k = 0; k < n * m && size_t(3 * k + 2) < d.size(); k++) {
+        const double phi = 2.0 * M_PI * double(k / m) / double(n);
+        closest = std::min(
+          closest,
+          std::hypot(ring->unloaded_radius * std::cos(phi) + d[size_t(3 * k)],
+                     ring->unloaded_radius * std::sin(phi) +
+                       d[size_t(3 * k + 2)]));
+      }
+    });
+    context.Simulate();
+    return 0.233 - closest;
+  };
+  EXPECT_LT(inside(0.35, 6.0), 1e-3);
+  EXPECT_LT(inside(0.25, 0.0), 1e-3);
+}
+
+/* a wheel on a ring tire spinning free in space (no gravity, no ground),
+started with a small tumble and with no damping in the sidewalls: it keeps
+its spin about its axle, as a conserved system must. With the air's push
+along the axle on the tread's tilted panels (the sidewalls' and the rim's)
+taken on the open tread band, the tread rocked on its rim, gained energy,
+and the wheel tumbled within 0.3 s */
+TEST(RingTire, AFreeSpinningWheelKeepsItsAxle) {
+  Json::Value model;
+  Json::Reader().parse(R"({
+    "model_parameters": {
+      "version": "0.2",
+      "units": {"angle": "radians", "length": "meters",
+                "mass": "kilograms", "time": "seconds"},
+      "gravity": [0.0, 0.0, 0.0],
+      "solvers": [{"type": "rnca"}],
+      "integrators": [{"type": "ode113", "time_span": 0.4,
+                       "time_step": 0.005, "relative_error": 1e-4,
+                       "absolute_error": 1e-4}]},
+    "assemblies": [{
+      "name": "spin",
+      "bodies": [{"name": "wheel", "center_of_mass": [0.0, 0.0, 0.0],
+                  "inertia": {"mass": 20.1, "Ixx": 0.578, "Iyy": 0.931,
+                              "Izz": 0.578, "Ixy": 0.0, "Iyz": 0.0,
+                              "Izx": 0.0}}],
+      "joints": [{"name": "free", "type": "float",
+                  "parent": [["fixed"], "origin"],
+                  "child": [["wheel"], "origin"],
+                  "initial_displacement": {"T": [0.0, 0.0, -3.0]},
+                  "initial_velocity": [0.0, 0.0, 0.0, 1.0, -75.0, 0.5]}],
+      "force_modules": [{
+        "type": "tire", "name": "tire", "tire_type": "ring",
+        "wheel_body": "wheel",
+        "ring": {"unloaded_radius": 0.314, "width": 0.205,
+                 "rim_radius": 0.19, "tread_mass": 5.0,
+                 "pressure": 200000.0, "vertical_stiffness": 180000.0,
+                 "structural_stiffness": 24000.0, "reference_load": 3000.0,
+                 "damping_ratio": 0.0}}]}]})",
+                       model);
+  std::vector<double> last;
+  shift::core::Context context;
+  context.set_state_observer(
+    [&](double, const std::vector<double>& y) { last = y; });
+  context.LoadJSON(model, "spin.json", nullptr);
+  context.Simulate();
+  ASSERT_EQ(last.size(), size_t(13));
+  /* the angular velocity in the wheel's frame, the last three of dq */
+  const double wx = last[10], wy = last[11], wz = last[12];
+  EXPECT_NEAR(wy, -75.0, 1.0);
+  EXPECT_LT(std::hypot(wx, wz), 3.0);
+}
+
 TEST(TireThreads, FourTiresOnThreadsAreTheSameRunAsOneAtATime) {
   const std::string path =
     (std::filesystem::path(SHIFT_EXAMPLES_DIR) / "vehicle/vehicle.json")

@@ -39,7 +39,7 @@ void shift::core::force_module::tire::RingContact::DeclareParameters() {
                    false);
   DeclareParameter("tread_rim_stiffness", &tread_rim_stiffness,
                    "stiffness (N/m) of the rim's cylinder on each tread "
-                   "node that reaches it (default 1e7), so that the tread "
+                   "node that reaches it (default 3e7), so that the tread "
                    "stays outside the rim",
                    false);
 }
@@ -79,7 +79,7 @@ void shift::core::force_module::tire::RingTire::DeclareParameters() {
     .set_row_dim(3);
   DeclareParameter("damping_ratio", &damping_ratio,
                    "damping of the sidewalls, of the critical damping of a "
-                   "node on them (default 0.06)",
+                   "node on them (default 0.023)",
                    false);
   DeclareParameter("sidewall_damping", &sidewall_damping,
                    "damping of the sidewalls, both together, per metre of "
@@ -741,7 +741,13 @@ void shift::core::force_module::tire::RingTire::NodeForces(
   const auto at = [&](int i, int j) {
     return size_t(((i % n) + n) % n * m + j);
   };
-  /* the pressure on each node's panel: (t_w / 2 or 1) x (t_c / 2), outward */
+  /* the pressure on each node's panel: (t_w / 2 or 1) x (t_c / 2), outward,
+  in the wheel's plane only: the air's push along the axle on a tilted panel
+  is the sidewalls' and the rim's, which close the volume that the open
+  tread band does not. Taken on the band alone, that part is a follower load
+  that does no work as a potential would: with the wheel spinning, a tread
+  rocking on its rim gained energy from it and the wheel tumbled in the air
+  (test RingTire.AFreeSpinningWheelKeepsItsAxle) */
   for(int i = 0; i < n; i++) {
     for(int j = 0; j < m; j++) {
       ksl_vec3_t along, across;
@@ -752,6 +758,7 @@ void shift::core::force_module::tire::RingTire::NodeForces(
       ksl_vec3_scale(&across, 0.5);
       ksl_vec3_t area;
       ksl_cross_vv(&across, &along, &area);
+      ksl_axpy_vv(-ksl_dot_vv(&area, &hub.v1), &hub.v1, &area);
       ksl_axpy_vv(p, &area, &f[at(i, j)]);
     }
   }
@@ -1121,7 +1128,8 @@ void shift::core::force_module::tire::RingTire::FindGround(
 }
 
 void shift::core::force_module::tire::RingTire::Place(
-  const ksl_SE3_t& hub, const ksl_screw_t& velocity) {
+  const ksl_SE3_t& hub, const ksl_screw_t& velocity,
+  const shift::core::Context* context) {
   const int count = get_node_count();
   x_.resize(size_t(count));
   v_.resize(size_t(count));
@@ -1129,6 +1137,25 @@ void shift::core::force_module::tire::RingTire::Place(
     x_[size_t(k)] = RestPoint(hub, k);
     ksl_cross_vv(&velocity.ang, &x_[size_t(k)], &v_[size_t(k)]);
     ksl_axpy_vv(1.0, &velocity.lin, &v_[size_t(k)]);
+    if(!context) {
+      continue;
+    }
+    /* under the ground (the plane z = 0 without a terrain, as for the
+    rim): on its surface */
+    ksl_vec3_t& point = x_[size_t(k)];
+    ksl_vec3_t surface = ksl_vec3(point.x, point.y, 0.0),
+               down = ksl_vec3(0.0, 0.0, 1.0);
+    for(auto terrain : context->get_active_terrain()) {
+      if(terrain->Query(point, surface, down)) {
+        break;
+      }
+    }
+    ksl_vec3_t r;
+    ksl_subtract_vv(&point, &surface, &r);
+    const double depth = ksl_dot_vv(&r, &down);
+    if(depth > 0.0) {
+      ksl_axpy_vv(-depth, &down, &point);
+    }
   }
   hub_ = hub;
   velocity_ = velocity;
@@ -1175,7 +1202,7 @@ ksl_coscrew_t shift::core::force_module::tire::RingTire::RimLoad(
   shift::core::Context* context, const ksl_SE3_t& hub,
   const ksl_screw_t& velocity, bool apply, bool advance) {
   if(!started_) {
-    Place(hub, velocity);
+    Place(hub, velocity, context);
     time_ = context ? context->get_force_time() : 0.0;
   }
   /* the nodes advanced from the accepted step to this evaluation, the rim
@@ -1565,7 +1592,7 @@ void shift::core::force_module::tire::RingTire::Advance(
   shift::core::Context* context, double t, const ksl_SE3_t& hub,
   const ksl_screw_t& velocity) {
   if(!started_) {
-    Place(hub, velocity);
+    Place(hub, velocity, context);
     time_ = t;
     return;
   }

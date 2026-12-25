@@ -377,7 +377,29 @@ sidewalls are fitted to ``vertical_stiffness`` at ``reference_load``, with
 (Rhyne's correlation of the vertical stiffness :cite:`gent2006`). At zero
 pressure the tread rests on the rim's cylinder
 (``contact.tread_rim_stiffness``) and the rim meets the ground
-(``contact.rim_stiffness``).
+(``contact.rim_stiffness``). Nodes that start under the terrain are placed
+on its surface, so that a run does not open with the ground flinging the
+tread at the rim.
+
+The pressure acts on each node's panel of the tread, of area vector
+:math:`\underline{a}_k = \underline{c}_k \times \underline{t}_k` (half the
+differences to the neighbours across, :math:`\underline{c}_k`, and along,
+:math:`\underline{t}_k`), less its part along the axle
+:math:`\underline{e}_y`:
+
+.. math::
+
+   \underline{f}_k = p \left(I - \underline{e}_y\,\underline{e}_y^T\right)
+   \underline{a}_k
+
+The air's push along the axle on a tilted panel belongs to the sidewalls
+and the rim, which close the volume; the ring has no sidewall membranes,
+and its tread is an open band. Taken on the band alone, that part is a
+follower load that does work no potential gives: a wheel spinning free in
+space with an undamped tread rocked its tread on the rim, gained energy and
+tumbled within 0.3 s, and on the Polo's crest jumps the front treads
+rocked in the air and the landing failed with ``damping_ratio`` below 0.03
+(test ``RingTire.AFreeSpinningWheelKeepsItsAxle``).
 
 The tread advances between the evaluations of the forces in substeps of
 the two-stage, L-stable singly diagonally implicit Runge-Kutta method of
@@ -410,7 +432,7 @@ nodes around and 1.19e-4 s at 64.
 The tread's modes then keep their frequencies within 1 % up to 150 Hz, and
 the substeps add next to no damping of their own.
 
-**Damping.** ``damping_ratio`` (default 0.06) is the sidewalls' damping as a
+**Damping.** ``damping_ratio`` (default 0.023) is the sidewalls' damping as a
 fraction of the critical damping of a node on them. Simon et al. measured
 the unloaded modes of a 225/55R17 tire :cite:`simon2021` (Table 3). At
 2.2 bar the ring's modes and their damping ratios are:
@@ -422,50 +444,40 @@ the unloaded modes of a 225/55R17 tire :cite:`simon2021` (Table 3). At
      - Measured (Hz)
      - Ring, 32 nodes (Hz)
      - Measured :math:`\zeta`
-     - Ring :math:`\zeta`, ``damping_ratio`` 0.06
      - Ring :math:`\zeta`, ``damping_ratio`` 0.023
    * - 1
      - 78.7
      - 83.7
      - 0.039
-     - 0.060
      - 0.023
    * - 2
      - 100.3
      - 97.1
      - 0.033
-     - 0.081
-     - 0.049
+     - 0.051
    * - 3
      - 121.4
      - 108.5
      - 0.024
-     - 0.063
-     - 0.036
+     - 0.035
    * - 4
      - 145.5
      - 132.1
      - 0.022
-     - 0.035
      - 0.012
 
-A single ratio of 0.023 matches the measured damping best, but the default
-is 0.06, 1.5 to 2.6 times the measured damping. Open items:
-
-* the ring's damping is mass proportional, so it cannot give the measured
-  damping of every mode; the n = 2 and 3 modes keep more damping than the
-  others at any ratio.
-* landing from a jump: on the Polo's rally stage, the crest landing at 4.7 s fails with
-  ``damping_ratio`` 0.05 or less (the load on the left front tire grows
-  to 180 kN and the integrator's step collapses); 0.06 and more complete.
-  A backward Euler substep with the contact taken exactly survives at 0.023,
-  at a cost in the tread's own damping.
+The default, 0.023, is the single ratio that matches the measured damping
+best; the Polo's 10 s forest run, with its crest jumps, completes with it
+and with no sidewall damping at all. Open item: the ring's damping is
+proportional to each node's mass and stiffness, so it cannot give the
+measured damping of every mode; the n = 2 and 3 modes keep more damping
+than measured, the n = 1 and 4 modes less.
 
 Cost, the wall time per simulated second of one wheel rolled over a step
-(release build, ``-march=native``): 0.20 to 0.22 s at 32 nodes around and
-0.86 to 1.03 s at 64. The Polo's 10 s forest run on four ring tires at 32
-nodes takes 8.5 s on four threads (``--tire-threads``, real-time factor
-1.17), with 23658 integrator steps against Iowa tires' 5910.
+(release build, ``-march=native``): 0.20 s at 32 nodes around and 0.88 to
+1.03 s at 64. The Polo's 10 s forest run on four ring tires at 32 nodes
+takes 8.2 to 8.5 s on four threads (``--tire-threads``, real-time factor
+1.2), with 21878 integrator steps against Iowa tires' 5910.
 
 Its outputs, ``<assembly>__<name>__<output>``: those of the Iowa tire
 (``deflection``, ``slip``, ``slip_angle``, ``normal_force``,

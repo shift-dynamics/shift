@@ -41,7 +41,7 @@ public:
   double friction = 0.9;    //!< Coulomb friction coefficient
   double slip_speed = 0.05; //!< m/s: tanh regularization of the friction
   double rim_stiffness = 1e7; //!< N/m: of the rim on the ground
-  double tread_rim_stiffness = 1e7; //!< N/m: of each tread node on the rim
+  double tread_rim_stiffness = 3e7; //!< N/m: of each tread node on the rim
 
 protected:
   virtual void DeclareParameters() override;
@@ -64,7 +64,8 @@ tread_mass / (nodes_around nodes_across) and feels:
   sidewall_pressure_stiffness, per metre of circumference, both sidewalls,
   shared out by the node's length of the circumference);
 - the inflation pressure \f$p\f$ (gauge) on its panel of the tread, along
-  the panel's normal and of its area as the tread deforms; with gas_law, \f$p
+  the panel's normal and of its area as the tread deforms, less its part
+  along the axle, which the sidewalls and the rim carry; with gas_law, \f$p
   = (p_0 + p_a) (V_0 / V)^\gamma - p_a\f$ of the volume the tread encloses;
 - the tread: springs between neighbours along and across it
   (tread_stiffness, \f$EA\f$ per metre of width), those along it
@@ -160,7 +161,7 @@ public:
   std::vector<double> sidewall_stiffness = {0.0, 0.0, 0.0};
   /*! N/m per m of circumference per Pa */
   std::vector<double> sidewall_pressure_stiffness = {0.0, 0.0, 0.0};
-  double damping_ratio = 0.06; //!< of the sidewalls, per node
+  double damping_ratio = 0.023; //!< of the sidewalls, per node
   /*! N s/m per m of circumference: radial, lateral, tangential; negative:
    * of damping_ratio */
   std::vector<double> sidewall_damping = {-1.0, -1.0, -1.0};
@@ -372,7 +373,11 @@ private:
   double Pressure(const ksl_SE3_t& hub, const std::vector<ksl_vec3_t>& x) const;
   /* the rest point of node k at hub, and its velocity */
   ksl_vec3_t RestPoint(const ksl_SE3_t& hub, int k) const;
-  void Place(const ksl_SE3_t& hub, const ksl_screw_t& velocity);
+  /* the nodes at rest on the rim at hub moving at velocity; with context,
+  those that would start under the terrain on its surface instead, so that
+  the run does not open with the ground flinging the tread at the rim */
+  void Place(const ksl_SE3_t& hub, const ksl_screw_t& velocity,
+             const shift::core::Context* context = nullptr);
   void UpdateDisplacements(const ksl_SE3_t& hub);
 
   double scale_ = 1.0; /* of sidewall_stiffness, Fit's */
