@@ -1166,13 +1166,6 @@ void shift::gui::Viewport::set_simulation(Simulation* simulation,
   drone_obstacles_built_ = false;
   if(simulation_) {
     simulation_->TakePoses(poses_);
-    const SceneEnvironment& e = simulation_->get_scene().environment;
-    drone_distances_.nearest = e.drone_nearest;
-    drone_distances_.farthest = e.drone_farthest;
-    drone_distances_.pull_back = e.drone_pull_back;
-    drone_distances_.pull_rise = e.drone_pull_rise;
-    drone_distances_.pull_periods[0] = e.drone_pull_periods[0];
-    drone_distances_.pull_periods[1] = e.drone_pull_periods[1];
   }
   scene_dirty_ = true;
   frame_stale_ = true;
@@ -1976,6 +1969,33 @@ void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
       drone_moving_ = false;
     }
   }
+  rt_frame_ = 0;
+  update();
+}
+
+void shift::gui::Viewport::PlaceCamera(int body, const ksl_SE3f_t& start,
+                                       bool look_at_body) {
+  if(body < 0 || body >= static_cast<int>(poses_.bodies.size())) {
+    return;
+  }
+  // the camera's pose in the world: its x the direction it looks
+  const ksl_SE3f_t& pose = poses_.bodies[body];
+  ksl_SE3f_t camera;
+  ksl_product_ddf(&pose, &start, &camera);
+  ksl_vec3f_t target = pose.t;
+  if(!look_at_body) {
+    const ksl_vec3f_t x = ksl_vec3f(1.f, 0.f, 0.f);
+    ksl_vec3f_t forward;
+    ksl_product_drvf(&camera.R, &x, &forward);
+    // as far ahead as the body's origin is from the camera
+    const float reach = std::max(ksl_vec3f_l2norm(&start.t), 1.f);
+    target = camera.t;
+    ksl_axpy_vvf(reach, &forward, &target);
+  }
+  if(follow_body_ >= 0) {
+    set_follow_body(-1);
+  }
+  camera_.set_turntable(camera.t, target);
   rt_frame_ = 0;
   update();
 }

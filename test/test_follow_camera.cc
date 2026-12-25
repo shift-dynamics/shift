@@ -1,0 +1,143 @@
+/* the camera the viewer follows a body with when a model opens
+("follow_camera" in model_parameters): its keys, defaults and checks */
+
+#include <cstdio>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "shift/core/context.h"
+#include "shift/core/exception.h"
+#include "shift/core/follow_camera.h"
+
+/* a pendulum, with keys added to its model_parameters, each followed by a
+comma */
+static void LoadFollow(shift::core::Context& context, const std::string& name,
+                       const std::string& keys) {
+  const std::string path = testing::TempDir() + "/" + name + ".json";
+  {
+    std::ofstream file(path);
+    file << R"({
+  "model_parameters": {
+    )" << keys << R"(
+    "version": "0.2",
+    "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+              "time": "seconds"},
+    "gravity": [0.0, 0.0, 9.81],
+    "solvers": [{"type": "rnca"}],
+    "integrators": [{"type": "ode113", "time_span": 0.0, "time_step": 0.01}]
+  },
+  "assemblies": [{"name": "a",
+    "bodies": [{"name": "bob", "center_of_mass": [0.0, 0.0, 1.0],
+                "inertia": {"mass": 1.0, "Ixx": 0.1, "Iyy": 0.1, "Izz": 0.1,
+                            "Ixy": 0.0, "Iyz": 0.0, "Izx": 0.0}}],
+    "joints": [{"name": "pin", "type": "revolute",
+                "parent": [["fixed"], "origin"], "child": [["bob"], "origin"],
+                "initial_displacement": 0.0}]}]
+})";
+  }
+  try {
+    context.LoadJSON(path);
+  } catch(...) {
+    std::remove(path.c_str());
+    throw;
+  }
+  std::remove(path.c_str());
+}
+
+/* the message of the exception loading keys throws, empty if none */
+static std::string FollowError(const std::string& keys) {
+  try {
+    shift::core::Context context;
+    LoadFollow(context, "follow_camera_error", keys);
+  } catch(const shift::core::Exception& e) {
+    return e.what();
+  }
+  return "";
+}
+
+TEST(FollowCamera, NoneGiven) {
+  shift::core::Context context;
+  LoadFollow(context, "follow_camera_none", "");
+  EXPECT_EQ(context.get_model_parameters().get_follow_camera(), nullptr);
+}
+
+/* only the body given: mode body, no start, the drone's old distances */
+TEST(FollowCamera, Defaults) {
+  shift::core::Context context;
+  LoadFollow(context, "follow_camera_defaults",
+             R"("follow_camera": {"body": "bob"},)");
+  const auto* follow = context.get_model_parameters().get_follow_camera();
+  ASSERT_NE(follow, nullptr);
+  EXPECT_EQ(follow->get_body(), "bob");
+  EXPECT_EQ(follow->get_mode(), "body");
+  EXPECT_EQ(follow->get_start(), nullptr);
+  const auto& drone = follow->get_drone();
+  EXPECT_EQ(drone.get_nearest(), 15.0);
+  EXPECT_EQ(drone.get_farthest(), 80.0);
+  EXPECT_EQ(drone.get_pull_back(), 2.5);
+  EXPECT_EQ(drone.get_pull_rise(), 0.22);
+  EXPECT_EQ(drone.get_pull_periods(), (std::vector<double>{29.0, 47.0}));
+}
+
+TEST(FollowCamera, Values) {
+  shift::core::Context context;
+  LoadFollow(context, "follow_camera_values", R"("follow_camera": {
+    "body": "bob", "mode": "drone",
+    "start": {"T": [-9.0, 1.0, -4.0],
+              "R": [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]},
+    "drone": {"nearest": 8.0, "pull_back": 2.0,
+              "pull_periods": [20.0, 33.0]}},)");
+  const auto* follow = context.get_model_parameters().get_follow_camera();
+  ASSERT_NE(follow, nullptr);
+  EXPECT_EQ(follow->get_mode(), "drone");
+  const auto* start = follow->get_start();
+  ASSERT_NE(start, nullptr);
+  EXPECT_TRUE(start->has_orientation());
+  const ksl_SE3_t& pose = start->get_pose();
+  EXPECT_EQ(pose.t.x, -9.0);
+  EXPECT_EQ(pose.t.y, 1.0);
+  EXPECT_EQ(pose.t.z, -4.0);
+  // row-major: the camera's x (its first column) is the body's +y
+  EXPECT_EQ(pose.v[0].x, 0.0);
+  EXPECT_EQ(pose.v[0].y, 1.0);
+  EXPECT_EQ(pose.v[1].x, -1.0);
+  const auto& drone = follow->get_drone();
+  EXPECT_EQ(drone.get_nearest(), 8.0);
+  EXPECT_EQ(drone.get_farthest(), 80.0);
+  EXPECT_EQ(drone.get_pull_back(), 2.0);
+  EXPECT_EQ(drone.get_pull_periods(), (std::vector<double>{20.0, 33.0}));
+
+  // a start without R looks at the body
+  shift::core::Context position_only;
+  LoadFollow(position_only, "follow_camera_position", R"("follow_camera": {
+    "body": "bob", "start": {"T": [-9.0, 0.0, -4.0]}},)");
+  const auto* start_t =
+    position_only.get_model_parameters().get_follow_camera()->get_start();
+  ASSERT_NE(start_t, nullptr);
+  EXPECT_FALSE(start_t->has_orientation());
+}
+
+TEST(FollowCamera, Checks) {
+  const std::string missing =
+    FollowError(R"("follow_camera": {"mode": "drone"},)");
+  EXPECT_NE(missing.find("follow_camera"), std::string::npos) << missing;
+  EXPECT_NE(missing.find("\"body\" is missing"), std::string::npos) << missing;
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob", "mode": "orbit"},)")
+              .find("orbit"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"pull_back": 0.5}},)")
+              .find("pull_back"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"nearest": 50.0, "farthest": 20.0}},)")
+              .find("nearest"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"pull_periods": [10.0, 0.0]}},)")
+              .find("pull_periods"),
+            std::string::npos);
+}

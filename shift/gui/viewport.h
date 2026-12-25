@@ -267,8 +267,7 @@ public:
    * that are not the playback's, as the video panel's previews are, so that
    * it does not take them for a jump of the playback; false lets it fly on */
   /*! \brief how the camera drone keeps its distance from the body: the
-   * model's (its environment's drone) when a simulation is set, or the
-   * camera panel's */
+   * model's follow_camera drone, or the camera panel's */
   const Drone::Distances& get_drone_distances() const {
     return drone_distances_;
   }
@@ -283,8 +282,20 @@ public:
    * panning and zooming change it. -1 stops following and leaves the camera
    * where it is. */
   void set_follow_body(int body, FollowMode mode = FollowMode::kBody);
+  /*! \brief put the camera at start, its pose in the frame of the body
+   * (index into the poses; z down, its x the direction it looks), looking
+   * along its x, or at the body's origin with look_at_body; the camera has
+   * no roll. Following stops; set_follow_body follows from there. */
+  void PlaceCamera(int body, const ksl_SE3f_t& start, bool look_at_body);
   int get_follow_body() const {
     return follow_body_;
+  }
+  FollowMode get_follow_mode() const {
+    return follow_mode_;
+  }
+  /*! \brief the pose of a body shown, index into the poses */
+  const ksl_SE3f_t& get_body_pose(int body) const {
+    return poses_.bodies[body];
   }
 
   /*! \brief take the shown poses of the simulation, if they changed;

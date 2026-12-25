@@ -1,6 +1,8 @@
 /* the model tree of the viewer follows the nesting of the model file, and the
 parameters panel lists every parameter of the selected object */
 #include "shift/config.h"
+#include "shift/gui/camera.h"
+#include "shift/gui/drone.h"
 #include "shift/gui/settings.h"
 #include "shift/gui/viewport.h"
 #include "shift/gui/workspace.h"
@@ -9,7 +11,12 @@ parameters panel lists every parameter of the selected object */
 
 #include <json/json.h>
 
+#include "ksl/SE3.h"
+#include "ksl/vec3.h"
+
 #include <QApplication>
+#include <QCheckBox>
+#include <QStatusBar>
 #include <QColor>
 #include <QDoubleSpinBox>
 #include <QGroupBox>
@@ -1411,4 +1418,229 @@ TEST(WorkspaceTree, SettingsPersist) {
               shift::gui::Dlss::Quality::kBalanced);
   }
   qputenv("HOME", home);
+}
+
+/* a pendulum turned 0.5 rad about z, so that its body's frame is not the
+world's, with keys added to its model_parameters (each followed by a
+comma); written to name in the working directory */
+static void WriteFollowModel(const std::string& name, const std::string& keys) {
+  std::ofstream file(name);
+  file << R"({
+  "model_parameters": {
+    )" << keys << R"(
+    "version": "0.2",
+    "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+              "time": "seconds"},
+    "gravity": [0.0, 0.0, 9.81],
+    "solvers": [{"type": "rnca"}],
+    "integrators": [{"type": "ode113", "time_span": 0.0, "time_step": 0.01}]
+  },
+  "assemblies": [{"name": "a",
+    "bodies": [{"name": "bob", "center_of_mass": [1.0, 0.0, 0.0],
+                "inertia": {"mass": 1.0, "Ixx": 0.1, "Iyy": 0.1, "Izz": 0.1,
+                            "Ixy": 0.0, "Iyz": 0.0, "Izx": 0.0}}],
+    "joints": [{"name": "pin", "type": "revolute",
+                "parent": [["fixed"], "origin"], "child": [["bob"], "origin"],
+                "initial_displacement": 0.5}]}]
+})";
+}
+
+/* the widgets of the camera box */
+struct CameraBox {
+  QComboBox* body = nullptr;
+  QComboBox* mode = nullptr;
+  QCheckBox* follow = nullptr;
+  QDoubleSpinBox* nearest = nullptr;
+  QPushButton* start = nullptr;
+  explicit CameraBox(shift::gui::Workspace& workspace) {
+    QGroupBox* box = nullptr;
+    for(QGroupBox* b : workspace.findChildren<QGroupBox*>()) {
+      if(b->title() == "Camera") {
+        box = b;
+      }
+    }
+    if(!box) {
+      return;
+    }
+    const auto combos = box->findChildren<QComboBox*>();
+    body = combos.size() > 0 ? combos[0] : nullptr;
+    mode = combos.size() > 1 ? combos[1] : nullptr;
+    follow = box->findChild<QCheckBox*>();
+    const auto boxes = box->findChildren<QDoubleSpinBox*>();
+    nearest = boxes.empty() ? nullptr : boxes[0];
+    for(QPushButton* button : box->findChildren<QPushButton*>()) {
+      if(button->text() == "Start here") {
+        start = button;
+      }
+    }
+  }
+};
+
+/* the point p of the body's frame in the world */
+static ksl_vec3f_t OnBody(const ksl_SE3f_t& pose, const ksl_vec3f_t& p) {
+  ksl_vec3f_t world;
+  ksl_product_dvf(&pose, &p, &world);
+  return world;
+}
+
+static void ExpectNear(const ksl_vec3f_t& a, const ksl_vec3f_t& b,
+                       float tolerance) {
+  EXPECT_NEAR(a.x, b.x, tolerance);
+  EXPECT_NEAR(a.y, b.y, tolerance);
+  EXPECT_NEAR(a.z, b.z, tolerance);
+}
+
+/* a model without follow_camera opens as before: following nothing */
+TEST(WorkspaceTree, FollowCameraNoneFollowsNothing) {
+  EnsureWorkspaceApplication();
+  InBuildDirectory directory;
+  WriteFollowModel("follow_none.json", "");
+  shift::gui::Workspace workspace;
+  QString error;
+  ASSERT_TRUE(workspace.Open("follow_none.json", &error))
+    << error.toStdString();
+  EXPECT_LT(workspace.get_viewport()->get_follow_body(), 0);
+  const shift::gui::Drone::Distances& distances =
+    workspace.get_viewport()->get_drone_distances();
+  EXPECT_EQ(distances.nearest, 15.f);
+  EXPECT_EQ(distances.pull_back, 2.5f);
+}
+
+/* each mode starts following the body, the camera at the start relative
+to the body: looking at its origin without R, along R's x with it */
+TEST(WorkspaceTree, FollowCameraStartsInItsMode) {
+  EnsureWorkspaceApplication();
+  InBuildDirectory directory;
+  const std::pair<const char*, shift::gui::Viewport::FollowMode> modes[] = {
+    {"body", shift::gui::Viewport::FollowMode::kBody},
+    {"ground", shift::gui::Viewport::FollowMode::kGround},
+    {"drone", shift::gui::Viewport::FollowMode::kDrone}};
+  for(const auto& [mode, expected] : modes) {
+    SCOPED_TRACE(mode);
+    WriteFollowModel("follow_mode.json",
+                     std::string(R"("follow_camera": {"body": "bob", "mode": ")") +
+                       mode +
+                       R"(", "start": {"T": [-9.0, 2.0, -4.0]},
+                         "drone": {"nearest": 6.0}},)");
+    shift::gui::Workspace workspace;
+    QString error;
+    ASSERT_TRUE(workspace.Open("follow_mode.json", &error))
+      << error.toStdString();
+    const shift::gui::Viewport* viewport = workspace.get_viewport();
+    ASSERT_GE(viewport->get_follow_body(), 0);
+    EXPECT_EQ(viewport->get_follow_mode(), expected);
+    CameraBox box(workspace);
+    ASSERT_TRUE(box.follow && box.mode && box.body && box.nearest);
+    EXPECT_TRUE(box.follow->isChecked());
+    EXPECT_EQ(box.body->currentText(), "bob");
+    EXPECT_EQ(box.mode->currentText(), mode);
+    EXPECT_EQ(box.nearest->value(), 6.0);
+    EXPECT_EQ(viewport->get_drone_distances().nearest, 6.f);
+    const ksl_SE3f_t& pose =
+      viewport->get_body_pose(viewport->get_follow_body());
+    // the body's frame turned by the joint: the start is in it
+    EXPECT_NEAR(pose.v[0].y, std::sin(0.5f), 1e-4f);
+    const ksl_vec3f_t eye = OnBody(pose, ksl_vec3f(-9.f, 2.f, -4.f));
+    const shift::gui::Camera& camera = viewport->get_camera();
+    const ksl_vec3f_t position = camera.get_position();
+    // looking at the body's origin
+    ksl_vec3f_t to_body;
+    ksl_subtract_vvf(&pose.t, &position, &to_body);
+    ksl_vec3f_normalize(&to_body);
+    const ksl_vec3f_t forward = camera.get_forward();
+    EXPECT_NEAR(ksl_dot_vvf(&forward, &to_body), 1.f, 1e-4f);
+    if(expected == shift::gui::Viewport::FollowMode::kDrone) {
+      // the drone keeps the bearing, its distance and elevation its own
+      // (Drone::Start), no nearer than nearest
+      ksl_vec3f_t offset;
+      ksl_subtract_vvf(&position, &pose.t, &offset);
+      EXPECT_GE(ksl_vec3f_l2norm(&offset), 6.f - 1e-3f);
+    } else {
+      ExpectNear(position, eye, 1e-3f);
+    }
+  }
+
+  // with R, the camera looks along its x: here the body's +y
+  WriteFollowModel("follow_r.json", R"("follow_camera": {"body": "bob",
+    "start": {"T": [0.0, -5.0, -1.0],
+              "R": [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]}},)");
+  shift::gui::Workspace workspace;
+  QString error;
+  ASSERT_TRUE(workspace.Open("follow_r.json", &error)) << error.toStdString();
+  const shift::gui::Viewport* viewport = workspace.get_viewport();
+  const ksl_SE3f_t& pose = viewport->get_body_pose(viewport->get_follow_body());
+  const shift::gui::Camera& camera = viewport->get_camera();
+  ExpectNear(camera.get_position(), OnBody(pose, ksl_vec3f(0.f, -5.f, -1.f)),
+             1e-3f);
+  ExpectNear(camera.get_forward(), pose.v[1], 1e-4f);
+}
+
+/* a body that is not the model's is reported, and the model still opens */
+TEST(WorkspaceTree, FollowCameraMissingBodyIsReported) {
+  EnsureWorkspaceApplication();
+  InBuildDirectory directory;
+  WriteFollowModel("follow_missing.json",
+                   R"("follow_camera": {"body": "chassis"},)");
+  shift::gui::Workspace workspace;
+  QString error;
+  ASSERT_TRUE(workspace.Open("follow_missing.json", &error))
+    << error.toStdString();
+  EXPECT_LT(workspace.get_viewport()->get_follow_body(), 0);
+  EXPECT_TRUE(workspace.statusBar()->currentMessage().contains(
+    "follow_camera: no body named \"chassis\""))
+    << workspace.statusBar()->currentMessage().toStdString();
+}
+
+/* the camera box's changes are written to follow_camera by File > Save, and
+the model opened again starts with them */
+TEST(WorkspaceTree, FollowCameraSavedFromThePanel) {
+  EnsureWorkspaceApplication();
+  InBuildDirectory directory;
+  WriteFollowModel("follow_saved.json", "");
+  ksl_vec3f_t start_world;
+  {
+    shift::gui::Workspace workspace;
+    QString error;
+    ASSERT_TRUE(workspace.Open("follow_saved.json", &error))
+      << error.toStdString();
+    CameraBox box(workspace);
+    ASSERT_TRUE(box.body && box.mode && box.nearest && box.start);
+    const int bob = box.body->findText("bob");
+    ASSERT_GE(bob, 0);
+    box.body->setCurrentIndex(bob);
+    emit box.body->activated(bob);
+    box.mode->setCurrentIndex(1);
+    emit box.mode->activated(1);
+    box.nearest->setValue(7.0);
+    box.start->click();
+    start_world = workspace.get_viewport()->get_camera().get_position();
+    // live in the viewport before it is saved
+    EXPECT_EQ(workspace.get_viewport()->get_drone_distances().nearest, 7.f);
+    ASSERT_TRUE(workspace.SaveModel(&error)) << error.toStdString();
+  }
+  const Json::Value saved = ReadJson("follow_saved.json");
+  const Json::Value& follow = saved["model_parameters"]["follow_camera"];
+  EXPECT_EQ(follow["body"].asString(), "bob");
+  EXPECT_EQ(follow["mode"].asString(), "ground");
+  // only what the panel changed: the drone's nearest, not its other keys
+  EXPECT_EQ(follow["drone"].getMemberNames(),
+            std::vector<std::string>{"nearest"});
+  EXPECT_EQ(follow["drone"]["nearest"].asDouble(), 7.0);
+  EXPECT_EQ(follow["start"]["T"].size(), 3u);
+  EXPECT_EQ(follow["start"]["R"].size(), 3u);
+
+  shift::gui::Workspace workspace;
+  QString error;
+  ASSERT_TRUE(workspace.Open("follow_saved.json", &error))
+    << error.toStdString();
+  const shift::gui::Viewport* viewport = workspace.get_viewport();
+  ASSERT_GE(viewport->get_follow_body(), 0);
+  EXPECT_EQ(viewport->get_follow_mode(),
+            shift::gui::Viewport::FollowMode::kGround);
+  EXPECT_EQ(viewport->get_drone_distances().nearest, 7.f);
+  CameraBox box(workspace);
+  EXPECT_EQ(box.mode->currentText(), "ground");
+  EXPECT_EQ(box.nearest->value(), 7.0);
+  // the camera where it was when the start was taken, to the file's 0.1 mm
+  ExpectNear(viewport->get_camera().get_position(), start_world, 2e-3f);
 }

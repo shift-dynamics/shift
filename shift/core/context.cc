@@ -1561,6 +1561,7 @@ void shift::core::Context::LoadData() {
   ReportLoad("Placing scenery");
   PlaceScenery();
   LoadEnvironment();
+  model_parameters_.Check();
   /* collision geometry is fitted to the mesh geometry loaded above */
   collision_geometry_prototypes_.clear();
   const int collision_count =

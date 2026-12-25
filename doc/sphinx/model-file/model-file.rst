@@ -266,6 +266,61 @@ Model parameters
 The units name the units of the numbers in the file; the force modules'
 defaults (and the descriptions on these pages) assume SI units.
 
+Follow camera
+*************
+
+``follow_camera`` names the body the viewer's camera follows when the model
+or its log opens, where the camera starts relative to that body, and how it
+follows: ``mode`` ``"body"`` moves and turns the camera with the body,
+``"ground"`` keeps it level at the height of the ground under the body,
+turning with its heading, and ``"drone"`` flies a camera drone after the
+body (see :ref:`following-a-body`). ``body`` is the name the viewer's
+*Camera* box lists. Without ``follow_camera`` the viewer opens with the view
+that frames the model and follows nothing. None of it acts on the dynamics.
+
+.. code-block:: json
+
+   "model_parameters": {
+     "follow_camera": {
+       "body": "chassis",
+       "mode": "drone",
+       "start": {"T": [-9.0, 0.0, -4.0]},
+       "drone": {"nearest": 8.0}
+     }
+   }
+
+.. shift-parameters:: shift/core/follow_camera.cc
+   :function: FollowCamera::DeclareParameters
+
+``start`` is the camera's pose in the body's frame, in the form of the
+model's other poses, with +z down. The camera looks along the x axis of
+``R`` (its y is the camera's right); a camera has no roll, so only that
+direction counts. Without ``R`` the camera looks at the body's origin. In
+drone mode the drone takes the start's bearing from the body, within its
+``nearest`` and ``farthest`` distances.
+
+.. shift-parameters:: shift/core/follow_camera.cc
+   :function: FollowCameraStart::DeclareParameters
+
+``drone`` sets how the camera drone keeps its distance from the body. The
+defaults suit a car on a road through hills, as the Glendora Mountain Road
+run, which pulls back now and then to show the land; a vehicle fording a
+river, seen close enough to show its wheels and the ruts under them, might
+take ``"nearest": 8.0``.
+
+.. shift-parameters:: shift/core/follow_camera.cc
+   :function: FollowCameraDrone::DeclareParameters
+
+The *Camera* box shows the body, the mode and the drone's distances, and
+changes them at once; *Start here* takes the camera's present pose relative
+to the body as the start. *File > Save* writes what the box changed to
+``follow_camera`` (a ``follow_camera`` it makes holds the box's ``body`` and
+``mode``), in the file the model parameters came from. Images and videos
+(``--image``, ``--video``) start with ``follow_camera`` too. ``--follow``,
+with ``--follow-ground`` or ``--follow-drone``, takes the place of its body
+and mode, and ``--view`` or ``--frame`` the place of its start; the drone's
+distances are always the model's.
+
 Solvers
 *******
 
@@ -1809,24 +1864,6 @@ nothing in the dynamics acts on it yet.
 
 .. shift-parameters:: shift/core/environment/environment.cc
    :function: Water::DeclareParameters
-
-``drone`` sets how the viewer's camera drone (the camera's *drone* follow
-mode, ``--follow-drone``) keeps its distance from the body it follows: the
-nearest and farthest it starts from the body, and how far and how high it
-pulls back now and then to show the land about the body. The camera panel
-of the viewer shows them and changes them while the model is open; a
-rendered video takes them from the model. The defaults suit a car on a road
-through hills; a vehicle fording a river, seen close enough to show its
-wheels and the ground under them, might take:
-
-.. code-block:: json
-
-   "environment": {
-     "drone": {"nearest": 6.0, "pull_back": 2.0}
-   }
-
-.. shift-parameters:: shift/core/environment/environment.cc
-   :function: Drone::DeclareParameters
 
 Stars
 *****

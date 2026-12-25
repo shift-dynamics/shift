@@ -16,6 +16,7 @@ test_sources = [
   'contact/test_contact_force.cc',
   'contact/test_environment_contact.cc',
   'test_environment.cc',
+  'test_follow_camera.cc',
   'test_stars.cc',
   'test_free_body.cc',
   'test_mass_properties.cc',

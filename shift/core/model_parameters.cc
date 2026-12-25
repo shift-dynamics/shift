@@ -68,6 +68,27 @@ void shift::core::ModelParameters::DeclareParameters() {
 
   DeclareParameter("loggers", &loggers_, "", false);
 
+  DeclareParameter(
+    "follow_camera", &follow_camera_,
+    "the body the viewer's camera follows when the model opens, where the "
+    "camera starts relative to it and how it follows (see FollowCamera); "
+    "optional, without it the viewer opens with the view that frames the "
+    "model, following nothing",
+    false);
+
 }
 
 void shift::core::ModelParameters::Initialize() {}
+
+const shift::core::FollowCamera*
+shift::core::ModelParameters::get_follow_camera() const {
+  const parameter::Value* value =
+    const_cast<ModelParameters&>(*this).Find("follow_camera");
+  return value && value->is_loaded_from_file() ? &follow_camera_ : nullptr;
+}
+
+void shift::core::ModelParameters::Check() const {
+  if(get_follow_camera()) {
+    follow_camera_.Check();
+  }
+}

@@ -7,6 +7,7 @@
 #include "ksl/vec3.h"
 
 #include "shift/core/base.h"
+#include "shift/core/follow_camera.h"
 #include "shift/core/integrator/base.h"
 #include "shift/core/logger/base.h"
 #include "shift/core/parameter/list.h"
@@ -85,6 +86,13 @@ public:
   /*! \brief allocate dynamic memory in solvers, integrators and loggers */
   void Initialize();
 
+  /*! \brief the camera the viewer follows a body with when the model opens,
+   * nullptr if none is given */
+  const FollowCamera* get_follow_camera() const;
+
+  /*! \brief throws if what is given is not usable (follow_camera) */
+  void Check() const;
+
 
 private:
   virtual void DeclareParameters() override;
@@ -105,6 +113,7 @@ private:
   parameter::FactoryArray<integrator::Base> integrators_;
   parameter::FactoryArray<logger::Base> loggers_;
   Units units_;
+  FollowCamera follow_camera_;
 
   FILE* debug_pointer_ = nullptr;
 };

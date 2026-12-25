@@ -291,6 +291,21 @@ private:
   /*! \brief the viewport's drone distances (the model's) shown in the
    * camera panel */
   void ShowDroneDistances();
+  /*! \brief the model's follow_camera (model_parameters) in the camera
+   * panel and the viewport: the drone's distances, and the body and mode.
+   * With start, the camera is placed at its start and follows the body
+   * (a model just opened); returns false, with error, if the body is not
+   * one of the model's. */
+  bool ShowFollowCamera(bool start, QString* error = nullptr);
+  /*! \brief a change made in the camera panel, written to the model's
+   * model_parameters follow_camera at path (as model_json_ holds it, saved
+   * by File > Save): follow_camera is made, with the panel's body and
+   * mode, if the model has none */
+  void SetFollowCameraKey(const std::vector<std::string>& path,
+                          const Json::Value& value);
+  /*! \brief the camera's present pose relative to the body of the camera
+   * panel, as the start of follow_camera */
+  void SetFollowCameraStart();
   QWidget* AddSectionBox();
   QWidget* AddParticleBox();
   /*! \brief apply the particle box to the viewport
@@ -679,6 +694,10 @@ private:
     QDoubleSpinBox* pull_back = nullptr;
     QDoubleSpinBox* pull_rise = nullptr;
     QDoubleSpinBox* pull_periods[2] = {nullptr, nullptr};
+    /*! the camera's pose relative to the body taken as follow_camera's
+     * start (SetFollowCameraStart), and the start shown */
+    QPushButton* set_start = nullptr;
+    QLabel* start = nullptr;
   } camera_panel_;
 
   /* a cross section of the models: a plane of the inertial frame, x-y, y-z

@@ -15,7 +15,7 @@ namespace shift {
 namespace gui {
 
 /*! \brief how the camera drone (Drone) keeps its distance from the body:
- * the model's environment drone (core::environment::Drone, whose defaults
+ * the model's follow_camera drone (core::FollowCameraDrone, whose defaults
  * these are), or the viewer's camera panel */
 struct DroneDistances {
   /*! m, the nearest and the farthest it starts from the body (Start) */

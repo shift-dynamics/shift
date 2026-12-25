@@ -567,7 +567,7 @@ TEST(Drone, SeesTheBodyOverATree) {
   EXPECT_LT(fastest, 15.f);
 }
 
-/* the distances given (the model's environment drone, or the camera panel):
+/* the distances given (the model's follow_camera drone, or the camera panel):
 a nearer start, and pulls back to pull_back times the distance, timed by the
 periods; pull_back 1 holds the drone at its distance */
 TEST(Drone, KeepsTheDistancesGiven) {

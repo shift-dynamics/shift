@@ -328,11 +328,24 @@ last time computed is blurred over the first half of its exposure only.
      --video polo.mp4 --time 2 --size 1920x1080 --samples 16 \
      --follow chassis --follow-ground --motion-blur shutter
 
+.. _following-a-body:
+
 To keep a moving body in view, tick *follow* in the *Camera* box of the
 *Simulation* tab and pick the body. The camera then keeps its place relative to
 that body, moving and turning with it, and you can still orbit, pan and zoom.
 With ``--image``, ``--follow`` does the same: the view is set at the start and
 follows the body to ``--time``.
+
+A model can open following a body: ``follow_camera`` in its
+``model_parameters`` (see the model file's *Follow camera*) names the body,
+the mode below, where the camera starts relative to the body and the
+drone's distances. The *Camera* box shows them and changes them at once;
+*Start here* takes the camera's present place and direction relative to
+the body as the start, and *File > Save* writes the changes to the model
+file. Images and videos start the same way. On the command line,
+``--follow`` (with ``--follow-ground`` or ``--follow-drone``) takes the place
+of the model's body and mode, and ``--view`` or ``--frame`` the place of its
+start.
 
 In *body* mode the body looks still, because the camera moves with all of its
 motion. To see a vehicle bounce and tilt, choose *ground* mode
@@ -343,11 +356,11 @@ In *drone* mode (``--follow-drone``) the camera is that of a camera drone,
 which takes off from where the camera is and keeps that place relative to the
 body: its distance, its height and its bearing from the direction in which the
 body moves. It starts no nearer the body than 15 m and no farther than 80 m,
-the model's ``environment`` ``drone`` ``nearest`` and ``farthest``; a nearer
-``nearest`` with ``--frame`` of a small radius, or zooming in, brings it
-close enough to show the wheels and the ground under them. The *Camera* box
-shows these distances and those of the pull back below in drone mode, and
-changes them while the model is open. Behind is therefore where the body has come from, whichever way the
+the ``nearest`` and ``farthest`` of the model's ``follow_camera`` ``drone``;
+a nearer ``nearest`` with ``--frame`` of a small radius, or zooming in,
+brings it close enough to show the wheels and the ground under them. The
+*Camera* box shows these distances and those of the pull back below in drone
+mode. Behind is therefore where the body has come from, whichever way the
 body faces; until the body has moved 1 m, its heading stands in for the
 direction of motion. That direction turns the place followed slowly, with a
 lag of 2 s and at most 0.5 rad/s, so that a hairpin does not swing the place
@@ -384,9 +397,9 @@ The drone does not hold still where it is asked to be. It rises and sinks
 by 4.5 % of its distance from the body over 17 s, and now and then, at uneven
 times for a few seconds to some tens of seconds, it pulls back to up to two
 and a half times its distance from the body and climbs by up to 22 % of it,
-showing more of the road (the model's ``drone`` ``pull_back``,
-``pull_rise`` and ``pull_periods``, the periods of the two slow waves that
-time the pulls). The same moment of the run always puts it at the same place, so a
+showing more of the road (the ``pull_back``, ``pull_rise`` and
+``pull_periods`` of the model's ``follow_camera`` ``drone``, the periods of
+the two slow waves that time the pulls). The same moment of the run always puts it at the same place, so a
 replay or a rendered video repeats it.
 
 Orbiting, panning and zooming set where the drone flies. While the run is

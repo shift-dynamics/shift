@@ -53,14 +53,6 @@ struct SceneEnvironment {
   float wave_direction = 0.f; /*!< rad, azimuth of travel */
   float wind_speed = 0.f;     /*!< m/s, 10 m above the water */
 
-  /*! how the camera drone keeps its distance from the body it follows
-   * (core::environment::Drone; Drone::Distances) */
-  float drone_nearest = 15.f;    /*!< m */
-  float drone_farthest = 80.f;   /*!< m */
-  float drone_pull_back = 2.5f;  /*!< times its distance */
-  float drone_pull_rise = 0.22f; /*!< times its distance */
-  float drone_pull_periods[2] = {29.f, 47.f}; /*!< s */
-
   /*! a star of the sky (core::environment::Stars): its direction (a unit
    * vector) and its light, linear RGB at the peak of its spot */
   struct Star {

@@ -223,12 +223,13 @@ int main(int argc, char* argv[]) {
     {"view",
      "with --image or --video: camera azimuth about +z from +x towards +y, "
      "and "
-     "elevation above the x-y plane, in degrees",
+     "elevation above the x-y plane, in degrees; in place of the start of "
+     "the model's follow_camera",
      "AZIMUTH,ELEVATION"},
     {"frame",
      "with --image or --video: frame this sphere of the scene, not all of "
      "it, in the "
-     "inertial frame",
+     "inertial frame; in place of the start of the model's follow_camera",
      "X,Y,Z,RADIUS"},
     {"samples",
      "with --image: ray trace, averaging this many frames; with --video: "
@@ -294,7 +295,8 @@ int main(int argc, char* argv[]) {
      "X0,X1,Y0,Y1[,TRAIL]"},
     {"follow",
      "with --image or --video: set the view at the start, and follow this "
-     "body to --time",
+     "body to --time; in place of the body and mode of the model's "
+     "model_parameters follow_camera",
      "body"},
     {"exposure",
      "brightness of the image in stops (default 0): each stop doubles the "

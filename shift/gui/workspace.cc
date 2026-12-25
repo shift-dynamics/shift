@@ -5,7 +5,9 @@
 #include "shift/core/collision_geometry/plane.h"
 #include "shift/core/force_module/track_soil.h"
 #include "shift/core/context.h"
+#include "shift/core/follow_camera.h"
 #include "shift/core/frame.h"
+#include "shift/core/log.h"
 #include "shift/core/substructure.h"
 #include "shift/core/body/base.h"
 #include "shift/core/body/fixed.h"
@@ -888,7 +890,31 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
           &Workspace::UpdateFollow);
   connect(camera.mode, &QComboBox::currentIndexChanged, this,
           &Workspace::UpdateFollow);
-  // the drone's distances: the model's (its environment's drone) until
+  // what the user picks is the model's follow_camera, saved with File > Save
+  connect(camera.body, &QComboBox::activated, this, [this](int) {
+    SetFollowCameraKey({"body"},
+                       camera_panel_.body->currentText().toStdString());
+  });
+  connect(camera.mode, &QComboBox::activated, this, [this](int) {
+    SetFollowCameraKey({"mode"},
+                       camera_panel_.mode->currentText().toStdString());
+  });
+  // the start: the camera's pose relative to the body now
+  auto* start_layout = new QHBoxLayout;
+  camera.set_start = new QPushButton("Start here");
+  camera.set_start->setToolTip(
+    "the camera's place and direction relative to the body, as they are "
+    "now, become where the camera starts when the model opens (the model's "
+    "model_parameters follow_camera start, saved with File > Save)");
+  camera.start = new QLabel;
+  camera.start->setToolTip("where the camera starts relative to the body "
+                           "when the model opens (m, z down)");
+  start_layout->addWidget(camera.set_start);
+  start_layout->addWidget(camera.start, 1);
+  camera_rows->addLayout(start_layout);
+  connect(camera.set_start, &QPushButton::clicked, this,
+          &Workspace::SetFollowCameraStart);
+  // the drone's distances: the model's (its follow_camera drone) until
   // changed here
   camera.drone = new QWidget;
   auto* drone_layout = new QGridLayout(camera.drone);
@@ -938,6 +964,27 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
        camera.pull_periods[0], camera.pull_periods[1]}) {
     connect(box, &QDoubleSpinBox::valueChanged, this,
             &Workspace::UpdateDroneDistances);
+  }
+  // shown values are set with their signals blocked: a change is the user's
+  const std::pair<QDoubleSpinBox*, const char*> keys[] = {
+    {camera.nearest, "nearest"},
+    {camera.farthest, "farthest"},
+    {camera.pull_back, "pull_back"},
+    {camera.pull_rise, "pull_rise"}};
+  for(const auto& [box, key] : keys) {
+    const std::string name = key;
+    connect(box, &QDoubleSpinBox::valueChanged, this,
+            [this, name](double value) {
+              SetFollowCameraKey({"drone", name}, value);
+            });
+  }
+  for(QDoubleSpinBox* box : camera.pull_periods) {
+    connect(box, &QDoubleSpinBox::valueChanged, this, [this](double) {
+      Json::Value periods(Json::arrayValue);
+      periods.append(camera_panel_.pull_periods[0]->value());
+      periods.append(camera_panel_.pull_periods[1]->value());
+      SetFollowCameraKey({"drone", "pull_periods"}, periods);
+    });
   }
   camera.group_box->setVisible(false);
   return camera.group_box;
@@ -1135,6 +1182,150 @@ void shift::gui::Workspace::ShowDroneDistances() {
     const QSignalBlocker blocker(box);
     box->setValue(double(value));
   }
+}
+
+/* a double of a pose as it is written to the model file: to 0.1 mm or
+1e-4, so that the file shows no float noise */
+static double FileValue(double value) {
+  const double rounded = std::round(value * 1e4) / 1e4;
+  return rounded == 0.0 ? 0.0 : rounded;
+}
+
+/* the start of follow_camera in the viewer's floats */
+static ksl_SE3f_t StartPose(const shift::core::FollowCameraStart& start) {
+  const ksl_SE3_t& pose = start.get_pose();
+  ksl_SE3f_t d;
+  for(int c = 0; c < 4; c++) {
+    d.v[c] = ksl_vec3f(float(pose.v[c].x), float(pose.v[c].y),
+                       float(pose.v[c].z));
+  }
+  return d;
+}
+
+static QString StartText(const ksl_vec3f_t& t) {
+  return QString("start [%1, %2, %3] m")
+    .arg(double(t.x), 0, 'f', 2)
+    .arg(double(t.y), 0, 'f', 2)
+    .arg(double(t.z), 0, 'f', 2);
+}
+
+bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
+  auto& camera = camera_panel_;
+  const shift::core::FollowCamera* follow =
+    simulation_.get_context()
+      ? simulation_.get_context()->get_model_parameters().get_follow_camera()
+      : nullptr;
+  // the drone's distances: the model's, else the drone's own
+  Drone::Distances distances;
+  if(follow) {
+    const shift::core::FollowCameraDrone& drone = follow->get_drone();
+    distances.nearest = float(drone.get_nearest());
+    distances.farthest = float(drone.get_farthest());
+    distances.pull_back = float(drone.get_pull_back());
+    distances.pull_rise = float(drone.get_pull_rise());
+    distances.pull_periods[0] = float(drone.get_pull_periods()[0]);
+    distances.pull_periods[1] = float(drone.get_pull_periods()[1]);
+  }
+  viewport_->set_drone_distances(distances);
+  ShowDroneDistances();
+  const shift::core::FollowCameraStart* given =
+    follow ? follow->get_start() : nullptr;
+  camera.start->setText(given ? StartText(StartPose(*given).t) : QString());
+  if(!follow) {
+    return true;
+  }
+  const int body =
+    camera.body->findText(QString::fromStdString(follow->get_body()));
+  if(body < 0) {
+    if(error) {
+      *error = QString("model_parameters: follow_camera: no body named "
+                       "\"%1\"; the camera panel lists the bodies")
+                 .arg(QString::fromStdString(follow->get_body()));
+    }
+    return false;
+  }
+  const int mode = camera.mode->findText(
+    QString::fromStdString(follow->get_mode()));
+  {
+    const QSignalBlocker block_body(camera.body);
+    const QSignalBlocker block_mode(camera.mode);
+    camera.body->setCurrentIndex(body);
+    camera.mode->setCurrentIndex(std::max(mode, 0));
+  }
+  if(!start) {
+    camera.drone->setVisible(camera.mode->currentIndex() == 2);
+    return true;
+  }
+  if(given) {
+    viewport_->PlaceCamera(body, StartPose(*given), !given->has_orientation());
+  }
+  {
+    const QSignalBlocker block(camera.follow);
+    camera.follow->setChecked(true);
+  }
+  UpdateFollow();
+  return true;
+}
+
+void shift::gui::Workspace::SetFollowCameraKey(
+  const std::vector<std::string>& path, const Json::Value& value) {
+  if(!simulation_.is_loaded() || model_json_.isNull()) {
+    return;
+  }
+  Json::Value& parameters = model_json_["model_parameters"];
+  if(!parameters.isMember("follow_camera")) {
+    // a follow_camera needs its body; and the mode the panel shows
+    Json::Value follow(Json::objectValue);
+    follow["body"] = camera_panel_.body->currentText().toStdString();
+    follow["mode"] = camera_panel_.mode->currentText().toStdString();
+    parameters["follow_camera"] = follow;
+  }
+  Json::Value* object = &parameters["follow_camera"];
+  for(std::size_t i = 0; i + 1 < path.size(); i++) {
+    object = &(*object)[path[i]];
+  }
+  (*object)[path.back()] = value;
+  model_edited_ = true;
+  UpdateWindowTitle();
+}
+
+void shift::gui::Workspace::SetFollowCameraStart() {
+  const int body = camera_panel_.body->currentIndex();
+  const auto& bodies = simulation_.get_bodies();
+  if(body < 0 || body >= static_cast<int>(bodies.size())) {
+    return;
+  }
+  const ksl_SE3f_t& pose = viewport_->get_body_pose(body);
+  const Camera& view = viewport_->get_camera();
+  // the camera's axes: x the direction it looks, y its right, z down
+  ksl_SE3f_t camera;
+  camera.v[0] = view.get_forward();
+  camera.v[1] = view.get_right();
+  ksl_cross_vvf(&camera.v[0], &camera.v[1], &camera.v[2]);
+  camera.t = view.get_position();
+  ksl_SE3f_t start;
+  ksl_product_dinvdf(&pose, &camera, &start);
+  Json::Value value(Json::objectValue);
+  Json::Value t(Json::arrayValue);
+  t.append(FileValue(start.t.x));
+  t.append(FileValue(start.t.y));
+  t.append(FileValue(start.t.z));
+  value["T"] = t;
+  // row-major, as the model file's rotation matrices
+  Json::Value r(Json::arrayValue);
+  const float rows[3][3] = {{start.v[0].x, start.v[1].x, start.v[2].x},
+                            {start.v[0].y, start.v[1].y, start.v[2].y},
+                            {start.v[0].z, start.v[1].z, start.v[2].z}};
+  for(const auto& row : rows) {
+    Json::Value line(Json::arrayValue);
+    for(float element : row) {
+      line.append(FileValue(element));
+    }
+    r.append(line);
+  }
+  value["R"] = r;
+  SetFollowCameraKey({"start"}, value);
+  camera_panel_.start->setText(StartText(start.t));
 }
 
 void shift::gui::Workspace::UpdateFollow() {
@@ -1810,11 +2001,18 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
   playback_panel_.slider->Enable(simulation_.has_results());
   playback_panel_.play_pause_button->setIcon(playback_panel_.play_icon);
   viewport_->set_simulation(&simulation_, !keep_view);
-  ShowDroneDistances();
   camera_panel_.follow->setChecked(false);
   camera_panel_.body->clear();
   for(const auto* body : simulation_.get_bodies()) {
     camera_panel_.body->addItem(QString::fromStdString(body->get_name()));
+  }
+  // the model's follow_camera: a model opened starts with it
+  {
+    QString follow_error;
+    if(!ShowFollowCamera(!keep_view, &follow_error)) {
+      SHIFT_WARNING(follow_error.toStdString());
+      statusBar()->showMessage(follow_error, 10000);
+    }
   }
   camera_panel_.group_box->setVisible(true);
   // the offset steps by a hundredth of the floor's grid, a power of ten
@@ -2376,15 +2574,46 @@ bool shift::gui::Workspace::AdvanceImage() {
   if(!viewport_->BeginOffscreen(request.size, error)) {
     return false; // the window is not exposed yet
   }
-  const int follow = camera_panel_.body->findText(request.follow_body);
-  if(!request.follow_body.isEmpty() && follow < 0) {
+  // the body followed and how: --follow, else the model's follow_camera;
+  // the camera starts at the model's start unless --view or --frame place
+  // it
+  const shift::core::FollowCamera* model_follow =
+    simulation_.get_context()->get_model_parameters().get_follow_camera();
+  QString follow_name = request.follow_body;
+  Viewport::FollowMode follow_mode =
+    request.follow_drone    ? Viewport::FollowMode::kDrone
+    : request.follow_ground ? Viewport::FollowMode::kGround
+                            : Viewport::FollowMode::kBody;
+  if(follow_name.isEmpty() && model_follow) {
+    follow_name = QString::fromStdString(model_follow->get_body());
+    follow_mode = model_follow->get_mode() == "drone"
+                    ? Viewport::FollowMode::kDrone
+                  : model_follow->get_mode() == "ground"
+                    ? Viewport::FollowMode::kGround
+                    : Viewport::FollowMode::kBody;
+  }
+  const int follow = camera_panel_.body->findText(follow_name);
+  if(!follow_name.isEmpty() && follow < 0) {
     viewport_->EndOffscreen();
-    return fail("no body named " + request.follow_body);
+    return fail(request.follow_body.isEmpty()
+                  ? "model_parameters: follow_camera: no body named " +
+                      follow_name
+                  : "no body named " + follow_name);
+  }
+  const int start_body =
+    model_follow && model_follow->get_start()
+      ? camera_panel_.body->findText(
+          QString::fromStdString(model_follow->get_body()))
+      : -1;
+  // the camera the model opened with (follow_camera) set again from the
+  // start of the image or video
+  if(viewport_->get_follow_body() >= 0) {
+    viewport_->set_follow_body(-1);
   }
   // with a body to follow, the view is set at the start and carried along;
   // a video's view is set at its first frame
   const double first = request.video ? request.start : 0.0;
-  simulation_.ShowTime(request.follow_body.isEmpty() && !request.video
+  simulation_.ShowTime(follow_name.isEmpty() && !request.video
                          ? request.time
                          : first);
   viewport_->UpdatePoses();
@@ -2396,12 +2625,13 @@ bool shift::gui::Workspace::AdvanceImage() {
   if(request.set_frame) {
     viewport_->FrameSphere(request.frame_center, request.frame_radius);
   }
-  if(!request.follow_body.isEmpty()) {
-    viewport_->set_follow_body(follow, request.follow_drone
-                                         ? Viewport::FollowMode::kDrone
-                                       : request.follow_ground
-                                         ? Viewport::FollowMode::kGround
-                                         : Viewport::FollowMode::kBody);
+  if(!request.set_view && !request.set_frame && start_body >= 0) {
+    const shift::core::FollowCameraStart& start = *model_follow->get_start();
+    viewport_->PlaceCamera(start_body, StartPose(start),
+                           !start.has_orientation());
+  }
+  if(!follow_name.isEmpty()) {
+    viewport_->set_follow_body(follow, follow_mode);
     if(!request.video) {
       simulation_.ShowTime(request.time);
       viewport_->UpdatePoses();

@@ -1511,13 +1511,6 @@ MakeEnvironment(const shift::core::environment::Environment* model) {
     e.wave_direction = float(water->get_wave_direction() * M_PI / 180.0);
     e.wind_speed = float(water->get_wind_speed());
   }
-  const auto& drone = model->get_drone();
-  e.drone_nearest = float(drone.get_nearest());
-  e.drone_farthest = float(drone.get_farthest());
-  e.drone_pull_back = float(drone.get_pull_back());
-  e.drone_pull_rise = float(drone.get_pull_rise());
-  e.drone_pull_periods[0] = float(drone.get_pull_periods()[0]);
-  e.drone_pull_periods[1] = float(drone.get_pull_periods()[1]);
   const auto* stars = model->get_stars();
   if(stars && !stars->get_path().empty()) {
     try {
