@@ -460,6 +460,27 @@ struct SceneLight {
   float intensity = 1.f; /*!< factor of diffuse and specular at the start;
                           * Poses::lights at the time shown */
   ksl_vec3f_t attenuation = ksl_vec3f(1.f, 0.f, 0.f); /*!< c, l, q */
+  /*! cd at intensity 1, the cast over SceneEnvironment::white_lux; 0: in
+   * the units of Kd (light::Base::get_luminous_intensity) */
+  float luminous_intensity = 0.f;
+  /*! cd/m^2 of the meshes that glow with it at intensity 1; 0: they glow
+   * with Kd times intensity (light::Base::get_glow_luminance) */
+  float glow_luminance = 0.f;
+  /*! \brief the factor of Kd of the light cast at the dimmer (its
+   * intensity at the time shown), white_lux shown as white: the dimmer, or
+   * in photometric units luminous_intensity times it over white_lux */
+  float Cast(float dimmer, float white_lux) const {
+    return luminous_intensity > 0.f ? dimmer * luminous_intensity / white_lux
+                                    : dimmer;
+  }
+  /*! \brief the factor of Kd of the glow of its meshes at the dimmer: the
+   * dimmer, or the lens's luminance over that of white, pi glow_luminance
+   * over white_lux, times it */
+  float Glow(float dimmer, float white_lux) const {
+    return glow_luminance > 0.f
+             ? dimmer * float(M_PI) * glow_luminance / white_lux
+             : dimmer;
+  }
   float cone_angle = 0.f;       /*!< spot: half angle (rad) */
   float inner_cone_angle = 0.f; /*!< spot: half angle of full light */
   int ies_profile = -1;         /*!< IES: index in Scene::ies_profiles */

@@ -1,6 +1,7 @@
 #ifndef SHIFT_GUI_ENVIRONMENT_H_
 #define SHIFT_GUI_ENVIRONMENT_H_
 
+#include "shift/core/environment/environment.h"
 #include "ksl/vec3.h"
 
 #include <string>
@@ -29,6 +30,9 @@ struct SceneEnvironment {
   std::string image_path; /*!< kImage: an OpenEXR file or resource */
   float image_rotation = 0.f; /*!< kImage: about the vertical (rad) */
   float sky_intensity = 1.f;
+  /*! lux shown as white at exposure 0, the scale of the lights in
+   * photometric units (environment::Environment::get_white_lux) */
+  float white_lux = float(shift::core::environment::Environment::kWhiteLux);
 
   /*! unit vector toward the sun */
   ksl_vec3f_t sun_direction = ksl_vec3f(0.450428f, 0.300285f, -0.840799f);

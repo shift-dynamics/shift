@@ -1009,8 +1009,10 @@ static void CopyEmission(const shift::gui::Scene& scene,
   const float intensity = mesh.glow_light < int(poses.lights.size())
                             ? poses.lights[mesh.glow_light]
                             : light.intensity;
+  // in photometric units, the lens's luminance over that of white
+  const float glow = light.Glow(intensity, scene.environment.white_lux);
   for(int k = 0; k < 3; k++) {
-    emission[k] += light.diffuse.at[k] * intensity;
+    emission[k] += light.diffuse.at[k] * glow;
   }
 }
 
@@ -1050,8 +1052,10 @@ static int FillLights(const shift::gui::Scene& scene,
       break;
     }
     // as bright as at the time shown (a controller may switch it)
-    const float intensity =
+    const float dimmer =
       i < poses.lights.size() ? poses.lights[i] : light.intensity;
+    // in photometric units, its candela over the lux shown as white
+    const float intensity = light.Cast(dimmer, scene.environment.white_lux);
     if(light.body_index >= int(poses.bodies.size()) ||
        (light.flame && !(intensity > 0.f))) {
       continue;

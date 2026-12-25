@@ -1486,6 +1486,7 @@ MakeEnvironment(const shift::core::environment::Environment* model) {
   e.image_path = sky.get_path();
   e.image_rotation = float(sky.get_rotation() * M_PI / 180.0);
   e.sky_intensity = float(sky.get_intensity());
+  e.white_lux = float(model->get_white_lux());
   const auto& sun = model->get_sun();
   e.sun_direction = ToVec3f(sun.Direction());
   ksl_vec3f_normalize(&e.sun_direction);
@@ -1576,6 +1577,8 @@ static void AddLight(const shift::core::light::Base& light,
   l.specular = color(light.get_Ks(), 1.0);
   l.intensity = float(light.get_intensity());
   l.attenuation = color(light.get_attenuation(), 1.0);
+  l.luminous_intensity = float(light.get_luminous_intensity());
+  l.glow_luminance = float(light.get_glow_luminance());
   if(auto spot = dynamic_cast<const shift::core::light::Spot*>(&light)) {
     l.cone_angle = float(spot->get_cone_angle());
     l.inner_cone_angle = float(spot->get_inner_cone_angle());
