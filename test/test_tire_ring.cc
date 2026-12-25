@@ -479,7 +479,9 @@ pluck, even at substeps far longer than the stable explicit step of the
 tread's stiffness (1e-4 s); with the default substep each shape keeps the
 frequency of a run at a quarter of it within 2 %, the n = 1 shape (the
 tread on its sidewalls, the rim's own motion) decays at the sidewalls'
-damping_ratio (and the substeps' own damping, omega h / 2), and the n = 1 to 4 shapes at 2.1 bar are near those
+damping_ratio within 0.003 (the two-stage substeps add next to none of
+their own) and every shape decays as at a quarter of the substep, and the
+n = 1 to 4 shapes at 2.1 bar are near those
 measured of a 225/55R17 tire (Simon, Ripamonti, Corradi, La Paglia and Baro,
 "A theoretical model for investigating the structural dynamics of a
 rolling tyre", ASME J. Comput. Nonlinear Dynam., manuscript CND-21-1323,
@@ -509,8 +511,9 @@ TEST(RingTire, APluckedTreadDecaysAtItsFrequency) {
     RingTireTest::Pluck(fine, n, 0.002, 0.15, f_fine, z_fine, most_fine);
     EXPECT_NEAR(f, f_fine, 0.02 * f_fine) << "n = " << n;
     EXPECT_LE(most, 1.0 + 1e-9) << "n = " << n;
+    EXPECT_NEAR(z, z_fine, 0.003) << "n = " << n;
     if(n == 1) {
-      EXPECT_NEAR(z, ring.damping_ratio, 0.01);
+      EXPECT_NEAR(z, ring.damping_ratio, 0.003);
     }
   }
   const double measured[4] = {78.7, 100.3, 121.4, 145.5};
@@ -549,7 +552,7 @@ TEST(RingTire, TheTreadStaysOutsideTheRim) {
 /* the cyclic block tridiagonal solve of the substeps: a diagonally
 dominant system of 3 x 3 and 2 x 2 blocks, its residual at rounding */
 TEST(RingTire, TheCyclicBlockSolveSolves) {
-  for(int b : {2, 3}) {
+  for(int b : {2, 3, 4}) {
     const int n = 7;
     std::vector<double> a(size_t(n * b * b)), next(size_t(n * b * b)),
       r(size_t(n * b)), work;
@@ -560,10 +563,10 @@ TEST(RingTire, TheCyclicBlockSolveSolves) {
     };
     for(int i = 0; i < n; i++) {
       for(int k = 0; k < b; k++) {
-        for(int q = 0; q <= k; q++) {
-          const double v = random() + (k == q ? 8.0 : 0.0);
-          a[size_t(i * b * b + k * b + q)] = v;
-          a[size_t(i * b * b + q * b + k)] = v;
+        /* the diagonal blocks not symmetric (the friction's change with
+        the depth) */
+        for(int q = 0; q < b; q++) {
+          a[size_t(i * b * b + k * b + q)] = random() + (k == q ? 8.0 : 0.0);
         }
         for(int q = 0; q < b; q++) {
           next[size_t(i * b * b + k * b + q)] = random();

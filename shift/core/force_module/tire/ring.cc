@@ -8,6 +8,7 @@
 #include "ksl/SE3.h"
 #include "ksl/coscrew.h"
 #include "ksl/linalg.h"
+#include "ksl/mat3x3.h"
 #include "ksl/screw.h"
 #include "ksl/vec3.h"
 
@@ -78,7 +79,7 @@ void shift::core::force_module::tire::RingTire::DeclareParameters() {
     .set_row_dim(3);
   DeclareParameter("damping_ratio", &damping_ratio,
                    "damping of the sidewalls, of the critical damping of a "
-                   "node on them (default 0.1)",
+                   "node on them (default 0.06)",
                    false);
   DeclareParameter("sidewall_damping", &sidewall_damping,
                    "damping of the sidewalls, both together, per metre of "
@@ -234,12 +235,11 @@ void shift::core::force_module::tire::RingTire::Prepare(
       });
     }
   }
-  /* the substep: the longest with which (a) the bounds the substeps take
-  in every direction (of the tread's bending and what is left of its
-  springs at rest, theta^2 h^2 k, and of a node pressed into flat ground,
-  theta h^2 k_c) are 4 % of a node's mass, so that they slow the slow
-  modes by 2 % at most, and (b) the numerical damping of the substeps,
-  (theta - 1/2) omega h, stays under 0.02 of critical up to 100 Hz */
+  /* the substep: the longest with which (a) the bounds the stages take in
+  every direction (of the tread's bending and what is left of its springs at
+  rest, (gamma h)^2 k) are 3 % of a node's mass, so that they slow the slow
+  modes by 1.5 % at most, and (b) the method keeps the frequencies up to 150
+  Hz within 1 % (and their decay within 4e-4 of critical) */
   {
     const size_t count = size_t(get_node_count());
     std::vector<ksl_vec3_t> x(count), v(count, ksl_vec3(0.0, 0.0, 0.0)), f;
@@ -252,17 +252,14 @@ void shift::core::force_module::tire::RingTire::Prepare(
     NodeForces(hub, ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0), pressure, x, v,
                false, nullptr, f, stiffness, damping, nullptr, nullptr,
                nullptr, &implicit);
-    const double length = 2.0 * M_PI * unloaded_radius / double(nodes_around);
     double most = 0.0;
     for(size_t k = 0; k < count; k++) {
-      const double ground = (1.0 + contact.friction) * contact.stiffness *
-                            width * share_[k % size_t(nodes_across)] * length;
-      most = std::max(most, kTheta * kTheta * implicit.bound[k] +
-                              kTheta * ground);
+      most = std::max(most, implicit.bound[k]);
     }
-    const double by_mass = 0.2 * std::sqrt(node_mass_ / most);
-    const double by_frequency =
-      0.02 / (std::max(kTheta - 0.5, 1e-3) * 2.0 * M_PI * 100.0);
+    /* both stages take the bounds as (gamma h / 2)^2 k */
+    const double by_mass =
+      std::sqrt(0.03 * node_mass_ / most) / (1.0 - 1.0 / std::sqrt(2.0));
+    const double by_frequency = 5e-4;
     step_ = substep > 0.0 ? substep : std::min(by_mass, by_frequency);
   }
   started_ = false;
@@ -409,6 +406,8 @@ void shift::core::force_module::tire::RingTire::Implicit::Reset(
   damping.assign(count, 0.0);
   plane_contact.assign(4 * count, 0.0);
   contact.assign(count, 0.0);
+  axis_contact.assign(count, 0.0);
+  axis_from_plane.assign(2 * count, 0.0);
 }
 
 bool shift::core::force_module::tire::RingTire::TreadOnRim(
@@ -445,49 +444,91 @@ void shift::core::force_module::tire::RingTire::SolveCyclic(
   }
 }
 
+/* the inverse of the b x b block a (row major), in place: explicitly for 2
+and 3, else by Gauss-Jordan elimination (the blocks are dominated by their
+diagonals, the nodes' masses) */
+template <int B>
+static void InvertBlock(double* a, int size) {
+  if constexpr(B == 2) {
+    (void)size;
+    const double inverse = 1.0 / (a[0] * a[3] - a[1] * a[2]);
+    const double a0 = a[0];
+    a[0] = a[3] * inverse;
+    a[3] = a0 * inverse;
+    a[1] = -a[1] * inverse;
+    a[2] = -a[2] * inverse;
+  } else if constexpr(B == 3) {
+    (void)size;
+    ksl_mat3x3_t m, inverse;
+    for(int r = 0; r < 3; r++) {
+      for(int c = 0; c < 3; c++) {
+        m.v[c].at[r] = a[3 * r + c];
+      }
+    }
+    ksl_mat3x3_inverted(&m, &inverse);
+    for(int r = 0; r < 3; r++) {
+      for(int c = 0; c < 3; c++) {
+        a[3 * r + c] = inverse.v[c].at[r];
+      }
+    }
+  } else {
+    const int b = size;
+    std::vector<double> work(size_t(2 * b * b), 0.0);
+    for(int r = 0; r < b; r++) {
+      for(int c = 0; c < b; c++) {
+        work[size_t(r * 2 * b + c)] = a[r * b + c];
+      }
+      work[size_t(r * 2 * b + b + r)] = 1.0;
+    }
+    for(int c = 0; c < b; c++) {
+      const double pivot = 1.0 / work[size_t(c * 2 * b + c)];
+      for(int q = 0; q < 2 * b; q++) {
+        work[size_t(c * 2 * b + q)] *= pivot;
+      }
+      for(int r = 0; r < b; r++) {
+        const double factor = work[size_t(r * 2 * b + c)];
+        if(r == c || factor == 0.0) {
+          continue;
+        }
+        for(int q = 0; q < 2 * b; q++) {
+          work[size_t(r * 2 * b + q)] -= factor * work[size_t(c * 2 * b + q)];
+        }
+      }
+    }
+    for(int r = 0; r < b; r++) {
+      for(int c = 0; c < b; c++) {
+        a[r * b + c] = work[size_t(r * 2 * b + b + c)];
+      }
+    }
+  }
+}
+
 template <int B>
 void shift::core::force_module::tire::RingTire::SolveCyclicOf(
   int n, int size, std::vector<double>& a, const std::vector<double>& next,
   std::vector<double>& r, std::vector<double>& work) {
   const int b = B > 0 ? B : size;
-  /* block 0 the border: the chain of blocks 1 to n - 1 solved for the
-  right side and for the b columns of block 0's coupling to it (block 1's
-  to 0, next_0^T, and block n - 1's, next_{n-1}), x_i = y_i - z_i x_0;
-  then block 0's own row for x_0. The chain's diagonal blocks, A~_i, are
-  inverted in place (each symmetric positive definite) */
+  /* block 0 the border; the chain of blocks 1 to n - 1 (A_{i+1,i} =
+  next_i^T, A_{i,i+1} = next_i) eliminated forward for the right side and
+  the b columns of block 0's coupling to it (block 1's to 0, next_0^T, and
+  block n - 1's, next_{n-1}): A~_i = A_i - next_{i-1}^T G_{i-1}, G_i = A~_i^-1
+  next_i, Y_i = A~_i^-1 (W_i - next_{i-1}^T Y_{i-1}); back, X_i = Y_i - G_i
+  X_{i+1}, so that x_i = y_i - z_i x_0; then block 0's own row for x_0. The
+  diagonal blocks need not be symmetric */
   const int bb = b * b, c = 1 + b;
-  work.resize(size_t(n * b * c + 2 * bb + 2 * b));
-  double* w = work.data();           // n blocks of b x c
-  double* g = w + size_t(n * b * c); // b x b
-  double* s = g + bb;                // b x b
-  double* t = s + bb;                // b
-  double* x0 = t + b;                // b
-  /* y (b x cols) = m (b x b) x (b x cols), or y -= */
-  const auto product = [b](const double* m, const double* x, double* y,
-                           int cols, bool subtract) {
-    for(int k = 0; k < b; k++) {
-      for(int q = 0; q < cols; q++) {
-        double sum = 0.0;
-        for(int z = 0; z < b; z++) {
-          sum += m[k * b + z] * x[z * cols + q];
-        }
-        y[k * cols + q] = subtract ? y[k * cols + q] - sum : sum;
-      }
-    }
-  };
-  /* y -= m^T x */
-  const auto subtract_transposed = [b](const double* m, const double* x,
-                                       double* y, int cols) {
-    for(int k = 0; k < b; k++) {
-      for(int q = 0; q < cols; q++) {
-        double sum = 0.0;
-        for(int z = 0; z < b; z++) {
-          sum += m[z * b + k] * x[z * cols + q];
-        }
-        y[k * cols + q] -= sum;
-      }
-    }
-  };
+  work.resize(size_t(n * b * c + n * bb + 2 * bb + 2 * b));
+  double* w = work.data();               // n blocks of b x c: W, then Y, X
+  double* gs = w + size_t(n * b * c);    // n blocks of b x b: G_i
+  double* s = gs + size_t(n * bb);       // b x b
+  double* t = s + bb;                    // b x c scratch... b
+  double* x0 = t + b;                    // b
+  double scratch[64];
+  std::vector<double> big;
+  double* tmp = scratch;
+  if(b * c > 64) {
+    big.resize(size_t(b * c));
+    tmp = big.data();
+  }
   for(int i = 1; i < n; i++) {
     double* wi = w + size_t(i * b * c);
     for(int k = 0; k < b; k++) {
@@ -505,33 +546,66 @@ void shift::core::force_module::tire::RingTire::SolveCyclicOf(
     }
     double* ai = a.data() + size_t(i * bb);
     if(i > 1) {
-      /* g = A~_{i-1}^-1 next_{i-1}; A~_i = A_i - next_{i-1}^T g; W~_i =
-      W_i - g^T W~_{i-1} */
       const double* np = next.data() + size_t((i - 1) * bb);
-      product(a.data() + size_t((i - 1) * bb), np, g, b, false);
-      subtract_transposed(np, g, ai, b);
-      subtract_transposed(g, w + size_t((i - 1) * b * c), wi, c);
-    }
-    ksl_linalg_symmetricMatrixInverse_rmo(ai, b);
-  }
-  /* back: X_i = A~_i^-1 (W~_i - next_i X_{i+1}) */
-  for(int i = n - 1; i >= 1; i--) {
-    double* wi = w + size_t(i * b * c);
-    if(i < n - 1) {
-      product(next.data() + size_t(i * bb), w + size_t((i + 1) * b * c), wi,
-              c, true);
-    }
-    for(int q = 0; q < c; q++) {
+      const double* gp = gs + size_t((i - 1) * bb);
+      const double* yp = w + size_t((i - 1) * b * c);
       for(int k = 0; k < b; k++) {
-        t[k] = wi[k * c + q];
+        for(int q = 0; q < b; q++) {
+          double sum = 0.0;
+          for(int z = 0; z < b; z++) {
+            sum += np[z * b + k] * gp[z * b + q];
+          }
+          ai[k * b + q] -= sum;
+        }
+        for(int q = 0; q < c; q++) {
+          double sum = 0.0;
+          for(int z = 0; z < b; z++) {
+            sum += np[z * b + k] * yp[z * c + q];
+          }
+          wi[k * c + q] -= sum;
+        }
       }
-      const double* inv = a.data() + size_t(i * bb);
-      for(int k = 0; k < b; k++) {
+    }
+    InvertBlock<B>(ai, b);
+    /* Y_i = A~_i^-1 W~_i, G_i = A~_i^-1 next_i */
+    for(int k = 0; k < b; k++) {
+      for(int q = 0; q < c; q++) {
         double sum = 0.0;
         for(int z = 0; z < b; z++) {
-          sum += inv[k * b + z] * t[z];
+          sum += ai[k * b + z] * wi[z * c + q];
         }
-        wi[k * c + q] = sum;
+        tmp[k * c + q] = sum;
+      }
+    }
+    for(int k = 0; k < b * c; k++) {
+      wi[k] = tmp[k];
+    }
+    if(i < n - 1) {
+      const double* ni = next.data() + size_t(i * bb);
+      double* gi = gs + size_t(i * bb);
+      for(int k = 0; k < b; k++) {
+        for(int q = 0; q < b; q++) {
+          double sum = 0.0;
+          for(int z = 0; z < b; z++) {
+            sum += ai[k * b + z] * ni[z * b + q];
+          }
+          gi[k * b + q] = sum;
+        }
+      }
+    }
+  }
+  /* back: X_i = Y_i - G_i X_{i+1} */
+  for(int i = n - 2; i >= 1; i--) {
+    double* wi = w + size_t(i * b * c);
+    const double* gi = gs + size_t(i * bb);
+    const double* wn = w + size_t((i + 1) * b * c);
+    for(int k = 0; k < b; k++) {
+      for(int q = 0; q < c; q++) {
+        double sum = 0.0;
+        for(int z = 0; z < b; z++) {
+          sum += gi[k * b + z] * wn[z * c + q];
+        }
+        wi[k * c + q] -= sum;
       }
     }
   }
@@ -557,14 +631,7 @@ void shift::core::force_module::tire::RingTire::SolveCyclicOf(
       s[k * b + q] = a0[k * b + q] - sum;
     }
   }
-  /* S is symmetric but for rounding: its mean with its transpose */
-  for(int k = 0; k < b; k++) {
-    for(int q = k + 1; q < b; q++) {
-      const double mean = 0.5 * (s[k * b + q] + s[q * b + k]);
-      s[k * b + q] = s[q * b + k] = mean;
-    }
-  }
-  ksl_linalg_symmetricMatrixInverse_rmo(s, b);
+  InvertBlock<B>(s, b);
   for(int k = 0; k < b; k++) {
     double sum = 0.0;
     for(int z = 0; z < b; z++) {
@@ -593,7 +660,8 @@ void shift::core::force_module::tire::RingTire::NodeForces(
   bool gravity, const std::vector<Ground>* ground, std::vector<ksl_vec3_t>& f,
   std::vector<double>& stiffness, std::vector<double>& damping,
   ksl_vec3_t* total, ksl_vec3_t* moment, int* touching, Implicit* implicit,
-  const std::vector<ksl_vec3_t>* ahead) const {
+  const std::vector<ksl_vec3_t>* ahead,
+  const std::vector<ksl_vec3_t>* sliding) const {
   /* the nodes where the contacts take them: ahead, or x */
   const std::vector<ksl_vec3_t>& xg = ahead ? *ahead : x;
   const int n = nodes_around, m = nodes_across, count = n * m;
@@ -603,6 +671,7 @@ void shift::core::force_module::tire::RingTire::NodeForces(
   if(implicit) {
     implicit->Reset(size_t(count));
   }
+  contact_force_.assign(size_t(count), 0.0);
   double ks[3], cs[3];
   SidewallStiffness(p, scale_, ks, cs);
   const double length = 2.0 * M_PI * unloaded_radius / double(n);
@@ -650,6 +719,7 @@ void shift::core::force_module::tire::RingTire::NodeForces(
     ksl_vec3_t push, out;
     double turn = 0.0;
     if(TreadOnRim(hub, xg[size_t(k)], push, out, turn)) {
+      contact_force_[size_t(k)] += ksl_vec3_l2norm(&push);
       ksl_axpy_vv(1.0, &push, &force);
       stiffness[size_t(k)] += contact.tread_rim_stiffness + turn;
       if(implicit) {
@@ -811,8 +881,10 @@ void shift::core::force_module::tire::RingTire::NodeForces(
   node on a deformable terrain */
   std::vector<double>& depth = depth_;
   std::vector<double>& elastic = elastic_;
+  std::vector<double>& normal_stiffness = normal_stiffness_;
   depth.assign(size_t(count), 0.0);
   elastic.assign(size_t(count), 0.0);
+  normal_stiffness.assign(size_t(count), 0.0);
   for(int k = 0; k < count; k++) {
     const Ground& under = (*ground)[size_t(k)];
     if(!under.found) {
@@ -876,11 +948,53 @@ void shift::core::force_module::tire::RingTire::NodeForces(
       elastic[b] += k * i1;
       stiffness[a] += 0.5 * k;
       stiffness[b] += 0.5 * k;
-      if(implicit) {
-        /* the normal force's and the friction's with it (mu times its
-        change with the depth) */
-        implicit->contact[a] += (1.0 + contact.friction) * 0.5 * k;
-        implicit->contact[b] += (1.0 + contact.friction) * 0.5 * k;
+      /* the segment's stiffness lumped at its ends: as stiff as it, or
+      stiffer (the lumped matrix less the consistent one is positive) */
+      normal_stiffness[a] += 0.5 * k;
+      normal_stiffness[b] += 0.5 * k;
+    }
+  }
+  /* the node's direction n split into the plane's (np, of v0 and v2) and
+  the axle's (n1) */
+  const auto split = [&](const ksl_vec3_t& n, double np[2], double& n1) {
+    np[0] = ksl_dot_vv(&n, &hub.v0);
+    np[1] = ksl_dot_vv(&n, &hub.v2);
+    n1 = ksl_dot_vv(&n, &hub.v1);
+  };
+  /* a node's stiffness or damping c a b^T, exactly in the plane and along
+  the axle (the axle's on the plane's, if given, apart), the rest bounded
+  by its rows' sums */
+  const auto take = [&](size_t k, double c, const ksl_vec3_t& a,
+                        const ksl_vec3_t& b, std::vector<double>& plane,
+                        std::vector<double>& axle,
+                        std::vector<double>* axle_from_plane,
+                        std::vector<double>& bound) {
+    double ap[2], a1, bp[2], b1;
+    split(a, ap, a1);
+    split(b, bp, b1);
+    for(int r = 0; r < 2; r++) {
+      for(int q = 0; q < 2; q++) {
+        plane[4 * k + size_t(2 * r + q)] += c * ap[r] * bp[q];
+      }
+    }
+    axle[k] += c * a1 * b1;
+    double rest = std::fabs(c * a1) * (std::fabs(bp[0]) + std::fabs(bp[1]));
+    if(axle_from_plane) {
+      (*axle_from_plane)[2 * k] += c * a1 * bp[0];
+      (*axle_from_plane)[2 * k + 1] += c * a1 * bp[1];
+      rest = 0.0;
+    }
+    bound[k] += std::max(rest, std::fabs(c * b1) *
+                                 (std::fabs(ap[0]) + std::fabs(ap[1])));
+  };
+  /* the normal force's stiffness along the normal */
+  if(implicit) {
+    for(int k = 0; k < count; k++) {
+      if(normal_stiffness[size_t(k)] > 0.0) {
+        const ksl_vec3_t& down = (*ground)[size_t(k)].down;
+        take(size_t(k), normal_stiffness[size_t(k)], down, down,
+             implicit->plane_contact, implicit->axis_contact, nullptr,
+             implicit->contact);
       }
     }
   }
@@ -906,26 +1020,54 @@ void shift::core::force_module::tire::RingTire::NodeForces(
       normal = std::max(0.0, normal + contact.damping * area * share * rate);
       damping[size_t(k)] += contact.damping * area * share;
       if(implicit) {
-        implicit->damping[size_t(k)] += contact.damping * area * share;
+        take(size_t(k), contact.damping * area * share, down, down,
+             implicit->plane_damping, implicit->axis_damping, nullptr,
+             implicit->damping);
       }
     }
+    contact_force_[size_t(k)] += std::max(normal, 0.0);
     if(!(normal > 0.0)) {
       continue;
     }
     ksl_vec3_t force = ksl_vec3(0.0, 0.0, 0.0);
     ksl_axpy_vv(-normal, &down, &force);
-    /* friction against the node's sliding over the ground */
-    ksl_vec3_t slip = v[size_t(k)];
+    /* friction against the node's sliding over the ground, linearized
+    about the velocity sliding: its value there and its damping from there
+    to v. The regularization saturates past slip_speed, so that its damping
+    taken about a velocity far from the node's own (a stage's base, which
+    carries the last stage's change on) would not bring the node back */
+    const ksl_vec3_t& about = sliding ? (*sliding)[size_t(k)] : v[size_t(k)];
+    ksl_vec3_t slip = about;
     ksl_axpy_vv(-ksl_dot_vv(&slip, &down), &down, &slip);
     const double speed = ksl_vec3_l2norm(&slip);
     if(speed > 1e-12) {
-      const double traction =
-        contact.friction * normal * std::tanh(speed / contact.slip_speed);
+      const double grip = std::tanh(speed / contact.slip_speed);
+      const double traction = contact.friction * normal * grip;
       ksl_axpy_vv(-traction / speed, &slip, &force);
+      if(sliding) {
+        ksl_vec3_t from;
+        ksl_subtract_vv(&v[size_t(k)], &about, &from);
+        ksl_axpy_vv(-ksl_dot_vv(&from, &down), &down, &from);
+        ksl_axpy_vv(-contact.friction * normal / contact.slip_speed, &from,
+                    &force);
+      }
       damping[size_t(k)] += contact.friction * normal / contact.slip_speed;
       if(implicit) {
-        implicit->damping[size_t(k)] +=
-          contact.friction * normal / contact.slip_speed;
+        /* the friction's damping, across the normal (I - n n^T), and its
+        change with the depth (mu tanh kn s n^T, s along the slip): the
+        axle's of it on the plane's after the plane's */
+        const double c = contact.friction * normal / contact.slip_speed;
+        implicit->plane_damping[4 * size_t(k)] += c;
+        implicit->plane_damping[4 * size_t(k) + 3] += c;
+        implicit->axis_damping[size_t(k)] += c;
+        take(size_t(k), -c, down, down, implicit->plane_damping,
+             implicit->axis_damping, nullptr, implicit->damping);
+        ksl_vec3_t along = slip;
+        ksl_vec3_scale(&along, 1.0 / speed);
+        take(size_t(k),
+             contact.friction * grip * normal_stiffness[size_t(k)], along,
+             down, implicit->plane_contact, implicit->axis_contact,
+             &implicit->axis_from_plane, implicit->contact);
       }
     }
     ksl_axpy_vv(1.0, &force, &f[size_t(k)]);
@@ -1206,12 +1348,27 @@ void shift::core::force_module::tire::RingTire::Integrate(
     ground_.assign(x_.size(), Ground());
   }
   const int n = nodes_around, m = nodes_across;
-  for(int s = 1; s <= steps; s++) {
-    const double h = s <= whole ? step_ : rest;
-    /* the rim along its path from the accepted step, at the substep's
-    point theta */
-    const double begin = double(s - 1) * step_;
-    const double share = std::min(1.0, (begin + kTheta * h) / span);
+  /* one stage of a substep, linearized: from the base state xb, vb, the
+  forces f at xb + w s vb (the springs' and sidewalls'), the contacts at
+  the stage's prediction xb + s vb; the velocities' change dv from (M +
+  sigma C + sigma w d K + sigma d K_c) dv = sigma f, so that the nodes end
+  at xb + s vb + d dv moving at vb + dv. K and C are those of the sidewalls,
+  the tread's springs around it in the wheel's plane and along the axle,
+  those across it along the axle and the ground's (its normal force along
+  its normal, the friction's damping across it and its change with the
+  depth), solved exactly (a cyclic block tridiagonal system in the plane of
+  each row around, then another along the axle), and the rest's bounds in
+  every direction (bending, what of the springs and the ground is left) */
+  const auto stage = [&](const std::vector<ksl_vec3_t>& xb,
+                         const std::vector<ksl_vec3_t>& vb,
+                         const std::vector<ksl_vec3_t>* sliding,
+                         const std::vector<ksl_vec3_t>* settled, double sigma,
+                         double s, double d, double w, double time,
+                         std::vector<ksl_vec3_t>& x_out,
+                         std::vector<ksl_vec3_t>& v_out, ksl_vec3_t& g,
+                         ksl_vec3_t& mo, int& touch) {
+    /* the rim along its path from the accepted step, at time */
+    const double share = std::min(1.0, time / span);
     ksl_SE3_t at;
     ksl_SE3_sclerp(&from, &hub, &share, &at);
     ksl_screw_t twist;
@@ -1221,47 +1378,43 @@ void shift::core::force_module::tire::RingTire::Integrate(
       twist.ang.at[c] = from_velocity.ang.at[c] +
                         share * (velocity.ang.at[c] - from_velocity.ang.at[c]);
     }
-    /* the theta method, linearized: the forces at x + theta h v, the
-    velocities' change dv from (M + h C + theta^2 h^2 K) dv = h f, x
-    advanced by h (v + theta dv), the damping at the substep's end velocity
-    (so that the friction's steep regularization, whose damping is far
-    above the node's mass over the substep, settles a sliding node at once
-    instead of reversing it). K and C are those of the sidewalls, the
-    tread's springs around it in the wheel's plane and along the axle, and
-    those across it along the axle, solved exactly (a cyclic block
-    tridiagonal system in the plane of each row around, another along the
-    axle), and the rest's bounds k, c in every direction (bending, the
-    ground, what of the springs is left). A mode of eigenvalue l advances by
-    a matrix of determinant 1 - a (2 theta - 1) and trace 2 - 2 a theta, a =
-    h^2 l / (m + theta^2 h^2 (l_implicit + k)), within the unit circle for a
-    < 4 / (4 theta - 1): stable however stiff the tread if k is at least the
-    Gershgorin bound of what is left; the substep (Prepare) keeps theta^2
-    h^2 k small against m, so that it slows the slow modes by little, and
-    theta a little over 1/2 damps the fastest, the tread's stretch, at
-    once, and the slow modes by (theta - 1/2) omega h. The contacts (the
-    ground, the rim on the tread) are taken where backward Euler would take
-    the nodes, x + h v, their stiffness k_c implicitly as theta h^2 k_c (dv
-    moves the nodes by theta h dv): a contact's mode then advances by a
-    matrix of determinant 1 - theta a, damped at once, so that the ground's
-    and the friction's switching and their coupling (the friction's change
-    with the depth) put no energy into the tread */
-    for(size_t k = 0; k < trial.x.size(); k++) {
-      predicted[k] = trial.x[k];
-      ksl_axpy_vv(kTheta * h, &trial.v[k], &predicted[k]);
+    for(size_t k = 0; k < xb.size(); k++) {
+      predicted[k] = xb[k];
+      ksl_axpy_vv(w * s, &vb[k], &predicted[k]);
+      ahead_[k] = xb[k];
+      ksl_axpy_vv(s, &vb[k], &ahead_[k]);
     }
     const double p = Pressure(at, predicted);
     trial.pressure = p;
-    ksl_vec3_t g = ksl_vec3(0.0, 0.0, 0.0), mo = ksl_vec3(0.0, 0.0, 0.0);
-    int touch = 0;
-    for(size_t k = 0; k < trial.x.size(); k++) {
-      ahead_[k] = trial.x[k];
-      ksl_axpy_vv(h, &trial.v[k], &ahead_[k]);
-    }
-    NodeForces(at, twist, p, predicted, trial.v, true, &ground_, f,
-               stiffness, damping, &g, &mo, &touch, &implicit_, &ahead_);
+    g = ksl_vec3(0.0, 0.0, 0.0);
+    mo = ksl_vec3(0.0, 0.0, 0.0);
+    touch = 0;
+    NodeForces(at, twist, p, predicted, vb, true, &ground_, f, stiffness,
+               damping, &g, &mo, &touch, &implicit_,
+               settled ? settled : &ahead_, sliding);
     const Implicit& im = implicit_;
-    const double th = kTheta * h, th2 = kTheta * kTheta * h * h,
-                 tc = kTheta * h * h;
+    if(settled) {
+      /* the contacts taken where the last stage left the nodes, and carried
+      to the stage's prediction by their stiffness: a one-sided contact
+      evaluated at a prediction that carries the last stage's change on
+      would switch on and off where the nodes never go */
+      for(size_t k = 0; k < xb.size(); k++) {
+        ksl_vec3_t gap;
+        ksl_subtract_vv(&ahead_[k], &(*settled)[k], &gap);
+        const double g0 = ksl_dot_vv(&gap, &at.v0),
+                     g2 = ksl_dot_vv(&gap, &at.v2),
+                     g1 = ksl_dot_vv(&gap, &at.v1);
+        const double* pc = &im.plane_contact[4 * k];
+        const double f0 = pc[0] * g0 + pc[1] * g2, f2 = pc[2] * g0 + pc[3] * g2;
+        const double f1 = im.axis_contact[k] * g1 +
+                          im.axis_from_plane[2 * k] * g0 +
+                          im.axis_from_plane[2 * k + 1] * g2;
+        ksl_axpy_vv(-f0, &at.v0, &f[k]);
+        ksl_axpy_vv(-f2, &at.v2, &f[k]);
+        ksl_axpy_vv(-f1, &at.v1, &f[k]);
+      }
+    }
+    const double kk = sigma * w * d, tc = sigma * d;
     /* the plane: one system per row j around, blocks 2 x 2 */
     plane_a_.resize(size_t(4 * n));
     plane_next_.resize(size_t(4 * n));
@@ -1270,19 +1423,18 @@ void shift::core::force_module::tire::RingTire::Integrate(
     for(int j = 0; j < m; j++) {
       for(int i = 0; i < n; i++) {
         const size_t k = size_t(i * m + j);
-        const double diagonal = node_mass_ + h * im.damping[k] +
-                                th2 * im.bound[k] + tc * im.contact[k];
+        const double diagonal = node_mass_ + sigma * im.damping[k] +
+                                kk * im.bound[k] + tc * im.contact[k];
         for(int q = 0; q < 4; q++) {
           plane_a_[size_t(4 * i + q)] =
-            h * im.plane_damping[4 * k + size_t(q)] +
-            th2 * im.plane[4 * k + size_t(q)] +
+            sigma * im.plane_damping[4 * k + size_t(q)] +
+            kk * im.plane[4 * k + size_t(q)] +
             tc * im.plane_contact[4 * k + size_t(q)] +
             (q == 0 || q == 3 ? diagonal : 0.0);
-          plane_next_[size_t(4 * i + q)] =
-            th2 * im.plane_next[4 * k + size_t(q)];
+          plane_next_[size_t(4 * i + q)] = kk * im.plane_next[4 * k + size_t(q)];
         }
-        plane_r_[size_t(2 * i)] = h * ksl_dot_vv(&f[k], &at.v0);
-        plane_r_[size_t(2 * i + 1)] = h * ksl_dot_vv(&f[k], &at.v2);
+        plane_r_[size_t(2 * i)] = sigma * ksl_dot_vv(&f[k], &at.v0);
+        plane_r_[size_t(2 * i + 1)] = sigma * ksl_dot_vv(&f[k], &at.v2);
       }
       SolveCyclic(n, 2, plane_a_, plane_next_, plane_r_, work_);
       for(int i = 0; i < n; i++) {
@@ -1299,27 +1451,105 @@ void shift::core::force_module::tire::RingTire::Integrate(
     for(int i = 0; i < n; i++) {
       for(int j = 0; j < m; j++) {
         const size_t k = size_t(i * m + j);
-        const size_t d = size_t(i * m * m + j * m + j);
-        axis_a_[d] = node_mass_ + h * (im.damping[k] + im.axis_damping[k]) +
-                     th2 * (im.bound[k] + im.axis[k]) + tc * im.contact[k];
+        const size_t e = size_t(i * m * m + j * m + j);
+        axis_a_[e] = node_mass_ + sigma * (im.damping[k] + im.axis_damping[k]) +
+                     kk * (im.bound[k] + im.axis[k]) +
+                     tc * (im.contact[k] + im.axis_contact[k]);
         if(j + 1 < m) {
-          axis_a_[d + 1] = th2 * im.axis_across[k];
-          axis_a_[d + size_t(m)] = th2 * im.axis_across[k];
+          axis_a_[e + 1] = kk * im.axis_across[k];
+          axis_a_[e + size_t(m)] = kk * im.axis_across[k];
         }
-        axis_next_[d] = th2 * im.axis_next[k];
-        axis_r_[k] = h * ksl_dot_vv(&f[k], &at.v1);
+        axis_next_[e] = kk * im.axis_next[k];
+        /* the friction across the wheel with the plane's change of the
+        depth, taken from the plane's solution */
+        axis_r_[k] = sigma * ksl_dot_vv(&f[k], &at.v1) -
+                     tc * (im.axis_from_plane[2 * k] *
+                             ksl_dot_vv(&dv[k], &at.v0) +
+                           im.axis_from_plane[2 * k + 1] *
+                             ksl_dot_vv(&dv[k], &at.v2));
       }
     }
     SolveCyclic(n, m, axis_a_, axis_next_, axis_r_, work_);
-    for(size_t k = 0; k < trial.x.size(); k++) {
+    for(size_t k = 0; k < xb.size(); k++) {
       ksl_axpy_vv(axis_r_[k], &at.v1, &dv[k]);
-      ksl_axpy_vv(h, &trial.v[k], &trial.x[k]);
-      ksl_axpy_vv(th, &dv[k], &trial.x[k]);
-      ksl_axpy_vv(1.0, &dv[k], &trial.v[k]);
+      x_out[k] = ahead_[k];
+      ksl_axpy_vv(d, &dv[k], &x_out[k]);
+      v_out[k] = vb[k];
+      ksl_axpy_vv(1.0, &dv[k], &v_out[k]);
     }
-    ksl_axpy_vv(h / span, &g, &trial.ground);
-    ksl_axpy_vv(h / span, &mo, &trial.moment);
-    trial.touching = std::max(trial.touching, touch);
+  };
+  /* the two-stage singly diagonally implicit Runge-Kutta method of
+  Alexander (1977), gamma = 1 - 1/sqrt(2): a backward Euler stage to gamma
+  h, then another of gamma h from the state the first stage's rate takes
+  over (1 - gamma) h, so that the step is second order and L-stable and each
+  stage damps the fastest modes (the tread's stretch, the contacts') as
+  backward Euler does. The slow modes keep their frequencies and decay
+  (within 0.6 % and 2e-4 of critical up to 200 Hz at 3e-4 s). Each stage
+  takes the damping at its end velocity, so that the friction's steep
+  regularization settles a sliding node at once */
+  const double gamma = 1.0 - 1.0 / std::sqrt(2.0);
+  const double carry = (1.0 - gamma) / gamma;
+  std::vector<ksl_vec3_t>& xg = stage_x_;
+  std::vector<ksl_vec3_t>& vg = stage_v_;
+  std::vector<ksl_vec3_t>& xb = base_x_;
+  std::vector<ksl_vec3_t>& vb = base_v_;
+  xg.resize(x_.size());
+  vg.resize(x_.size());
+  xb.resize(x_.size());
+  vb.resize(x_.size());
+  for(int s = 1; s <= steps; s++) {
+    const double h = s <= whole ? step_ : rest;
+    const double begin = double(s - 1) * step_;
+    const double d = gamma * h;
+    ksl_vec3_t g1, m1, g2, m2;
+    int t1 = 0, t2 = 0;
+    stage(trial.x, trial.v, nullptr, nullptr, d, d, d, 1.0, begin + d, xg, vg,
+          g1, m1, t1);
+    /* the second stage's base: the first stage's rate carried over (1 -
+    gamma) h; the nodes of a place around with one on the ground or the rim
+    instead go on from the first stage's end at their velocities there, so
+    that their second stage is backward Euler's over the rest of the substep
+    (first order there, where the contact's stiffness rules their motion):
+    the first stage's rate of a node whose contact switched, carried on,
+    takes it far from where it goes, and a flat tire rolled over a step with
+    friction grew without bound. The share of each place's nodes that goes
+    on so rises with the largest contact force on them, to all of them at
+    kContactShareForce, so that the advance stays continuous in the rim's
+    motion (the integrator's step control needs it) */
+    near_.assign(x_.size(), 0.0);
+    for(int i = 0; i < n; i++) {
+      double most = 0.0;
+      for(int j = 0; j < m; j++) {
+        most = std::max(most, contact_force_[size_t(i * m + j)]);
+      }
+      const double share = std::min(1.0, most / kContactShareForce);
+      for(int j = 0; j < m; j++) {
+        near_[size_t(i * m + j)] = share;
+      }
+    }
+    for(size_t k = 0; k < x_.size(); k++) {
+      const double w = near_[k];
+      for(int c = 0; c < 3; c++) {
+        const double carried_x =
+          trial.x[k].at[c] + carry * (xg[k].at[c] - trial.x[k].at[c]);
+        const double carried_v =
+          trial.v[k].at[c] + carry * (vg[k].at[c] - trial.v[k].at[c]);
+        const double on_x = xg[k].at[c] + (1.0 - 2.0 * gamma) * h * vg[k].at[c];
+        xb[k].at[c] = carried_x + w * (on_x - carried_x);
+        vb[k].at[c] = carried_v + w * (vg[k].at[c] - carried_v);
+      }
+    }
+    /* the contacts and the friction about the first stage's end, where
+    they have settled */
+    stage(xb, vb, &vg, &xg, d, d, d, 1.0, begin + h, trial.x, trial.v, g2, m2,
+          t2);
+    /* the ground's force over the substep, the stages' rates weighted as
+    the step takes them */
+    ksl_axpy_vv((1.0 - gamma) * h / span, &g1, &trial.ground);
+    ksl_axpy_vv(gamma * h / span, &g2, &trial.ground);
+    ksl_axpy_vv((1.0 - gamma) * h / span, &m1, &trial.moment);
+    ksl_axpy_vv(gamma * h / span, &m2, &trial.moment);
+    trial.touching = std::max(trial.touching, std::max(t1, t2));
   }
 }
 

@@ -10,7 +10,9 @@ the tire model chosen by ``tire_type``, and applies its force and moment to
 the wheel. Each tire model declares its own parameters, which are read from a block
 named after it: ``"fiala"``, ``"pac2002"``, ``"bekker_wong"`` or ``"iowa"``.
 ``"tire_type": "ancf"`` is a tire of another kind, a deformable body of
-its own inflated on the wheel (see `ANCF`_).
+its own inflated on the wheel (see `ANCF`_), and ``"tire_type": "ring"``
+a flexible ring of tread nodes that the module advances itself (see
+`Ring`_).
 
 The wheel spins about the y axis of the wheel body's origin frame. It rolls
 on the active terrains of the model (see :ref:`model-file`, Terrain),
@@ -358,6 +360,118 @@ points) in contact.
              "contact": {"stiffness": 2.0e6, "damping": 50.0,
                          "friction": 0.9, "slip_speed": 0.01}}}
 
+Ring
+----
+
+``"tire_type": "ring"`` is a flexible ring tire evaluated by the module
+itself: a rigid rim and a tread of point masses, ``nodes_around`` around it
+at ``nodes_across`` places across its width (default 32 and 3), carried by
+the sidewalls (springs and dampers to each node's rest point on the rim,
+radial, lateral and tangential), inflated by the ``pressure`` on the
+tread's panels, held together by the tread's membrane and bending
+stiffness, and each node in contact with the ground on its own. The tread
+wraps the terrain under it: a bump or a step deforms the tread where it
+touches, and the patch follows the ground, the slip and the load. The
+sidewalls are fitted to ``vertical_stiffness`` at ``reference_load``, with
+``structural_stiffness`` the part the structure carries at zero pressure
+(Rhyne's correlation of the vertical stiffness :cite:`gent2006`). At zero
+pressure the tread rests on the rim's cylinder
+(``contact.tread_rim_stiffness``) and the rim meets the ground
+(``contact.rim_stiffness``).
+
+The tread advances between the evaluations of the forces in substeps of
+the two-stage, L-stable singly diagonally implicit Runge-Kutta method of
+Alexander :cite:`alexander1977`, with
+:math:`\gamma = 1 - 1/\sqrt{2}`. Each stage solves
+
+.. math::
+
+   \left(\bar{M} + \sigma\,C + \sigma\,d\,K\right) \Delta\underline{v}
+   = \sigma\,\underline{f}, \qquad \sigma = \gamma h
+
+for the nodes' change of velocity :math:`\Delta\underline{v}`, with
+:math:`\bar{M}` the nodes' masses, :math:`\underline{f}` their forces and
+:math:`d` the stage's step of the places, and :math:`C` and :math:`K` the
+damping and stiffness taken implicitly: the sidewalls, the tread's springs,
+and the ground's, the stiffness :math:`k_n\,\underline{n}\,\underline{n}^T`
+along its normal :math:`\underline{n}`, the friction's damping
+:math:`(\mu f_n / v_s)(I - \underline{n}\,\underline{n}^T)` across it and the
+friction's change with the depth, :math:`\mu \tanh(|v_t|/v_s)\, k_n\,
+\underline{u}\,\underline{n}^T` (not symmetric). The system is cyclic block
+tridiagonal around the wheel and is solved exactly; the rest (bending,
+what is left of the springs) enters through a bound of each node's
+stiffness. A place around whose nodes touch the ground blends into a
+backward Euler step from the first stage's end as the largest contact force
+on its nodes grows to 20 N, so that the contact keeps backward Euler's
+stability while the free tread keeps its energy. By default (``"substep":
+0``) the substep is the longest at which those bounds are 3 % of a node's
+mass, at most 5e-4 s: for the tire of tire_ring.json, 4.75e-4 s at 32
+nodes around and 1.19e-4 s at 64.
+The tread's modes then keep their frequencies within 1 % up to 150 Hz, and
+the substeps add next to no damping of their own.
+
+**Damping.** ``damping_ratio`` (default 0.06) is the sidewalls' damping as a
+fraction of the critical damping of a node on them. Simon et al. measured
+the unloaded modes of a 225/55R17 tire :cite:`simon2021` (Table 3). At
+2.2 bar the ring's modes and their damping ratios are:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Mode
+     - Measured (Hz)
+     - Ring, 32 nodes (Hz)
+     - Measured :math:`\zeta`
+     - Ring :math:`\zeta`, ``damping_ratio`` 0.06
+     - Ring :math:`\zeta`, ``damping_ratio`` 0.023
+   * - 1
+     - 78.7
+     - 83.7
+     - 0.039
+     - 0.060
+     - 0.023
+   * - 2
+     - 100.3
+     - 97.1
+     - 0.033
+     - 0.081
+     - 0.049
+   * - 3
+     - 121.4
+     - 108.5
+     - 0.024
+     - 0.063
+     - 0.036
+   * - 4
+     - 145.5
+     - 132.1
+     - 0.022
+     - 0.035
+     - 0.012
+
+A single ratio of 0.023 matches the measured damping best, but the default
+is 0.06, 1.5 to 2.6 times the measured damping. Open items:
+
+* the ring's damping is mass proportional, so it cannot give the measured
+  damping of every mode; the n = 2 and 3 modes keep more damping than the
+  others at any ratio.
+* landing from a jump: on the Polo's rally stage, the crest landing at 4.7 s fails with
+  ``damping_ratio`` 0.05 or less (the load on the left front tire grows
+  to 180 kN and the integrator's step collapses); 0.06 and more complete.
+  A backward Euler substep with the contact taken exactly survives at 0.023,
+  at a cost in the tread's own damping.
+
+Cost, the wall time per simulated second of one wheel rolled over a step
+(release build, ``-march=native``): 0.20 to 0.22 s at 32 nodes around and
+0.86 to 1.03 s at 64. The Polo's 10 s forest run on four ring tires at 32
+nodes takes 8.5 s on four threads (``--tire-threads``, real-time factor
+1.17), with 23658 integrator steps against Iowa tires' 5910.
+
+Its outputs, ``<assembly>__<name>__<output>``: those of the Iowa tire
+(``deflection``, ``slip``, ``slip_angle``, ``normal_force``,
+``longitudinal_force``, ``lateral_force``, ``aligning_moment``,
+``contact_nodes``) and ``pressure``.
+
 Parameters
 ----------
 
@@ -389,6 +503,16 @@ its ``contact``:
 
 .. shift-parameters:: shift/core/force_module/tire/ancf.cc
    :function: AncfContact::DeclareParameters
+
+``ring``:
+
+.. shift-parameters:: shift/core/force_module/tire/ring.cc
+   :function: RingTire::DeclareParameters
+
+its ``contact``:
+
+.. shift-parameters:: shift/core/force_module/tire/ring.cc
+   :function: RingContact::DeclareParameters
 
 Examples
 --------
@@ -432,6 +556,9 @@ Examples
 * :source:`examples/ancf_tire/ancf_tire.json`: the HMMWV's tire as an
   ANCF carcass on its rim, rolling onto flat ground under a quarter of the
   vehicle (see :ref:`flexible-bodies`, ANCF tires).
+* :source:`examples/vehicle/tire_ring.json`: a single wheel on the ring
+  tire.
 * Tests: :source:`test/test_tire_pac2002.cc`,
+  :source:`test/test_tire_ring.cc`,
   :source:`test/test_ancf_tire.cc` and
   :source:`test/terramechanics/test_terramechanics.cc`.

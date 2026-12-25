@@ -88,16 +88,25 @@ The tread follows the rim in whole substeps of substep and one of what is
 left, so that its advance is continuous in time: at each evaluation of the
 forces the nodes advance from the last accepted step to the time
 evaluated, the rim's pose interpolated to its own (screw linear
-interpolation), in backward Euler steps linearized about the nodes'
-predicted places: the sidewalls and the tread's springs around it (in the
-wheel's plane and along the axle) and across it (along the axle) implicitly
-and exactly, a cyclic block tridiagonal system around the wheel, the rest
-(bending, the ground, what is left of the springs) in a bound of each
-node's stiffness, so that the steps are stable however stiff the tread. By
-default the substep is the longest at which those bounds (at rest and on
-flat ground) are 4 % of a node's mass and the steps' numerical damping
-stays under 0.02 of critical up to 100 Hz: the tread's slow modes keep
-their frequencies within 2 %. The tread's nodes stay outside the rim's
+interpolation), in steps of the two-stage, L-stable singly diagonally
+implicit Runge-Kutta method of Alexander (SIAM J. Numer. Anal. 14(6), 1977,
+gamma = 1 - 1/sqrt(2)), each stage linearized about the nodes' predicted
+places: the sidewalls and the tread's springs around it (in the wheel's
+plane and along the axle) and across it (along the axle), and the ground's
+stiffness along its normal, the friction's damping across it and the
+friction's change with the depth, implicitly and exactly, a cyclic block
+tridiagonal system around the wheel, the rest (bending, what is left of the
+springs) in a bound of each node's stiffness, so that the steps are stable
+however stiff the tread and the ground. The friction of the second stage is
+linearized about the first stage's end, and a place around whose nodes
+touch the ground goes on from the first stage's end in a backward Euler
+step instead, blended in continuously as the largest contact force on its
+nodes grows to 20 N (kContactShareForce), so that the contact stays as stable as
+backward Euler's while the free tread keeps its energy. By default the
+substep is the longest at which those bounds (at rest and on flat ground)
+are 3 % of a node's mass, and no longer than 5e-4 s: the tread's slow modes
+keep their frequencies within 1 % and add next to no damping of their own
+(test RingTire.APluckedTreadDecaysAtItsFrequency). The tread's nodes stay outside the rim's
 cylinder (contact.tread_rim_stiffness), as the tire is drawn; and
 the rim feels the sidewalls' forces of the nodes so advanced (RimLoad); the
 advance of the last evaluation of an accepted step, that of the accepted
@@ -151,7 +160,7 @@ public:
   std::vector<double> sidewall_stiffness = {0.0, 0.0, 0.0};
   /*! N/m per m of circumference per Pa */
   std::vector<double> sidewall_pressure_stiffness = {0.0, 0.0, 0.0};
-  double damping_ratio = 0.1; //!< of the sidewalls, per node
+  double damping_ratio = 0.06; //!< of the sidewalls, per node
   /*! N s/m per m of circumference: radial, lateral, tangential; negative:
    * of damping_ratio */
   std::vector<double> sidewall_damping = {-1.0, -1.0, -1.0};
@@ -243,7 +252,7 @@ public:
     return scale_;
   }
 
-  /*! \brief solve the symmetric positive definite cyclic block tridiagonal system of n blocks of b x b: a,
+  /*! \brief solve the cyclic block tridiagonal system of n blocks of b x b (the diagonal blocks dominant, not necessarily symmetric): a,
   the diagonal blocks (row major, overwritten), next, block i's coupling to
   block i + 1 (mod n; i + 1's to i its transpose); r, the right side,
   overwritten with the solution; work, scratch */
@@ -298,6 +307,9 @@ private:
     the substep's end would take the nodes: the rim's in the plane, the
     rest's bound */
     std::vector<double> plane_contact, contact;
+    /* the ground's along the axle, and of the axle's on the plane's (the
+    friction across the wheel with the depth): taken after the plane's */
+    std::vector<double> axis_contact, axis_from_plane;
     void Reset(size_t count);
   };
   /* the forces on the nodes x moving at v (fixed frame) of the rim at hub
@@ -305,7 +317,9 @@ private:
   contacts with it, their total force and moment about the hub added to the
   sums; a bound of the stiffness of each node and its damping; with
   implicit, the stiffness and damping the substeps take implicitly; the
-  contacts at the nodes ahead (if given) instead of x */
+  contacts at the nodes ahead (if given) instead of x; the friction
+  linearized about the velocities sliding (if given) instead of v, as its
+  value there and its damping from there */
   void NodeForces(const ksl_SE3_t& hub, const ksl_screw_t& velocity,
                   double p, const std::vector<ksl_vec3_t>& x,
                   const std::vector<ksl_vec3_t>& v, bool gravity,
@@ -314,7 +328,8 @@ private:
                   std::vector<double>& damping, ksl_vec3_t* total,
                   ksl_vec3_t* moment, int* touching,
                   Implicit* implicit = nullptr,
-                  const std::vector<ksl_vec3_t>* ahead = nullptr) const;
+                  const std::vector<ksl_vec3_t>* ahead = nullptr,
+                  const std::vector<ksl_vec3_t>* sliding = nullptr) const;
   /* the push of the rim's cylinder on a tread node at point of the rim at
   hub, outward, zero outside it; its stiffness along u (the direction out
   from the axle) and the size of its turn with the node around (force / r)
@@ -344,14 +359,13 @@ private:
   static bool SameTrial(const Trial& trial, double t, const ksl_SE3_t& hub,
                         const ksl_screw_t& velocity);
   Trial trial_;
-  /* the theta of the substeps' theta method: 1, backward Euler. Nearer
-  1/2 the slow modes keep more of their energy, but a flat tire rolled
-  over a step with the ground's friction grew without bound (0.2 bar and
-  less, at theta 0.52 to 0.9, substeps of 3e-5 to 1e-4 s), where backward
-  Euler's damping of the fast modes keeps it */
-  static constexpr double kTheta = 1.0;
+  /* N: the contact force on a node at which the second stage of its place
+  around goes on from the first's end (Integrate) */
+  static constexpr double kContactShareForce = 20.0;
   Implicit implicit_;
   std::vector<ksl_vec3_t> ahead_;
+  /* Integrate's: the first stage's end, the second's base */
+  std::vector<ksl_vec3_t> stage_x_, stage_v_, base_x_, base_v_;
   std::vector<double> plane_a_, plane_next_, plane_r_, axis_a_, axis_next_,
     axis_r_, work_;
   /* the gauge pressure of the nodes x of the rim at hub */
@@ -367,7 +381,10 @@ private:
   their second differences along the tread, in the wheel's coordinates */
   std::vector<ksl_vec3_t> radial_, tangential_, rest_, bend_;
   std::vector<Ground> ground_;
-  mutable std::vector<double> depth_, elastic_; /* NodeForces' */
+  mutable std::vector<double> depth_, elastic_, normal_stiffness_; /* NodeForces' */
+  /* NodeForces': the force of the ground and the rim on each node */
+  mutable std::vector<double> contact_force_;
+  std::vector<double> near_;
   double node_mass_ = 0.0;
   double step_ = 1e-4; /* the substep, substep's or Prepare's */
   std::vector<double> share_; /* of the width, of each place across */
