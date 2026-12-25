@@ -8,6 +8,7 @@
 #include "shift/core/body/base.h"
 #include "shift/core/frame.h"
 #include "shift/core/geometry/base.h"
+#include "shift/core/exception.h"
 #include "shift/core/log.h"
 
 bool shift::core::light::Modules::is_initialized() {
@@ -65,6 +66,23 @@ void shift::core::light::Base::DeclareParameters() {
                "they light up as the light is switched on (optional)",
                false)
     .set_row_dim(-1);
+  DeclareParameter("luminous_intensity", &luminous_intensity_,
+               "the light's peak luminous intensity (cd), for a light in "
+               "photometric units: intensity is then a dimmer from 0 to 1, "
+               "and the light casts luminous_intensity times intensity "
+               "times Kd over the environment's white_lux, so that it is as "
+               "bright against the sky and the sun as the real lamp; give "
+               "attenuation [0, 0, 1]. For an IES light, the peak of its "
+               "file (optional)",
+               false);
+  DeclareParameter("glow_luminance", &glow_luminance_,
+               "the luminance (cd/m^2) of the geometries that glow with the "
+               "light (glow) at intensity 1: the light's luminous intensity "
+               "over the lit area of its lens, I / A. They then glow with "
+               "pi glow_luminance / white_lux times Kd and intensity, apart "
+               "from the light cast (optional; without it Kd times "
+               "intensity)",
+               false);
   DeclareParameter("attenuation", &attenuation_,
                "[c, l, q]: point, spot and IES lights fall off with the "
                "distance d to the light as 1 / (c + l d + q d^2). Use "
@@ -73,7 +91,17 @@ void shift::core::light::Base::DeclareParameters() {
                false);
 }
 
-void shift::core::light::Base::Load() {}
+void shift::core::light::Base::Load() {
+  const std::string prefix = "Light " + get_name() + ": ";
+  if(luminous_intensity_ < 0.0) {
+    throw shift::core::Exception(prefix +
+                                 "luminous_intensity must not be negative");
+  }
+  if(glow_luminance_ < 0.0) {
+    throw shift::core::Exception(prefix +
+                                 "glow_luminance must not be negative");
+  }
+}
 
 void shift::core::light::Base::Connect() {
   parent_body_ = nullptr;

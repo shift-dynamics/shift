@@ -312,6 +312,15 @@ public:
   /*! \brief the stars, nullptr if none are given */
   const Stars* get_stars() const;
   Stars* get_stars();
+  /*! \brief the illuminance (lux) that shows a white, matte surface as
+   * white at exposure 0: the scale of the lights given in photometric units
+   * (light::Base::get_luminous_intensity) */
+  double get_white_lux() const {
+    return white_lux_;
+  }
+  /*! a third of the 100,000 lux of a high sun, whose intensity defaults to 3
+   * (Sun) */
+  static constexpr double kWhiteLux = 1.0e5 / 3.0;
 
 protected:
   void DeclareParameters() override;
@@ -322,6 +331,7 @@ private:
   Fog fog_;
   Water water_;
   Stars stars_;
+  double white_lux_ = kWhiteLux;
 };
 
 } // namespace environment

@@ -1828,6 +1828,22 @@ bluish away from the sun and brighter toward it: under a sky of turbidity
 .. shift-parameters:: shift/core/environment/environment.cc
    :function: Sky::DeclareParameters
 
+.. _environment-white-lux:
+
+``white_lux`` is the illuminance, in lux, that shows a white, matte surface
+as white at the viewer's exposure 0, and so the scale of the lights given in
+photometric units (``luminous_intensity`` and ``glow_luminance``, see
+`Lights`_). It defaults to a third of the 100,000 lux of a high sun in a
+clear sky, about 33,000 lux, since the sun's ``intensity`` defaults to 3 in
+those units: a stop lamp of 80 cd lights gravel 2 m behind it with a few
+lux, under a thousandth of daylight. At night the same lamps light the road
+as they should once the exposure (the viewer's ``--exposure``, in stops)
+adapts to the dark, as an eye or a camera does, with no change to the
+lamps.
+
+.. shift-parameters:: shift/core/environment/environment.cc
+   :function: Environment::DeclareParameters
+
 The sun's ``azimuth`` is measured from +x toward +y, its ``elevation`` above
 the horizon (the xy plane, +z down).
 
@@ -2013,6 +2029,38 @@ the viewer adds to their shading their own color times the light's ``Kd``
 and intensity, so that a stop lamp's lens turns bright red as the brake is
 pressed. A mesh file that several bodies load is drawn once for all of
 them, and glows on all of them.
+
+*Photometric units.* A light that gives ``luminous_intensity``, its peak
+luminous intensity :math:`I` in candela, is as bright against the sky and
+the sun as the real lamp. Its ``intensity`` is then a dimmer from 0 (off) to
+1 (full), no longer a brightness: a map from the brake pedal sets it from 0
+to 1. The light casts :math:`I \, k \, K_d / E_w` in the viewer's units of
+light, :math:`k` the dimmer and :math:`E_w` the environment's ``white_lux``,
+the illuminance that shows a white, matte surface as white (see
+:ref:`environment-white-lux`); give it ``attenuation`` [0, 0, 1], the
+inverse square law, and for an IES light :math:`I` the peak of its file.
+``glow_luminance`` sets the glow of its lenses apart from the light it
+casts, as the luminance :math:`L` of the lit lens in cd/m²: its geometries
+glow with :math:`\pi L k \, K_d / E_w`, the share of the luminance
+:math:`E_w / \pi` of a white, matte surface under :math:`E_w`. A lens lit
+evenly over its area :math:`A` by a lamp of luminous intensity :math:`I` has
+:math:`L = I / A`: a 100 cd signal lamp of 100 cm² shows 10⁴ cd/m² (the
+example of a paper on the visibility of stop lamps of IPPT PAN,
+https://oldwww.ippt.pan.pl/Repository/o1830.pdf). The example vehicles'
+stop lamps, 80 cd over 90 cm² of lens, glow at about 8,900 cd/m² (UN ECE
+regulation 7 allows 60 to 185 cd for a stop lamp of one level). Without
+``luminous_intensity`` the light's ``intensity`` and ``Kd`` are in the
+viewer's units, and without ``glow_luminance`` the lenses glow with ``Kd``
+times ``intensity``.
+
+.. code-block:: json
+
+   {"name": "right_brake_lamp", "type": "ies",
+    "parent": ["chassis", "right_brake_lamp"],
+    "filename": "polo_r_wrc_stop_lamp.ies", "Kd": [1.0, 0.02, 0.01],
+    "luminous_intensity": 80.0, "intensity": 0.0,
+    "attenuation": [0.0, 0.0, 1.0],
+    "glow": ["right_stop_lamp_lens"], "glow_luminance": 8876.4}
 
 .. shift-parameters:: shift/core/light/base.cc shift/core/light/spot.cc shift/core/light/ies.cc
 

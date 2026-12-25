@@ -217,6 +217,14 @@ void shift::core::environment::Environment::DeclareParameters() {
                    "the stars, as seen from an observer in the galaxy (see "
                    "environment::Stars); optional",
                    false);
+  DeclareParameter("white_lux", &white_lux_,
+                   "the illuminance (lux) that shows a white, matte surface "
+                   "as white at exposure 0, which ties the lights given in "
+                   "photometric units (a light's luminous_intensity and "
+                   "glow_luminance) to the sky and the sun; defaults to a "
+                   "third of the 100,000 lux of a high sun, whose intensity "
+                   "defaults to 3",
+                   false);
 }
 
 void shift::core::environment::Environment::Check() const {
@@ -224,6 +232,9 @@ void shift::core::environment::Environment::Check() const {
   sun_.Check();
   fog_.Check();
   water_.Check();
+  if(!(white_lux_ > 0.0)) {
+    throw shift::core::Exception("environment: white_lux must be positive");
+  }
   if(get_stars()) {
     stars_.Check();
   }

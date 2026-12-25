@@ -4,6 +4,7 @@ their glow */
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -14,7 +15,9 @@ their glow */
 
 /* a body with two meshes, "lens" and "housing", and a lamp that glows with
 the geometries of glow */
-static std::string WriteModel(const std::string& glow) {
+static std::string WriteModel(const std::string& glow,
+                              const std::string& photometric = "",
+                              const std::string& environment = "") {
   const std::string directory = testing::TempDir();
   for(const char* name : {"lens", "housing"}) {
     std::ofstream obj(directory + "/glow_" + name + ".obj");
@@ -27,6 +30,7 @@ static std::string WriteModel(const std::string& glow) {
             "time": "seconds"},
   "gravity": [0, 0, 9.81], "solvers": [{"type": "rnca"}],
   "integrators": [{"type": "ode113", "time_span": 0.0, "time_step": 0.01}]},
+ )" << environment << R"(
  "assemblies": [{"name": "a",
   "bodies": [{"name": "car", "center_of_mass": [0, 0, 0],
     "inertia": {"mass": 1, "Ixx": 1, "Iyy": 1, "Izz": 1, "Ixy": 0,
@@ -36,7 +40,7 @@ static std::string WriteModel(const std::string& glow) {
       {"type": "mesh", "name": "lens", "filename": ["glow_lens.obj"]}],
     "lights": [{"name": "lamp", "type": "point", "parent": ["car", "origin"],
                 "Kd": [1, 0, 0], "intensity": 0.5, "glow": )"
-       << glow << R"(}]}],
+       << glow << photometric << R"(}]}],
   "joints": [{"name": "j", "type": "float", "parent": [["fixed"], "origin"],
     "child": [["car"], "origin"]}]}]})";
   return path;
@@ -71,4 +75,39 @@ TEST(LightGlow, NothingGlowsWithoutTheKey) {
   for(const auto& mesh : simulation.get_scene().meshes) {
     EXPECT_EQ(mesh.glow_light, -1);
   }
+}
+
+TEST(LightGlow, InPhotometricUnitsTheCastAndTheGlowAreApart) {
+  // a lamp of 80 cd with its lens at 8,000 cd/m^2, dimmed to half, under the
+  // illuminance of 1,000 lux shown as white: it casts 40 / 1000 of Kd, and
+  // its lens glows with pi 4000 / 1000 of it
+  shift::gui::Simulation simulation;
+  simulation.Load(WriteModel(
+    R"(["lens"])", R"(, "luminous_intensity": 80, "glow_luminance": 8000)",
+    R"("environment": {"white_lux": 1000},)"));
+  const shift::gui::Scene& scene = simulation.get_scene();
+  ASSERT_EQ(scene.lights.size(), 1u);
+  const shift::gui::SceneLight& lamp = scene.lights[0];
+  EXPECT_FLOAT_EQ(scene.environment.white_lux, 1000.f);
+  EXPECT_FLOAT_EQ(lamp.Cast(0.5f, scene.environment.white_lux), 0.04f);
+  EXPECT_FLOAT_EQ(lamp.Glow(0.5f, scene.environment.white_lux),
+                  float(M_PI) * 4.f);
+}
+
+TEST(LightGlow, WithoutPhotometricUnitsTheIntensityIsTheFactor) {
+  shift::gui::Simulation simulation;
+  simulation.Load(WriteModel(R"(["lens"])"));
+  const shift::gui::Scene& scene = simulation.get_scene();
+  ASSERT_EQ(scene.lights.size(), 1u);
+  const shift::gui::SceneLight& lamp = scene.lights[0];
+  EXPECT_EQ(lamp.Cast(0.5f, scene.environment.white_lux), 0.5f);
+  EXPECT_EQ(lamp.Glow(0.5f, scene.environment.white_lux), 0.5f);
+}
+
+TEST(LightGlow, PhotometricKeysAreChecked) {
+  shift::core::Context context;
+  const std::string path =
+    WriteModel(R"(["lens"])", R"(, "luminous_intensity": -1)");
+  EXPECT_ANY_THROW(context.LoadJSON(path));
+  std::remove(path.c_str());
 }
