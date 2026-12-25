@@ -26,6 +26,12 @@ layout(std430, binding = 11) writeonly buffer KindOut { uint kind_out[]; };
 // six floats per body marker, by id: force x, y, z, then moment x, y, z, each
 // for all the markers
 layout(std430, binding = 12) buffer Impulse { float impulse[]; };
+// the largest of c_i / h and sqrt(|a_i| / h) over the particles, as the bits
+// of a float (those of non-negative floats, and of NaN above them, order as
+// their uints): sph::Solver::get_stable_step
+layout(std430, binding = 13) buffer Stable { uint stable_rate[]; };
+
+shared float rates[128];
 
 // the force on body marker i from the particles around it
 void BodyMarker(uint i) {
@@ -92,11 +98,9 @@ void BodyMarker(uint i) {
   }
 }
 
-void main() {
-  const uint i = gl_GlobalInvocationID.x;
-  if(i >= count) {
-    return;
-  }
+// particle or marker i; returns the particle's rate (sph::StableRate), 0 for
+// a marker
+float Update(uint i) {
   id_out[i] = id[i];
   kind_out[i] = kind[i];
   const vec4 xi = position[i];
@@ -107,7 +111,7 @@ void main() {
     if(MarkerBody(kind[i]) != 0) {
       BodyMarker(i);
     }
-    return;
+    return 0.0;
   }
   const vec4 ti0 = stress_new[2 * i], ti1 = stress_new[2 * i + 1];
   const float rhoi = density_new[i];
@@ -164,4 +168,37 @@ void main() {
   }
   position_out[i] = x;
   velocity_out[i] = v;
+  // a liquid's speed of sound at its density, a soil's its own
+  const vec4 m0 = materials[2 * kind[i]], m1 = materials[2 * kind[i] + 1];
+  float c = m0.w;
+  if(m1.w > 0.0) {
+    const float ratio = rhoi / m0.x;
+    c *= ratio * ratio * ratio;
+  }
+  const float speed = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+  const float acceleration = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+  const float acoustic = (c + speed) / h, force = sqrt(acceleration / h);
+  return acoustic < force || isnan(force) ? force : acoustic;
+}
+
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  const uint lane = gl_LocalInvocationID.x;
+  rates[lane] = i < count ? Update(i) : 0.0;
+  barrier();
+  // the largest of the group's, a NaN kept, then one atomic for the group
+  for(uint half_size = 64; half_size > 0; half_size >>= 1) {
+    if(lane < half_size) {
+      const float other = rates[lane + half_size];
+      if(isnan(other) || (!isnan(rates[lane]) && other > rates[lane])) {
+        rates[lane] = other;
+      }
+    }
+    barrier();
+  }
+  if(lane == 0) {
+    const float most = rates[0];
+    atomicMax(stable_rate[0],
+              isnan(most) ? 0x7fc00000u : floatBitsToUint(max(most, 0.0)));
+  }
 }

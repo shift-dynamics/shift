@@ -159,7 +159,7 @@ void CheckpointState(shift::core::checkpoint::Archive& archive, State& state) {
 
 void shift::core::sph::Solver::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
-  const int version = archive.Version("sph::Solver", 2);
+  const int version = archive.Version("sph::Solver", 3);
   uint64_t table_count = table_count_;
   archive.Value("table_count", table_count);
   if(archive.is_loading() && table_count != table_count_) {
@@ -211,6 +211,14 @@ void shift::core::sph::Solver::Checkpoint(
     height_t0_ = t0;
     height_t1_ = t1;
   }
+  /* the stable rate of the last substep, which sets the next substeps;
+  version 2 had none, and its restart takes its first substeps as long as
+  the settings allow */
+  if(version < 3) {
+    stable_rate_ = 0.0f;
+    return;
+  }
+  archive.Value("stable_rate", stable_rate_);
 }
 
 void shift::core::sph::Solver::PosesAt(double time,
@@ -588,6 +596,20 @@ float StableStep(const Settings& settings,
   return settings.cfl * settings.smoothing_ratio * settings.spacing / c;
 }
 
+float StableRate(const std::array<float, 8>& material, float density,
+                 const float v[3], const float a[3], float h) {
+  float c = material[3];
+  if(material[7] > 0.0f) {
+    const float ratio = density / material[0];
+    c *= ratio * ratio * ratio;
+  }
+  const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  const float acceleration = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+  /* one that is not a number stays one */
+  const float acoustic = (c + speed) / h, force = std::sqrt(acceleration / h);
+  return acoustic < force || std::isnan(force) ? force : acoustic;
+}
+
 uint32_t HashTableSize(size_t count) {
   uint32_t size = 1024;
   while(size < 2 * count && size < (1u << 30)) {
@@ -596,11 +618,23 @@ uint32_t HashTableSize(size_t count) {
   return size;
 }
 
+double shift::core::sph::Solver::get_stable_step() const {
+  if(!std::isfinite(stable_rate_)) {
+    throw shift::core::Exception(
+      "SPH: a particle's acceleration or density is not finite");
+  }
+  if(!(stable_rate_ > 0.0f)) {
+    return std::numeric_limits<double>::infinity();
+  }
+  return double(settings_.cfl) / double(stable_rate_);
+}
+
 long shift::core::sph::Solver::Advance(double duration) {
   if(!(duration > 0.0)) {
     return 0;
   }
-  const double most = StableStep(settings_, materials_);
+  const double most =
+    std::min(double(StableStep(settings_, materials_)), get_stable_step());
   const long steps = static_cast<long>(std::ceil(duration / most - 1e-9));
   const float dt = static_cast<float>(duration / double(steps));
   Steps(dt, steps);

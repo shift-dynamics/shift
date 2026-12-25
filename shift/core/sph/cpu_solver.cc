@@ -293,10 +293,13 @@ void shift::core::sph::CpuSolver::Sort() {
   }
 }
 
-/* the markers' stresses, from the particles around them (Adami et al.
-2012): sigma_w = (sum sigma_f W - I ((g - a_w) . sum rho_f (x_w - x_f) W)) /
-sum W, with the acceleration a_w of a body's marker, from its body's
-(Interpolate): a + alpha x r + w x (w x r) */
+/* the markers' stresses into state_, from the particles' new stresses and
+densities around them, after Rates (Adami et al. 2012): sigma_w = (sum
+sigma_f W - I ((g - a_w) . sum rho_f (x_w - x_f) W)) / sum W, with the
+acceleration a_w of a body's marker, from its body's (Interpolate): a +
+alpha x r + w x (w x r). From the stresses of the substep before, a marker
+pushed less on a particle coming at it than on one leaving it, and a drop
+left a wall 15 % faster than it came at 10 m/s */
 void shift::core::sph::CpuSolver::Markers() {
   const State& s = sorted_;
   const std::array<float, 3>& g = settings_.gravity;
@@ -352,9 +355,10 @@ void shift::core::sph::CpuSolver::Markers() {
         }
         weight += w;
         for(int k = 0; k < 6; k++) {
-          sigma[k] += s.stress[j][k] * w;
+          sigma[k] += state_.stress[j][k] * w;
         }
-        head += s.density[j] * (g_w[0] * dx + g_w[1] * dy + g_w[2] * dz) * w;
+        head += state_.density[j] *
+                (g_w[0] * dx + g_w[1] * dy + g_w[2] * dz) * w;
         const std::array<float, 8>& m = table_[s.kind[j]];
         if(m[7] > 0.0f) {
           /* a liquid: its apex is zero mean stress, no tension */
@@ -365,7 +369,7 @@ void shift::core::sph::CpuSolver::Markers() {
         }
       }
     }
-    std::array<float, 8>& out = sorted_.stress[i];
+    std::array<float, 8>& out = state_.stress[i];
     for(int k = 0; k < 8; k++) {
       out[k] = 0.0f;
     }
@@ -543,6 +547,9 @@ void shift::core::sph::CpuSolver::Momentum(float dt) {
   const std::array<float, 3>& g = settings_.gravity;
   const float viscosity = settings_.artificial_viscosity;
   uint32_t hashes[27];
+  /* the largest of c_i / h and sqrt(|a_i| / h) (Solver::get_stable_step);
+  a rate that is not a number stays one */
+  float most = 0.0f;
   for(size_t i = 0; i < n; i++) {
     state_.id[i] = s.id[i];
     state_.kind[i] = s.kind[i];
@@ -606,12 +613,18 @@ void shift::core::sph::CpuSolver::Momentum(float dt) {
     }
     /* slowed in the absorbing zone */
     const float kept = Absorbing(settings_, xi[0], xi[1], dt);
+    float v[3];
     for(int k = 0; k < 3; k++) {
-      const float v = kept * (vi[k] + dt * a[k]);
-      state_.velocity[i][k] = v;
-      state_.position[i][k] = xi[k] + dt * v;
+      v[k] = kept * (vi[k] + dt * a[k]);
+      state_.velocity[i][k] = v[k];
+      state_.position[i][k] = xi[k] + dt * v[k];
+    }
+    const float rate = StableRate(table_[s.kind[i]], rhoi, v, a, h_);
+    if(std::isnan(rate) || (!std::isnan(most) && rate > most)) {
+      most = rate;
     }
   }
+  stable_rate_ = most;
 }
 
 /* as sph_momentum.comp: the particles' accelerations from the marker, as
@@ -685,8 +698,8 @@ void shift::core::sph::CpuSolver::Step(float dt) {
   PlaceBodies();
   TravelMarkers(dt);
   Sort();
-  Markers();
   Rates(dt);
+  Markers();
   Momentum(dt);
   /* no particle crosses the terrains' surfaces: Momentum moved particle i
   of sorted_ to i of state_ */
