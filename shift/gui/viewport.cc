@@ -4661,6 +4661,19 @@ static void BuildMeshBvhs(
       flex_meshes->push_back(std::move(f));
     }
   }
+  // the bendable meshes' triangles' entries in the motion buffer, after
+  // the flexible bodies'
+  if(bend_meshes) {
+    int motion = flex_meshes ? next_motion() : 0;
+    for(auto& b : *bend_meshes) {
+      b.motion_base = motion;
+      for(size_t k = 0; k < b.order.size(); k++) {
+        all_faces[size_t(b.first_triangle) + k] =
+          -2 - (motion + static_cast<int32_t>(k));
+      }
+      motion += static_cast<int>(b.order.size());
+    }
+  }
   // the levels of detail of each mesh (SceneMesh::lods), after all the
   // others so that roots stays one per mesh and SceneCad: lod_roots holds
   // the root of the mesh and of each of its levels
@@ -4985,6 +4998,26 @@ void shift::gui::Viewport::UploadBendUpdates(QRhiResourceUpdateBatch* batch,
                                              bool all) {
   simulation_->TakeBendUpdates(bend_updates_, all);
   const Scene& scene = simulation_->get_scene();
+  // the meshes that moved in the frame before and not in this one: no
+  // motion now
+  std::set<int> moved_before;
+  moved_before.swap(bend_moved_);
+  for(const auto& update : bend_updates_) {
+    moved_before.erase(update.mesh);
+  }
+  if(rt_triangle_motion_buffer_) {
+    for(const auto& bend : rt_bend_meshes_) {
+      if(!moved_before.count(bend.mesh)) {
+        continue;
+      }
+      bend_motion_.assign(12 * bend.order.size(), 0.f);
+      batch->uploadStaticBuffer(
+        rt_triangle_motion_buffer_.get(),
+        quint32(size_t(bend.motion_base) * 12 * sizeof(float)),
+        quint32(bend_motion_.size() * sizeof(float)), bend_motion_.data());
+      rt_frame_ = 0;
+    }
+  }
   for(const auto& update : bend_updates_) {
     if(update.mesh < 0 || size_t(update.mesh) >= gpu_meshes_.size() ||
        size_t(update.mesh) >= scene.meshes.size()) {
@@ -5007,7 +5040,9 @@ void shift::gui::Viewport::UploadBendUpdates(QRhiResourceUpdateBatch* batch,
         continue;
       }
       // its triangles bent, positions and normals (the texture coordinates
-      // stay in the spare components)
+      // stay in the spare components), and the motion of their vertices
+      // since they were last written, for the denoiser's reprojection
+      bend_motion_.assign(12 * bend.order.size(), 0.f);
       for(size_t k = 0; k < bend.order.size(); k++) {
         RtTriangle& triangle =
           pick_triangles_[size_t(bend.first_triangle) + k];
@@ -5017,9 +5052,20 @@ void shift::gui::Viewport::UploadBendUpdates(QRhiResourceUpdateBatch* batch,
           const Vertex& v =
             update.vertices[mesh.indices[3 * size_t(bend.order[k]) +
                                          size_t(j)]];
+          for(int c = 0; c < 3; c++) {
+            bend_motion_[12 * k + 4 * size_t(j) + size_t(c)] =
+              v.position[c] - positions[j][c];
+          }
           std::copy(v.position, v.position + 3, positions[j]);
           std::copy(v.normal, v.normal + 3, normals[j]);
         }
+      }
+      if(rt_triangle_motion_buffer_) {
+        batch->uploadStaticBuffer(
+          rt_triangle_motion_buffer_.get(),
+          quint32(size_t(bend.motion_base) * 12 * sizeof(float)),
+          quint32(bend_motion_.size() * sizeof(float)), bend_motion_.data());
+        bend_moved_.insert(bend.mesh);
       }
       RefitBvh(pick_triangles_, pick_nodes_, bend.first_node, bend.node_count);
       batch->uploadStaticBuffer(
@@ -5668,6 +5714,9 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
     size_t motion_triangles = 0;
     for(const auto& flex : rt_flex) {
       motion_triangles += flex.order.size();
+    }
+    for(const auto& bend : rt_bend_meshes_) {
+      motion_triangles += bend.order.size();
     }
     rt_triangle_motion_buffer_.reset(rhi_->newBuffer(
       QRhiBuffer::Static, QRhiBuffer::StorageBuffer,

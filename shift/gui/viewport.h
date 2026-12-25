@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -72,6 +73,9 @@ struct RtBendMesh {
   /*! the mesh's triangle at each place after first_triangle, as the BVH
    * ordered them */
   std::vector<int32_t> order;
+  /*! the first of its triangles' entries in the motion buffer (its
+   * triangles' faces are -2 - the entry) */
+  int motion_base = 0;
 };
 
 
@@ -1304,6 +1308,8 @@ private:
   bool gpu_particles_reset_ = false; /*!< all to upload, see UploadScene */
   std::vector<FlexUpdate> flex_updates_; /*!< reused each frame */
   std::vector<BendUpdate> bend_updates_; /*!< reused each frame */
+  std::vector<float> bend_motion_;       /*!< reused each frame */
+  std::set<int> bend_moved_; /*!< bendable meshes moved in the last frame */
   std::vector<Vertex> flex_vertices_; /*!< deformed on the CPU, reused */
   std::unique_ptr<QRhiGraphicsPipeline> particle_pipeline_;
   // their surface (set_particle_surface): the depth of the spheres in

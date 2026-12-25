@@ -143,8 +143,9 @@ draws.
 Bodies push on members by their collision geometry named in bodies, boxes and
 cylinders (as their boxes), whether or not they take part in contact (their
 contact key: false): the member's foliage is four capsules of radius along its
-curve. A capsule a depth d into a box presses on it with contact_stiffness d
-plus contact_damping times the speed at which they close, and friction of
+curve. A capsule a depth d into a box presses on it with a quarter of
+contact_stiffness min(d, radius) plus contact_damping times the speed at
+which they close (the foliage gives way when pressed through), and friction of
 coefficient friction, regularized over 0.05 m/s; the body takes the opposite
 force at the same point. A body's load follows its pose in each evaluation of
 the equations of motion, against the members as they were at the last

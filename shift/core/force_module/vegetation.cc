@@ -106,8 +106,10 @@ void shift::core::force_module::Vegetation::DeclareParameters() {
                    "the members of the plants of sceneries", true);
   DeclareParameter("contact_stiffness", &contact_stiffness_,
                    "stiffness of the contact of a body with a member's "
-                   "foliage (N/m); default 2000, about ten times the tip "
-                   "stiffness 3EI/L^3 of a 4 cm branch 2.5 m long",
+                   "foliage over its length (N/m), up to a depth of its "
+                   "radius, beyond which the foliage gives way; default "
+                   "2000, about ten times the tip stiffness 3EI/L^3 of a "
+                   "4 cm branch 2.5 m long",
                    false);
   DeclareParameter("contact_damping", &contact_damping_,
                    "damping of the contact (N s/m); default 40", false);
@@ -483,8 +485,14 @@ void shift::core::force_module::Vegetation::Touch(
         relative.at[c] = member_velocity.at[c] - body_velocity.at[c];
       }
       const double normal_speed = ksl_dot_vv(&relative, &normal);
-      const double pressure = std::max(
-        0.0, contact_stiffness_ * depth - contact_damping_ * normal_speed);
+      /* the stiffness and damping are the whole member's, shared by its
+      capsules; the foliage gives way once pressed through (deeper than its
+      radius), so that a member pressed flat pushes no harder */
+      const double pressed = std::min(depth, member.radius);
+      const double pressure =
+        std::max(0.0, (contact_stiffness_ * pressed -
+                       contact_damping_ * normal_speed) /
+                        kSegments);
       if(pressure <= 0.0) {
         continue;
       }
