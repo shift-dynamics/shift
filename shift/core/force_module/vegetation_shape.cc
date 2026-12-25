@@ -157,12 +157,20 @@ double shift::core::vegetation::Weight(const Member& member,
   for(int k = 0; k < 3; k++) {
     r.at[k] -= along * member.axis.at[k];
   }
-  const double q = ksl_vec3_l2norm(&r) / member.blend_radius;
-  if(q >= 1.0) {
+  /* all of it within the foliage's reach (radius), none beyond the blend;
+  between them the quintic smoothstep, whose slope and curvature vanish at
+  both ends (C2) */
+  const double outer = member.blend_radius;
+  const double inner = member.radius < outer ? member.radius : 0.5 * outer;
+  const double rho = ksl_vec3_l2norm(&r);
+  if(rho <= inner) {
+    return 1.0;
+  }
+  if(rho >= outer) {
     return 0.0;
   }
-  const double a = 1.0 - q;
-  return a * a * a * a * (4.0 * q + 1.0);
+  const double q = (rho - inner) / (outer - inner);
+  return 1.0 - q * q * q * (10.0 + q * (-15.0 + 6.0 * q));
 }
 
 void shift::core::vegetation::Deform(const std::vector<Member>& members,
@@ -185,7 +193,7 @@ void shift::core::vegetation::Deform(const std::vector<Member>& members,
     }
     total += w;
   }
-  constexpr double kDelta = 0.1;
+  constexpr double kDelta = 0.02;
   const double divisor =
     0.5 * (1.0 + total +
            std::sqrt((total - 1.0) * (total - 1.0) + kDelta * kDelta));

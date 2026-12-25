@@ -85,9 +85,11 @@ void CurvePoint(const Member& member, const Curve& curve, double u,
 void Bent(const Member& member, const Curve& curve, const ksl_vec3_t& x,
           ksl_vec3_t& moved);
 
-/*! \brief the weight of member's bend at x: the Wendland function
- * (1 - q)^4 (4q + 1) of q = rho / blend_radius, rho the distance of x from
- * the axis, 0 beyond (C2) */
+/*! \brief the weight of member's bend at x, by rho, the distance of x from
+ * the axis: 1 within the foliage's reach (radius; half of blend_radius if
+ * that is no more than radius), so that the foliage moves with its branch as a whole, then
+ * 1 - (10 q^3 - 15 q^4 + 6 q^5) of q = (rho - radius) / (blend_radius -
+ * radius), and 0 beyond blend_radius (C2) */
 double Weight(const Member& member, const ksl_vec3_t& x);
 
 /*!
@@ -100,8 +102,9 @@ weights,
 \qquad W = \sum_i w_i
 \f]
 so that members that overlap share the mesh between them and the rest stays
-where it is, with no edge (C1 throughout). Members whose angle is 0 are
-skipped.
+where it is, with no edge (C1 throughout); with delta = 0.02, a point of
+one member's foliage alone (W = 1) moves 99 % of its bend. Members whose
+angle is 0 are skipped.
 */
 void Deform(const std::vector<Member>& members,
             const std::vector<Curve>& curves, const ksl_vec3_t& x,

@@ -219,7 +219,7 @@ TEST(Vegetation, ShapeIsSmooth) {
   std::vector<shift::core::vegetation::Member> members = {member};
   std::vector<shift::core::vegetation::Curve> curves(1);
   shift::core::vegetation::MakeCurve(member, 0.8, 0.3, curves[0]);
-  const double h = 1e-3;
+  const double h = 1e-4;
   auto moved = [&](const ksl_vec3_t& x) {
     ksl_vec3_t y;
     shift::core::vegetation::Deform(members, curves, x, y);
@@ -228,7 +228,7 @@ TEST(Vegetation, ShapeIsSmooth) {
     return d;
   };
   double largest = 0.0;
-  for(int k = -200; k <= 200; k++) {
+  for(int k = -2000; k <= 2000; k++) {
     /* up through the base, 0.1 m off the axis */
     const ksl_vec3_t a = ksl_vec3(1.1, 2.0, -k * h);
     const ksl_vec3_t a0 = ksl_vec3(1.1, 2.0, -(k - 1) * h);
@@ -237,8 +237,13 @@ TEST(Vegetation, ShapeIsSmooth) {
     const ksl_vec3_t b = ksl_vec3(1.0 + 0.8 + k * h, 2.0, -1.0);
     const ksl_vec3_t b0 = ksl_vec3(1.0 + 0.8 + (k - 1) * h, 2.0, -1.0);
     const ksl_vec3_t b1 = ksl_vec3(1.0 + 0.8 + (k + 1) * h, 2.0, -1.0);
+    /* and across the edge of the foliage's reach */
+    const ksl_vec3_t c = ksl_vec3(1.0 + 0.4 + k * h, 2.0, -1.0);
+    const ksl_vec3_t c0 = ksl_vec3(1.0 + 0.4 + (k - 1) * h, 2.0, -1.0);
+    const ksl_vec3_t c1 = ksl_vec3(1.0 + 0.4 + (k + 1) * h, 2.0, -1.0);
     for(auto [p, p0, p1] : {std::make_tuple(a, a0, a1),
-                            std::make_tuple(b, b0, b1)}) {
+                            std::make_tuple(b, b0, b1),
+                            std::make_tuple(c, c0, c1)}) {
       const ksl_vec3_t d = moved(p), d0 = moved(p0), d1 = moved(p1);
       for(int c = 0; c < 3; c++) {
         largest = std::max(largest,
@@ -259,6 +264,43 @@ TEST(Vegetation, ShapeIsSmooth) {
                                           ksl_vec3(1.2, 2.1, -1.2), 1e-5, y,
                                           jacobian);
   EXPECT_GT(std::fabs(jacobian[2].y), 0.05) << "a bend shears the mesh";
+}
+
+/* the foliage within a member's reach moves with its branch as a whole: a
+point of it goes where the bent member carries it (Bent), to within the 1 %
+the smooth maximum of the weights holds back, while the weight falls from 1
+to 0 between the reach and the blend */
+TEST(Vegetation, FoliageWithinItsReachMovesWithTheBranch) {
+  shift::core::vegetation::Member member;
+  member.base = ksl_vec3(0.0, 0.0, 0.0);
+  member.axis = ksl_vec3(0.0, 0.0, -1.0);
+  member.side = ksl_vec3(1.0, 0.0, 0.0);
+  member.other = ksl_vec3(0.0, 1.0, 0.0);
+  member.length = 3.0;
+  member.radius = 0.8;
+  member.blend_radius = 1.4;
+  std::vector<shift::core::vegetation::Member> members = {member};
+  std::vector<shift::core::vegetation::Curve> curves(1);
+  shift::core::vegetation::MakeCurve(member, 0.6, 0.2, curves[0]);
+  for(double rho : {0.0, 0.3, 0.6, 0.79}) {
+    for(double z : {-0.5, -1.5, -2.9}) {
+      const ksl_vec3_t x = ksl_vec3(rho, 0.0, z);
+      EXPECT_EQ(shift::core::vegetation::Weight(member, x), 1.0);
+      ksl_vec3_t bent, moved, full, part;
+      shift::core::vegetation::Bent(member, curves[0], x, bent);
+      shift::core::vegetation::Deform(members, curves, x, moved);
+      ksl_subtract_vv(&bent, &x, &full);
+      ksl_subtract_vv(&moved, &x, &part);
+      const double share = ksl_dot_vv(&part, &full) / ksl_dot_vv(&full, &full);
+      EXPECT_NEAR(share, 1.0, 0.011) << rho << " " << z;
+    }
+  }
+  EXPECT_GT(shift::core::vegetation::Weight(member, ksl_vec3(1.1, 0.0, -1.0)),
+            0.0);
+  EXPECT_LT(shift::core::vegetation::Weight(member, ksl_vec3(1.1, 0.0, -1.0)),
+            1.0);
+  EXPECT_EQ(shift::core::vegetation::Weight(member, ksl_vec3(1.4, 0.0, -1.0)),
+            0.0);
 }
 
 /* the load the box takes is the opposite of the member's: the moment of its

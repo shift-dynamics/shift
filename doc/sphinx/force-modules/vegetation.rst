@@ -134,10 +134,14 @@ The keys of a member:
      - where the member leaves the plant and its direction (mesh
        coordinates)
    * - ``length``, ``radius``
-     - its length and the reach of its foliage that bodies touch (m)
+     - its length, and the reach of its foliage from its center line (m):
+       bodies touch the foliage within it, and the drawn foliage within it
+       moves with the member as a whole, so it should hold the member's
+       leaves
    * - ``blend_radius``
-     - the reach of the drawn mesh that bends with it (m); default twice
-       ``radius``
+     - the reach of the drawn mesh that bends with it at all (m); default
+       twice ``radius``. Between ``radius`` and it, the mesh follows the
+       member less and less
    * - ``diameter``
      - its diameter at the base (m)
    * - ``youngs_modulus``
@@ -165,7 +169,8 @@ The HDF5 log holds the bends at each output step, sparsely, in
 hold the active members' bends and rates. The viewer draws each item of
 scenery whose members the log lists as a mesh of its own, moved by the bends
 interpolated between output steps: a smooth field that falls off with
-distance from each member's center line (a Wendland function of
-``blend_radius``), with normals from the field's Jacobian, in the raster and
+distance from each member's center line: the whole bend within
+``radius``, falling off by a quintic smoothstep to none at
+``blend_radius``, with normals from the field's Jacobian, in the raster and
 the ray traced views alike. In a run in the viewer, every item with members
 is drawn so.

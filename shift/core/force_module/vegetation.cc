@@ -44,12 +44,14 @@ void shift::core::force_module::VegetationMember::DeclareParameters() {
                    true);
   DeclareParameter("length", &length, "length of the member (m)", true);
   DeclareParameter("radius", &radius,
-                   "reach of the member's foliage about its center line that "
-                   "bodies touch (m)",
+                   "reach of the member's foliage about its center line (m): "
+                   "bodies touch it within, and the drawn mesh within moves "
+                   "with the member as a whole",
                    true);
   DeclareParameter("blend_radius", &blend_radius,
                    "reach about the center line of the drawn mesh that bends "
-                   "with the member (m); 0, the default, for twice radius",
+                   "with the member at all (m), falling off from radius; 0, "
+                   "the default, for twice radius",
                    false);
   DeclareParameter("diameter", &diameter,
                    "diameter of the member's wood at its base (m)", true);
