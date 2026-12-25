@@ -726,8 +726,16 @@ void shift::core::force_module::tire::Pac2002::Evaluate(
 }
 
 void Pac2002::Checkpoint(shift::core::checkpoint::Archive& archive) {
-  archive.Version("force_module::tire::Pac2002", 1);
+  const int version = archive.Version("force_module::tire::Pac2002", 2);
   archive.Value("dfz0", dfz0_);
+  if(version >= 2) {
+    archive.Value("slip", slip_);
+    archive.Value("slip_angle", slip_angle_);
+  } else {
+    // version 1 kept no slips: those of no evaluation
+    slip_ = 0.0;
+    slip_angle_ = 0.0;
+  }
 }
 
 } // namespace tire

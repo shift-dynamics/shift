@@ -80,6 +80,9 @@ public:
     return slip_angle_;
   }
 
+  /*! \brief the slips of the last Evaluate */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
 protected:
   virtual void DeclareParameters() override;
 

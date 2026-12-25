@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ksl/coscrew.h"
+#include "shift/core/checkpoint.h"
 
 void shift::core::force_module::tire::Fiala::DeclareParameters() {
   DeclareParameter("unloaded_radius", &unloaded_radius,
@@ -106,4 +107,11 @@ void shift::core::force_module::tire::Fiala::Evaluate(
   force_w->ang.x = 0.0;
   force_w->ang.y = my;
   force_w->ang.z = mz;
+}
+
+void shift::core::force_module::tire::Fiala::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::tire::Fiala", 1);
+  archive.Value("slip", slip_);
+  archive.Value("slip_angle", slip_angle_);
 }
