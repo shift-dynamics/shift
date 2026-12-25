@@ -155,7 +155,7 @@
           "ring": {
             "unloaded_radius": 0.344,
             "width": 0.186,
-            "rim_radius": 0.1905,
+            "rim_radius": 0.233,
             "tread_mass": 6.0,
             "pressure": 220000,
             "vertical_stiffness": 250000,
