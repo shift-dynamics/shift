@@ -79,6 +79,10 @@ public:
 
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the outputs of the last evaluation: normal force, contacts and
+   * depth */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   /*! \brief the stiffness and damping of the force at each point in
    * contact, for the surface plane and normal under it as they are: the
    * normal force changes with the depth and its rate along the normal, the

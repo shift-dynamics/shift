@@ -7,6 +7,7 @@
 
 #include "ksl/vec3.h"
 #include "shift/core/assembly.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/controller/minimum_time.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -2140,4 +2141,58 @@ void shift::core::controller::RallyDriver::DriveMotion(
   if(vx < target_speed_ + 2.0) {
     brake_ = 0.0;
   }
+}
+
+void shift::core::controller::RallyDriver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("controller::RallyDriver", 1);
+  /* the run made the slides and the speed profile again at its first
+  output, once the terrain had loaded (UpdateOutputs), which a restart does
+  not give: make them again as it did, before the values of the run */
+  bool started = started_;
+  archive.Value("started", started);
+  if(archive.is_loading() && started && !started_ &&
+     ((!tire_.is_soft() && StartSoil()) ||
+      (powertrain_acceleration_ > 0.0 && powertrain_))) {
+    Connect();
+  }
+  started_ = started;
+  shift::core::controller::Driver::Checkpoint(archive);
+  archive.Value("last_shift", last_shift_);
+  archive.Value("plan_start", plan_start_);
+  archive.Value("plan_step", plan_step_);
+  archive.Values("plan_states", plan_states_);
+  archive.Values("plan_torques", plan_torques_);
+  archive.Values("plan_gains", plan_gains_);
+  archive.Value("reference", reference_);
+  archive.Value("reference_at", reference_at_);
+  archive.Value("last_steering", last_steering_);
+  archive.Value("steering_saturated", steering_saturated_);
+  archive.Value("output_step", output_step_);
+  archive.Value("rate_limited", rate_limited_);
+  archive.Value("regulator_torque", regulator_torque_);
+  archive.Value("time", time_);
+  archive.Value("wants_pull", wants_pull_);
+  archive.Value("pull_until", pull_until_);
+  archive.Value("next_pull", next_pull_);
+  archive.Value("sliding", sliding_);
+  archive.Value("in_slide", in_slide_);
+  archive.Value("braking", braking_);
+  archive.Value("on_throttle", on_throttle_);
+  archive.Value("speed_integral", speed_integral_);
+  archive.Value("acceleration_asked", acceleration_asked_);
+  archive.Value("drive_share", drive_share_);
+  archive.Value("brake_share", brake_share_);
+  archive.Value("torque_limited", torque_limited_);
+  archive.Value("control_mode", control_mode_);
+  archive.Value("last_mode", last_mode_);
+  archive.Value("blend_until", blend_until_);
+  archive.Value("integral", integral_);
+  archive.Value("speed_error", speed_error_);
+  archive.Value("held_gear", held_gear_);
+  archive.Value("handbrake", handbrake_);
+  archive.Value("sideslip", sideslip_);
+  archive.Value("sideslip_target", sideslip_target_);
+  archive.Value("yaw_rate", yaw_rate_);
+  archive.Value("yaw_rate_target", yaw_rate_target_);
 }

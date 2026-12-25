@@ -1,4 +1,5 @@
 #include "shift/core/integrator/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/log.h"
 #include "shift/core/integrator/generalized_alpha.h"
@@ -66,4 +67,15 @@ void shift::core::integrator::Base::ReportProgress(const double time) {
                std::to_string(time_span_) + ")");
     next_progress_percent_ += 10;
   }
+}
+
+void shift::core::integrator::Base::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("integrator::Base", 1);
+  archive.Values("integral_error", integral_error_);
+  archive.Value("baumgarte_omega_n", baumgarte_omega_n_);
+  archive.Value("baumgarte_omega_n_prev", baumgarte_omega_n_prev_);
+  archive.Value("next_progress_percent", next_progress_percent_);
+  archive.Value("iterations_since_last_full_factor",
+                iterations_since_last_full_factor_);
 }

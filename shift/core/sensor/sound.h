@@ -66,6 +66,10 @@ public:
   void Connect() override;
   void Update(const double*) override {}
   void UpdateOutputs(double t, const double* y) override;
+  /*! \brief the samples and the place of the last output, the time and the
+   * sample it ended at, and the length of the WAV file; on load, the file is
+   * cut to that length and written on from there */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
   /*! \brief the samples (Pa at 1 m) of the times (t_prev, t] of the last
    * output, the first of them sample get_first_sample */
@@ -129,6 +133,10 @@ protected:
   bool has_output_finder() const {
     return bool(find_);
   }
+  /*! \brief whether the sound has started: the first output was given */
+  bool is_started() const {
+    return started_;
+  }
 
   /*! \brief the prefix of the sensor's messages */
   std::string Prefix() const {
@@ -190,6 +198,10 @@ public:
   }
 
   void Connect() override;
+  /*! \brief the speed, the load, the ignition and the cuts of the last
+   * output, the bangs since the one before, and the synthesizer; on load,
+   * the outputs read are found again */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
   /*! \brief a bang in the exhaust (sound::Bang) */
   struct Bang {
@@ -216,6 +228,8 @@ protected:
   void Restart(double t) override;
 
 private:
+  /*! \brief where the outputs read are kept (FindOutput) */
+  void FindOutputs();
   std::vector<Bang> bangs_;
   std::vector<std::string> speed_pair_, load_pair_, ignition_pair_,
     cut_time_pair_;

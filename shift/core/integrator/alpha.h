@@ -253,6 +253,12 @@ public:
   virtual void Initialize() override;
   virtual void Connect() override;
   virtual void Integrate() override;
+
+  /*! \brief the accepted state with its accelerations, pseudo-accelerations,
+   * multipliers and rates, the step size, the iteration matrix with the
+   * derivatives it was formed from and its factors, which the next steps may
+   * use again, and the output step */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
   virtual void Reset();
 
   /*! \brief the number of accepted and rejected steps of the last
@@ -501,6 +507,7 @@ private:
   /*! the generalized velocities of the last matrix whose columns were
    * found by differences in place of the tangents (Context::CollectTangents) */
   std::vector<int> mixed_columns_;
+  unsigned int report_ = 1; //!< the output step being integrated to
 };
 
 } // namespace integrator

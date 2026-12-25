@@ -711,6 +711,108 @@ TEST(FlexGpu, DeformsTheCadSurface) {
   }
 }
 
+/* the stress of a bicubic layered ANCF shell, a sheet clamped along x = 0
+sagging under gravity, computed at its vertices by the CPU
+(SceneMesh::flex_direct_stress): opposite on its two faces, largest at the
+clamped edge, and colored by the compute shaders as by DeformFlexMesh */
+TEST(FlexGpu, DrawsTheBicubicShellsStress) {
+  std::unique_ptr<QOffscreenSurface> surface;
+  std::unique_ptr<QRhi> rhi = MakeComputeRhi(surface);
+  if(!rhi) {
+    GTEST_SKIP() << "no OpenGL 4.3 device with compute shaders";
+  }
+  const std::string path = testing::TempDir() + "/flex_gpu_shell_stress.json";
+  {
+    std::ofstream file(path);
+    file << R"({"model_parameters": {"version": "0.2",
+      "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+                "time": "seconds"},
+      "gravity": [0, 0, 9.81], "solvers": [{"type": "aba"}],
+      "integrators": [{"type": "hht", "time_span": 0.03,
+                       "time_step": 0.01}]},
+      "assemblies": [{"name": "test", "bodies": [{"name": "sheet",
+        "type": "ancf", "element": "layered_shell",
+        "interpolation": "bicubic", "density": 1000,
+        "youngs_modulus": 1e6, "poisson_ratio": 0.3, "thickness": 0.01,
+        "size": [0.2, 0.1], "element_counts": [2, 1], "clamped_edge": "x0",
+        "geometry": []}],
+      "joints": [{"name": "clamp", "type": "rigid",
+                  "parent": [["fixed"], "origin"],
+                  "child": [["sheet"], "origin"]}]}]})";
+  }
+  shift::gui::Simulation simulation;
+  simulation.Load(path);
+  std::remove(path.c_str());
+  ASSERT_EQ(simulation.get_flex_bodies().size(), 1u);
+  const int body = simulation.get_flex_bodies()[0];
+  ASSERT_TRUE(simulation.has_flex_stresses(body));
+  simulation.Run();
+  while(simulation.is_computing()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_TRUE(simulation.get_error().empty()) << simulation.get_error();
+  simulation.ShowTime(simulation.get_computed_time());
+  std::vector<bool> stressed(simulation.get_bodies().size(), false);
+  stressed[size_t(body)] = true;
+  simulation.set_flex_stresses(stressed, true, 0.0, 0.0);
+  simulation.set_flex_stress_quantity(shift::gui::FlexUpdate::Quantity::kXx,
+                                      1.0, 4.0);
+  std::vector<shift::gui::FlexUpdate> updates;
+  simulation.TakeFlexUpdates(updates, true);
+  ASSERT_EQ(updates.size(), 1u);
+  const shift::gui::FlexUpdate& update = updates[0];
+  const shift::gui::SceneMesh& mesh =
+    simulation.get_scene().meshes[size_t(update.mesh)];
+  EXPECT_EQ(update.stress, shift::gui::FlexUpdate::Stress::kAutomatic);
+  ASSERT_EQ(update.stress_coefficients.size(), 6 * mesh.vertices.size());
+  std::vector<shift::gui::Vertex> expected;
+  const float largest = shift::gui::DeformFlexMesh(mesh, update, expected);
+  ASSERT_GT(largest, 0.f);
+  /* along the middle of each face: tension on one, compression on the
+  other, more of it at the clamp than at the free edge */
+  const size_t columns = 9, rows = 5, face = columns * rows;
+  for(size_t u = 0; u < columns / 2; u++) {
+    const float a = update.stress_coefficients[6 * (u * rows + 2)];
+    const float b = update.stress_coefficients[6 * (face + u * rows + 2)];
+    EXPECT_LT(a * b, 0.f) << u;
+  }
+  EXPECT_GT(std::fabs(update.stress_coefficients[6 * 2]),
+            2.f * std::fabs(
+                    update.stress_coefficients[6 * ((columns - 1) * rows + 2)]));
+
+  shift::gui::FlexGpu flex(rhi.get());
+  auto make = [&](QRhiBuffer::UsageFlags usage, size_t bytes) {
+    QRhiBuffer* buffer =
+      rhi->newBuffer(QRhiBuffer::Static, usage, quint32(bytes));
+    buffer->create();
+    return std::unique_ptr<QRhiBuffer>(buffer);
+  };
+  auto vertices = make(QRhiBuffer::VertexBuffer | QRhiBuffer::StorageBuffer,
+                       mesh.vertices.size() * sizeof(shift::gui::Vertex));
+  auto indices = make(QRhiBuffer::IndexBuffer | QRhiBuffer::StorageBuffer,
+                      mesh.indices.size() * sizeof(uint32_t));
+  QRhiReadbackResult read_vertices;
+  QRhiCommandBuffer* cb = nullptr;
+  ASSERT_EQ(rhi->beginOffscreenFrame(&cb), QRhi::FrameOpSuccess);
+  QRhiResourceUpdateBatch* batch = rhi->nextResourceUpdateBatch();
+  batch->uploadStaticBuffer(vertices.get(), mesh.vertices.data());
+  batch->uploadStaticBuffer(indices.get(), mesh.indices.data());
+  const int id = flex.Add(mesh, vertices.get(), indices.get(), batch);
+  flex.Update(id, mesh, update, batch);
+  batch = flex.Deform(cb, batch, false);
+  batch->readBackBuffer(vertices.get(), 0, vertices->size(), &read_vertices);
+  cb->resourceUpdate(batch);
+  ASSERT_EQ(rhi->endOffscreenFrame(), QRhi::FrameOpSuccess);
+  const auto drawn = Values<shift::gui::Vertex>(read_vertices);
+  ASSERT_EQ(drawn.size(), expected.size());
+  for(size_t v = 0; v < drawn.size(); v++) {
+    EXPECT_NEAR(drawn[v].uv[0], expected[v].uv[0], 1e-5) << v;
+    for(int c = 0; c < 3; c++) {
+      EXPECT_NEAR(drawn[v].position[c], expected[v].position[c], 1e-6);
+    }
+  }
+}
+
 /* an ANCF cable falling from horizontal, drawn as a tube whose vertices the
 CPU places (SceneMesh::flex_direct): the compute shaders draw it as
 DeformFlexMesh does, and each ring of the tube is a circle of the cable's

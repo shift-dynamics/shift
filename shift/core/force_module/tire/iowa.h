@@ -286,6 +286,9 @@ public:
   void Evaluate(const Contact& contact, const double* states,
                 double* state_rates, ksl_coscrew_t* force_w) override;
 
+  /*! \brief the slip ratio and slip angle of the last Evaluate, outputs */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   /*! \brief the friction coefficient under the load normal: \f$\mu\f$, or
    * \f$\mu (f_n / f_0)^{n_\mu}\f$ with a load_sensitivity */
   double Friction(double normal) const;

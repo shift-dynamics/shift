@@ -103,6 +103,9 @@ public:
   std::vector<std::string> OutputNames() const;
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the outputs of the last UpdateOutputs, which only it computes */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   /*! \brief the outputs of the current poses and contact forces, in the
    * order of OutputNames */
   std::vector<double> Measure();

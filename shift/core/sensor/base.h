@@ -96,6 +96,9 @@ public:
     (void)y;
   }
 
+  /*! \brief the signal and its rate of the last evaluation */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
 protected:
   virtual void DeclareParameters() override;
   /*! \brief declare the signal as the output value, and its rate as the

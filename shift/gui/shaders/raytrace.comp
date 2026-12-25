@@ -1306,17 +1306,27 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
                        : TriplanarNormal(instance.offsets.w, p, side * nb, w,
                                          instance.albedo.w, lod, vary));
     } else if(abs(uv_det) > 1e-20) {
-      // tangent frame of the triangle from its texture coordinates
-      vec3 tangent = (e1 * d2.y - e2 * d1.y) / uv_det;
-      vec3 bitangent = (e2 * d1.x - e1 * d2.x) / uv_det;
+      // tangent frame of the triangle from its texture coordinates (their
+      // directions, not divided by uv_det, which may be tiny); none where
+      // the interpolated normal lies along the tangent, as on some
+      // triangles of a coarse level of detail: normalizing what is left of
+      // it would give NaN, which the denoiser spreads over a block of pixels
+      float uv_side = uv_det < 0.0 ? -1.0 : 1.0;
+      vec3 tangent = (e1 * d2.y - e2 * d1.y) * uv_side;
+      vec3 bitangent = (e2 * d1.x - e1 * d2.x) * uv_side;
       vec3 front = side * nb;
-      tangent = normalize(tangent - front * dot(front, tangent));
-      float handedness =
-        dot(cross(front, tangent), bitangent) < 0.0 ? -1.0 : 1.0;
-      vec3 t = SampleLayer(instance.offsets.w, uv, lod).xyz * 2.0 - 1.0;
-      t.xy *= instance.albedo.w;
-      nb = side * normalize(mat3(tangent, cross(front, tangent) * handedness,
-                                 front) * t);
+      float size = length(tangent);
+      tangent = size > 0.0 ? tangent / size : vec3(0.0);
+      tangent -= front * dot(front, tangent);
+      if(dot(tangent, tangent) > 1e-8) {
+        tangent = normalize(tangent);
+        float handedness =
+          dot(cross(front, tangent), bitangent) < 0.0 ? -1.0 : 1.0;
+        vec3 t = SampleLayer(instance.offsets.w, uv, lod).xyz * 2.0 - 1.0;
+        t.xy *= instance.albedo.w;
+        nb = side * normalize(mat3(tangent, cross(front, tangent) * handedness,
+                                   front) * t);
+      }
     }
   }
   // the surfaces drawn over the texture in patches (as in mesh.frag)

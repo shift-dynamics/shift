@@ -1,3 +1,4 @@
+#include "shift/core/checkpoint.h"
 #include "shift/core/solver/articulated_body.h"
 
 #include <assert.h>
@@ -821,4 +822,28 @@ bool shift::core::solver::ArticulatedBody::SolveSparseIteration(
     std::copy(t.begin(), t.end(), rhs.begin() + block.dq);
   }
   return false;
+}
+
+void shift::core::solver::ArticulatedBody::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("solver::ArticulatedBody", 1);
+  archive.Value("has_iteration_matrix", has_iteration_matrix_);
+  archive.Value("sparse_iteration_used", sparse_iteration_used_);
+  archive.Values("iteration_lu", iteration_lu_);
+  archive.Values("iteration_pivots", iteration_pivots_);
+  archive.Values("schur_lu", schur_lu_);
+  archive.Values("schur_pivots", schur_pivots_);
+  archive.Values("mass_inertia", mass_state_.inertia);
+  archive.Values("mass_h", mass_state_.h);
+  archive.Values("mass_he", mass_state_.he);
+  archive.Values("mass_be", mass_state_.mass_be);
+  if(!blocks_.empty() && has_iteration_matrix_ && sparse_iteration_used_) {
+    SHIFT_WARNING("checkpoint: the factors of the elastic blocks of the "
+                  "iteration matrix are not saved; a restart refactors them "
+                  "at its first step, so that it differs from the "
+                  "uninterrupted run to within the tolerances");
+    if(archive.is_loading()) {
+      has_iteration_matrix_ = false;
+    }
+  }
 }

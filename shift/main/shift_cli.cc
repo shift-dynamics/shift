@@ -3,6 +3,7 @@
 #include "shift/core/gpu/device.h"
 #include "shift/main/help.h"
 #include "shift/config.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/integrator/base.h"
 #include "shift/core/linearization.h"
@@ -20,6 +21,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <memory>
 
 namespace shift::main {
@@ -120,6 +122,27 @@ int main(int argc, char* argv[]) {
       "first whose name contains this, e.g. llvmpipe (default: a discrete "
       "GPU, else an integrated one, else any)",
       1},
+     {"restart",
+      {"-r", "--restart"},
+      "restart the simulation from a checkpoint of this HDF5 log (a log of "
+      "the model with checkpoint set in its hdf5 logger) and continue it to "
+      "the end of the time span; the log continues from the checkpoint",
+      1},
+     {"restart_time",
+      {"--restart-time"},
+      "with --restart: the latest checkpoint at or before this time "
+      "(default: the last checkpoint)",
+      1},
+     {"migrate_checkpoint",
+      {"--migrate-checkpoint"},
+      "bring the checkpoints of this HDF5 log up to the versions this shift "
+      "reads, in place, and quit; no model is loaded",
+      1},
+     {"migrate_output",
+      {"--migrate-output"},
+      "with --migrate-checkpoint: write the migrated log to this file and "
+      "leave the log as it is",
+      1},
      {"vulkan_validation",
       {"--vulkan-validation"},
       "enable the Khronos Vulkan validation layer for GPU computation; its "
@@ -175,7 +198,35 @@ int main(int argc, char* argv[]) {
                                {"linearize", "<seconds>"},
                                {"modes", "<count>"},
                                {"scenery", "<file.csv>"},
+                               {"restart", "<log.h5>"},
+                               {"restart_time", "<seconds>"},
+                               {"migrate_checkpoint", "<log.h5>"},
+                               {"migrate_output", "<copy.h5>"},
                                {"gpu_device", "<name>"}});
+    return EXIT_SUCCESS;
+  }
+
+  if(args["migrate_output"] && !args["migrate_checkpoint"]) {
+    std::cerr << "Error: --migrate-output needs --migrate-checkpoint"
+              << std::endl;
+    return EXIT_FAILURE;
+  }
+  if(args["migrate_checkpoint"]) {
+    try {
+      const std::string log = args["migrate_checkpoint"].as<std::string>();
+      const std::string output =
+        args["migrate_output"] ? args["migrate_output"].as<std::string>()
+                               : std::string();
+      const int applied =
+        shift::core::checkpoint::Migration::Migrate(log, output);
+      std::cout << "Migrated the checkpoints of " << log
+                << (output.empty() ? std::string() : " into " + output)
+                << ": " << applied << " migration"
+                << (applied == 1 ? "" : "s") << " applied" << std::endl;
+    } catch(const std::exception& e) {
+      std::cerr << "Error: " << e.what() << std::endl;
+      return EXIT_FAILURE;
+    }
     return EXIT_SUCCESS;
   }
 
@@ -233,6 +284,16 @@ int main(int argc, char* argv[]) {
 
   try {
     shift::core::Context context;
+    if(args["restart_time"] && !args["restart"]) {
+      throw shift::core::Exception("--restart-time needs --restart");
+    }
+    if(args["restart"]) {
+      /* before the model loads, so that its loggers continue the log */
+      context.set_restart(args["restart"].as<std::string>(),
+                          args["restart_time"]
+                            ? args["restart_time"].as<double>()
+                            : std::numeric_limits<double>::quiet_NaN());
+    }
     context.LoadJSON(args.pos[0]);
 
     if(args["time_span"]) {

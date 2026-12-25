@@ -74,6 +74,9 @@ public:
 
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the scale of the last UpdateOutputs, which only it computes */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   /*! \brief the scale s at the time t */
   double Scale(double t) const;
 

@@ -2237,11 +2237,23 @@ void shift::gui::Workspace::SaveImage(const ImageRequest& request) {
   if(request.samples > 0) {
     viewport_->set_render_mode(Viewport::RenderMode::kRayTraced);
   }
-  // an HDF5 log that reaches the time is shown as it is
+  // an HDF5 log that reaches the time is shown as it is; an unfinished one
+  // that does not is continued from its last checkpoint
   if(request.time > 0.0 && simulation_.is_loaded() &&
      simulation_.get_computed_time() < request.time - 1e-9) {
-    simulation_.set_end_time(request.time);
-    simulation_.Run();
+    std::string error;
+    if(simulation_.is_resumable() &&
+       request.time <= simulation_.get_end_time() + 1e-9) {
+      if(!simulation_.Resume(error)) {
+        std::fprintf(stderr, "shift: cannot continue the run of the log: %s\n",
+                     error.c_str());
+        QCoreApplication::exit(1);
+        return;
+      }
+    } else {
+      simulation_.set_end_time(request.time);
+      simulation_.Run();
+    }
   }
   image_timer_ = new QTimer(this);
   connect(image_timer_, &QTimer::timeout, this, [this]() {
@@ -5658,6 +5670,31 @@ void shift::gui::Workspace::RunSimulation() {
   UpdateStatus();
 }
 
+bool shift::gui::Workspace::CanResume() {
+  return simulation_.is_resumable() && simulation_.ResumeRefusal().empty();
+}
+
+bool shift::gui::Workspace::ResumeSimulation() {
+  if(loading_ || !simulation_.is_loaded() || simulation_.is_computing()) {
+    return false;
+  }
+  std::string error;
+  if(!simulation_.Resume(error)) {
+    status_label_->setText("Cannot continue the run: " +
+                           QString::fromStdString(error));
+    return false;
+  }
+  jogging_ = nullptr;
+  target_move_ = TargetMove();
+  playing_ = true;
+  was_computing_ = true;
+  playback_panel_.slider->set_time_span(
+    0.0, std::max(simulation_.get_end_time(), simulation_.get_computed_time()));
+  playback_panel_.play_pause_button->setIcon(playback_panel_.pause_icon);
+  UpdateStatus();
+  return true;
+}
+
 void shift::gui::Workspace::StopSimulation() {
   simulation_.Stop();
   UpdateStatus();
@@ -5696,9 +5733,13 @@ void shift::gui::Workspace::PlayPauseSimulation() {
   if(playing_) {
     playing_ = false;
   } else {
-    // restart from the beginning once the end has been reached
     if(!simulation_.is_computing() &&
        playback_time_ >= simulation_.get_computed_time()) {
+      // at the end of an unfinished log: continue its run; otherwise
+      // restart from the beginning once the end has been reached
+      if(CanResume() && ResumeSimulation()) {
+        return;
+      }
       playback_time_ = 0.0;
     }
     playing_ = true;
@@ -5747,9 +5788,10 @@ void shift::gui::Workspace::Tick() {
   if(playing_ && has_results) {
     playback_time_ += dt * playback_panel_.speed->value();
     if(playback_time_ >= computed) {
-      // wait for the worker to catch up, or stop at the end of the results
+      // wait for the worker to catch up, continue the run of an unfinished
+      // log, or stop at the end of the results
       playback_time_ = computed;
-      if(!computing) {
+      if(!computing && !(CanResume() && ResumeSimulation())) {
         playing_ = false;
         playback_panel_.play_pause_button->setIcon(playback_panel_.play_icon);
       }
@@ -5802,6 +5844,17 @@ void shift::gui::Workspace::UpdateStatus() {
     text = "Computing…";
   } else if(!simulation_.get_error().empty()) {
     text = "Stopped: " + QString::fromStdString(simulation_.get_error());
+  } else if(simulation_.has_results() && simulation_.is_resumable()) {
+    /* an unfinished log: it continues from its last checkpoint */
+    const std::string refusal = simulation_.ResumeRefusal();
+    text = QString("%1: the run stopped at t = %2 s, before its end; ")
+             .arg(playing_ ? "Playing" : "Paused")
+             .arg(simulation_.get_computed_time(), 0, 'f', 3);
+    text += refusal.empty()
+              ? QString("playing past the end continues it from its "
+                        "checkpoint at t = %1 s")
+                  .arg(simulation_.get_resume_time(), 0, 'f', 3)
+              : "it cannot be continued: " + QString::fromStdString(refusal);
   } else if(simulation_.has_results()) {
     text = playing_ ? "Playing" : "Paused";
   } else {
@@ -5810,6 +5863,9 @@ void shift::gui::Workspace::UpdateStatus() {
   if(!jogging_ && !target_move_.handle) {
     status_label_->setText(text);
   }
+  playback_panel_.slider->set_resume_time(
+    loaded && simulation_.is_resumable() ? simulation_.get_resume_time()
+                                         : std::nan(""));
 
   auto& panel = model_parameters_panel_;
   panel.run_button->setEnabled(loaded && !computing);

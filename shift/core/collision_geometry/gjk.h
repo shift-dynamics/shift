@@ -8,6 +8,9 @@
 
 namespace shift {
 namespace core {
+namespace checkpoint {
+class Archive;
+}
 namespace collision_geometry {
 
 /*! what a pair of CAD geometries keeps from one test to the next (see
@@ -138,6 +141,16 @@ the storage of to
 */
 void CopyCadCache(const std::shared_ptr<CadPairCache>& from,
                   std::shared_ptr<CadPairCache>& to);
+
+/*!
+@brief save or load the state of pairs at a checkpoint (see
+checkpoint::Archive): the results of their last tests, their forces and the
+history that the next tests start from, the simplices and the CAD caches; not
+the geometries, which the caller sets. The pairs are stored together, so that
+many pairs take few datasets.
+*/
+void CheckpointContactPairs(checkpoint::Archive& archive,
+                            const std::vector<ContactPair*>& pairs);
 
 } // namespace collision_geometry
 } // namespace core

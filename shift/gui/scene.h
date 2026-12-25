@@ -196,6 +196,11 @@ struct SceneMesh {
    * there is no basis: a mesh the CPU shapes as it deforms (an ANCF
    * cable's tube, whose sections turn with it) */
   bool flex_direct = false;
+  /*! with flex_direct: the stress of each vertex can be drawn, computed by
+   * the CPU as well: FlexUpdate::stress_coefficients is then the stress
+   * itself, sigma_xx, sigma_yy, sigma_zz, tau_xy, tau_yz, tau_zx of each
+   * vertex in turn, and there is no flex_stress_basis and no peak */
+  bool flex_direct_stress = false;
   /*! of a deformable mesh: the stress at each vertex in each of the
    * flex_columns shapes (body::Flex::get_surface_stresses), sigma_xx,
    * sigma_yy, sigma_zz, tau_xy, tau_yz, tau_zx at 6 (v flex_columns + j) +

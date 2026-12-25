@@ -5,6 +5,7 @@
 #include <string>
 
 #include "shift/config.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/dem/gravity.h"
 #include "shift/core/exception.h"
 #include "shift/core/log.h"
@@ -914,6 +915,156 @@ void shift::core::dem::GpuSolver::GetState(State& state) {
       state.angular_velocity[g][k] = omega[g][k];
     }
   }
+}
+
+/* count values of T of buffer: read from the device when saving, written to
+it when loading */
+template <typename T>
+static void DeviceValues(shift::core::checkpoint::Archive& archive,
+                         const std::string& name,
+                         shift::core::gpu::Buffer& buffer, size_t count) {
+  std::vector<T> values(count);
+  if(archive.is_saving() && count > 0) {
+    buffer.Download(values.data(), count * sizeof(T));
+  }
+  archive.Values(name, values.data(), count);
+  if(archive.is_loading() && count > 0) {
+    buffer.Upload(values.data(), count * sizeof(T));
+  }
+}
+
+/* the slots of buffer, count of T, into slots when saving; from slots when
+loading */
+template <typename T>
+static void DeviceSlots(const shift::core::checkpoint::Archive& archive,
+                        shift::core::gpu::Buffer& buffer, size_t count,
+                        std::vector<T>& slots, bool load) {
+  if(count == 0) {
+    return;
+  }
+  if(!load && archive.is_saving()) {
+    slots.resize(count);
+    buffer.Download(slots.data(), count * sizeof(T));
+  } else if(load && archive.is_loading()) {
+    buffer.Upload(slots.data(), count * sizeof(T));
+  }
+}
+
+/*!
+No step is recorded and not submitted when the solver is saved or loaded
+(ClearImpulses is followed by the steps), so the buffers are read and
+written as the steps left them. The neighbor lists are saved as they lie in
+the room, each from its start, and loaded into a room of the same size
+*/
+void shift::core::dem::GpuSolver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::dem::Solver::Checkpoint(archive);
+  archive.Version("dem::GpuSolver", 1);
+#if SHIFT_HAVE_GPU
+  const Layout& l = layout_;
+  const size_t P = particles_, S = l.spheres, T = l.triangles,
+               M = settings_.max_triangles, B = bodies_.size();
+  /* the particles, and where the spheres were at the last search */
+  DeviceValues<std::array<int32_t, 4>>(archive, "anchor", *particle_anchor_,
+                                       P);
+  DeviceValues<std::array<float, 4>>(archive, "offset", *particle_offset_, P);
+  DeviceValues<std::array<float, 4>>(archive, "velocity", *particle_velocity_,
+                                     P);
+  DeviceValues<std::array<float, 4>>(archive, "omega", *particle_omega_, P);
+  DeviceValues<std::array<float, 4>>(archive, "quaternion",
+                                     *particle_quaternion_, P);
+  DeviceValues<std::array<int32_t, 4>>(archive, "reference_anchor",
+                                       *reference_anchor_, S);
+  DeviceValues<std::array<float, 4>>(archive, "reference_offset",
+                                     *reference_offset_, S);
+  /* the room of the lists, then the lists: each sphere's start and count,
+  and the neighbors and histories of the lists */
+  uint64_t room = room_;
+  archive.Value("room", room);
+  if(archive.is_loading()) {
+    if(room == 0 || room >= kMostRoom) {
+      throw shift::core::Exception("DEM: the checkpoint " +
+                                   archive.get_path() +
+                                   " has no room for the neighbor lists");
+    }
+    if(room != room_) {
+      MakeRoom(room);
+    }
+  }
+  std::vector<std::array<uint32_t, 2>> lists(S);
+  DeviceSlots(archive, *neighbor_list_, S, lists, false);
+  archive.Values("neighbor_list", lists.data(), S);
+  std::vector<uint32_t> start(S), count(S);
+  for(size_t s = 0; s < S; s++) {
+    start[s] = lists[s][0];
+    count[s] = lists[s][1];
+  }
+  std::vector<uint32_t> neighbors(room_);
+  std::vector<std::array<float, 4>> history(room_);
+  DeviceSlots(archive, *neighbor_, room_, neighbors, false);
+  DeviceSlots(archive, *history_, room_, history, false);
+  CheckpointLists(archive, "neighbor", start, count, neighbors);
+  CheckpointLists(archive, "history", start, count, history);
+  DeviceSlots(archive, *neighbor_list_, S, lists, true);
+  DeviceSlots(archive, *neighbor_, room_, neighbors, true);
+  DeviceSlots(archive, *history_, room_, history, true);
+  /* the walls' histories, kMaxWalls slots per sphere, of which the walls
+  use the first */
+  std::vector<std::array<float, 4>> slots(S * kMaxWalls);
+  for(size_t s = 0; s < S; s++) {
+    start[s] = static_cast<uint32_t>(s * kMaxWalls);
+    count[s] = static_cast<uint32_t>(l.wall_normal.size());
+  }
+  DeviceSlots(archive, *wall_history_, S * kMaxWalls, slots, false);
+  CheckpointLists(archive, "wall_history", start, count, slots);
+  DeviceSlots(archive, *wall_history_, S * kMaxWalls, slots, true);
+  /* the triangles' lists, max_triangles slots per sphere */
+  if(T > 0) {
+    DeviceValues<std::array<int32_t, 4>>(archive, "reference_triangle_anchor",
+                                         *reference_triangle_anchor_, T);
+    DeviceValues<std::array<float, 4>>(archive, "reference_triangle_vertex",
+                                       *reference_triangle_vertex_, 3 * T);
+    DeviceSlots(archive, *triangle_count_, S, count, false);
+    archive.Values("triangle_count", count.data(), S);
+    for(size_t s = 0; s < S; s++) {
+      start[s] = static_cast<uint32_t>(s * M);
+      if(count[s] > M) {
+        throw shift::core::Exception(
+          "DEM: a sphere of the checkpoint " + archive.get_path() +
+          " is near more triangles than max_triangles");
+      }
+    }
+    std::vector<uint32_t> triangles(S * M);
+    slots.assign(S * M, {0.0f, 0.0f, 0.0f, 0.0f});
+    DeviceSlots(archive, *triangle_list_, S * M, triangles, false);
+    DeviceSlots(archive, *triangle_history_, S * M, slots, false);
+    CheckpointLists(archive, "triangle_list", start, count, triangles);
+    CheckpointLists(archive, "triangle_history", start, count, slots);
+    DeviceSlots(archive, *triangle_count_, S, count, true);
+    DeviceSlots(archive, *triangle_list_, S * M, triangles, true);
+    DeviceSlots(archive, *triangle_history_, S * M, slots, true);
+  }
+  /* whether the next step searches, the counts of the searches and the
+  most neighbors and triangles */
+  DeviceValues<uint32_t>(archive, "flags", *flags_, 8);
+  /* the particles' gravity: evaluated every interval-th step, and kept
+  between */
+  archive.Value("gravity_steps", gravity_steps_);
+  if(gravity_ && settings_.self_gravity.interval > 1) {
+    gravity_->Checkpoint(archive);
+  }
+  /* the non-smooth method: its scalars, the workgroup counts and the
+  bodies' changes of velocity, which each step sets again; kept so that
+  nothing differs */
+  if(nsc_) {
+    DeviceValues<uint32_t>(archive, "control", *control_, kControlWords);
+    DeviceValues<std::array<uint32_t, 4>>(archive, "args", *args_, 6);
+    DeviceValues<std::array<float, 4>>(archive, "body_delta", *body_delta_,
+                                       2 * B);
+  }
+  archive.Values("sums", sums_.data(), sums_.size());
+  archive.Value("statistics", statistics_);
+#endif
 }
 
 shift::core::dem::Statistics shift::core::dem::GpuSolver::GetStatistics() {

@@ -94,23 +94,58 @@ static bool LayeredElasticity(const double e[3], const double nu[3],
   return ksl_linalg_cholesky_rmo(factor, 6) == 0;
 }
 
-/* the components of the layer's axes, turned by angle about the normal from
-the unit x of the surface, on the contravariant base vectors of the rest
-gradients r_x, r_y, r_z; returns det [r_x r_y r_z] */
-static double LayeredBeta(const ksl_vec3_t& r_x, const ksl_vec3_t& r_y,
-                          const ksl_vec3_t& r_z, double angle, double b[9]) {
+/* the unit axes of a layer: 1 at angle about the normal from r_x, 2 across it
+in the surface, 3 the normal of r_x and r_y */
+static void LayeredAxes(const ksl_vec3_t& r_x, const ksl_vec3_t& r_y,
+                        double angle, ksl_vec3_t axes[3]) {
   ksl_vec3_t a1, a2, a3, c;
   ksl_product_av(1.0 / ksl_vec3_l2norm(&r_x), &r_x, &a1);
   ksl_cross_vv(&r_x, &r_y, &c);
   ksl_product_av(1.0 / ksl_vec3_l2norm(&c), &c, &a3);
   ksl_cross_vv(&a3, &a1, &a2);
   const double cs = std::cos(angle), sn = std::sin(angle);
-  ksl_vec3_t axes[3];
   ksl_product_av(cs, &a1, &axes[0]);
   ksl_axpy_vv(sn, &a2, &axes[0]);
   ksl_product_av(-sn, &a1, &axes[1]);
   ksl_axpy_vv(cs, &a2, &axes[1]);
   axes[2] = a3;
+}
+
+/* a layer of the bicubic shell, from its elasticity E (11, 22, 12, 33, 13,
+23): the plane stress Q = C_pp - C_p3 C_3p / C_33 (p 11, 22, 12), the
+transverse shear moduli G (13, 23), and, returned, the transverse Young's
+modulus 1 / (C^-1)_33 for the stretch */
+static double LayeredPlaneStress(const double E[36], double Q[9],
+                                 double G[4]) {
+  const int in_plane[3] = {0, 1, 2}, shear[2] = {4, 5};
+  for(int i = 0; i < 3; i++) {
+    for(int j = 0; j < 3; j++) {
+      Q[3 * i + j] = E[6 * in_plane[i] + in_plane[j]] -
+                     E[6 * in_plane[i] + 3] * E[6 * 3 + in_plane[j]] /
+                       E[6 * 3 + 3];
+    }
+  }
+  for(int i = 0; i < 2; i++) {
+    for(int j = 0; j < 2; j++) {
+      G[2 * i + j] = E[6 * shear[i] + shear[j]];
+    }
+  }
+  double factor[36], unit[6] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0}, column[6];
+  for(int m = 0; m < 36; m++) {
+    factor[m] = E[m];
+  }
+  ksl_linalg_cholesky_rmo(factor, 6);
+  ksl_linalg_cholesky_solve_rmo(factor, unit, column, 6);
+  return 1.0 / column[3];
+}
+
+/* the components of the layer's axes, turned by angle about the normal from
+the unit x of the surface, on the contravariant base vectors of the rest
+gradients r_x, r_y, r_z; returns det [r_x r_y r_z] */
+static double LayeredBeta(const ksl_vec3_t& r_x, const ksl_vec3_t& r_y,
+                          const ksl_vec3_t& r_z, double angle, double b[9]) {
+  ksl_vec3_t axes[3];
+  LayeredAxes(r_x, r_y, angle, axes);
   ksl_vec3_t yz, zx, xy;
   ksl_cross_vv(&r_y, &r_z, &yz);
   ksl_cross_vv(&r_z, &r_x, &zx);
@@ -1438,6 +1473,9 @@ void shift::core::body::Ancf::BicubicMembraneTying(
                               : m == 1 ? 0.5 * ksl_dot_vv(&a2, &a2)
                                        : ksl_dot_vv(&a1, &a2);
         tying[t] = value - rest[size_t(t)];
+        if(!gradient) {
+          continue;
+        }
         for(int l = 0; l < 16; l++) {
           for(int axis = 0; axis < 3; axis++) {
             gradient[t][3 * l + axis] =
@@ -1549,6 +1587,9 @@ void shift::core::body::Ancf::BicubicStrains(unsigned int k, double xi,
     strain[8] += s[m] * (0.5 * ksl_dot_vv(&d, &d) - rest[size_t(3 * m + 2)]);
   }
 
+  if(!gradient) {
+    return;
+  }
   for(int m = 0; m < 540; m++) {
     gradient[m] = 0.0;
   }
@@ -1619,6 +1660,126 @@ void shift::core::body::Ancf::BicubicStrains(unsigned int k, double xi,
     add(7, 4 * m + 2, d, s[m]);
     add(7, 16 + m, e[4 * m + 2], s[m]);
     add(8, 16 + m, d, s[m]);
+  }
+}
+
+void shift::core::body::Ancf::BicubicBasis(
+  const ksl_vec3_t e[20], double xi, double zeta, ksl_vec3_t* a1,
+  ksl_vec3_t* a2, ksl_vec3_t* normal, ksl_vec3_t* n1, ksl_vec3_t* n2,
+  double b[3]) const {
+  ShellWeights w;
+  ShellWeightsAt(xi, zeta, &w);
+  *a1 = *a2 = ksl_vec3(0.0, 0.0, 0.0);
+  ksl_vec3_t r11 = *a1, r22 = *a1, r12 = *a1;
+  for(int l = 0; l < 16; l++) {
+    ksl_axpy_vv(w.x[l], &e[l], a1);
+    ksl_axpy_vv(w.y[l], &e[l], a2);
+    ksl_axpy_vv(w.xx[l], &e[l], &r11);
+    ksl_axpy_vv(w.yy[l], &e[l], &r22);
+    ksl_axpy_vv(w.xy[l], &e[l], &r12);
+  }
+  ksl_vec3_t c;
+  ksl_cross_vv(a1, a2, &c);
+  const double area = ksl_vec3_l2norm(&c);
+  ksl_product_av(1.0 / area, &c, normal);
+  b[0] = ksl_dot_vv(normal, &r11);
+  b[1] = ksl_dot_vv(normal, &r22);
+  b[2] = ksl_dot_vv(normal, &r12);
+  /* n_,a = (I - n n) c_,a / |c| */
+  ksl_vec3_t c1, c2, temp;
+  ksl_cross_vv(&r11, a2, &c1);
+  ksl_cross_vv(a1, &r12, &temp);
+  ksl_axpy_vv(1.0, &temp, &c1);
+  ksl_cross_vv(&r12, a2, &c2);
+  ksl_cross_vv(a1, &r22, &temp);
+  ksl_axpy_vv(1.0, &temp, &c2);
+  *n1 = c1;
+  ksl_axpy_vv(-ksl_dot_vv(normal, &c1), normal, n1);
+  ksl_vec3_scale(n1, 1.0 / area);
+  *n2 = c2;
+  ksl_axpy_vv(-ksl_dot_vv(normal, &c2), normal, n2);
+  ksl_vec3_scale(n2, 1.0 / area);
+}
+
+void shift::core::body::Ancf::LayeredFaceStresses(
+  unsigned int k, size_t count, const double* xi, const double* zeta,
+  const int* side, const double* eta, double* stress) const {
+  if(!bicubic_) {
+    throw shift::core::Exception("body " + get_name() +
+                                 ": LayeredFaceStresses needs a bicubic "
+                                 "layered shell");
+  }
+  const std::vector<double> zero(get_elastic_count(), 0.0);
+  ksl_vec3_t e[20], rest[20];
+  BicubicElementCoordinates(k, eta, nullptr, e, nullptr);
+  BicubicElementCoordinates(k, zero.data(), nullptr, rest, nullptr);
+  double tying[kBicubicTying];
+  BicubicMembraneTying(k, e, tying, nullptr);
+  for(size_t p = 0; p < count; p++) {
+    BicubicPoint point;
+    ksl_vec3_t a1, a2, normal, n1, n2;
+    BicubicBasis(rest, xi[p], zeta[p], &a1, &a2, &normal, &n1, &n2, point.b);
+    double strain[9];
+    BicubicStrains(k, xi[p], zeta[p], point, e, tying, nullptr, strain,
+                   nullptr);
+    /* the face's layer, and its natural strains at the face, to its axes */
+    const LayeredLayer& layer =
+      LayeredLayerOf(k, side[p] > 0 ? LayeredLayerCount(k) - 1u : 0u);
+    const double z = side[p] > 0 ? layer.z1 : layer.z0;
+    ksl_axpy_vv(z, &n1, &a1);
+    ksl_axpy_vv(z, &n2, &a2);
+    double b[9], T[36];
+    LayeredBeta(a1, a2, normal, layer.angle, b);
+    LayeredStrainTransform(b, T);
+    const double natural[6] = {strain[0] + z * strain[3],
+                               strain[1] + z * strain[4],
+                               strain[2] + z * strain[5],
+                               strain[8],
+                               strain[6],
+                               strain[7]};
+    const int in_plane[3] = {0, 1, 2}, shear[2] = {4, 5};
+    double Q[9], G[4];
+    const double stretch = LayeredPlaneStress(layer.E, Q, G);
+    double plane[3] = {}, transverse[2] = {};
+    for(int i = 0; i < 3; i++) {
+      for(int j = 0; j < 3; j++) {
+        plane[i] += T[6 * in_plane[i] + in_plane[j]] * natural[in_plane[j]];
+      }
+    }
+    for(int i = 0; i < 2; i++) {
+      for(int j = 0; j < 2; j++) {
+        transverse[i] += T[6 * shear[i] + shear[j]] * natural[shear[j]];
+      }
+    }
+    /* the stress in the layer's axes, a symmetric tensor */
+    double s11 = 0.0, s22 = 0.0, s12 = 0.0;
+    for(int j = 0; j < 3; j++) {
+      s11 += Q[j] * plane[j];
+      s22 += Q[3 + j] * plane[j];
+      s12 += Q[6 + j] * plane[j];
+    }
+    const double s13 = G[0] * transverse[0] + G[1] * transverse[1];
+    const double s23 = G[2] * transverse[0] + G[3] * transverse[1];
+    const double local[3][3] = {{s11, s12, s13},
+                                {s12, s22, s23},
+                                {s13, s23, stretch * natural[3]}};
+    /* sum_ij s_ij A_i A_j, the axes in the origin's coordinates */
+    ksl_vec3_t axes[3], axes_o[3];
+    LayeredAxes(a1, a2, layer.angle, axes);
+    for(int i = 0; i < 3; i++) {
+      ksl_product_drv(&d_or_.R, &axes[i], &axes_o[i]);
+    }
+    const int pair[6][2] = {{0, 0}, {1, 1}, {2, 2}, {0, 1}, {1, 2}, {2, 0}};
+    for(int c = 0; c < 6; c++) {
+      double value = 0.0;
+      for(int i = 0; i < 3; i++) {
+        for(int j = 0; j < 3; j++) {
+          value += local[i][j] * axes_o[i].at[pair[c][0]] *
+                   axes_o[j].at[pair[c][1]];
+        }
+      }
+      stress[6 * p + size_t(c)] = value;
+    }
   }
 }
 
@@ -1890,38 +2051,9 @@ void shift::core::body::Ancf::BuildBicubicShell(
         point.weight = kMassWeight[g / kBicubicPoints] *
                        kMassWeight[g % kBicubicPoints] * shell_hx_ *
                        shell_hy_;
-        ShellWeights w;
-        ShellWeightsAt(point.xi, point.zeta, &w);
-        ksl_vec3_t a1 = ksl_vec3(0.0, 0.0, 0.0), a2 = a1, r11 = a1,
-                   r22 = a1, r12 = a1;
-        for(int l = 0; l < 16; l++) {
-          ksl_axpy_vv(w.x[l], &e[l], &a1);
-          ksl_axpy_vv(w.y[l], &e[l], &a2);
-          ksl_axpy_vv(w.xx[l], &e[l], &r11);
-          ksl_axpy_vv(w.yy[l], &e[l], &r22);
-          ksl_axpy_vv(w.xy[l], &e[l], &r12);
-        }
-        ksl_vec3_t c, normal;
-        ksl_cross_vv(&a1, &a2, &c);
-        const double area = ksl_vec3_l2norm(&c);
-        ksl_product_av(1.0 / area, &c, &normal);
-        point.b[0] = ksl_dot_vv(&normal, &r11);
-        point.b[1] = ksl_dot_vv(&normal, &r22);
-        point.b[2] = ksl_dot_vv(&normal, &r12);
-        /* n_,a = (I - n n) c_,a / |c| */
-        ksl_vec3_t c1, c2, temp, n1, n2;
-        ksl_cross_vv(&r11, &a2, &c1);
-        ksl_cross_vv(&a1, &r12, &temp);
-        ksl_axpy_vv(1.0, &temp, &c1);
-        ksl_cross_vv(&r12, &a2, &c2);
-        ksl_cross_vv(&a1, &r22, &temp);
-        ksl_axpy_vv(1.0, &temp, &c2);
-        n1 = c1;
-        ksl_axpy_vv(-ksl_dot_vv(&normal, &c1), &normal, &n1);
-        ksl_vec3_scale(&n1, 1.0 / area);
-        n2 = c2;
-        ksl_axpy_vv(-ksl_dot_vv(&normal, &c2), &normal, &n2);
-        ksl_vec3_scale(&n2, 1.0 / area);
+        ksl_vec3_t a1, a2, normal, n1, n2;
+        BicubicBasis(e, point.xi, point.zeta, &a1, &a2, &normal, &n1, &n2,
+                     point.b);
         for(int m = 0; m < 9; m++) {
           point.A[m] = point.B[m] = point.D[m] = 0.0;
         }
@@ -1931,32 +2063,10 @@ void shift::core::body::Ancf::BuildBicubicShell(
         point.k = 0.0;
         for(unsigned int l = 0; l < LayeredLayerCount(k); l++) {
           const LayeredLayer& layer = LayeredLayerOf(k, l);
-          /* plane stress: Q = C_pp - C_p3 C_3p / C_33 (p 11, 22, 12), the
-          transverse shear moduli, and the transverse Young's modulus 1 /
-          (C^-1)_33 for the stretch */
+          /* in plane stress, with the transverse shears and the stretch */
           const int in_plane[3] = {0, 1, 2}, shear[2] = {4, 5};
           double Q[9], G[4];
-          for(int i = 0; i < 3; i++) {
-            for(int j = 0; j < 3; j++) {
-              Q[3 * i + j] =
-                layer.E[6 * in_plane[i] + in_plane[j]] -
-                layer.E[6 * in_plane[i] + 3] * layer.E[6 * 3 + in_plane[j]] /
-                  layer.E[6 * 3 + 3];
-            }
-          }
-          for(int i = 0; i < 2; i++) {
-            for(int j = 0; j < 2; j++) {
-              G[2 * i + j] = layer.E[6 * shear[i] + shear[j]];
-            }
-          }
-          double factor[36], unit[6] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0},
-                             column[6];
-          for(int m = 0; m < 36; m++) {
-            factor[m] = layer.E[m];
-          }
-          ksl_linalg_cholesky_rmo(factor, 6);
-          ksl_linalg_cholesky_solve_rmo(factor, unit, column, 6);
-          const double stretch = 1.0 / column[3];
+          const double stretch = LayeredPlaneStress(layer.E, Q, G);
           const double half = 0.5 * (layer.z1 - layer.z0);
           const double middle = 0.5 * (layer.z0 + layer.z1);
           for(int g = 0; g < 2; g++) {

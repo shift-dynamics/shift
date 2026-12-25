@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "shift/core/assembly.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -344,4 +345,30 @@ void shift::core::sensor::TireSound::Synthesize(double t0, double t1,
                       accelerations_.data(), samples_.data(),
                       stones_.data());
   last_ = now;
+}
+
+void shift::core::sensor::TireSound::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sensor::Sound::Checkpoint(archive);
+  archive.Version("sensor::TireSound", 1);
+  {
+    shift::core::checkpoint::Archive last = archive.Group("last");
+    last.Value("contact", last_.contact);
+    last.Value("position", last_.position);
+    last.Value("velocity", last_.velocity);
+    last.Value("speed", last_.speed);
+    last.Value("load", last_.load);
+    last.Value("slip", last_.slip);
+    last.Value("stones", last_.stones);
+  }
+  archive.Values("patch", patch_);
+  archive.Value("patch_at", patch_at_);
+  archive.Value("patch_count", patch_count_);
+  archive.Value("patch_sum", patch_sum_);
+  archive.Value("distance", distance_);
+  archive.Value("next_station", next_station_);
+  archive.Values("profile_s", profile_s_);
+  archive.Values("profile_h", profile_h_);
+  shift::core::checkpoint::Archive synthesizer = archive.Group("synthesizer");
+  synthesizer_.Checkpoint(synthesizer);
 }

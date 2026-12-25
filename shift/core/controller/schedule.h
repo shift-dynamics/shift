@@ -95,6 +95,9 @@ public:
   }
   /*! \brief the output value at the time t, and the targets set to it */
   void UpdateOutputs(double t, const double* y) override;
+  /*! \brief the value of the last evaluation; on load, the targets are set
+   * to it again */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 
   /*! \brief the value of the schedule at time t */

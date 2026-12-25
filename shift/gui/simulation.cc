@@ -6,7 +6,10 @@
 #include "shift/core/body/ancf.h"
 #include "shift/core/body/flex.h"
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
+#include "shift/core/factory.h"
+#include "shift/core/logger/base.h"
 #include "shift/core/exception.h"
 #include "shift/core/body/base.h"
 #include "shift/core/force_module/dem.h"
@@ -36,6 +39,10 @@
 
 #include <H5Cpp.h>
 #include <QImage>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -1592,12 +1599,19 @@ static void AddLight(const shift::core::light::Base& light,
 
 shift::gui::Simulation::~Simulation() {
   JoinWorker();
+  EndResume();
   context_.reset();
   RemoveLogDirectory();
 }
 
 void shift::gui::Simulation::Unload() {
   JoinWorker();
+  EndResume();
+  log_path_.clear();
+  log_logger_ = Json::Value();
+  resume_time_ = std::nan("");
+  resume_problem_.clear();
+  log_results_ = false;
   scm_views_.clear();
   sph_views_.clear();
   wet_views_.clear();
@@ -2075,6 +2089,7 @@ void shift::gui::Simulation::Run() {
     return;
   }
   JoinWorker();
+  log_results_ = false;
 
   // start from the configuration currently shown
   if(has_results()) {
@@ -2093,6 +2108,8 @@ void shift::gui::Simulation::Run() {
   error_.clear();
   wall_start_ = WallTime();
   real_time_factor_ = 0.0;
+  run_start_time_ = 0.0;
+  replay_until_ = -HUGE_VAL;
   worker_ = std::thread(&Simulation::Work, this);
 }
 
@@ -2104,6 +2121,7 @@ void shift::gui::Simulation::Work() {
   } catch(std::exception& e) {
     error = e.what();
   }
+  EndResume();
   std::lock_guard<std::mutex> lock(mutex_);
   computing_ = false;
   error_ = error;
@@ -2112,6 +2130,27 @@ void shift::gui::Simulation::Work() {
 void shift::gui::Simulation::Observe(double time,
                                      const std::vector<double>& y) {
   // runs on the worker thread from Context::WriteStates at each output step
+  if(time <= replay_until_) {
+    /* a resumed run computing again a knot point read from the log, which
+    stays as it was read */
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(stop_requested_) {
+      throw StopRequested();
+    }
+    const auto at = std::lower_bound(times_.begin(), times_.end(), time);
+    if(at != times_.end() && *at == time && !replay_differed_) {
+      const double* logged =
+        states_.data() + size_t(at - times_.begin()) * state_size_;
+      if(std::memcmp(logged, y.data(), state_size_ * sizeof(double)) != 0) {
+        replay_differed_ = true;
+        SHIFT_WARNING("The continued run differs from the log at t = " +
+                      std::to_string(time) +
+                      " s; the log holds the continued run from its "
+                      "checkpoint on");
+      }
+    }
+    return;
+  }
   sound_tracks_.Append(time);
   bool knot = false;
   {
@@ -2189,7 +2228,7 @@ void shift::gui::Simulation::Observe(double time,
     RaiseDust(times_[k > 0 ? k - 1 : 0], time, y.data(), knot_deltas_[k]);
   }
   const double wall = WallTime() - wall_start_;
-  real_time_factor_ = wall > 0.0 ? time / wall : 0.0;
+  real_time_factor_ = wall > 0.0 ? (time - run_start_time_) / wall : 0.0;
 }
 
 void shift::gui::Simulation::Stop() {
@@ -2212,6 +2251,7 @@ void shift::gui::Simulation::Reset() {
     return;
   }
   Stop();
+  log_results_ = false;
   RestartTerrains(true);
   RestartParticles(true);
   for(SphView& view : sph_views_) {
@@ -3865,6 +3905,13 @@ void shift::gui::Simulation::AddShellView(
       }
     }
   }
+  if(shell->is_bicubic_shell()) {
+    mesh.flex_direct_stress = true;
+    view.element_vertices.resize(size_t(nx) * ny);
+    for(size_t v = 0; v < view.vertex_element.size(); v++) {
+      view.element_vertices[view.vertex_element[v]].push_back(uint32_t(v));
+    }
+  }
   mesh.vertices.resize(view.vertex_element.size());
   view.rest = ShellVertices(view, zero.data());
   for(size_t v = 0; v < mesh.vertices.size(); v++) {
@@ -3904,6 +3951,10 @@ void shift::gui::Simulation::CableCoefficients(const FlexView& view,
         update.coefficients[3 * v + size_t(c)] =
           float(x.at[c] - view.rest[v].at[c]);
       }
+    }
+    SetFlexStress(view, update);
+    if(update.stress != FlexUpdate::Stress::kNone) {
+      update.stress_coefficients = ShellStresses(view, view.eta.data());
     }
     return;
   }
@@ -3991,7 +4042,8 @@ void shift::gui::Simulation::set_flex_stress_peak(bool peak) {
 bool shift::gui::Simulation::has_flex_stresses(int body) const {
   for(const auto& view : flex_views_) {
     if(view.body == body) {
-      return !scene_.meshes[size_t(view.mesh)].flex_stress_basis.empty();
+      const SceneMesh& mesh = scene_.meshes[size_t(view.mesh)];
+      return mesh.flex_direct_stress || !mesh.flex_stress_basis.empty();
     }
   }
   return false;
@@ -4029,6 +4081,58 @@ void shift::gui::Simulation::ClearShapePreview() {
   preview_view_ = -1;
 }
 
+void shift::gui::Simulation::SetFlexStress(const FlexView& view,
+                                           FlexUpdate& update) const {
+  const bool stress = size_t(view.body) < stress_bodies_.size() &&
+                      stress_bodies_[size_t(view.body)] &&
+                      has_flex_stresses(view.body);
+  update.stress = !stress              ? FlexUpdate::Stress::kNone
+                  : stress_automatic_ ? FlexUpdate::Stress::kAutomatic
+                                      : FlexUpdate::Stress::kRange;
+  update.stress_range[0] = float(stress_range_[0]);
+  update.stress_range[1] = float(stress_range_[1]);
+  update.quantity = stress_quantity_;
+  const double yield_strength = view.flex->get_yield_strength();
+  update.yield_strength = float(yield_strength);
+  if(stress_quantity_ == FlexUpdate::Quantity::kSafetyFactor) {
+    /* none without a yield strength; always over its own range */
+    if(!(yield_strength > 0.0)) {
+      update.stress = FlexUpdate::Stress::kNone;
+    } else if(update.stress != FlexUpdate::Stress::kNone) {
+      update.stress = FlexUpdate::Stress::kRange;
+      update.stress_range[0] = float(safety_range_[0]);
+      update.stress_range[1] = float(safety_range_[1]);
+    }
+  }
+}
+
+std::vector<float>
+shift::gui::Simulation::ShellStresses(const FlexView& view,
+                                      const double* eta) const {
+  std::vector<float> stress(6 * view.vertex_element.size());
+  const int elements = int(view.element_vertices.size());
+#pragma omp parallel for schedule(static)
+  for(int k = 0; k < elements; k++) {
+    const std::vector<uint32_t>& vertices = view.element_vertices[size_t(k)];
+    const size_t count = vertices.size();
+    std::vector<double> xi(count), zeta(count), s(6 * count);
+    std::vector<int> side(count);
+    for(size_t i = 0; i < count; i++) {
+      xi[i] = view.vertex_xi[vertices[i]];
+      zeta[i] = view.vertex_zeta[vertices[i]];
+      side[i] = view.vertex_side[vertices[i]];
+    }
+    view.cable->LayeredFaceStresses((unsigned int)k, count, xi.data(),
+                                    zeta.data(), side.data(), eta, s.data());
+    for(size_t i = 0; i < count; i++) {
+      for(size_t c = 0; c < 6; c++) {
+        stress[6 * size_t(vertices[i]) + c] = float(s[6 * i + c]);
+      }
+    }
+  }
+  return stress;
+}
+
 void shift::gui::Simulation::FlexCoefficients(const FlexView& view,
                                               FlexUpdate& update) const {
   update.mesh = view.mesh;
@@ -4047,27 +4151,7 @@ void shift::gui::Simulation::FlexCoefficients(const FlexView& view,
   /* the stress: of the elastic coordinates, or of the shape previewed (its
   coefficients set below), not magnified */
   update.stress_coefficients.assign(n + computed, 0.f);
-  const bool stress =
-    size_t(view.body) < stress_bodies_.size() &&
-    stress_bodies_[size_t(view.body)] &&
-    !scene_.meshes[size_t(view.mesh)].flex_stress_basis.empty();
-  update.stress = !stress              ? FlexUpdate::Stress::kNone
-                  : stress_automatic_ ? FlexUpdate::Stress::kAutomatic
-                                      : FlexUpdate::Stress::kRange;
-  update.stress_range[0] = float(stress_range_[0]);
-  update.stress_range[1] = float(stress_range_[1]);
-  update.quantity = stress_quantity_;
-  update.yield_strength = float(flex.get_yield_strength());
-  if(stress_quantity_ == FlexUpdate::Quantity::kSafetyFactor) {
-    /* none without a yield strength; always over its own range */
-    if(!(flex.get_yield_strength() > 0.0)) {
-      update.stress = FlexUpdate::Stress::kNone;
-    } else if(update.stress != FlexUpdate::Stress::kNone) {
-      update.stress = FlexUpdate::Stress::kRange;
-      update.stress_range[0] = float(safety_range_[0]);
-      update.stress_range[1] = float(safety_range_[1]);
-    }
-  }
+  SetFlexStress(view, update);
   /* the peak of the motion recorded, not of a shape previewed */
   update.peak = update.stress != FlexUpdate::Stress::kNone && stress_peak_ &&
                 !preview;
@@ -5020,6 +5104,7 @@ bool shift::gui::Simulation::AdoptShownState() {
     RestartParticles(false);
     ClearResults();
     context_->UpdateDHVA();
+    log_results_ = false;
   }
   return true;
 }
@@ -5243,6 +5328,39 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       std::istringstream in(text);
       if(!Json::parseFromStream(builder, in, &model, &errors)) {
         throw shift::core::Exception(error_prefix + "its model: " + errors);
+      }
+    }
+    /* the logger that wrote the log, for Resume: an hdf5 logger with
+    checkpoints, the one of the log's name if there are several */
+    log_path_ = std::filesystem::absolute(filename).lexically_normal().string();
+    if(model.isMember("model_parameters") &&
+       model["model_parameters"]["loggers"].isArray()) {
+      const std::string name = std::filesystem::path(filename).filename();
+      for(const auto& entry : model["model_parameters"]["loggers"]) {
+        if(!entry.isObject() || entry.get("type", "").asString() != "hdf5" ||
+           !entry.get("checkpoint", false).asBool()) {
+          continue;
+        }
+        const std::string logfile =
+          std::filesystem::path(entry.get("logfile", "").asString())
+            .filename();
+        if(log_logger_.isNull() || logfile == name) {
+          log_logger_ = entry;
+        }
+      }
+      if(!log_logger_.isNull()) {
+        log_logger_["logfile"] = log_path_;
+        log_logger_["timestamp_logfile"] = false;
+      }
+    }
+    if(file.nameExists("/checkpoints")) {
+      try {
+        int index = -1;
+        shift::core::checkpoint::FindLatest(filename, std::nan(""),
+                                            resume_time_, index);
+      } catch(const shift::core::Exception& e) {
+        resume_time_ = std::nan("");
+        resume_problem_ = e.what();
       }
     }
     if(model.isMember("model_parameters")) {
@@ -5812,7 +5930,114 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     std::lock_guard<std::mutex> lock(mutex_);
     shown_time_ = times_.front();
   }
+  log_results_ = true;
   ShowTime(shown_time_);
+}
+
+// --------------------------------------------------------------- resume
+
+bool shift::gui::Simulation::is_resumable() {
+  if(!context_ || !log_results_ || log_logger_.isNull() || is_computing()) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  return !std::isnan(resume_time_) && !times_.empty() &&
+         times_.back() < get_end_time();
+}
+
+double shift::gui::Simulation::get_resume_time() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return resume_time_;
+}
+
+std::string shift::gui::Simulation::ResumeRefusal() {
+  if(!resume_problem_.empty()) {
+    return resume_problem_;
+  }
+  if(log_path_.empty()) {
+    return "";
+  }
+  if(::access(log_path_.c_str(), W_OK) != 0) {
+    return "the log " + log_path_ + " is read-only";
+  }
+  /* HDF5 locks a file it writes for as long as it has it open */
+  const int fd = ::open(log_path_.c_str(), O_RDONLY);
+  if(fd < 0) {
+    return "the log " + log_path_ + " cannot be opened";
+  }
+  const bool locked = ::flock(fd, LOCK_EX | LOCK_NB) != 0;
+  if(!locked) {
+    ::flock(fd, LOCK_UN);
+  }
+  ::close(fd);
+  if(locked) {
+    return "another program has the log " + log_path_ +
+           " open (a shift-cli still writing it?)";
+  }
+  return "";
+}
+
+bool shift::gui::Simulation::Resume(std::string& error) {
+  if(!is_resumable()) {
+    error = "the results are not those of an unfinished log with a "
+            "checkpoint";
+    return false;
+  }
+  error = ResumeRefusal();
+  if(!error.empty()) {
+    return false;
+  }
+  JoinWorker();
+  EndResume();
+  /* the core path of shift-cli --restart: the restart set, then the log's
+  logger started, which continues the log in place from the checkpoint */
+  try {
+    context_->set_restart(log_path_, std::nan(""));
+    Json::Value json = log_logger_;
+    auto logger = shift::core::Factory<shift::core::logger::Base>::get()->Create(
+      json["type"].asString());
+    if(!logger) {
+      throw shift::core::Exception("no logger of type " +
+                                   json["type"].asString());
+    }
+    logger->ReadJSON(json);
+    context_->StartLogger(*logger);
+    resume_logger_ = std::move(logger);
+  } catch(const std::exception& e) {
+    context_->set_restart("", std::nan(""));
+    resume_logger_.reset();
+    error = e.what();
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  computing_ = true;
+  stop_requested_ = false;
+  error_.clear();
+  replay_until_ = times_.empty() ? -HUGE_VAL : times_.back();
+  replay_differed_ = false;
+  run_start_time_ = context_->get_restart_time();
+  wall_start_ = WallTime();
+  real_time_factor_ = 0.0;
+  worker_ = std::thread(&Simulation::Work, this);
+  return true;
+}
+
+void shift::gui::Simulation::EndResume() {
+  if(!resume_logger_) {
+    return;
+  }
+  context_->StopLogger(*resume_logger_);
+  resume_logger_.reset();
+  context_->set_restart("", std::nan(""));
+  double time = std::nan("");
+  try {
+    int index = -1;
+    shift::core::checkpoint::FindLatest(log_path_, std::nan(""), time, index);
+  } catch(const shift::core::Exception&) {
+    time = std::nan("");
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  resume_time_ = time;
 }
 
 } // namespace gui

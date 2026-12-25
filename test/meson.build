@@ -94,6 +94,7 @@ test_sources = [
   'test_signal_chain.cc',
   'test_electric_motor.cc',
   'test_logger_outputs.cc',
+  'test_checkpoint.cc',
   'test_overlay.cc',
   'test_lead_screw.cc',
   'test_yaml.cc',
@@ -145,7 +146,8 @@ if not is_disabler(shift_gui_dep)
                    'test_sparse_terrain_scene.cc', 'test_terrain_tree.cc',
                    'test_flex_gpu.cc', 'test_sound_tracks.cc',
                    'test_liquid_field.cc', 'test_wetness.cc',
-                   'fluid/test_sph_fluid_playback.cc']
+                   'fluid/test_sph_fluid_playback.cc',
+                   'test_resume_playback.cc']
   test_deps += [shift_gui_dep]
 endif
 

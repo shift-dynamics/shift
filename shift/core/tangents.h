@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "ksl/vec3.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/sparse_symmetric.h"
 
 namespace shift {
@@ -189,6 +190,12 @@ public:
     int first = -1; //!< index in y of the first state
     int count = 0;
   };
+
+  /*! \brief save or load the tangents at a checkpoint (see
+   * checkpoint::Archive), for an integrator that forms its iteration matrix
+   * again from them; the elastic blocks, which point to the matrices of
+   * flexible bodies, are left out */
+  void Checkpoint(checkpoint::Archive& archive);
 
   void Clear() {
     joint_stiffness_.clear();
@@ -470,6 +477,110 @@ private:
   std::vector<ElasticBodyEntry> body_elastic_stiffness_;
   std::vector<ElasticBodyEntry> body_elastic_damping_;
 };
+
+namespace checkpoint {
+
+template <>
+struct Layout<shift::core::Tangents::BodyBlock> {
+  using T = shift::core::Tangents::BodyBlock;
+  static void Describe(Fields<T>& f) {
+    f.Add("load_index_a", &T::load_index_a);
+    f.Add("load_index_b", &T::load_index_b);
+    f.Add("block", &T::block);
+  }
+};
+
+template <>
+struct Layout<shift::core::Tangents::JointEntry> {
+  using T = shift::core::Tangents::JointEntry;
+  static void Describe(Fields<T>& f) {
+    f.Add("dq_a", &T::dq_a);
+    f.Add("dq_b", &T::dq_b);
+    f.Add("value", &T::value);
+  }
+};
+
+template <>
+struct Layout<shift::core::Tangents::StateEntry> {
+  using T = shift::core::Tangents::StateEntry;
+  static void Describe(Fields<T>& f) {
+    f.Add("state", &T::state);
+    f.Add("dq", &T::dq);
+    f.Add("value", &T::value);
+  }
+};
+
+template <>
+struct Layout<shift::core::Tangents::StateBodyRow> {
+  using T = shift::core::Tangents::StateBodyRow;
+  static void Describe(Fields<T>& f) {
+    f.Add("state", &T::state);
+    f.Add("load_index", &T::load_index);
+    f.Add("row", &T::row);
+  }
+};
+
+template <>
+struct Layout<shift::core::Tangents::StateLoad> {
+  using T = shift::core::Tangents::StateLoad;
+  static void Describe(Fields<T>& f) {
+    f.Add("state", &T::state);
+    f.Add("load_index", &T::load_index);
+    f.Add("load", &T::load);
+  }
+};
+
+template <>
+struct Layout<shift::core::Tangents::StateRate> {
+  using T = shift::core::Tangents::StateRate;
+  static void Describe(Fields<T>& f) {
+    f.Add("state", &T::state);
+    f.Add("other", &T::other);
+    f.Add("value", &T::value);
+  }
+};
+
+template <>
+struct Layout<shift::core::Tangents::ElasticBodyEntry> {
+  using T = shift::core::Tangents::ElasticBodyEntry;
+  static void Describe(Fields<T>& f) {
+    f.Add("dq", &T::dq);
+    f.Add("load_index", &T::load_index);
+    f.Add("values", &T::values);
+  }
+};
+
+template <>
+struct Layout<shift::core::Tangents::StateRange> {
+  using T = shift::core::Tangents::StateRange;
+  static void Describe(Fields<T>& f) {
+    f.Add("first", &T::first);
+    f.Add("count", &T::count);
+  }
+};
+
+} // namespace checkpoint
+
+inline void shift::core::Tangents::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("Tangents", 1);
+  archive.Values("joint_stiffness", joint_stiffness_);
+  archive.Values("joint_damping", joint_damping_);
+  archive.Values("body_stiffness", body_stiffness_);
+  archive.Values("body_damping", body_damping_);
+  archive.Values("state_stiffness", state_stiffness_);
+  archive.Values("state_damping", state_damping_);
+  archive.Values("state_body_stiffness", state_body_stiffness_);
+  archive.Values("state_body_damping", state_body_damping_);
+  archive.Values("state_loads", state_loads_);
+  archive.Values("state_forces", state_forces_);
+  archive.Values("state_rates", state_rates_);
+  archive.Values("given_states", given_states_);
+  archive.Values("elastic_body_stiffness", elastic_body_stiffness_);
+  archive.Values("elastic_body_damping", elastic_body_damping_);
+  archive.Values("body_elastic_stiffness", body_elastic_stiffness_);
+  archive.Values("body_elastic_damping", body_elastic_damping_);
+}
 
 } // namespace core
 } // namespace shift

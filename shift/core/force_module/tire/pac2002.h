@@ -245,6 +245,9 @@ public:
     return slip_angle_;
   }
 
+  /*! \brief the normalized load and the slips of the last Evaluate */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
 protected:
   virtual void DeclareParameters() override;
 
