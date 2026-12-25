@@ -748,3 +748,82 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
 
 } // namespace gui
 } // namespace shift
+
+void shift::gui::BuildLiquidSurface(const std::vector<float>& centers,
+                                    float radius, const float* domain,
+                                    LiquidSurface& out) {
+  out.nx = out.ny = 0;
+  out.z.clear();
+  out.count.clear();
+  const auto inside = [domain](const float* p) {
+    return !domain || (p[0] >= domain[0] && p[0] <= domain[1] &&
+                       p[1] >= domain[2] && p[1] <= domain[3] &&
+                       p[2] <= domain[4]);
+  };
+  float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+  for(size_t k = 0; k + 3 < centers.size(); k += 4) {
+    const float* p = &centers[k];
+    if(!inside(p)) {
+      continue;
+    }
+    for(int c = 0; c < 2; c++) {
+      lo[c] = std::min(lo[c], p[c]);
+      hi[c] = std::max(hi[c], p[c]);
+    }
+  }
+  if(!(hi[0] >= lo[0])) {
+    return;
+  }
+  out.x0 = lo[0];
+  out.y0 = lo[1];
+  out.nx = int((hi[0] - lo[0]) / kLiquidSurfaceCell) + 1;
+  out.ny = int((hi[1] - lo[1]) / kLiquidSurfaceCell) + 1;
+  const size_t cells = size_t(out.nx) * size_t(out.ny);
+  const size_t n = size_t(kLiquidSurfaceParticles);
+  // the n highest tops in each cell, highest first: the surface is the
+  // lowest of them, so that fewer than n drops over the water do not
+  // raise it
+  std::vector<float> tops(cells * n, 1e30f);
+  out.count.assign(cells, 0);
+  for(size_t k = 0; k + 3 < centers.size(); k += 4) {
+    const float* p = &centers[k];
+    if(!inside(p)) {
+      continue;
+    }
+    const int i =
+      std::min(int((p[0] - out.x0) / kLiquidSurfaceCell), out.nx - 1);
+    const int j =
+      std::min(int((p[1] - out.y0) / kLiquidSurfaceCell), out.ny - 1);
+    const size_t cell = size_t(j) * size_t(out.nx) + size_t(i);
+    float top = p[2] - radius;
+    float* kept = &tops[cell * n];
+    for(size_t m = 0; m < n; m++) {
+      if(top < kept[m]) {
+        std::swap(top, kept[m]);
+      }
+    }
+    out.count[cell]++;
+  }
+  out.z.resize(cells);
+  for(size_t cell = 0; cell < cells; cell++) {
+    out.z[cell] = tops[cell * n + n - 1];
+  }
+}
+
+bool shift::gui::LiquidSurfaceZ(const LiquidSurface& surface, float x,
+                                float y, float& z) {
+  if(surface.nx == 0) {
+    return false;
+  }
+  const int i = int(std::floor((x - surface.x0) / kLiquidSurfaceCell));
+  const int j = int(std::floor((y - surface.y0) / kLiquidSurfaceCell));
+  if(i < 0 || j < 0 || i >= surface.nx || j >= surface.ny) {
+    return false;
+  }
+  const size_t cell = size_t(j) * size_t(surface.nx) + size_t(i);
+  if(surface.count[cell] < kLiquidSurfaceParticles) {
+    return false;
+  }
+  z = surface.z[cell];
+  return true;
+}

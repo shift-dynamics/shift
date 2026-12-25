@@ -856,11 +856,12 @@ private:
   bool BlurCameraViews(const QMatrix4x4& projection, QMatrix4x4& open,
                        QMatrix4x4& close) const;
   /*! \brief the height z (down) of the highest of the terrains at x, y,
-   * of what is built there (drone_structures_) and of the still water of
-   * a liquid (SceneParticles::still_level); false where there is none */
+   * of what is built there (drone_structures_) and of the water of a
+   * liquid (WaterZ); false where there is none */
   bool GroundZ(float x, float y, float& z) const;
-  /*! \brief the level z (down) of the still water of a liquid at x, y
-   * (SceneParticles::still_level); false where there is none */
+  /*! \brief the level z (down) of the water of a liquid at x, y: its free
+   * surface where its particles are (LiquidSurface), else the level of its
+   * still water (SceneParticles::still_level); false where there is none */
   bool WaterZ(float x, float y, float& z) const;
   /*! \brief fly the drone for the time the poses moved on, or put it where
    * the camera is asked to be if they did not (the view changed) or jumped
@@ -1299,6 +1300,8 @@ private:
   std::unique_ptr<QRhiBuffer> rt_photon_ubo_;
   std::unique_ptr<QRhiShaderResourceBindings> rt_photon_bindings_[2];
   std::vector<ParticleUpdate> particle_updates_; /*!< reused each frame */
+  /*! the free surface of each liquid (BuildLiquidSurface), for WaterZ */
+  std::vector<LiquidSurface> liquid_surfaces_;
   bool gpu_particles_reset_ = false; /*!< all to upload, see UploadScene */
   std::vector<FlexUpdate> flex_updates_; /*!< reused each frame */
   std::vector<Vertex> flex_vertices_; /*!< deformed on the CPU, reused */

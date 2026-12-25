@@ -739,3 +739,45 @@ TEST(Drone, CameraKeepsOutOfALowBush) {
       << "in the bush at " << c.x << ", " << c.y << ", " << c.z;
   }
 }
+
+// the drone flies over the free surface of a liquid's particles where a
+// cell holds enough of them, not over a drop of spray flying over it
+TEST(Drone, FliesOverTheFreeSurfaceNotTheSpray) {
+  std::vector<float> centers;
+  const float radius = 0.02f;
+  // a pool 2 m by 2 m, its top layer of particles at z = -0.1 (down)
+  for(int i = 0; i < 40; i++) {
+    for(int j = 0; j < 40; j++) {
+      for(int k = 0; k < 3; k++) {
+        centers.insert(centers.end(), {0.05f * float(i), 0.05f * float(j),
+                                       -0.1f + 0.05f * float(k), 0.f});
+      }
+    }
+  }
+  // a wave: the cell over x 1 to 1.5 m stands 0.3 m higher
+  for(int i = 20; i < 30; i++) {
+    for(int j = 0; j < 10; j++) {
+      centers.insert(centers.end(),
+                     {0.05f * float(i), 0.05f * float(j), -0.4f, 0.f});
+    }
+  }
+  // a drop of spray 1 m over the pool
+  centers.insert(centers.end(), {0.3f, 1.6f, -1.1f, 0.f});
+  shift::gui::LiquidSurface surface;
+  shift::gui::BuildLiquidSurface(centers, radius, nullptr, surface);
+  float z = 0.f;
+  ASSERT_TRUE(shift::gui::LiquidSurfaceZ(surface, 0.2f, 0.2f, z));
+  EXPECT_FLOAT_EQ(z, -0.1f - radius);
+  ASSERT_TRUE(shift::gui::LiquidSurfaceZ(surface, 1.2f, 0.2f, z));
+  EXPECT_FLOAT_EQ(z, -0.4f - radius);
+  // under the drop: the pool's surface, not the drop
+  ASSERT_TRUE(shift::gui::LiquidSurfaceZ(surface, 0.3f, 1.6f, z));
+  EXPECT_FLOAT_EQ(z, -0.1f - radius);
+  // off the pool: no surface (the still water's level is used there)
+  EXPECT_FALSE(shift::gui::LiquidSurfaceZ(surface, 3.f, 0.2f, z));
+  EXPECT_FALSE(shift::gui::LiquidSurfaceZ(surface, -0.6f, 0.2f, z));
+  // particles out of the domain are left out
+  const float domain[5] = {0.f, 0.9f, 0.f, 2.f, 1.f};
+  shift::gui::BuildLiquidSurface(centers, radius, domain, surface);
+  EXPECT_FALSE(shift::gui::LiquidSurfaceZ(surface, 1.2f, 0.2f, z));
+}

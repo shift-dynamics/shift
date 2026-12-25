@@ -384,6 +384,37 @@ private:
   std::vector<BodyBox> bodies_;
 };
 
+/*! \brief the free surface of a liquid at the time shown, for the drone
+ * to fly over: on a grid of cells of kLiquidSurfaceCell, the top of a
+ * particle (its centre less its radius) in each cell that only
+ * kLiquidSurfaceParticles - 1 others are higher than; a cell holding fewer
+ * particles has no surface. Drops of spray flying over the water do not
+ * count as its surface */
+struct LiquidSurface {
+  int particles = -1;       /*!< in Scene::particles */
+  float x0 = 0.f, y0 = 0.f; /*!< the corner of the grid */
+  int nx = 0, ny = 0;
+  std::vector<float> z;   /*!< nx * ny, x fastest */
+  std::vector<int> count; /*!< particles in each cell */
+};
+
+/*! the cells (m) of a LiquidSurface */
+constexpr float kLiquidSurfaceCell = 0.5f;
+/*! the particles a cell of a LiquidSurface holds for its top to count */
+constexpr int kLiquidSurfaceParticles = 4;
+
+/*! \brief builds the free surface of the particles of a liquid at centers
+ * (x, y, z, 0 each, as ParticleUpdate::centers) of radius, of those in
+ * domain (x0, x1, y0, y1 and the deepest z, as SceneParticles::domain)
+ * where it is not null */
+void BuildLiquidSurface(const std::vector<float>& centers, float radius,
+                        const float* domain, LiquidSurface& out);
+
+/*! \brief the free surface z (down) of surface at x, y; false where it has
+ * none (outside its grid, or a cell of fewer than kLiquidSurfaceParticles)
+ */
+bool LiquidSurfaceZ(const LiquidSurface& surface, float x, float y, float& z);
+
 } // namespace gui
 } // namespace shift
 

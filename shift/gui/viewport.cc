@@ -1734,8 +1734,27 @@ bool shift::gui::Viewport::GroundZ(float x, float y, float& z) const {
 
 bool shift::gui::Viewport::WaterZ(float x, float y, float& z) const {
   bool found = false;
-  for(const SceneParticles& liquid : simulation_->get_scene().particles) {
-    if(liquid.liquid && liquid.still && x >= liquid.still_extent[0] &&
+  const Scene& scene = simulation_->get_scene();
+  for(size_t l = 0; l < scene.particles.size(); l++) {
+    const SceneParticles& liquid = scene.particles[l];
+    if(!liquid.liquid) {
+      continue;
+    }
+    // the free surface where the liquid's particles are
+    bool live = false;
+    for(const LiquidSurface& surface : liquid_surfaces_) {
+      if(surface.particles != int(l) || surface.nx == 0) {
+        continue;
+      }
+      float top;
+      if(LiquidSurfaceZ(surface, x, y, top)) {
+        z = found ? std::min(z, top) : top;
+        found = live = true;
+      }
+    }
+    // else its still water, outside the box of its particles or where
+    // they are not
+    if(!live && liquid.still && x >= liquid.still_extent[0] &&
        x <= liquid.still_extent[1] && y >= liquid.still_extent[2] &&
        y <= liquid.still_extent[3]) {
       z = found ? std::min(z, liquid.still_level) : liquid.still_level;
@@ -2813,6 +2832,7 @@ void shift::gui::Viewport::ReleaseAll() {
   dust_volume_.Release();
   particle_pipeline_.reset();
   gpu_particles_.clear();
+  liquid_surfaces_.clear();
   ies_texture_.reset();
   waves_texture_.reset();
   waves_sampler_.reset();
@@ -4994,6 +5014,27 @@ void shift::gui::Viewport::UploadParticleUpdates(
         gpu.centers->create();
       }
       if(gpu.liquid) {
+        // the free surface the drone flies over
+        const Scene& liquid_scene = simulation_->get_scene();
+        if(gpu.particles_index >= 0 &&
+           gpu.particles_index < int(liquid_scene.particles.size())) {
+          const SceneParticles& liquid =
+            liquid_scene.particles[size_t(gpu.particles_index)];
+          LiquidSurface* surface = nullptr;
+          for(LiquidSurface& s : liquid_surfaces_) {
+            if(s.particles == gpu.particles_index) {
+              surface = &s;
+            }
+          }
+          if(!surface) {
+            liquid_surfaces_.emplace_back();
+            surface = &liquid_surfaces_.back();
+            surface->particles = gpu.particles_index;
+          }
+          BuildLiquidSurface(update.centers, liquid.radius,
+                             liquid.bounded ? liquid.domain : nullptr,
+                             *surface);
+        }
         ksl_vec3f_t lo = ksl_vec3f(1e30f, 1e30f, 1e30f);
         ksl_vec3f_t hi = ksl_vec3f(-1e30f, -1e30f, -1e30f);
         // of the particles in the liquid's domain: those out of it are
@@ -5427,6 +5468,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
 
   // the particles of the SPH soils, uploaded with the updates
   gpu_particles_.clear();
+  liquid_surfaces_.clear();
   gpu_particles_reset_ = true;
   bool any_liquid = false;
   for(size_t p = 0; p < scene.particles.size(); p++) {
