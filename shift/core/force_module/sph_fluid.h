@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -487,6 +488,11 @@ private:
   shift::core::sph::State positions_; //!< get_positions, when read
   bool positions_read_ = false;       //!< whether positions_ is now
   double step_ = 0.0;      //!< the stable substep
+  /* the substeps since the start or the restart, the time they took and the
+  shortest, logged at the end of the run */
+  long substeps_ = 0;
+  double substep_time_ = 0.0;
+  double shortest_substep_ = std::numeric_limits<double>::infinity();
   double time_ = 0.0;      //!< reached by the particles
   double last_time_ = 0.0; //!< of the last accepted step
   bool started_ = false;

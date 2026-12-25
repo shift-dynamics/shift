@@ -86,7 +86,11 @@ the boxes ``"contact": false`` unless they also touch other bodies.
 The markers take the pressure of the liquid around them, extrapolated with
 gravity less their own acceleration :cite:`adami2012`, so that the liquid
 meets a wall that accelerates, such as that of a tank driven back and forth,
-as it meets a wall at rest. The force of the liquid on the markers is the
+as it meets a wall at rest. In each substep the markers take the pressure
+the liquid has after that substep's density update, as the particles do; a
+marker that took the pressure of the substep before pushed less on water
+coming at it than on water leaving it, and a lone drop left a wall faster
+than it came. The force of the liquid on the markers is the
 load on the body. The coupling is explicit, as that of :doc:`dem`: after each
 accepted step of the integrator, the liquid advances to the time of the step
 in substeps, the markers following their bodies from the step before (cubic
@@ -360,7 +364,26 @@ water through its level surface, by the Fresnel equations and absorbed
 along the refracted path.
 
 The substep is ``cfl`` :math:`h / c`; the particles of 5 mm in the example,
-at 20 m/s, take 81 μs substeps.
+at 20 m/s, take 81 μs substeps. No substep is longer than the particles of
+the substep before allow :cite:`monaghan1994`,
+
+.. math::
+
+   \Delta t \le \mathrm{cfl} \, \min_i \left( \frac{h}{c_i + |\underline{v}_i|},
+   \sqrt{\frac{h}{|\underline{a}_i|}} \right),
+   \qquad
+   c_i = c \left( \frac{\rho_i}{\rho_0} \right)^3,
+
+with :math:`\underline{v}_i` and :math:`\underline{a}_i` the velocity and
+acceleration of particle :math:`i` and :math:`c_i` the speed of sound of a
+liquid at its density, :math:`c_i^2 = dp / d\rho` of Tait's equation (a
+soil's is its own). In still and flowing water the bound is the
+substep of the sound speed, a few percent shorter; where a body squeezes
+water against a wall or the ground, such as a tyre driving out of the
+liquid's box over its wall, the water is compressed and accelerated far past
+the rest, and the substeps shorten until it has flowed out of the gap. At the
+substep of the sound speed alone its pressure grew faster than one substep
+resolves, and threw it off at hundreds of metres per second.
 
 Drawing
 -------

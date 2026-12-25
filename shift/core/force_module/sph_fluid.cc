@@ -28,7 +28,16 @@ shift::core::force_module::SphFluid::Create() {
   return std::make_unique<shift::core::force_module::SphFluid>();
 }
 
-shift::core::force_module::SphFluid::~SphFluid() {}
+shift::core::force_module::SphFluid::~SphFluid() {
+  if(substeps_ > 0) {
+    SHIFT_INFO("SPH fluid " + get_name() + ": " + std::to_string(substeps_) +
+               " substeps over " + std::to_string(substep_time_) +
+               " s, a mean of " +
+               std::to_string(substep_time_ / double(substeps_)) +
+               " s, the shortest " + std::to_string(shortest_substep_) +
+               " s, the longest allowed " + std::to_string(step_) + " s");
+  }
+}
 
 void shift::core::force_module::SphFluidMaterial::DeclareParameters() {
   DeclareParameter("name", &name, "name of the liquid", true);
@@ -787,9 +796,33 @@ void shift::core::force_module::SphFluid::AcceptStep() {
     solver_->SetBodyPaths(last_poses_, poses, last_time_, t);
     solver_->ClearImpulses();
   }
-  const long n =
-    std::max(1L, static_cast<long>(std::ceil(duration / step_ - 1e-9)));
-  solver_->Steps(static_cast<float>(duration / n), n);
+  /* each substep no longer than the particles of the substep before allow
+  either (Solver::get_stable_step): where water is squeezed, shorter
+  substeps until it is out of the gap; the substeps left share the rest of
+  the step equally */
+  double remaining = duration;
+  for(long done = 0; remaining > 0.0; done++) {
+    const double most = std::min(step_, solver_->get_stable_step());
+    const double left = std::ceil(remaining / most - 1e-9);
+    if(!(done + left <= 1e6)) {
+      throw shift::core::Exception(
+        "SPH fluid " + get_name() + ": more than a million substeps for the "
+        "step to t = " + std::to_string(t) +
+        ": a particle is accelerated without bound");
+    }
+    if(left <= 1.0) {
+      solver_->Steps(static_cast<float>(remaining), 1);
+      substeps_++;
+      shortest_substep_ = std::min(shortest_substep_, remaining);
+      break;
+    }
+    const float dt = static_cast<float>(remaining / left);
+    solver_->Steps(dt, 1);
+    substeps_++;
+    shortest_substep_ = std::min(shortest_substep_, double(dt));
+    remaining -= double(dt);
+  }
+  substep_time_ += duration;
   positions_read_ = false;
   /* the float substeps sum to about duration; the time is t */
   solver_->set_time(t);

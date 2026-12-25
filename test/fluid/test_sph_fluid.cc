@@ -1,7 +1,8 @@
 /* SPH water (shift/core/sph, Material::fluid): water at rest in a tank
 carries its weight onto the tank's floor; the GPU does the CPU's arithmetic
 in a tank that accelerates; the water in a tank sloshes at the frequency of
-its first mode. The GPU tests are skipped when shift is built without
+its first mode; a lone drop bounces off a wall no faster than it came. The
+GPU tests are skipped when shift is built without
 Vulkan, or when no device is found unless the GPU is required
 (test::Options). */
 
@@ -304,6 +305,73 @@ TEST_F(SphFluidTest, SloshesAtItsFirstMode) {
               "%.2f /s\n",
               frequency, expected, decay);
   EXPECT_NEAR(frequency, expected, 0.02 * expected);
+}
+
+/* a lone drop thrown at a wall of markers at 5 and 10 m/s, as water squeezed
+out of the gap between a tyre and a wall is, leaves it no more than 4 %
+faster than it came (2.5 % at 10 m/s, the error of the substeps over the
+bounce), on the CPU and the GPU. At 10 m/s it left at 14.8 m/s: the markers
+took the pressure of the substep before, and pushed less on the drop coming
+in than going out (CpuSolver::Markers), 10.8 m/s with that fixed; and the
+substep of the sound speed alone did not resolve the bounce, 11.5 m/s with
+the substep no longer than Solver::get_stable_step but the markers' pressure
+late */
+TEST_F(SphFluidTest, DropBouncesOffAWallNoFasterThanItCame) {
+  const float s = 0.03f;
+  const shift::core::sph::Material water = Water();
+  const shift::core::sph::Settings settings = Settings(s, 15.0f);
+  std::unique_ptr<shift::core::gpu::Device> device = TestDevice();
+  for(const float speed : {5.0f, 10.0f}) {
+    shift::core::sph::State state;
+    state.AddParticle({0.2f, 0.0f, 0.0f}, 0, water, s);
+    state.velocity.back() = {-speed, 0.0f, 0.0f, 0.0f};
+    /* the wall x <= 0, three markers deep, and its plane, which no particle
+    crosses (WallStop) */
+    for(int a = 0; a < 3; a++) {
+      for(int j = -6; j <= 6; j++) {
+        for(int k = -6; k <= 6; k++) {
+          state.AddMarker({-(a + 0.5f) * s, j * s, k * s}, water, s);
+        }
+      }
+    }
+    std::vector<std::unique_ptr<shift::core::sph::Solver>> solvers;
+    solvers.push_back(std::make_unique<shift::core::sph::CpuSolver>(
+      settings, std::vector<shift::core::sph::Material>{water}, state));
+    if(device) {
+      solvers.push_back(std::make_unique<shift::core::sph::GpuSolver>(
+        *device, settings, std::vector<shift::core::sph::Material>{water},
+        state));
+    }
+    shift::core::sph::WallBox box;
+    box.x0 = 0.0f;
+    box.x1 = 10.0f;
+    box.y0 = -10.0f;
+    box.y1 = 10.0f;
+    box.top = -10.0f;
+    for(size_t k = 0; k < solvers.size(); k++) {
+      shift::core::sph::Solver& solver = *solvers[k];
+      solver.SetWalls({box});
+      /* there and back, and a little more */
+      const double duration = 0.4 / speed + 0.01;
+      long substeps = 0;
+      while(solver.get_time() < duration) {
+        substeps += solver.Advance(
+          std::min(double(shift::core::sph::StableStep(settings, {water})),
+                   duration - solver.get_time() + 1e-9));
+      }
+      shift::core::sph::State end;
+      solver.GetState(end);
+      const long i = end.Find(0);
+      ASSERT_GE(i, 0);
+      const std::array<float, 4>& v = end.velocity[size_t(i)];
+      std::printf("drop at %g m/s on the %s: back at %g m/s, in %ld "
+                  "substeps\n",
+                  speed, k == 0 ? "cpu" : "gpu", v[0], substeps);
+      /* its speed off the wall (gravity is along it) */
+      EXPECT_GT(v[0], 0.5f * speed) << (k == 0 ? "cpu" : "gpu");
+      EXPECT_LT(v[0], 1.04f * speed) << (k == 0 ? "cpu" : "gpu");
+    }
+  }
 }
 
 } // namespace test
