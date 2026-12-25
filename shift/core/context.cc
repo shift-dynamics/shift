@@ -55,6 +55,7 @@
 #include "shift/core/constraint/base.h"
 #include "shift/core/constraint/chord.h"
 #include "shift/core/force_module/base.h"
+#include "shift/core/fea/trap_suspension.h"
 #include "shift/core/force_module/tire/base.h"
 #include "shift/core/geometry/base.h"
 #include "shift/core/integrator/base.h"
@@ -5152,9 +5153,13 @@ void shift::core::Context::EvaluateTireGroup(int group, const double* y,
   /* an exception may not leave a parallel region: each tire's is kept, and
   the first in the group's order thrown after it */
   std::vector<std::exception_ptr> failures(static_cast<size_t>(count));
+  /* the workers trap as this thread does (SHIFT_FP_TRAP): a division by
+  zero in a tire throws on its worker, and comes back here */
+  const int traps = shift::core::fea::FloatingPointTraps::Current();
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
   for(int k = 0; k < count; k++) {
     try {
+      const shift::core::fea::FloatingPointTraps trapping(traps);
       evaluate(k);
     } catch(...) {
       failures[size_t(k)] = std::current_exception();

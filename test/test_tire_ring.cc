@@ -10,6 +10,10 @@ log as in the run */
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <stdexcept>
+#include <exception>
+#include <cfenv>
+#include <csignal>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +28,7 @@ log as in the run */
 #include "ksl/screw.h"
 #include "shift/config.h"
 #include "shift/core/context.h"
+#include "shift/core/fea/trap_suspension.h"
 #include "shift/core/force_module/tire/ring.h"
 #include "shift/core/parameter/include.h"
 #include "shift/gui/simulation.h"
@@ -647,6 +652,53 @@ TEST(TireThreads, FourTiresOnThreadsAreTheSameRunAsOneAtATime) {
     }
   }
 }
+
+/* a division by zero on a worker of an OpenMP region that takes the traps
+of the thread that started it (as the tires evaluated at once do) traps,
+throws on the worker from shift-cli's kind of handler, and is handed back;
+the workers' own traps are as they were after it */
+#if defined(SHIFT_FP_TRAP) && defined(__linux__)
+static void ThrowOnSigfpe(int) {
+  feenableexcept(FE_DIVBYZERO);
+  throw std::runtime_error("division by zero");
+}
+
+TEST(TireThreads, ADivisionByZeroOnAWorkerTraps) {
+  struct sigaction action = {}, previous = {};
+  action.sa_handler = ThrowOnSigfpe;
+  sigemptyset(&action.sa_mask);
+  action.sa_flags = SA_NODEFER;
+  sigaction(SIGFPE, &action, &previous);
+  const int before = fegetexcept();
+  feenableexcept(FE_DIVBYZERO);
+  const int traps = shift::core::fea::FloatingPointTraps::Current();
+  constexpr int kCount = 4;
+  std::vector<std::exception_ptr> failures(static_cast<size_t>(kCount));
+  std::vector<int> after(static_cast<size_t>(kCount), -1);
+  std::vector<double> quotients(static_cast<size_t>(kCount), 0.0);
+#pragma omp parallel for schedule(static, 1) num_threads(kCount)
+  for(int k = 0; k < kCount; k++) {
+    const int own = fegetexcept();
+    try {
+      const shift::core::fea::FloatingPointTraps trapping(traps);
+      volatile double zero = 0.0;
+      quotients[size_t(k)] = 1.0 / zero;
+    } catch(...) {
+      failures[size_t(k)] = std::current_exception();
+    }
+    after[size_t(k)] = fegetexcept() == own ? 1 : 0;
+  }
+  sigaction(SIGFPE, &previous, nullptr);
+  fedisableexcept(FE_ALL_EXCEPT);
+  feclearexcept(FE_ALL_EXCEPT);
+  feenableexcept(before);
+  for(int k = 0; k < kCount; k++) {
+    EXPECT_TRUE(failures[size_t(k)]) << "worker " << k;
+    EXPECT_EQ(quotients[size_t(k)], 0.0) << "worker " << k;
+    EXPECT_EQ(after[size_t(k)], 1) << "worker " << k;
+  }
+}
+#endif
 
 } // namespace test
 } // namespace shift
