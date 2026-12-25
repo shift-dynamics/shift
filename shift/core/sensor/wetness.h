@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ksl/SE3.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/sensor/base.h"
 #include "shift/core/sph/sph.h"
 
@@ -193,6 +194,10 @@ public:
   void SetCells(const std::vector<float>& soak,
                 const std::vector<float>& wet_time,
                 const std::vector<double>& clocks);
+  /*! \brief the cells' soaks and drying times, the grids' clocks and
+   * the bodies' poses at the last output time, the changes and outputs
+   * of it */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 protected:
   void DeclareParameters() override;
@@ -240,5 +245,15 @@ private:
 } // namespace sensor
 } // namespace core
 } // namespace shift
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sensor::Wetness::Change> {
+  using T = shift::core::sensor::Wetness::Change;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("cell", &T::cell);
+    f.Add("soak", &T::soak);
+    f.Add("wet_time", &T::wet_time);
+  }
+};
 
 #endif

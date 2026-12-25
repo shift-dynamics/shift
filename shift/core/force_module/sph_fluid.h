@@ -235,6 +235,23 @@ public:
    * at the first accepted step, and the loads and impulses on the bodies
    * start from zero */
   void Restart();
+  /*!
+  \brief the liquid as it is: whether it started, the times, the loads and
+  impulses on the bodies, the columns of markers under the SCM terrains as
+  they follow the soil (their surfaces, which are pressed, the moves still
+  pending), the terrains' markers, the levels of the height grids and the
+  nodes pending, the outputs, and the solver's particles, markers and state
+  (sph::CheckpointState, sph::Solver::Checkpoint)
+
+  Loading bounds the liquid by the terrains again (Bound), which leaves out
+  the same particles of the fill and lays the same columns as at the start
+  of the run: the force modules load before the terrains, whose surfaces
+  are then as the model made them. It checks that the columns have the
+  markers of the checkpoint's, and makes the solver again from the
+  particles and markers loaded, with the table count of the checkpoint, so
+  that the run continues as it would have, bit for bit.
+  */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
   /*! \brief the particles and markers now, read from the solver, or before
    * the first accepted step the particles the solver will start from (with
@@ -354,6 +371,9 @@ private:
   /*! \brief the solver, with the bodies' markers, at the first accepted
    * step */
   void Start();
+  /*! \brief solver_ on the device, from state, its grid sized for
+   * table_count particles and markers (0: those of state) */
+  void MakeSolver(const shift::core::sph::State& state, size_t table_count);
   /*! \brief the terrains of terrain: the fill under their surfaces left
    * out, and their markers; once after Connect, when the terrains have
    * connected (Context::Connect connects them after the force modules), at

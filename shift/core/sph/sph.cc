@@ -159,7 +159,7 @@ void CheckpointState(shift::core::checkpoint::Archive& archive, State& state) {
 
 void shift::core::sph::Solver::Checkpoint(
   shift::core::checkpoint::Archive& archive) {
-  archive.Version("sph::Solver", 1);
+  const int version = archive.Version("sph::Solver", 2);
   uint64_t table_count = table_count_;
   archive.Value("table_count", table_count);
   if(archive.is_loading() && table_count != table_count_) {
@@ -178,6 +178,38 @@ void shift::core::sph::Solver::Checkpoint(
       path_end_.size() != path_start_.size())) {
     throw shift::core::Exception("SPH: the checkpoint " + archive.get_path() +
                                  " has paths of another number of bodies");
+  }
+  /* the height grids and the walls; version 1 had none */
+  if(version < 2) {
+    return;
+  }
+  std::vector<HeightGrid> grids = height_grids_;
+  std::vector<float> levels = height_levels_;
+  std::vector<WallBox> walls = walls_;
+  std::vector<uint32_t> moving = height_moving_;
+  double t0 = height_t0_, t1 = height_t1_;
+  archive.Values("height_grids", grids);
+  archive.Values("height_levels", levels);
+  archive.Values("walls", walls);
+  archive.Values("height_moving", moving);
+  archive.Value("height_t0", t0);
+  archive.Value("height_t1", t1);
+  if(archive.is_loading()) {
+    if(!grids.empty()) {
+      SetHeightGrids(grids, levels);
+    }
+    SetWalls(walls);
+    const size_t nodes = height_levels_.size() / 2;
+    for(uint32_t n : moving) {
+      if(n >= nodes) {
+        throw shift::core::Exception("SPH: the checkpoint " +
+                                     archive.get_path() +
+                                     " moves a node of no height grid");
+      }
+    }
+    height_moving_ = moving;
+    height_t0_ = t0;
+    height_t1_ = t1;
   }
 }
 

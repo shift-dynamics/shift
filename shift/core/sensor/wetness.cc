@@ -575,6 +575,20 @@ void shift::core::sensor::Wetness::Measure() {
   }
 }
 
+void shift::core::sensor::Wetness::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sensor::Base::Checkpoint(archive);
+  archive.Version("sensor::Wetness", 1);
+  archive.Value("started", started_);
+  archive.Value("last_time", last_time_);
+  archive.Values("soak", soak_.data(), soak_.size());
+  archive.Values("wet_time", wet_time_.data(), wet_time_.size());
+  archive.Values("clocks", clocks_.data(), clocks_.size());
+  archive.Values("last_poses", last_poses_.data(), last_poses_.size());
+  archive.Values("changes", changes_);
+  archive.Values("outputs", outputs_.data(), outputs_.size());
+}
+
 void shift::core::sensor::Wetness::SetCells(
   const std::vector<float>& soak, const std::vector<float>& wet_time,
   const std::vector<double>& clocks) {

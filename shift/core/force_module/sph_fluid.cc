@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ksl/SE3.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/body/base.h"
 #include "shift/core/collision_geometry/base.h"
 #include "shift/core/context.h"
@@ -591,14 +592,7 @@ void shift::core::force_module::SphFluid::Start() {
                             static_cast<uint32_t>(count));
   }
   BodyPoses(last_poses_);
-  if(device_ == "gpu") {
-    device_ptr_ = context_->GetGpuDevice();
-    solver_ = std::make_unique<shift::core::sph::GpuSolver>(
-      *device_ptr_, settings_, materials_, state);
-  } else {
-    solver_ = std::make_unique<shift::core::sph::CpuSolver>(settings_,
-                                                            materials_, state);
-  }
+  MakeSolver(state, 0);
   /* the terrains' surfaces as they are now, which no particle crosses */
   height_levels_.clear();
   for(size_t g = 0; g < height_grids_.size(); g++) {
@@ -627,6 +621,143 @@ void shift::core::force_module::SphFluid::Start() {
              " markers on " + std::to_string(bodies_.size()) +
              " bodies, substep " + std::to_string(step_) + " s on the " +
              device_);
+}
+
+void shift::core::force_module::SphFluid::MakeSolver(
+  const shift::core::sph::State& state, size_t table_count) {
+  if(device_ == "gpu") {
+    device_ptr_ = context_->GetGpuDevice();
+    solver_ = std::make_unique<shift::core::sph::GpuSolver>(
+      *device_ptr_, settings_, materials_, state, table_count);
+  } else {
+    solver_ = std::make_unique<shift::core::sph::CpuSolver>(
+      settings_, materials_, state, table_count);
+  }
+}
+
+void shift::core::force_module::SphFluid::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::SphFluid", 1);
+  const std::string prefix = "SPH fluid " + get_name() + ": the checkpoint " +
+                             archive.get_path();
+  if(archive.is_loading()) {
+    Restart();
+  }
+  archive.Value("started", started_);
+  if(!started_) {
+    return;
+  }
+  if(archive.is_loading()) {
+    /* the fill and the columns as at the start of the run */
+    bounded_ = false;
+    Bound();
+  }
+  archive.Value("time", time_);
+  archive.Value("last_time", last_time_);
+  uint64_t lost = lost_particles_, below = particles_below_;
+  archive.Value("lost_particles", lost);
+  archive.Value("particles_below_terrain", below);
+  lost_particles_ = lost;
+  particles_below_ = below;
+  archive.Value("lost_output", lost_output_);
+  archive.Value("below_output", below_output_);
+  archive.Value("center_x", center_x_);
+  archive.Value("center_y", center_y_);
+  archive.Value("center_z", center_z_);
+  archive.Values("body_loads", body_loads_.data(), body_loads_.size());
+  archive.Values("body_impulses", body_impulses_.data(),
+                 body_impulses_.size());
+  archive.Values("body_offsets", body_offsets_);
+  archive.Values("last_poses", last_poses_);
+  if(archive.is_loading() && !bodies_.empty() &&
+     (last_poses_.size() != bodies_.size() ||
+      body_offsets_.size() != bodies_.size() + 1)) {
+    throw shift::core::Exception(prefix + " is of another number of bodies");
+  }
+  /* the terrains' markers and the domain they bound */
+  archive.Values("terrain_markers", terrain_markers_);
+  archive.Value("domain", domain_);
+  /* the columns of each terrain under which SCM terrains lie */
+  uint64_t column_sets = columns_.size();
+  archive.Value("column_sets", column_sets);
+  if(column_sets != columns_.size()) {
+    throw shift::core::Exception(prefix + " has " +
+                                 std::to_string(column_sets) +
+                                 " sets of columns over SCM terrains, the "
+                                 "model " +
+                                 std::to_string(columns_.size()));
+  }
+  for(size_t c = 0; c < columns_.size(); c++) {
+    SurfaceColumns& columns = columns_[c];
+    shift::core::checkpoint::Archive group =
+      archive.Group("columns_" + std::to_string(c));
+    std::vector<uint32_t> count = columns.count;
+    group.Values("count", count);
+    if(count != columns.count) {
+      throw shift::core::Exception(
+        prefix + ": the columns of terrain " + columns.terrain->get_name() +
+        " have other numbers of markers than the model lays under its "
+        "surface");
+    }
+    group.Values("z", columns.z.data(), columns.z.size());
+    std::vector<bool> pressed(columns.pressed.begin(), columns.pressed.end());
+    group.Values("pressed", pressed);
+    if(pressed.size() != columns.pressed.size()) {
+      throw shift::core::Exception(prefix + ": the columns of terrain " +
+                                   columns.terrain->get_name() +
+                                   " are pressed or not in another number");
+    }
+    std::copy(pressed.begin(), pressed.end(), columns.pressed.begin());
+    group.Values("lift", columns.lift.data(), columns.lift.size());
+    group.Values("pressed_list", columns.pressed_list);
+    group.Values("revisions", columns.revisions.data(),
+                 columns.revisions.size());
+    for(size_t column : columns.pressed_list) {
+      if(column >= columns.count.size()) {
+        throw shift::core::Exception(prefix + ": a pressed column of none");
+      }
+    }
+  }
+  archive.Values("pending_columns", pending_columns_);
+  if(archive.is_loading()) {
+    std::fill(pending_flags_.begin(), pending_flags_.end(), 0);
+    for(const auto& [c, column] : pending_columns_) {
+      if(c >= columns_.size() || column >= columns_[c].count.size()) {
+        throw shift::core::Exception(prefix + ": a pending column of none");
+      }
+      pending_flags_[pending_offsets_[c] + column] = 1;
+    }
+  }
+  /* the height grids' levels as last sent, and the nodes pending */
+  archive.Values("height_levels", height_levels_);
+  archive.Values("height_pending", height_pending_);
+  if(archive.is_loading()) {
+    height_flags_.assign(height_levels_.size() / 2, 0);
+    for(uint32_t node : height_pending_) {
+      if(node >= height_flags_.size()) {
+        throw shift::core::Exception(prefix + ": a pending node of no "
+                                     "height grid");
+      }
+      height_flags_[node] = 1;
+    }
+  }
+  /* the solver: its particles and markers, then its own state */
+  shift::core::checkpoint::Archive group = archive.Group("solver");
+  shift::core::sph::State state;
+  if(archive.is_saving()) {
+    solver_->GetState(state);
+  }
+  shift::core::sph::CheckpointState(group, state);
+  if(archive.is_loading()) {
+    uint64_t table_count = 0;
+    group.Value("table_count", table_count);
+    if(state.body_count() != bodies_.size()) {
+      throw shift::core::Exception(prefix + " is of another number of bodies");
+    }
+    MakeSolver(state, table_count);
+    positions_read_ = false;
+  }
+  solver_->Checkpoint(group);
 }
 
 void shift::core::force_module::SphFluid::AcceptStep() {

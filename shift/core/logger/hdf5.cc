@@ -456,6 +456,121 @@ void shift::core::logger::HDF5::ContinueLog() {
     dem_logs_.push_back(std::move(log));
   }
 
+  /* the length of a list of changes with the first change of each row at
+  row_start (int64): that of the rows kept, the list shortened to it */
+  auto keep_changes = [&](H5::DataSet& row_start,
+                          std::vector<H5::DataSet*> lists) {
+    const hsize_t rows = row_start.getSpace().getSimpleExtentNpoints();
+    hsize_t length = lists[0]->getSpace().getSimpleExtentNpoints();
+    if(rows_ < rows) {
+      int64_t start = 0;
+      H5::DataSpace file_space = row_start.getSpace();
+      const hsize_t offset[1] = {rows_};
+      const hsize_t one[1] = {1};
+      file_space.selectHyperslab(H5S_SELECT_SET, one, offset);
+      H5::DataSpace memory_space(1, one);
+      row_start.read(&start, H5::PredType::NATIVE_INT64, memory_space,
+                     file_space);
+      length = hsize_t(start);
+    }
+    ShrinkRows(row_start, rows_);
+    for(H5::DataSet* list : lists) {
+      ShrinkRows(*list, length);
+    }
+    return length;
+  };
+
+  /* the SPH liquids' particles of the rows kept, and the fixed markers'
+  places as of the last of them */
+  sph_fluid_logs_.clear();
+  for(auto module : context_->get_active_force_modules()) {
+    auto fluid = dynamic_cast<shift::core::force_module::SphFluid*>(module);
+    if(!fluid) {
+      continue;
+    }
+    const std::string path =
+      "/sph_fluid/" + fluid->FullyQualifiedName(fluid->get_name());
+    if(!hdf5_file_.nameExists(path)) {
+      throw shift::core::Exception(description + " has no " + path +
+                                   "; it is not a log of this model's "
+                                   "logger");
+    }
+    SphFluidLog log;
+    log.fluid = fluid;
+    log.node = hdf5_file_.openGroup(path);
+    log.particles = fluid->get_particle_count();
+    log.position = open(path + "/position");
+    ShrinkRows(log.position, rows_);
+    if(hdf5_file_.nameExists(path + "/body_marker_position")) {
+      log.body_marker_position = open(path + "/body_marker_position");
+      hsize_t dims[3] = {0, 0, 0};
+      log.body_marker_position.getSpace().getSimpleExtentDims(dims);
+      log.body_markers = dims[1];
+      log.has_body_markers = true;
+      ShrinkRows(log.body_marker_position, rows_);
+    }
+    log.marker_index = open(path + "/marker_index");
+    log.marker_z = open(path + "/marker_z");
+    log.marker_row_start = open(path + "/marker_row_start");
+    log.marker_length = keep_changes(log.marker_row_start,
+                                     {&log.marker_index, &log.marker_z});
+    /* the fixed markers' ids follow the particles'; their z as of the last
+    row kept, from the changes */
+    if(hdf5_file_.nameExists(path + "/marker_xy")) {
+      hsize_t dims[2] = {0, 0};
+      open(path + "/marker_xy").getSpace().getSimpleExtentDims(dims);
+      log.first_marker = static_cast<uint32_t>(log.particles);
+      log.marker_zs.assign(dims[0], NAN);
+      std::vector<int32_t> indices(log.marker_length);
+      std::vector<float> zs(log.marker_length);
+      if(log.marker_length > 0) {
+        const hsize_t count[1] = {log.marker_length};
+        const hsize_t offset[1] = {0};
+        H5::DataSpace memory_space(1, count);
+        H5::DataSpace index_space = log.marker_index.getSpace();
+        index_space.selectHyperslab(H5S_SELECT_SET, count, offset);
+        log.marker_index.read(indices.data(), H5::PredType::NATIVE_INT32,
+                              memory_space, index_space);
+        H5::DataSpace z_space = log.marker_z.getSpace();
+        z_space.selectHyperslab(H5S_SELECT_SET, count, offset);
+        log.marker_z.read(zs.data(), H5::PredType::NATIVE_FLOAT,
+                          memory_space, z_space);
+      }
+      for(size_t k = 0; k < indices.size(); k++) {
+        if(indices[k] < 0 || size_t(indices[k]) >= log.marker_zs.size()) {
+          throw shift::core::Exception(description + ": " + path +
+                                       "/marker_index holds a marker of "
+                                       "none");
+        }
+        log.marker_zs[size_t(indices[k])] = zs[k];
+      }
+    }
+    sph_fluid_logs_.push_back(std::move(log));
+  }
+
+  /* the wetness sensors' changes of the rows kept */
+  wetness_logs_.clear();
+  for(auto sensor : context_->get_active_sensors()) {
+    auto wetness = dynamic_cast<const shift::core::sensor::Wetness*>(sensor);
+    if(!wetness) {
+      continue;
+    }
+    const std::string path =
+      "/wetness/" + wetness->FullyQualifiedName(wetness->get_name());
+    WetnessLog log;
+    log.sensor = wetness;
+    log.index = open(path + "/index");
+    log.soak = open(path + "/soak");
+    log.wet_time = open(path + "/wet_time");
+    log.row_start = open(path + "/row_start");
+    log.length =
+      keep_changes(log.row_start, {&log.index, &log.soak, &log.wet_time});
+    log.clock.dataset = open(path + "/clock");
+    log.clock.columns = hsize_t(wetness->get_grids().size());
+    ShrinkRows(log.clock.dataset, rows_);
+    wetness_logs_.push_back(std::move(log));
+  }
+
   /* the checkpoints up to the one restarted from, which the continued run
   takes again after it */
   if(hdf5_file_.nameExists("/checkpoints")) {

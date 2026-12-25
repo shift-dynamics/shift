@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numeric>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/exception.h"
 
 shift::core::sph::CpuSolver::CpuSolver(const Settings& settings,
@@ -105,6 +106,43 @@ void shift::core::sph::CpuSolver::MoveMarkers(
                              positions[k][2],
                              t0,
                              static_cast<float>(duration)};
+  }
+}
+
+void shift::core::sph::CpuSolver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sph::Solver::Checkpoint(archive);
+  archive.Version("sph::CpuSolver", 1);
+  std::vector<MarkerWay> ways;
+  if(archive.is_saving()) {
+    for(size_t k = 0; k < travel_ids_.size(); k++) {
+      const std::array<float, 8>& t = travel_[k];
+      ways.push_back({travel_ids_[k],
+                      {t[0], t[1], t[2]},
+                      {t[3], t[4], t[5]},
+                      t[6],
+                      t[7]});
+    }
+  }
+  archive.Values("marker_ways", ways);
+  if(archive.is_loading()) {
+    travel_.clear();
+    travel_ids_.clear();
+    std::fill(travel_slot_.begin(), travel_slot_.end(), -1);
+    for(const MarkerWay& way : ways) {
+      if(way.id < first_fixed_ || way.id - first_fixed_ >= travel_slot_.size() ||
+         travel_slot_[way.id - first_fixed_] >= 0) {
+        throw shift::core::Exception(
+          "SPH: the checkpoint " + archive.get_path() +
+          " has a way of no fixed marker, or two of one");
+      }
+      travel_slot_[way.id - first_fixed_] =
+        static_cast<int32_t>(travel_.size());
+      travel_.push_back({way.start[0], way.start[1], way.start[2],
+                         way.target[0], way.target[1], way.target[2], way.t0,
+                         way.duration});
+      travel_ids_.push_back(way.id);
+    }
   }
 }
 

@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "shift/config.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/exception.h"
 
 namespace shift {
@@ -189,6 +190,8 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
   /* the bodies; without any, buffers of one element for the bindings */
   first_body_marker_ = state.first_body_marker;
   body_markers_ = static_cast<uint32_t>(state.body_local.size());
+  body_local_host_ = state.body_local;
+  body_offsets_host_ = state.body_offsets;
   const size_t markers = std::max<size_t>(1, body_markers_);
   body_local_ = std::make_unique<gpu::Buffer>(device, markers * 16);
   if(body_markers_ > 0) {
@@ -657,6 +660,65 @@ void shift::core::sph::GpuSolver::GetState(State& state) {
   a_.stress->Download(state.stress.data(), n * 32);
   a_.id->Download(state.id.data(), n * 4);
   a_.kind->Download(state.kind.data(), n * 4);
+  state.body_local = body_local_host_;
+  state.first_body_marker = first_body_marker_;
+  state.body_offsets = body_offsets_host_;
+}
+
+void shift::core::sph::GpuSolver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sph::Solver::Checkpoint(archive);
+  archive.Version("sph::GpuSolver", 1);
+  std::vector<MarkerWay> ways;
+  uint32_t stamp = move_stamp_;
+  double until = travel_until_;
+  /* three entries of four words per fixed marker (sph_move_markers.comp):
+  the target and the stamp of its move; the start and 1 while travelling;
+  t0 and the duration */
+  std::vector<uint32_t> table;
+  if(archive.is_saving() && fixed_range_ > 0) {
+    table.resize(size_t(fixed_range_) * 12);
+    targets_->Download(table.data(), table.size() * 4);
+    for(uint32_t k = 0; k < fixed_range_; k++) {
+      const uint32_t* e = &table[12 * size_t(k)];
+      if(e[7] != 1u) {
+        continue;
+      }
+      MarkerWay way;
+      way.id = first_fixed_ + k;
+      std::memcpy(way.target.data(), e, 12);
+      std::memcpy(way.start.data(), e + 4, 12);
+      std::memcpy(&way.t0, e + 8, 4);
+      std::memcpy(&way.duration, e + 9, 4);
+      ways.push_back(way);
+    }
+  }
+  archive.Values("marker_ways", ways);
+  archive.Value("move_stamp", stamp);
+  archive.Value("travel_until", until);
+  if(archive.is_loading()) {
+    /* the entries of the moves before are not read again: the next move
+    has a stamp of its own */
+    table.assign(std::max<size_t>(1, fixed_range_) * 12, 0u);
+    for(const MarkerWay& way : ways) {
+      const uint32_t k = way.id - first_fixed_;
+      if(way.id < first_fixed_ || k >= fixed_range_ ||
+         table[12 * size_t(k) + 7] != 0u) {
+        throw shift::core::Exception(
+          "SPH: the checkpoint " + archive.get_path() +
+          " has a way of no fixed marker, or two of one");
+      }
+      uint32_t* e = &table[12 * size_t(k)];
+      std::memcpy(e, way.target.data(), 12);
+      std::memcpy(e + 4, way.start.data(), 12);
+      e[7] = 1u;
+      std::memcpy(e + 8, &way.t0, 4);
+      std::memcpy(e + 9, &way.duration, 4);
+    }
+    targets_->Upload(table.data(), table.size() * 4);
+    move_stamp_ = stamp;
+    travel_until_ = until;
+  }
 }
 
 void shift::core::sph::GpuSolver::GetPositions(State& state) {

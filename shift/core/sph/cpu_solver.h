@@ -35,6 +35,8 @@ public:
   }
   void ClearImpulses() override;
   void GetImpulses(std::vector<std::array<double, 6>>& impulses) override;
+  /*! \brief Solver's, and the fixed markers on their way (MarkerWay) */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 private:
   /* the neighbors' cells of a point: their hashes, each once, in the order

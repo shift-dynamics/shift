@@ -206,6 +206,19 @@ struct WallBox {
   float top = 0.0f;
 };
 
+/*! \brief the way of a fixed marker travelling to its place (Travel): its
+ * id, where it started and its target (m), the time it started and the
+ * duration of the way (s); a duration of 0 for a marker placed at once,
+ * which travels no more. Both solvers keep their travelling markers as
+ * these in a checkpoint (Solver::Checkpoint) */
+struct MarkerWay {
+  uint32_t id = 0;
+  std::array<float, 3> start = {0.0f, 0.0f, 0.0f};
+  std::array<float, 3> target = {0.0f, 0.0f, 0.0f};
+  float t0 = 0.0f;
+  float duration = 0.0f;
+};
+
 /*! \brief keep a particle that was inside a box at start from crossing its
  * walls below their top in a substep: where end is beyond a wall, it is put
  * on the wall and its velocity out through it removed, the rest kept (the
@@ -501,7 +514,9 @@ public:
 
   /*!
   \brief the state of the solver besides its particles and markers: the
-  time, the bodies' paths and the table count, which loading checks
+  time, the bodies' paths, the height grids and their levels at both ends
+  of the interval (MoveHeights), the walls, and the table count, which
+  loading checks
 
   The particles and markers are saved with CheckpointState (of GetState).
   To continue from a checkpoint, the owner of the solver loads them and
@@ -563,6 +578,9 @@ protected:
 } // namespace core
 } // namespace shift
 
+/* the ends of the bodies' paths (Solver::SetBodyPaths) are poses with no
+accelerations, which only the poses Interpolate makes on a path have: a and
+alpha are not part of a checkpoint */
 template <>
 struct shift::core::checkpoint::Layout<shift::core::sph::BodyPose> {
   using T = shift::core::sph::BodyPose;
@@ -571,6 +589,43 @@ struct shift::core::checkpoint::Layout<shift::core::sph::BodyPose> {
     f.Add("t", &T::t);
     f.Add("v", &T::v);
     f.Add("w", &T::w);
+  }
+};
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::HeightGrid> {
+  using T = shift::core::sph::HeightGrid;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("x0", &T::x0);
+    f.Add("y0", &T::y0);
+    f.Add("spacing", &T::spacing);
+    f.Add("nx", &T::nx);
+    f.Add("ny", &T::ny);
+    f.Add("offset", &T::offset);
+  }
+};
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::WallBox> {
+  using T = shift::core::sph::WallBox;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("x0", &T::x0);
+    f.Add("x1", &T::x1);
+    f.Add("y0", &T::y0);
+    f.Add("y1", &T::y1);
+    f.Add("top", &T::top);
+  }
+};
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::MarkerWay> {
+  using T = shift::core::sph::MarkerWay;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("id", &T::id);
+    f.Add("start", &T::start);
+    f.Add("target", &T::target);
+    f.Add("t0", &T::t0);
+    f.Add("duration", &T::duration);
   }
 };
 

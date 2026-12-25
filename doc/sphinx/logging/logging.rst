@@ -252,6 +252,25 @@ restarted from a checkpoint continues exactly as it would have without the
 interruption: its results agree with those of the uninterrupted run to the
 last digit.
 
+An ``sph_fluid`` liquid saves its particles and markers in the solver's
+order, the markers of its bodies in the bodies, the paths of the bodies over
+the step, the loads and impulses on them, and what follows an SCM terrain
+under it: the surface each column of markers lies under, the columns a body
+presses, the columns and the nodes of the height grids whose moves are still
+pending (with a ``soil_tracking_time``, those short of the surface), the
+levels of the height grids at both ends of the step, and the fixed markers
+still on their way to their places (``marker_ways``: the id, the start, the
+target, the time the way began and its duration). On the GPU, the ways are
+read from the table on the device and written back to it. When it loads, the
+liquid is bounded by its terrains again, as at the start of the run, which
+leaves out the same particles of the fill and lays the same columns of
+markers; a checkpoint whose columns have other numbers of markers than the
+model lays is refused. A ``wetness`` sensor saves the soak and drying time
+of each cell, the drying clock of each grid and the poses of the bodies at
+the last output time. The logs of both, ``/sph_fluid`` and ``/wetness``, are
+continued like those of the terrains: the rows and changes after the
+checkpoint are removed.
+
 Checkpoints are off by default and exist only in HDF5 logs. Two keys of the
 ``hdf5`` logger control them:
 

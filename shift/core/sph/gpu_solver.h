@@ -56,6 +56,10 @@ public:
   }
   void ClearImpulses() override;
   void GetImpulses(std::vector<std::array<double, 6>>& impulses) override;
+  /*! \brief Solver's, and the fixed markers on their way (MarkerWay), read
+   * from the table of the fixed markers on the device and written back to
+   * it, the stamp of the last move and the end of the last way */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 protected:
   void UploadHeights(const std::vector<uint32_t>& nodes) override;
@@ -93,6 +97,10 @@ private:
   batch, the impulses of the markers and their sums per body */
   uint32_t first_body_marker_ = 0;
   uint32_t body_markers_ = 0;
+  /*! the bodies' markers in them and their offsets, as the state the
+   * solver was made from gave them, for GetState */
+  std::vector<std::array<float, 4>> body_local_host_;
+  std::vector<uint32_t> body_offsets_host_;
   bool placed_ = false; //!< whether the poses of the batch are uploaded
   std::unique_ptr<gpu::Buffer> body_local_, poses_, impulse_, sums_;
   std::unique_ptr<gpu::SegmentSum> segment_sum_;
