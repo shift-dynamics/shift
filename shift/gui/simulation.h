@@ -2,6 +2,7 @@
 #define SHIFT_GUI_SIMULATION_H_
 
 #include "shift/core/dem/dem.h"
+#include "shift/core/force_module/vegetation_shape.h"
 #include "shift/core/parameter/include.h"
 #include "shift/core/topology.h"
 #include "shift/gui/dust.h"
@@ -41,6 +42,7 @@ class Flex;
 namespace force_module {
 class Dem;
 class SphFluid;
+class Vegetation;
 }
 namespace logger {
 class Base;
@@ -391,6 +393,9 @@ public:
   /*! \brief the vertices of the deformable meshes that changed since the
    * previous call, or all */
   void TakeFlexUpdates(std::vector<FlexUpdate>& updates, bool all = false);
+  /*! \brief the vertices of the bendable meshes (SceneMesh::bendable) whose
+   * plants' bends changed since the previous call, or all of them */
+  void TakeBendUpdates(std::vector<BendUpdate>& updates, bool all = false);
 
 private:
   /*! a flexible body built from a mesh, drawn as Scene::meshes[mesh]: a
@@ -852,6 +857,52 @@ private:
   std::vector<float> wet_shown_;        /*!< soak, wet time (GUI thread) */
   std::vector<float> wet_clocks_shown_; /*!< of each grid (GUI thread) */
   bool wet_changed_ = true;
+
+  /*! the members of the plants of a vegetation module, from first among
+   * all of the modules' */
+  struct BendModule {
+    shift::core::force_module::Vegetation* vegetation = nullptr;
+    int first = 0;
+  };
+  /*! an item of scenery whose plants bend, drawn as copies of the meshes of
+   * its variant (SceneMesh::bendable) */
+  struct BendItem {
+    std::vector<int> members; /*!< among all of the modules' */
+    /*! the members in the coordinates of the item's meshes */
+    std::vector<shift::core::vegetation::Member> local;
+    std::vector<int> meshes; /*!< in Scene::meshes */
+    /*! of each mesh, the vertices within reach of a member */
+    std::vector<std::vector<uint32_t>> moving;
+    bool changed = true; /*!< since TakeBendUpdates */
+  };
+  /*! a member's bend recorded at a knot point */
+  struct BendEntry {
+    int32_t member; /*!< among all of the modules' */
+    float bend[2];
+  };
+  /*! \brief the vegetation modules and the items of scenery whose members
+   * may bend: those the log lists, when loading one (log_path_), else all
+   * with members */
+  void FindBendItems();
+  /*! \brief copies of the meshes of the variants (variant_meshes, of each
+   * variant of each scenery) of the items FindBendItems found, placed */
+  void AddBendMeshes(
+    const std::vector<std::vector<std::vector<int>>>& variant_meshes,
+    std::vector<std::vector<int>>& mesh_bodies,
+    std::vector<std::vector<SceneInstance>>& mesh_placements);
+  /*! \brief the bends of the members at a knot point, from the modules
+   * (worker thread, under the lock); knot: a new one */
+  void RecordBends(bool knot);
+  /*! \brief the bends shown between knots i0 and i1 at p (GUI thread) */
+  void ShowBends(size_t i0, size_t i1, double p);
+  std::vector<BendModule> bend_modules_;
+  std::vector<BendItem> bend_items_;
+  std::vector<int> member_item_;   /*!< each member's BendItem, -1 none */
+  /*! the BendItem of each item of scenery, by scenery and item */
+  std::map<std::pair<int, int>, int> bend_item_of_;
+  std::vector<BendEntry> bend_entries_; /*!< of each knot in turn */
+  std::vector<size_t> knot_bends_;      /*!< first of each knot's */
+  std::vector<float> bend_shown_;       /*!< 2 a member (GUI thread) */
   Dust dust_; /*!< mutex_ */
   std::vector<DustTire> dust_tires_;
   /*! the bodies that press on deformable terrain, and their load indices */

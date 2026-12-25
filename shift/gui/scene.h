@@ -212,6 +212,17 @@ struct SceneMesh {
    * with the body's surface: the body, by index into the poses; it is not
    * drawn while the body's stresses are. -1 for other meshes */
   int flex_visual_body = -1;
+  /*! a copy of a scenery mesh for one item whose plants bend
+   * (force_module::Vegetation): the CPU writes its vertices as they bend
+   * (BendUpdate), drawn and ray traced bent, with no levels of detail */
+  bool bendable = false;
+};
+
+/*! \brief the vertices of a bendable mesh (SceneMesh::bendable) as its
+ * plant is bent now, positions and normals in its own coordinates */
+struct BendUpdate {
+  int mesh = 0; /*!< in Scene::meshes */
+  std::vector<Vertex> vertices;
 };
 
 /*! \brief an elevation map terrain for the tessellation shaders: its

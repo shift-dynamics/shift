@@ -1,6 +1,7 @@
 #include "shift/gui/simulation.h"
 
 #include "shift/core/sensor/wetness.h"
+#include "shift/core/force_module/vegetation.h"
 #include "shift/gui/terrain_tree.h"
 
 #include "shift/core/body/ancf.h"
@@ -1615,6 +1616,13 @@ void shift::gui::Simulation::Unload() {
   scm_views_.clear();
   sph_views_.clear();
   wet_views_.clear();
+  bend_modules_.clear();
+  bend_items_.clear();
+  bend_item_of_.clear();
+  member_item_.clear();
+  bend_entries_.clear();
+  knot_bends_.clear();
+  bend_shown_.clear();
   terrain_indices_.clear();
   particles_indices_.clear();
   dem_views_.clear();
@@ -1766,9 +1774,15 @@ void shift::gui::Simulation::LoadModel(
   /* the scenery: its meshes placed on the fixed body (bodies_[0]), each
   item an instance of the meshes of its variant */
   std::vector<std::vector<SceneInstance>> mesh_placements(mesh_bodies.size());
+  /* the items whose plants bend are drawn as copies of their meshes */
+  FindBendItems();
+  std::vector<std::vector<std::vector<int>>> scenery_variant_meshes;
   for(auto& scenery : context_->get_scenery()) {
     ReportLoad("Preparing the scenery for drawing");
-    std::vector<std::vector<int>> variant_meshes;
+    const int scenery_index = int(scenery_variant_meshes.size());
+    scenery_variant_meshes.emplace_back();
+    std::vector<std::vector<int>>& variant_meshes =
+      scenery_variant_meshes.back();
     for(auto& geometry : scenery->get_geometry()) {
       variant_meshes.emplace_back();
       auto mesh = dynamic_cast<shift::core::geometry::Mesh*>(geometry.get());
@@ -1793,7 +1807,12 @@ void shift::gui::Simulation::LoadModel(
       }
       variant_meshes.back() = it->second;
     }
-    for(const auto& item : scenery->get_items()) {
+    const auto& items = scenery->get_items();
+    for(size_t it = 0; it < items.size(); it++) {
+      const auto& item = items[it];
+      if(bend_item_of_.count({scenery_index, int(it)})) {
+        continue; // AddBendMeshes
+      }
       SceneInstance placed;
       placed.body_index = 0;
       placed.placement = ToPose(item.pose);
@@ -1804,6 +1823,7 @@ void shift::gui::Simulation::LoadModel(
       }
     }
   }
+  AddBendMeshes(scenery_variant_meshes, mesh_bodies, mesh_placements);
   for(size_t m = 0; m < mesh_bodies.size(); m++) {
     for(int body : mesh_bodies[m]) {
       SceneInstance instance;
@@ -1826,6 +1846,9 @@ void shift::gui::Simulation::LoadModel(
     std::vector<uint8_t> baked(mesh_count, 0);
     auto work = [&]() {
       for(size_t m = next++; m < mesh_count; m = next++) {
+        if(scene_.meshes[m].bendable) {
+          continue; // drawn as it bends, at every distance
+        }
         BuildSceneMeshLods(scene_.meshes[m]);
         baked[m] = BakeSceneMeshImpostor(scene_, scene_.meshes[m],
                                          impostors[m]);
@@ -2043,7 +2066,8 @@ void shift::gui::Simulation::LoadModel(
       mesh.terrain >= 0 &&
       mesh.terrain < static_cast<int>(scene_.terrains.size()) &&
       scene_.terrains[mesh.terrain].deformable;
-    mesh_bvhs_[m] = BuildSceneMeshBvh(mesh, deformable || mesh.deformable);
+    mesh_bvhs_[m] =
+      BuildSceneMeshBvh(mesh, deformable || mesh.deformable || mesh.bendable);
   }
   /* the particles, their poses after the bodies' */
   dem_views_.clear();
@@ -2223,6 +2247,7 @@ void shift::gui::Simulation::Observe(double time,
     }
   }
   RecordWetness(knot);
+  RecordBends(knot);
   if(knot) {
     const size_t k = times_.size() - 1;
     RaiseDust(times_[k > 0 ? k - 1 : 0], time, y.data(), knot_deltas_[k]);
@@ -2293,6 +2318,13 @@ void shift::gui::Simulation::ClearResults() {
   base_delta_ = partial_begin_ = partial_end_ = 0;
   for(auto& view : scm_views_) {
     view.base = view.worker = view.shown;
+  }
+  /* the plants at rest */
+  bend_entries_.clear();
+  knot_bends_.clear();
+  std::fill(bend_shown_.begin(), bend_shown_.end(), 0.f);
+  for(auto& item : bend_items_) {
+    item.changed = true;
   }
   /* the wetness from dry */
   wet_deltas_.clear();
@@ -2444,6 +2476,7 @@ void shift::gui::Simulation::ShowTime(double t) {
     if(!wet_views_.empty()) {
       ShowWetness(p >= 1.0 ? i1 : i0, i0, i1, p);
     }
+    ShowBends(i0, i1, p);
     InterpolateParticles(i0, i1, p);
   }
   shown_time_ = t;
@@ -4882,6 +4915,11 @@ void shift::gui::Simulation::TakeTerrainUpdates(
 }
 
 bool shift::gui::Simulation::HasShownUpdates() {
+  for(const auto& item : bend_items_) {
+    if(item.changed) {
+      return true;
+    }
+  }
   for(const auto& view : scm_views_) {
     if(view.x_min <= view.x_max) {
       return true;
@@ -5785,10 +5823,75 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         }
       }
     }
+    /* the bends of the plants, row by row; a log without them shows the
+    plants at rest */
+    struct BendRows {
+      std::vector<int64_t> starts;
+      std::vector<int32_t> indices;
+      std::vector<float> sides, others;
+    };
+    std::vector<BendRows> bend_rows(bend_modules_.size());
+    for(size_t v = 0; v < bend_modules_.size(); v++) {
+      auto* vegetation = bend_modules_[v].vegetation;
+      const std::string path =
+        "/vegetation/" + vegetation->FullyQualifiedName(vegetation->get_name());
+      if(!file.nameExists("/vegetation") || !file.nameExists(path)) {
+        SHIFT_WARNING("Log " + filename + ": it has no " + path +
+                      "; the plants are shown at rest");
+        continue;
+      }
+      BendRows& b = bend_rows[v];
+      H5::DataSet starts = file.openDataSet(path + "/row_start");
+      H5::DataSet indices = file.openDataSet(path + "/index");
+      H5::DataSet sides = file.openDataSet(path + "/bend_side");
+      H5::DataSet others = file.openDataSet(path + "/bend_other");
+      b.starts.resize(Rows(starts));
+      b.indices.resize(Rows(indices));
+      b.sides.resize(Rows(sides));
+      b.others.resize(Rows(others));
+      if(b.starts.size() < rows || b.sides.size() != b.indices.size() ||
+         b.others.size() != b.indices.size()) {
+        throw shift::core::Exception(error_prefix + path + " is incomplete");
+      }
+      starts.read(b.starts.data(), H5::PredType::NATIVE_INT64);
+      if(!b.indices.empty()) {
+        indices.read(b.indices.data(), H5::PredType::NATIVE_INT32);
+        sides.read(b.sides.data(), H5::PredType::NATIVE_FLOAT);
+        others.read(b.others.data(), H5::PredType::NATIVE_FLOAT);
+      }
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     for(size_t r = 0; r < rows; r++) {
       if(!times_.empty() && !(times[r] > times_.back())) {
         continue; // a repeated time: Observe keeps the first
+      }
+      if(!bend_modules_.empty()) {
+        knot_bends_.push_back(bend_entries_.size());
+        for(size_t v = 0; v < bend_modules_.size(); v++) {
+          const BendRows& b = bend_rows[v];
+          if(b.starts.empty()) {
+            continue;
+          }
+          const int64_t count =
+            int64_t(bend_modules_[v].vegetation->get_plants().size());
+          const int64_t end = r + 1 < b.starts.size()
+                                ? b.starts[r + 1]
+                                : int64_t(b.indices.size());
+          for(int64_t e = b.starts[r]; e < end; e++) {
+            const int32_t member = b.indices[size_t(e)];
+            if(member < 0 || member >= count) {
+              throw shift::core::Exception(error_prefix +
+                                           "a member of /vegetation is not "
+                                           "the model's");
+            }
+            const float side = b.sides[size_t(e)];
+            const float other = b.others[size_t(e)];
+            if(side != 0.f || other != 0.f) {
+              bend_entries_.push_back(
+                {bend_modules_[v].first + member, {side, other}});
+            }
+          }
+        }
       }
       if(logged_particles) {
         const size_t first = particles_.size();
@@ -6042,3 +6145,267 @@ void shift::gui::Simulation::EndResume() {
 
 } // namespace gui
 } // namespace shift
+
+void shift::gui::Simulation::FindBendItems() {
+  bend_modules_.clear();
+  bend_items_.clear();
+  bend_item_of_.clear();
+  member_item_.clear();
+  int total = 0;
+  for(auto module : context_->get_active_force_modules()) {
+    auto vegetation =
+      dynamic_cast<shift::core::force_module::Vegetation*>(module);
+    if(!vegetation) {
+      continue;
+    }
+    bend_modules_.push_back({vegetation, total});
+    total += int(vegetation->get_plants().size());
+  }
+  member_item_.assign(size_t(total), -1);
+  bend_shown_.assign(2 * size_t(total), 0.f);
+  if(bend_modules_.empty()) {
+    return;
+  }
+  /* from a log, the members it lists; a module it has no log of bends
+  none */
+  std::vector<uint8_t> listed(size_t(total), log_path_.empty() ? 1 : 0);
+  if(!log_path_.empty()) {
+    try {
+      H5::H5File file(log_path_, H5F_ACC_RDONLY);
+      for(const auto& module : bend_modules_) {
+        const std::string path =
+          "/vegetation/" +
+          module.vegetation->FullyQualifiedName(module.vegetation->get_name());
+        if(!file.nameExists("/vegetation") || !file.nameExists(path)) {
+          continue;
+        }
+        H5::DataSet index = file.openDataSet(path + "/index");
+        std::vector<int32_t> ids(Rows(index));
+        if(!ids.empty()) {
+          index.read(ids.data(), H5::PredType::NATIVE_INT32);
+        }
+        const size_t count = module.vegetation->get_plants().size();
+        for(int32_t id : ids) {
+          if(id >= 0 && size_t(id) < count) {
+            listed[size_t(module.first + id)] = 1;
+          }
+        }
+      }
+    } catch(H5::Exception&) {
+      SHIFT_WARNING("Log " + log_path_ + ": its bends of the plants cannot "
+                    "be read; the plants are drawn at rest");
+    }
+  }
+  /* the items of the members listed, and all of their members */
+  for(const auto& module : bend_modules_) {
+    const auto& plants = module.vegetation->get_plants();
+    for(size_t i = 0; i < plants.size(); i++) {
+      if(listed[size_t(module.first) + i]) {
+        bend_item_of_.try_emplace({plants[i].scenery, plants[i].item},
+                                  int(bend_item_of_.size()));
+      }
+    }
+  }
+  bend_items_.resize(bend_item_of_.size());
+  for(const auto& module : bend_modules_) {
+    const auto& plants = module.vegetation->get_plants();
+    for(size_t i = 0; i < plants.size(); i++) {
+      auto found = bend_item_of_.find({plants[i].scenery, plants[i].item});
+      if(found == bend_item_of_.end()) {
+        continue;
+      }
+      BendItem& item = bend_items_[size_t(found->second)];
+      item.members.push_back(module.first + int(i));
+      item.local.push_back(plants[i].local);
+      member_item_[size_t(module.first) + i] = found->second;
+    }
+  }
+}
+
+void shift::gui::Simulation::AddBendMeshes(
+  const std::vector<std::vector<std::vector<int>>>& variant_meshes,
+  std::vector<std::vector<int>>& mesh_bodies,
+  std::vector<std::vector<SceneInstance>>& mesh_placements) {
+  if(bend_items_.empty()) {
+    return;
+  }
+  auto& sceneries = context_->get_scenery();
+  size_t copied = 0;
+  for(const auto& [key, index] : bend_item_of_) {
+    BendItem& bend = bend_items_[size_t(index)];
+    const auto& scenery = sceneries[size_t(key.first)];
+    const auto& item = scenery->get_items()[size_t(key.second)];
+    if(item.variant < 0 ||
+       size_t(item.variant) >= variant_meshes[size_t(key.first)].size()) {
+      continue;
+    }
+    /* how far a member may carry the mesh: its length and blend */
+    double reach = 0.0;
+    for(const auto& member : bend.local) {
+      reach = std::max(reach, member.length + member.blend_radius);
+    }
+    for(int source : variant_meshes[size_t(key.first)][size_t(item.variant)]) {
+      SceneMesh mesh = scene_.meshes[size_t(source)];
+      mesh.bendable = true;
+      mesh.lods.clear();
+      for(int c = 0; c < 3; c++) {
+        mesh.bounds_min.at[c] -= float(reach);
+        mesh.bounds_max.at[c] += float(reach);
+      }
+      /* the vertices a member moves: within its blend, past its base */
+      std::vector<uint32_t> moving;
+      for(size_t v = 0; v < mesh.vertices.size(); v++) {
+        const float* p = mesh.vertices[v].position;
+        const ksl_vec3_t x = ksl_vec3(p[0], p[1], p[2]);
+        for(const auto& member : bend.local) {
+          ksl_vec3_t r;
+          ksl_subtract_vv(&x, &member.base, &r);
+          if(ksl_dot_vv(&r, &member.axis) > 0.0 &&
+             shift::core::vegetation::Weight(member, x) > 0.0) {
+            moving.push_back(uint32_t(v));
+            break;
+          }
+        }
+      }
+      const int m = int(scene_.meshes.size());
+      scene_.meshes.push_back(std::move(mesh));
+      mesh_bodies.emplace_back();
+      mesh_placements.emplace_back();
+      SceneInstance placed;
+      placed.body_index = 0;
+      placed.placement = ToPose(item.pose);
+      placed.scale = float(item.scale);
+      placed.mesh_index = m;
+      mesh_placements.back().push_back(placed);
+      bend.meshes.push_back(m);
+      bend.moving.push_back(std::move(moving));
+      copied++;
+    }
+  }
+  SHIFT_INFO("Drawing " + std::to_string(bend_items_.size()) +
+             " items of scenery as they bend, as " + std::to_string(copied) +
+             " meshes of their own");
+}
+
+void shift::gui::Simulation::RecordBends(bool knot) {
+  // worker thread, under the lock
+  if(bend_modules_.empty()) {
+    return;
+  }
+  if(knot) {
+    knot_bends_.push_back(bend_entries_.size());
+  } else if(!knot_bends_.empty()) {
+    // the same knot again: its bends as they are now
+    bend_entries_.resize(knot_bends_.back());
+  } else {
+    return;
+  }
+  for(const auto& module : bend_modules_) {
+    const size_t count = module.vegetation->get_plants().size();
+    for(size_t i = 0; i < count; i++) {
+      if(!module.vegetation->is_active(i)) {
+        continue;
+      }
+      const double* bend = module.vegetation->get_bend(i);
+      if(bend[0] == 0.0 && bend[1] == 0.0) {
+        continue;
+      }
+      bend_entries_.push_back(
+        {module.first + int32_t(i), {float(bend[0]), float(bend[1])}});
+    }
+  }
+}
+
+void shift::gui::Simulation::ShowBends(size_t i0, size_t i1, double p) {
+  if(bend_items_.empty() || knot_bends_.empty()) {
+    return;
+  }
+  std::vector<float> shown(bend_shown_.size(), 0.f);
+  const auto add = [&](size_t k, float weight) {
+    if(k >= knot_bends_.size() || weight == 0.f) {
+      return;
+    }
+    const size_t end = k + 1 < knot_bends_.size() ? knot_bends_[k + 1]
+                                                  : bend_entries_.size();
+    for(size_t e = knot_bends_[k]; e < end; e++) {
+      const BendEntry& entry = bend_entries_[e];
+      const size_t m = size_t(entry.member);
+      if(2 * m + 1 < shown.size()) {
+        shown[2 * m] += weight * entry.bend[0];
+        shown[2 * m + 1] += weight * entry.bend[1];
+      }
+    }
+  };
+  if(i1 > i0) {
+    add(i0, float(1.0 - p));
+    add(i1, float(p));
+  } else {
+    add(i1, 1.f);
+  }
+  for(size_t m = 0; m < member_item_.size(); m++) {
+    if(shown[2 * m] != bend_shown_[2 * m] ||
+       shown[2 * m + 1] != bend_shown_[2 * m + 1]) {
+      if(member_item_[m] >= 0) {
+        bend_items_[size_t(member_item_[m])].changed = true;
+      }
+    }
+  }
+  bend_shown_ = std::move(shown);
+}
+
+void shift::gui::Simulation::TakeBendUpdates(std::vector<BendUpdate>& updates,
+                                             bool all) {
+  updates.clear();
+  for(auto& item : bend_items_) {
+    if(!item.changed && !all) {
+      continue;
+    }
+    item.changed = false;
+    /* the members' center lines as shown, in the meshes' coordinates */
+    std::vector<shift::core::vegetation::Curve> curves(item.local.size());
+    bool bent = false;
+    for(size_t k = 0; k < item.local.size(); k++) {
+      const size_t m = size_t(item.members[k]);
+      shift::core::vegetation::MakeCurve(item.local[k], bend_shown_[2 * m],
+                                         bend_shown_[2 * m + 1], curves[k]);
+      bent = bent || curves[k].angle > 0.0;
+    }
+    for(size_t j = 0; j < item.meshes.size(); j++) {
+      const SceneMesh& mesh = scene_.meshes[size_t(item.meshes[j])];
+      BendUpdate update;
+      update.mesh = item.meshes[j];
+      update.vertices = mesh.vertices;
+      const std::vector<uint32_t>& moving = item.moving[j];
+      if(bent) {
+        /* each vertex moved by the smooth field of the bends, and its
+        normal by the field's Jacobian J: J^-T n, as the cofactors of J
+        times n */
+#pragma omp parallel for schedule(static)
+        for(size_t k = 0; k < moving.size(); k++) {
+          Vertex& vertex = update.vertices[moving[k]];
+          const ksl_vec3_t x = ksl_vec3(vertex.position[0], vertex.position[1],
+                                        vertex.position[2]);
+          ksl_vec3_t moved, jacobian[3];
+          shift::core::vegetation::DeformJacobian(item.local, curves, x, 1e-4,
+                                                  moved, jacobian);
+          ksl_vec3_t cofactor[3];
+          ksl_cross_vv(&jacobian[1], &jacobian[2], &cofactor[0]);
+          ksl_cross_vv(&jacobian[2], &jacobian[0], &cofactor[1]);
+          ksl_cross_vv(&jacobian[0], &jacobian[1], &cofactor[2]);
+          ksl_vec3_t normal = ksl_vec3(0.0, 0.0, 0.0);
+          for(int c = 0; c < 3; c++) {
+            ksl_axpy_vv(double(vertex.normal[c]), &cofactor[c], &normal);
+          }
+          const double length = ksl_vec3_l2norm(&normal);
+          for(int c = 0; c < 3; c++) {
+            vertex.position[c] = float(moved.at[c]);
+            if(length > 0.0) {
+              vertex.normal[c] = float(normal.at[c] / length);
+            }
+          }
+        }
+      }
+      updates.push_back(std::move(update));
+    }
+  }
+}

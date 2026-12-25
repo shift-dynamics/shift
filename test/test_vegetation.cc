@@ -22,6 +22,7 @@ bent shape (vegetation::Curve, Deform) is smooth, fixed at the base. */
 #include "shift/core/context.h"
 #include "shift/core/force_module/vegetation.h"
 #include "shift/core/force_module/vegetation_shape.h"
+#include "shift/gui/simulation.h"
 
 namespace shift {
 namespace test {
@@ -34,7 +35,7 @@ public:
   static std::string Write(const std::string& directory, double speed,
                            double time_span, double output_step,
                            const std::string& logfile, double start = 2.0,
-                           double path_y = 10.0) {
+                           double path_y = 10.0, bool mesh = false) {
     std::filesystem::create_directories(directory);
     const std::string tiff = directory + "/flat.tiff";
     TIFF* file = TIFFOpen(tiff.c_str(), "w");
@@ -52,6 +53,29 @@ public:
       TIFFWriteScanline(file, row.data(), r, 0);
     }
     TIFFClose(file);
+    /* the sapling drawn: a tube 0.05 m in radius and 1.5 m tall, of 30
+    rings of 8 sides, z down */
+    {
+      std::ofstream obj(directory + "/sapling.obj");
+      const int rings = 30, sides = 8;
+      for(int k = 0; k <= rings; k++) {
+        for(int j = 0; j < sides; j++) {
+          const double a = 2.0 * M_PI * j / sides;
+          obj << "v " << 0.05 * std::cos(a) << " " << 0.05 * std::sin(a)
+              << " " << -1.5 * k / rings << "\n";
+        }
+      }
+      for(int k = 0; k < rings; k++) {
+        for(int j = 0; j < sides; j++) {
+          const int a = k * sides + j + 1, b = k * sides + (j + 1) % sides + 1;
+          obj << "f " << a << " " << b << " " << b + sides << " " << a + sides
+              << "\n";
+        }
+      }
+    }
+    const std::string geometry =
+      mesh ? R"({"type": "mesh", "filename": ["sapling.obj"]})"
+           : R"({"type": "sphere"})";
     const std::string path = directory + "/saplings.json";
     std::ofstream(path) << R"({"model_parameters": {"version": "0.2",
   "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
@@ -66,7 +90,7 @@ public:
    "x_scale": 1.0, "y_scale": 1.0, "z_scale": 1.0,
    "coordinate_type": "sae"}],
  "scenery": [{"name": "saplings", "terrain": "ground",
-   "geometry": [{"type": "sphere"}], "density": 0.3, "spacing": 1.2,
+   "geometry": [)" << geometry << R"(], "density": 0.3, "spacing": 1.2,
    "seed": 5}],
  "assemblies": [{"name": "a",
   "bodies": [{"name": "cart", "center_of_mass": [0, 0, 0],
@@ -418,6 +442,137 @@ TEST(Vegetation, BendAndSpringBack) {
     const double now =
       vegetation->is_active(i) ? vegetation->get_bend(i)[0] : 0.0;
     EXPECT_EQ(float(now), float(logged)) << "member " << i;
+  }
+  if(!testing::Test::HasFailure()) {
+    std::filesystem::remove_all(directory);
+  }
+}
+
+/* the viewer draws a log's saplings bent: those the log lists as copies of
+their mesh, whose vertices are moved by the field of the bend shown,
+interpolated between the rows of the log, the rest of them drawn as the
+scenery's other items; at the start, at rest */
+TEST(Vegetation, PlaybackDrawsTheBend) {
+  const std::string directory = testing::TempDir() + "/vegetation_playback";
+  const std::string logfile = directory + "/saplings.h5";
+  const double speed = 3.0;
+  std::string path = VegetationModel::Write(directory, speed, 0.0, 0.01,
+                                            logfile, 2.0, 10.0, true);
+  size_t chosen = 0;
+  double path_y = 0.0;
+  {
+    shift::core::Context context;
+    context.LoadJSON(path);
+    const auto& plants = VegetationModel::Find(context)->get_plants();
+    bool found = false;
+    for(size_t i = 0; i < plants.size() && !found; i++) {
+      const ksl_vec3_t& b = plants[i].member.base;
+      if(b.x > 4.0 && b.x < 7.0 && b.y > 5.0 && b.y < 15.0) {
+        chosen = i;
+        path_y = b.y + 0.45;
+        found = true;
+      }
+    }
+    ASSERT_TRUE(found);
+  }
+  path = VegetationModel::Write(directory, speed, 2.0, 0.01, logfile, 2.0,
+                                path_y, true);
+  shift::core::force_module::Vegetation::Plant plant;
+  size_t plant_count = 0;
+  {
+    shift::core::Context context;
+    context.LoadJSON(path);
+    context.Simulate();
+    plant = VegetationModel::Find(context)->get_plants()[chosen];
+    plant_count = VegetationModel::Find(context)->get_plants().size();
+  }
+  const VegetationModel::History history =
+    VegetationModel::Read(logfile, plant_count);
+  ASSERT_TRUE(history.side.count(int(chosen)));
+  const auto& side = history.side.at(int(chosen));
+  const auto& other = history.other.at(int(chosen));
+  size_t peak = 0;
+  for(size_t r = 0; r < side.size(); r++) {
+    if(std::hypot(side[r], other[r]) > std::hypot(side[peak], other[peak])) {
+      peak = r;
+    }
+  }
+  ASSERT_GT(peak, 0u);
+  shift::gui::Simulation simulation;
+  simulation.Load(logfile);
+  const shift::gui::Scene& scene = simulation.get_scene();
+  /* a mesh of its own for each sapling the log lists */
+  size_t bendable = 0;
+  int mesh = -1;
+  for(const auto& instance : scene.instances) {
+    if(instance.mesh_index < 0 ||
+       size_t(instance.mesh_index) >= scene.meshes.size() ||
+       !scene.meshes[size_t(instance.mesh_index)].bendable) {
+      continue;
+    }
+    bendable++;
+    const ksl_vec3f_t& t = instance.placement.t;
+    if(std::hypot(t.x - plant.member.base.x, t.y - plant.member.base.y) <
+       1e-3) {
+      mesh = instance.mesh_index;
+    }
+  }
+  EXPECT_EQ(bendable, history.side.size());
+  ASSERT_GE(mesh, 0) << "the sapling has no mesh of its own";
+  const shift::gui::SceneMesh& original = scene.meshes[size_t(mesh)];
+  EXPECT_TRUE(original.lods.empty());
+  /* halfway between the row of the peak and the next */
+  const double t =
+    0.5 * (history.times[peak] + history.times[peak + 1]);
+  simulation.ShowTime(t);
+  std::vector<shift::gui::BendUpdate> updates;
+  simulation.TakeBendUpdates(updates);
+  const shift::gui::BendUpdate* update = nullptr;
+  for(const auto& u : updates) {
+    if(u.mesh == mesh) {
+      update = &u;
+    }
+  }
+  ASSERT_NE(update, nullptr);
+  ASSERT_EQ(update->vertices.size(), original.vertices.size());
+  const double bend[2] = {0.5 * (side[peak] + side[peak + 1]),
+                          0.5 * (other[peak] + other[peak + 1])};
+  std::vector<shift::core::vegetation::Member> members = {plant.local};
+  std::vector<shift::core::vegetation::Curve> curves(1);
+  shift::core::vegetation::MakeCurve(plant.local, bend[0], bend[1],
+                                     curves[0]);
+  double largest = 0.0;
+  for(size_t v = 0; v < original.vertices.size(); v++) {
+    const float* p = original.vertices[v].position;
+    const ksl_vec3_t x = ksl_vec3(p[0], p[1], p[2]);
+    ksl_vec3_t expected;
+    shift::core::vegetation::Deform(members, curves, x, expected);
+    const float* q = update->vertices[v].position;
+    for(int c = 0; c < 3; c++) {
+      EXPECT_NEAR(q[c], expected.at[c], 2e-4) << v;
+    }
+    largest = std::max(largest, double(std::hypot(q[0] - p[0], q[1] - p[1])));
+    const float* n = update->vertices[v].normal;
+    EXPECT_NEAR(std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), 1.0,
+                1e-4);
+    if(p[2] == 0.f) {
+      EXPECT_EQ(q[0], p[0]) << "the base moved";
+      EXPECT_EQ(q[1], p[1]) << "the base moved";
+    }
+  }
+  EXPECT_GT(largest, 0.1) << "the sapling is not drawn bent";
+  /* at the start, at rest */
+  simulation.ShowTime(0.0);
+  simulation.TakeBendUpdates(updates);
+  for(const auto& u : updates) {
+    if(u.mesh != mesh) {
+      continue;
+    }
+    for(size_t v = 0; v < original.vertices.size(); v++) {
+      for(int c = 0; c < 3; c++) {
+        EXPECT_EQ(u.vertices[v].position[c], original.vertices[v].position[c]);
+      }
+    }
   }
   if(!testing::Test::HasFailure()) {
     std::filesystem::remove_all(directory);
