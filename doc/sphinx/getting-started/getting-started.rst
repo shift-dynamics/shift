@@ -219,6 +219,13 @@ edit to an entry that a merge key ``<<`` adds becomes an entry of its own. A
 YAML file keeps the comments at its top, but not the others, which the YAML
 library does not read.
 
+With an HDF5 log open, *File > Save* does not write the log: the edits go to
+the model file the log was written from, which the log names (its path, or,
+for an older log, a file of its name beside the log), and to the files it
+includes, as they would with that model file open. If that file is no longer
+there or cannot be written, the viewer says so and writes nothing; *File >
+Save and flatten* writes the model of the log, with the edits, to a new file.
+
 *File > Save and flatten* writes the model with its edits to one new file
 without includes, in YAML if its name ends in ``.yaml`` or ``.yml`` and
 otherwise in JSON, the included assemblies written in place as the

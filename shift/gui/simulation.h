@@ -156,6 +156,18 @@ public:
     return filename_;
   }
 
+  /*! \brief whether what is loaded is a log (an HDF5 file), not a model */
+  bool is_log() const {
+    return !log_path_.empty();
+  }
+
+  /*! \brief of a log: the model file it was written from, where edits to
+   * its model are saved (the path the log gives, or the name it gives beside
+   * the log); empty for a model, or if that file is not there */
+  const std::string& get_log_model_file() const {
+    return log_model_file_;
+  }
+
   shift::core::Context* get_context() {
     return context_.get();
   }
@@ -760,6 +772,8 @@ private:
   std::string log_directory_; /*!< files taken out of a log */
   /*! the log loaded, as an absolute path, empty for a model file */
   std::string log_path_;
+  /*! the model file the log was written from (get_log_model_file) */
+  std::string log_model_file_;
   /*! the entry of the log's model's loggers that wrote it, an hdf5 logger
    * with checkpoints, its logfile the log: the logger Resume starts; null
    * if the model has none */

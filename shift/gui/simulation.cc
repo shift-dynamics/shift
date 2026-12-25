@@ -1608,6 +1608,7 @@ void shift::gui::Simulation::Unload() {
   JoinWorker();
   EndResume();
   log_path_.clear();
+  log_model_file_.clear();
   log_logger_ = Json::Value();
   resume_time_ = std::nan("");
   resume_problem_.clear();
@@ -5365,6 +5366,24 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     }
     if(model.isMember("model_parameters")) {
       model["model_parameters"].removeMember("loggers");
+    }
+    /* the model file the log was written from, if it is still there: by
+    its path, or by its name beside the log (a log older than the path) */
+    {
+      std::error_code ignored;
+      std::filesystem::path source;
+      if(json_dataset.attrExists("path")) {
+        source = ReadStringAttribute(json_dataset, "path");
+      }
+      if(source.empty() || !std::filesystem::is_regular_file(source, ignored)) {
+        source =
+          std::filesystem::absolute(filename).parent_path() /
+          std::filesystem::path(ReadStringAttribute(json_dataset, "filename"))
+            .filename();
+      }
+      log_model_file_ = std::filesystem::is_regular_file(source, ignored)
+                          ? source.lexically_normal().string()
+                          : std::string();
     }
     std::filesystem::path model_file =
       model_directory /

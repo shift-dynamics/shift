@@ -92,6 +92,8 @@
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -2431,9 +2433,31 @@ bool shift::gui::Workspace::SaveModel(QString* error) {
     }
     return false;
   }
+  // a log is not written: the edits to its model go to the model file it
+  // was written from, if that is still there and can be written
+  std::string target = model_filename_.toStdString();
+  if(simulation_.is_log()) {
+    target = simulation_.get_log_model_file();
+    if(target.empty()) {
+      if(error) {
+        *error = "The log does not say which model file it was written "
+                 "from, and none of its name lies beside it, so the edits "
+                 "have nowhere to go. Use File > Save and flatten to write "
+                 "the model, edits and all, to a new file.";
+      }
+      return false;
+    }
+    if(::access(target.c_str(), W_OK) != 0) {
+      if(error) {
+        *error = QString("The log's model file %1 cannot be written.")
+                   .arg(QString::fromStdString(target));
+      }
+      return false;
+    }
+  }
   try {
     shift::core::parameter::ModelWriter::SaveInPlace(
-      saved_json_, model_json_, model_filename_.toStdString(),
+      saved_json_, model_json_, target,
       simulation_.get_context()->get_origins());
   } catch(const std::exception& e) {
     if(error) {
