@@ -279,8 +279,11 @@ public:
 
   /*! \brief the domain of the liquid: x0, x1, y0, y1 and the deepest z
    * (z down), the box of the terrains' fixed markers (under their surfaces
-   * and on their walls) a spacing beyond them, deepened as the markers of
-   * SCM columns go down; no bound above. False without terrains */
+   * and on their walls) a spacing beyond them, widened to the terrains'
+   * boxes (x, y), and deepened as the markers of SCM columns go down; no
+   * bound above. Over a box's ground with no markers under it (above its
+   * top) a particle stays in the domain: the terrain's surface holds it
+   * (sph::Solver::SetHeightGrids). False without terrains */
   bool get_domain(std::array<float, 5>& domain) {
     Bound();
     domain = domain_;
@@ -380,6 +383,8 @@ private:
    * connected (Context::Connect connects them after the force modules), at
    * the first step or the first request for the particles */
   void Bound();
+  /* domain_ (x and y) widened to the terrains' boxes */
+  void WidenToBoxes();
   /*! \brief the bodies' loads from the impulses over duration */
   void UpdateBodyLoads(double duration);
   /*! \brief the columns over the nodes of the SCM terrains that changed in

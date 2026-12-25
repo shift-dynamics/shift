@@ -2,8 +2,11 @@
 sph::AddSurfaceMarkers, sph::RemoveUnderSurface): the markers under a steep
 bank reach as deep as those under the foot of the bank, the fill under the
 surface is left out, and water in a pool of a basic terrain stays in it, at
-rest. */
+rest; the domain of the liquid is the terrain's box, over ground with no
+markers under it too. */
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -274,6 +277,53 @@ TEST_F(SphFluidTerrainTest, WaterStaysInAPool) {
   EXPECT_EQ(particles, initial.size());
   EXPECT_EQ(under, 0u);
   EXPECT_NEAR(z / mass, z0, 1e-3);
+}
+
+/* the domain, out of which a particle is lost (get_lost_particles), is the
+terrain's box: over the pool's rim, ground above top with no markers under
+it (the markers stop 4 cm inside the box), a particle stays in the domain,
+and one past the box's side is out of it. The domain was the markers' box
+alone, and a vehicle that carried water out of a ford up a track over the
+ground above top lost it at the last marker */
+TEST_F(SphFluidTerrainTest, DomainIsTheBoxOverGroundWithoutMarkers) {
+  shift::core::Context context;
+  LoadPool(context, 0.01);
+  shift::core::force_module::SphFluid* water = GetWater(context);
+  ASSERT_NE(water, nullptr);
+  std::array<float, 5> domain;
+  ASSERT_TRUE(water->get_domain(domain));
+  float lowest = 1.0f, highest = 0.0f;
+  for(const auto& p : water->get_terrain_markers()) {
+    lowest = std::min(lowest, float(p[0]));
+    highest = std::max(highest, float(p[0]));
+  }
+  std::printf("markers x %g to %g; domain x %g to %g, y %g to %g\n", lowest,
+              highest, domain[0], domain[1], domain[2], domain[3]);
+  /* the rim has no markers */
+  EXPECT_GT(lowest, 0.03f);
+  EXPECT_LT(highest, 0.37f);
+  EXPECT_FLOAT_EQ(domain[0], 0.0f);
+  EXPECT_FLOAT_EQ(domain[1], 0.4f);
+  EXPECT_FLOAT_EQ(domain[2], 0.0f);
+  EXPECT_FLOAT_EQ(domain[3], 0.4f);
+  /* a particle on the rim, just above the ground (z = 0) */
+  for(const float x : {0.01f, 0.39f}) {
+    EXPECT_FALSE(shift::core::force_module::SphFluid::IsOutOfDomain(
+      domain, x, 0.2f, -0.005f))
+      << x;
+    EXPECT_FALSE(shift::core::force_module::SphFluid::IsOutOfDomain(
+      domain, 0.2f, x, -0.005f))
+      << x;
+  }
+  /* one past the box's sides */
+  for(const float x : {-0.01f, 0.41f}) {
+    EXPECT_TRUE(shift::core::force_module::SphFluid::IsOutOfDomain(
+      domain, x, 0.2f, -0.005f))
+      << x;
+    EXPECT_TRUE(shift::core::force_module::SphFluid::IsOutOfDomain(
+      domain, 0.2f, x, -0.005f))
+      << x;
+  }
 }
 
 } // namespace test
