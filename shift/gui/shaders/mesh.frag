@@ -254,7 +254,7 @@ vec4 SampleTriplanar(int layer, vec3 p, vec3 w, vec3 dpx, vec3 dpy,
 }
 
 vec4 HexLookup(int layer, vec2 st, vec2 dx, vec2 dy) {
-  return textureGrad(textures, vec3(st, float(layer)), dx, dy);
+  return SampleLayerGrad(layer, st, dx, dy);
 }
 #include "hex_tiling.glsl"
 

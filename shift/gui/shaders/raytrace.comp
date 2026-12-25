@@ -928,7 +928,7 @@ vec4 SampleLayer(int layer, vec2 p, float lod) {
 // have no gradients here
 float hex_lod = 0.0;
 vec4 HexLookup(int layer, vec2 st, vec2 dx, vec2 dy) {
-  return textureLod(textures, vec3(st, float(layer)), hex_lod);
+  return LayerTexel(layer, st, hex_lod);
 }
 #include "hex_tiling.glsl"
 
