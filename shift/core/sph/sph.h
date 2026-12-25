@@ -2,6 +2,7 @@
 #define SHIFT_SPH_SPH_H_
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -434,20 +435,29 @@ public:
   virtual ~Solver() {}
   /*! \brief advance by one substep of dt */
   virtual void Step(float dt) = 0;
-  /*! \brief advance by n substeps of dt */
+  /*! \brief advance by n substeps of dt; the stable rate is then the
+   * largest over them (get_stable_step) */
   virtual void Steps(float dt, long n) {
+    float most = 0.0f;
     for(long k = 0; k < n; k++) {
       Step(dt);
+      if(std::isnan(stable_rate_) ||
+         (!std::isnan(most) && stable_rate_ > most)) {
+        most = stable_rate_;
+      }
+    }
+    if(n > 0) {
+      stable_rate_ = most;
     }
   }
   /*! \brief advance by duration in equal substeps no longer than
    * StableStep or get_stable_step; returns the number of substeps */
   long Advance(double duration);
   /*! \brief the longest substep (s) that keeps the particles of the last
-   * substep stable: cfl times the smaller of h / (c_i + |v_i|) and
-   * sqrt(h / |a_i|) over them, with c_i a liquid's sound speed at its
-   * density (see the notes of the class); infinity before the first
-   * substep. Throws if a particle's acceleration or density is not
+   * substeps (the last call of Steps) stable: cfl times the smaller of h /
+   * (c_i + |v_i|) and sqrt(h / |a_i|) over them, with c_i a liquid's sound
+   * speed at its density (see the notes of the class); infinity before the
+   * first substep. Throws if a particle's acceleration or density is not
    * finite */
   double get_stable_step() const;
   /*! \brief the particles and markers now */
@@ -597,9 +607,9 @@ protected:
   std::vector<uint32_t> height_moving_;
   double height_t0_ = 0.0, height_t1_ = 0.0;
   size_t table_count_ = 0;
-  /*! the largest over the particles of the last substep of max((c_i +
-   * |v_i|) / h, sqrt(|a_i| / h)) (1/s), 0 before the first
-   * (get_stable_step) */
+  /*! the largest over the particles and the substeps of the last call of
+   * Steps (or the last Step) of max((c_i + |v_i|) / h, sqrt(|a_i| / h))
+   * (1/s), 0 before the first (get_stable_step) */
   float stable_rate_ = 0.0f;
 };
 

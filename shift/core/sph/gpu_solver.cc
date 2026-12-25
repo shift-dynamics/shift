@@ -326,8 +326,6 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep,
                      b_.kind.get(), start_.get(), materials_buffer_.get(),
                      poses_.get()},
                     p, size, Groups(count_));
-  /* the stable rate of this substep alone (Solver::get_stable_step) */
-  commands.Fill(*stable_, 0u);
   commands.Dispatch(*momentum_,
                     {b_.position.get(), b_.velocity.get(), b_.kind.get(),
                      b_.id.get(), start_.get(), materials_buffer_.get(),
@@ -466,6 +464,11 @@ void shift::core::sph::GpuSolver::Step(float dt) {
 }
 
 void shift::core::sph::GpuSolver::Steps(float dt, long n) {
+  /* the stable rate, the largest over the substeps of the call
+  (Solver::get_stable_step), from the first submission's start */
+  if(n > 0) {
+    commands_->Fill(*stable_, 0u);
+  }
   /* in batches, so that a submission does not run for long; the poses of
   the bodies at the substeps of each batch go up before it */
   for(long first = 0; first < n; first += kBatch) {
@@ -482,7 +485,6 @@ void shift::core::sph::GpuSolver::Steps(float dt, long n) {
       time_ += dt;
     }
   }
-  /* the stable rate of the last substep */
   if(n > 0) {
     uint32_t bits = 0;
     stable_->Download(&bits, 4);

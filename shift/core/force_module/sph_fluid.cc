@@ -796,32 +796,23 @@ void shift::core::force_module::SphFluid::AcceptStep() {
     solver_->SetBodyPaths(last_poses_, poses, last_time_, t);
     solver_->ClearImpulses();
   }
-  /* each substep no longer than the particles of the substep before allow
-  either (Solver::get_stable_step): where water is squeezed, shorter
-  substeps until it is out of the gap; the substeps left share the rest of
-  the step equally */
-  double remaining = duration;
-  for(long done = 0; remaining > 0.0; done++) {
-    const double most = std::min(step_, solver_->get_stable_step());
-    const double left = std::ceil(remaining / most - 1e-9);
-    if(!(done + left <= 1e6)) {
-      throw shift::core::Exception(
-        "SPH fluid " + get_name() + ": more than a million substeps for the "
-        "step to t = " + std::to_string(t) +
-        ": a particle is accelerated without bound");
-    }
-    if(left <= 1.0) {
-      solver_->Steps(static_cast<float>(remaining), 1);
-      substeps_++;
-      shortest_substep_ = std::min(shortest_substep_, remaining);
-      break;
-    }
-    const float dt = static_cast<float>(remaining / left);
-    solver_->Steps(dt, 1);
-    substeps_++;
-    shortest_substep_ = std::min(shortest_substep_, double(dt));
-    remaining -= double(dt);
+  /* equal substeps no longer than the stable step of the substeps of the
+  step before (Solver::get_stable_step): where water is squeezed, shorter
+  substeps until it is out of the gap. In one call, so that the GPU runs
+  them in one submission */
+  const double most = std::min(step_, solver_->get_stable_step());
+  const double count = std::ceil(duration / most - 1e-9);
+  if(!(count <= 1e6)) {
+    throw shift::core::Exception(
+      "SPH fluid " + get_name() + ": more than a million substeps for the "
+      "step to t = " + std::to_string(t) +
+      ": a particle is accelerated without bound");
   }
+  const long n = std::max(1L, static_cast<long>(count));
+  const double dt = duration / double(n);
+  solver_->Steps(static_cast<float>(dt), n);
+  substeps_ += n;
+  shortest_substep_ = std::min(shortest_substep_, dt);
   substep_time_ += duration;
   positions_read_ = false;
   /* the float substeps sum to about duration; the time is t */
