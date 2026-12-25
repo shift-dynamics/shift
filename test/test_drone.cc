@@ -604,3 +604,138 @@ TEST(Drone, KeepsTheDistancesGiven) {
   EXPECT_GT(most_wide, 6.f * 3.5f);
   EXPECT_LE(most_wide, 6.f * 4.f + 1e-3f);
 }
+
+/* the distances of a drone 1 m from the body: its clearances as near as
+nearest asks (core::FollowCameraDrone::Scaled, 1 / 15 of the defaults) */
+static shift::gui::Drone::Distances Close() {
+  shift::gui::Drone::Distances distances;
+  distances.nearest = 1.f;
+  distances.ground_clearance = 3.f / 15.f;
+  distances.least_height = 1.2f / 15.f;
+  distances.tree_clearance = 2.5f / 15.f;
+  return distances;
+}
+
+/* whether point is in box, grown by margin */
+static bool InBox(const shift::gui::Drone::BodyBox& box, float margin,
+                  const ksl_vec3f_t& point) {
+  ksl_vec3f_t local;
+  ksl_product_dinvvf(&box.pose, &point, &local);
+  for(int k = 0; k < 3; k++) {
+    if(local.at[k] <= box.min.at[k] - margin ||
+       local.at[k] >= box.max.at[k] + margin) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* a body 0.8 m long driving at 5 m/s over flat ground, followed 1 m behind
+at its height, 0.5 m over the ground: the drone keeps within 1 to 1.5 m of
+it, its camera never in the body's box nor within body_clearance of it, nor
+under the ground; asked to be in the box (0.3 m behind the body's middle),
+its camera stays out of it */
+TEST(Drone, FollowsWithinAMetre) {
+  for(const float behind : {1.f, 0.3f}) {
+    SCOPED_TRACE(behind);
+    shift::gui::Drone drone;
+    const shift::gui::Drone::Distances distances = Close();
+    drone.set_distances(distances);
+    shift::gui::Drone::Obstacles none;
+    shift::gui::Drone::BodyBox box;
+    box.pose = shift::gui::Identity();
+    box.min = ksl_vec3f(-0.4f, -0.3f, -0.3f);
+    box.max = ksl_vec3f(0.4f, 0.3f, 0.3f);
+    const float speed = 5.f, height = -0.5f;
+    const ksl_vec3f_t velocity = ksl_vec3f(speed, 0.f, 0.f);
+    const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+    drone.Reset(ksl_vec3f(-behind, 0.f, height - 0.09f), velocity);
+    const float h = 1.f / 30.f;
+    float nearest = 1e30f, farthest = 0.f, lowest = 1e30f;
+    for(int k = 1; k <= 300; k++) {
+      const float t = h * float(k);
+      box.pose.t = ksl_vec3f(speed * t, 0.f, height);
+      drone.set_bodies({box});
+      // the camera asked to be behind, the drone above it on its gimbal
+      const ksl_vec3f_t goal =
+        ksl_vec3f(speed * t - behind, 0.f, height - shift::gui::Drone::kGimbal);
+      drone.Fly(h, goal, velocity, still, box.pose.t, Flat, none);
+      const ksl_vec3f_t c = drone.get_camera();
+      ASSERT_FALSE(InBox(box, distances.body_clearance - 1e-3f, c))
+        << "in the body at t = " << t << ": " << c.x - box.pose.t.x << ", "
+        << c.y << ", " << c.z;
+      lowest = std::min(lowest, -c.z);
+      if(t > 3.f) {
+        ksl_vec3f_t offset;
+        ksl_subtract_vvf(&c, &box.pose.t, &offset);
+        const float d = ksl_vec3f_l2norm(&offset);
+        nearest = std::min(nearest, d);
+        farthest = std::max(farthest, d);
+      }
+    }
+    EXPECT_GE(lowest, shift::gui::Drone::kCameraFloor - 1e-3f);
+    if(behind == 1.f) {
+      EXPECT_GE(nearest, 0.95f);
+      EXPECT_LE(farthest, 1.5f);
+    } else {
+      // pushed out to the back of the box and its clearance
+      EXPECT_GE(nearest, 0.4f + distances.body_clearance - 1e-3f);
+      EXPECT_LE(farthest, 1.5f);
+    }
+  }
+}
+
+/* asked to fly into the ground, the drone's camera keeps kCameraFloor over
+it however low its least height; the defaults are the constants */
+TEST(Drone, CameraStaysOverTheGround) {
+  shift::gui::Drone drone;
+  shift::gui::Drone::Distances distances = Close();
+  distances.least_height = 0.01f;
+  drone.set_distances(distances);
+  shift::gui::Drone::Obstacles none;
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  drone.Reset(ksl_vec3f(0.f, 0.f, -1.f));
+  for(int k = 0; k < 100; k++) {
+    drone.Fly(0.05f, ksl_vec3f(5.f, 0.f, 2.f), still, still,
+              ksl_vec3f(10.f, 0.f, 0.f), Flat, none);
+    ASSERT_LE(drone.get_camera().z, -shift::gui::Drone::kCameraFloor + 1e-4f);
+  }
+  const shift::gui::Drone::Distances defaults;
+  EXPECT_EQ(defaults.ground_clearance, shift::gui::Drone::kClearance);
+  EXPECT_EQ(defaults.least_height, shift::gui::Drone::kFloor);
+  EXPECT_EQ(defaults.tree_clearance, shift::gui::Drone::kTreeMargin);
+  EXPECT_EQ(defaults.body_clearance, shift::gui::Drone::kBodyClearance);
+}
+
+/* a low bush, under what counts as a tree: a drone flying low keeps its
+camera out of it, going over it; one flying at the defaults does not see it
+at all as a tree */
+TEST(Drone, CameraKeepsOutOfALowBush) {
+  shift::gui::Scene scene;
+  shift::gui::SceneMesh bush;
+  bush.bounds_min = ksl_vec3f(-0.5f, -0.5f, -0.6f);
+  bush.bounds_max = ksl_vec3f(0.5f, 0.5f, 0.f);
+  scene.meshes.push_back(bush);
+  shift::gui::SceneInstance instance;
+  instance.mesh_index = 0;
+  instance.body_index = 0;
+  instance.placement.t = ksl_vec3f(5.f, 0.f, 0.f);
+  scene.instances.push_back(instance);
+  shift::gui::Drone drone;
+  drone.set_distances(Close());
+  shift::gui::Drone::Obstacles obstacles;
+  obstacles.Build(scene, {shift::gui::Identity()}, drone.get_obstacle_height());
+  ASSERT_FALSE(obstacles.empty());
+  shift::gui::Drone::Obstacles trees;
+  trees.Build(scene, {shift::gui::Identity()});
+  EXPECT_TRUE(trees.empty());
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  drone.Reset(ksl_vec3f(0.f, 0.f, -0.3f));
+  const ksl_vec3f_t goal = ksl_vec3f(10.f, 0.f, -0.3f);
+  for(int k = 0; k < 200; k++) {
+    drone.Fly(0.05f, goal, still, still, goal, Flat, obstacles);
+    const ksl_vec3f_t c = drone.get_camera();
+    ASSERT_FALSE(std::hypot(c.x - 5.f, c.y) < 0.5f && c.z > -0.6f)
+      << "in the bush at " << c.x << ", " << c.y << ", " << c.z;
+  }
+}

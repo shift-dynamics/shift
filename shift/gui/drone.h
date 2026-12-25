@@ -28,6 +28,17 @@ struct DroneDistances {
   float pull_rise = 0.22f;
   /*! s, the periods of the two slow waves that time the pulls */
   float pull_periods[2] = {29.f, 47.f};
+  /*! m, how near the ground and what stands on it the drone comes: the
+   * height it keeps over the ground (Drone::kClearance by default), the
+   * least it comes down to (Drone::kFloor), how far it keeps from the trees
+   * (Drone::kTreeMargin) and how far its camera keeps from the boxes of the
+   * moving bodies, the one it follows too (Drone::kBodyClearance). The
+   * clearances over the ground and the trees asked of the line of sight and
+   * of the way ahead, and the camera's from the trees, are in proportion. */
+  float ground_clearance = 3.f;
+  float least_height = 1.2f;
+  float tree_clearance = 2.5f;
+  float body_clearance = 0.3f;
 };
 
 /*!
@@ -74,6 +85,20 @@ the place behind it swinging with it) by a / kNaturalFrequency^2. It does not ta
   until the line to it passes kSightClearance over the top of each tree it
   crosses over the first kSightShare of the way.
 
+- the moving bodies (set_bodies, boxes about their meshes): its camera is
+  kept body_clearance out of each box, moved over its top or out to its
+  side, the nearer (OutOfBox), and so is the goal; a goal in the body
+  followed is held at its box.
+
+The clearances above are the defaults; set_distances takes those of
+Distances (ground_clearance for kClearance, kPassClearance and
+kSightClearance in proportion; least_height for kFloor, the camera never
+less than kCameraFloor over the ground; tree_clearance for kTreeMargin,
+kTreeCameraMargin in proportion, and least_height for what counts as a tree,
+kLeastHeight in proportion), so that a drone near the body flies near the
+ground. Its camera also keeps out of the scenery lower than a tree that it
+could come down to (get_obstacle_height).
+
 The viewer looks from its camera (get_camera) and does not draw it.
 Coordinates are the world's, z down.
 */
@@ -87,21 +112,23 @@ public:
   class Obstacles {
   public:
     /*! the scenery of the scene, its placed instances standing at least
-     * kLeastHeight high, as cylinders about their meshes' boxes; poses the
+     * least_height high, as cylinders about their meshes' boxes; poses the
      * bodies' (those of the fixed bodies the scenery is placed on) */
-    void Build(const Scene& scene, const std::vector<ksl_SE3f_t>& poses);
+    void Build(const Scene& scene, const std::vector<ksl_SE3f_t>& poses,
+               float least_height = kLeastHeight);
     bool empty() const {
       return cylinders_.empty();
     }
-    /*! \brief calls visit(x, y, radius, top) for each cylinder whose axis is
-     * within reach of x, y (top: the z of its top, up being -z) */
+    /*! \brief calls visit(x, y, radius, top) for each cylinder at least
+     * least high whose axis is within reach of x, y (top: the z of its top,
+     * up being -z) */
     void Visit(float x, float y, float reach,
-               const std::function<void(float, float, float, float)>& visit)
-      const;
+               const std::function<void(float, float, float, float)>& visit,
+               float least = 0.f) const;
 
   private:
     struct Cylinder {
-      float x, y, radius, top;
+      float x, y, radius, top, height;
     };
     static int64_t Key(int i, int j) {
       return (int64_t(i) << 32) ^ int64_t(uint32_t(j));
@@ -137,6 +164,18 @@ public:
     std::unordered_map<int64_t, std::vector<float>> tiles_;
   };
 
+  /*! \brief a box of a moving body, in its coordinates (min, max), at its
+   * pose: the camera keeps body_clearance out of it (OutOfBox) */
+  struct BodyBox {
+    ksl_SE3f_t pose;
+    ksl_vec3f_t min, max;
+  };
+  /*! \brief point moved out of box grown by clearance: over its top or out
+   * to its side along the level line from the box's middle, the nearer, as
+   * out of a tree, never under the body (z down in the body's coordinates);
+   * false if it was not in it */
+  static bool OutOfBox(const BodyBox& box, float clearance, ksl_vec3f_t& point);
+
   static constexpr float kNaturalFrequency = 1.2f; /*!< rad/s */
   static constexpr float kMaxAcceleration = 20.f;  /*!< m/s^2 */
   static constexpr float kMaxSpeed = 70.f;         /*!< m/s */
@@ -164,6 +203,11 @@ public:
   /*! m, the least the camera keeps from a tree's cylinder, to its side or
    * over its top: nearer, the leaves would fill the view */
   static constexpr float kTreeCameraMargin = 1.f;
+  /*! m, the camera's least distance from the box of a moving body */
+  static constexpr float kBodyClearance = 0.3f;
+  /*! m, the least the camera comes over the ground, below the drone on its
+   * gimbal however low the drone is asked to fly */
+  static constexpr float kCameraFloor = 0.05f;
   static constexpr float kLeastHeight = 1.5f;   /*!< m, of an obstacle */
   static constexpr float kCell = 10.f;          /*!< m */
   static constexpr float kStep = 1.f / 120.f;   /*!< s, of the integration */
@@ -257,6 +301,20 @@ public:
                             double time,
                             const Distances& distances = Distances());
 
+  /*! \brief how near the ground, the trees and the bodies it flies
+   * (Distances' clearances; the defaults those of the constants) */
+  void set_distances(const Distances& distances);
+  const Distances& get_distances() const {
+    return distances_;
+  }
+  /*! \brief the least height of the scenery that its camera could reach,
+   * flying as low as it may: Obstacles::Build of what it keeps clear of */
+  float get_obstacle_height() const;
+  /*! \brief the boxes of the moving bodies at their poses now */
+  void set_bodies(std::vector<BodyBox> bodies) {
+    bodies_ = std::move(bodies);
+  }
+
   /*! \brief place the drone at position, at rest or moving at velocity */
   void Reset(const ksl_vec3f_t& position,
              const ksl_vec3f_t& velocity = ksl_vec3f(0.f, 0.f, 0.f));
@@ -305,8 +363,25 @@ private:
                       const ksl_vec3f_t& look_at, const GroundQuery& ground,
                       const Obstacles& obstacles) const;
 
+  /*! point moved out of the bodies' boxes (OutOfBox), true if it was in
+   * one */
+  bool OutOfBodies(ksl_vec3f_t& point) const;
+
   ksl_vec3f_t position_ = ksl_vec3f(0.f, 0.f, 0.f);
   ksl_vec3f_t velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+  Distances distances_;
+  /*! from distances_ (set_distances): over the ground, the least over it
+   * (no less than the camera's kCameraFloor), on the way ahead, of the line
+   * of sight; from the trees, its camera from them, and the least height of
+   * a tree */
+  float clearance_ = kClearance;
+  float floor_ = kFloor;
+  float pass_clearance_ = kPassClearance;
+  float sight_clearance_ = kSightClearance;
+  float tree_margin_ = kTreeMargin;
+  float tree_camera_margin_ = kTreeCameraMargin;
+  float tree_height_ = kLeastHeight;
+  std::vector<BodyBox> bodies_;
 };
 
 } // namespace gui

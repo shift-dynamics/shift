@@ -1536,6 +1536,9 @@ TEST(WorkspaceTree, FollowCameraStartsInItsMode) {
     EXPECT_EQ(box.mode->currentText(), mode);
     EXPECT_EQ(box.nearest->value(), 6.0);
     EXPECT_EQ(viewport->get_drone_distances().nearest, 6.f);
+    // the clearances not given, as near as nearest asks: 6 / 15 of 3 m
+    EXPECT_NEAR(viewport->get_drone_distances().ground_clearance, 1.2f,
+                1e-5f);
     const ksl_SE3f_t& pose =
       viewport->get_body_pose(viewport->get_follow_body());
     // the body's frame turned by the joint: the start is in it

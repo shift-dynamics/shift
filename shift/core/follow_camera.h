@@ -59,6 +59,15 @@ distance. The defaults (15 m, 80 m, 2.5, 0.22, 29 s and 47 s) suit a car on
 a road through hills; a nearer drone shows a body's wheels and the ground
 under them.
 
+How near the ground and what stands on it the drone comes:
+ground_clearance, the height it keeps over the ground; least_height, the
+least it comes down to; tree_clearance, how far it keeps from the trees and
+other upright scenery; and body_clearance, how far its camera keeps from
+the boxes of the moving bodies, the body it follows among them. Those not
+given are 3 m, 1.2 m and 2.5 m, as near as nearest asks: times nearest /
+15 m below 15 m, so that a drone 1 m from the body flies at its wheels;
+body_clearance is 0.3 m.
+
 JSON:
 \code
 "drone": {"nearest": 8.0, "pull_back": 2.0}
@@ -88,11 +97,32 @@ public:
   const std::vector<double>& get_pull_periods() const {
     return pull_periods_;
   }
+  /*! \brief the clearances, as given or else as near as nearest asks
+   * (Scaled) */
+  double get_ground_clearance() const;
+  double get_least_height() const;
+  double get_tree_clearance() const;
+  double get_body_clearance() const {
+    return body_clearance_;
+  }
+  /*! \brief whether key is given in the model file */
+  bool is_given(const char* key) const;
+  /*! \brief a clearance not given: value (for a drone 15 m or more from the
+   * body), times nearest / 15 m below that */
+  static double Scaled(double value, double nearest);
+  /*! the clearances not given, for a drone 15 m or more from the body */
+  static constexpr double kGroundClearance = 3.0;
+  static constexpr double kLeastHeight = 1.2;
+  static constexpr double kTreeClearance = 2.5;
 
 protected:
   void DeclareParameters() override;
 
 private:
+  double ground_clearance_ = kGroundClearance;
+  double least_height_ = kLeastHeight;
+  double tree_clearance_ = kTreeClearance;
+  double body_clearance_ = 0.3;
   double nearest_ = 15.0;
   double farthest_ = 80.0;
   double pull_back_ = 2.5;

@@ -2,6 +2,8 @@
 
 #include "shift/core/exception.h"
 
+#include <algorithm>
+
 /* whether the key was read from the model file */
 static bool Given(const shift::core::parameter::List& list, const char* key) {
   const shift::core::parameter::Value* value =
@@ -55,9 +57,60 @@ void shift::core::FollowCameraDrone::DeclareParameters() {
                    "[29, 47]",
                    false)
     .set_row_dim(2);
+  DeclareParameter("ground_clearance", &ground_clearance_,
+                   "the height (m) the drone keeps over the ground and what "
+                   "is built on it, on its way and under the line to the "
+                   "body in proportion; defaults to 3, times nearest / 15 "
+                   "for nearest under 15",
+                   false);
+  DeclareParameter("least_height", &least_height_,
+                   "the least height (m) the drone comes down to over the "
+                   "ground, its camera never less than 0.05 m over it; "
+                   "defaults to 1.2, times nearest / 15 for nearest under 15",
+                   false);
+  DeclareParameter("tree_clearance", &tree_clearance_,
+                   "how far (m) the drone keeps from the trees and other "
+                   "upright scenery, its camera 0.4 times as far; defaults "
+                   "to 2.5, times nearest / 15 for nearest under 15",
+                   false);
+  DeclareParameter("body_clearance", &body_clearance_,
+                   "how far (m) the drone's camera keeps from the box of "
+                   "each moving body, the body it follows among them; "
+                   "defaults to 0.3",
+                   false);
+}
+
+double shift::core::FollowCameraDrone::Scaled(double value, double nearest) {
+  return value * std::min(1.0, nearest / 15.0);
+}
+
+bool shift::core::FollowCameraDrone::is_given(const char* key) const {
+  return Given(*this, key);
+}
+
+double shift::core::FollowCameraDrone::get_ground_clearance() const {
+  return is_given("ground_clearance") ? ground_clearance_
+                                      : Scaled(kGroundClearance, nearest_);
+}
+
+double shift::core::FollowCameraDrone::get_least_height() const {
+  return is_given("least_height") ? least_height_
+                                  : Scaled(kLeastHeight, nearest_);
+}
+
+double shift::core::FollowCameraDrone::get_tree_clearance() const {
+  return is_given("tree_clearance") ? tree_clearance_
+                                    : Scaled(kTreeClearance, nearest_);
 }
 
 void shift::core::FollowCameraDrone::Check() const {
+  if(!(get_ground_clearance() > 0.0) || !(get_least_height() > 0.0) ||
+     !(get_tree_clearance() >= 0.0) || !(body_clearance_ >= 0.0)) {
+    throw shift::core::Exception(
+      "model_parameters: follow_camera: drone: ground_clearance and "
+      "least_height must be positive, tree_clearance and body_clearance not "
+      "negative");
+  }
   if(!(nearest_ > 0.0) || !(farthest_ >= nearest_)) {
     throw shift::core::Exception("model_parameters: follow_camera: drone: "
                                  "nearest must be positive and farthest no "

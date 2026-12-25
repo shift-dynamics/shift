@@ -1706,6 +1706,25 @@ bool shift::gui::Viewport::GroundZ(float x, float y, float& z) const {
     z = found ? std::min(z, top) : top;
     found = true;
   }
+  // the drone flies over the water, not in it
+  float water;
+  if(WaterZ(x, y, water)) {
+    z = found ? std::min(z, water) : water;
+    found = true;
+  }
+  return found;
+}
+
+bool shift::gui::Viewport::WaterZ(float x, float y, float& z) const {
+  bool found = false;
+  for(const SceneParticles& liquid : simulation_->get_scene().particles) {
+    if(liquid.liquid && liquid.still && x >= liquid.still_extent[0] &&
+       x <= liquid.still_extent[1] && y >= liquid.still_extent[2] &&
+       y <= liquid.still_extent[3]) {
+      z = found ? std::min(z, liquid.still_level) : liquid.still_level;
+      found = true;
+    }
+  }
   return found;
 }
 
@@ -1720,6 +1739,14 @@ void shift::gui::Viewport::UpdateDrone() {
   // (Drone::TurnHeading), so that a hairpin does not swing the place asked
   // for around the body faster than the drone can fly
   ksl_SE3f_t frame = FollowFrame(follow_body_, FollowMode::kGround);
+  {
+    // a body in water: the frame on the water, so that the drone holds its
+    // height over the water as over the ground
+    float water;
+    if(WaterZ(frame.t.x, frame.t.y, water) && water < frame.t.z) {
+      frame.t.z = water;
+    }
+  }
   {
     const ksl_vec3f_t& at = poses_.bodies[follow_body_].t;
     const double since_flown = poses_.time - drone_time_;
@@ -1754,10 +1781,66 @@ void shift::gui::Viewport::UpdateDrone() {
     frame.R.at[1][0] = -s;
     frame.R.at[1][1] = c;
   }
+  drone_.set_distances(drone_distances_);
+  if(!drone_obstacles_built_ ||
+     drone_obstacle_height_ != drone_.get_obstacle_height()) {
+    // what stands as high as the drone's camera may come down to
+    drone_obstacle_height_ = drone_.get_obstacle_height();
+    drone_obstacles_.Build(simulation_->get_scene(), poses_.bodies,
+                           drone_obstacle_height_);
+  }
   if(!drone_obstacles_built_) {
-    drone_obstacles_.Build(simulation_->get_scene(), poses_.bodies);
     drone_structures_.Build(simulation_->get_scene(), poses_.bodies);
+    // the boxes of the moving bodies' meshes, in their coordinates: the
+    // corners of each mesh's box, scaled and placed on the body
+    const Scene& scene = simulation_->get_scene();
+    std::vector<int> index(poses_.bodies.size(), -1);
+    drone_body_boxes_.clear();
+    for(const SceneInstance& instance : scene.instances) {
+      const int b = instance.body_index;
+      if(b <= 0 || b >= int(poses_.bodies.size()) || instance.mesh_index < 0 ||
+         instance.mesh_index >= int(scene.meshes.size())) {
+        continue;
+      }
+      const SceneMesh& mesh = scene.meshes[size_t(instance.mesh_index)];
+      if(mesh.terrain >= 0 || !(mesh.bounds_max.x >= mesh.bounds_min.x)) {
+        continue;
+      }
+      if(index[size_t(b)] < 0) {
+        index[size_t(b)] = int(drone_body_boxes_.size());
+        Drone::BodyBox box;
+        box.pose = Identity();
+        box.min = ksl_vec3f(1e30f, 1e30f, 1e30f);
+        box.max = ksl_vec3f(-1e30f, -1e30f, -1e30f);
+        drone_body_boxes_.push_back({b, box});
+      }
+      Drone::BodyBox& box = drone_body_boxes_[size_t(index[size_t(b)])].second;
+      for(int corner = 0; corner < 8; corner++) {
+        ksl_vec3f_t local = ksl_vec3f(
+          instance.scale *
+            ((corner & 1) ? mesh.bounds_max.x : mesh.bounds_min.x),
+          instance.scale *
+            ((corner & 2) ? mesh.bounds_max.y : mesh.bounds_min.y),
+          instance.scale *
+            ((corner & 4) ? mesh.bounds_max.z : mesh.bounds_min.z));
+        ksl_vec3f_t on_body;
+        ksl_product_dvf(&instance.placement, &local, &on_body);
+        for(int k = 0; k < 3; k++) {
+          box.min.at[k] = std::min(box.min.at[k], on_body.at[k]);
+          box.max.at[k] = std::max(box.max.at[k], on_body.at[k]);
+        }
+      }
+    }
     drone_obstacles_built_ = true;
+  }
+  {
+    std::vector<Drone::BodyBox> boxes;
+    boxes.reserve(drone_body_boxes_.size());
+    for(const auto& [b, box] : drone_body_boxes_) {
+      boxes.push_back(box);
+      boxes.back().pose = poses_.bodies[size_t(b)];
+    }
+    drone_.set_bodies(std::move(boxes));
   }
   const Drone::GroundQuery ground = [this](float x, float y, float& z) {
     return GroundZ(x, y, z);

@@ -856,9 +856,12 @@ private:
   bool BlurCameraViews(const QMatrix4x4& projection, QMatrix4x4& open,
                        QMatrix4x4& close) const;
   /*! \brief the height z (down) of the highest of the terrains at x, y,
-   * and of what is built there (drone_structures_); false where there is
-   * neither */
+   * of what is built there (drone_structures_) and of the still water of
+   * a liquid (SceneParticles::still_level); false where there is none */
   bool GroundZ(float x, float y, float& z) const;
+  /*! \brief the level z (down) of the still water of a liquid at x, y
+   * (SceneParticles::still_level); false where there is none */
+  bool WaterZ(float x, float y, float& z) const;
   /*! \brief fly the drone for the time the poses moved on, or put it where
    * the camera is asked to be if they did not (the view changed) or jumped
    * (playback sought), and look from it. Where the camera is asked to be is
@@ -980,6 +983,10 @@ private:
   Drone::Obstacles drone_obstacles_;
   Drone::Structures drone_structures_;
   bool drone_obstacles_built_ = false;
+  float drone_obstacle_height_ = 0.f; //!< drone_obstacles_ built for it
+  /*! the box of each moving body's meshes in its coordinates, with its
+   * index, that the drone's camera keeps out of (Drone::BodyBox) */
+  std::vector<std::pair<int, Drone::BodyBox>> drone_body_boxes_;
   double drone_time_ = 0.0;  /*!< of the poses it last flew to */
   ksl_vec3f_t drone_goal_ = ksl_vec3f(0.f, 0.f, 0.f);
   ksl_vec3f_t drone_goal_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);

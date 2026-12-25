@@ -306,7 +306,15 @@ drone mode the drone takes the start's bearing from the body, within its
 defaults suit a car on a road through hills, as the Glendora Mountain Road
 run, which pulls back now and then to show the land; a vehicle fording a
 river, seen close enough to show its wheels and the ruts under them, might
-take ``"nearest": 8.0``.
+take ``"nearest": 8.0``. ``ground_clearance``, ``least_height`` and
+``tree_clearance`` set how near the ground and the trees the drone comes;
+not given, they are 3 m, 1.2 m and 2.5 m times ``nearest`` / 15 m for a
+``nearest`` under 15 m, so that ``"nearest": 1.0`` follows a vehicle 1 m
+behind at the height of its wheels. ``body_clearance`` keeps the camera out
+of the box of each moving body's meshes, the body followed among them: a
+camera asked to be nearer the body than its box stays over the box or at its
+side. The distances are from the body's origin, which may be deep in a
+vehicle: a start 1 m behind its back follows it that close.
 
 .. shift-parameters:: shift/core/follow_camera.cc
    :function: FollowCameraDrone::DeclareParameters

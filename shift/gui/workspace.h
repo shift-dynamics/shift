@@ -694,6 +694,14 @@ private:
     QDoubleSpinBox* pull_back = nullptr;
     QDoubleSpinBox* pull_rise = nullptr;
     QDoubleSpinBox* pull_periods[2] = {nullptr, nullptr};
+    /*! how near the ground, the trees and the bodies the drone comes; the
+     * first three, while not given (by the model or here), as near as
+     * nearest asks (core::FollowCameraDrone::Scaled) */
+    QDoubleSpinBox* ground_clearance = nullptr;
+    QDoubleSpinBox* least_height = nullptr;
+    QDoubleSpinBox* tree_clearance = nullptr;
+    QDoubleSpinBox* body_clearance = nullptr;
+    bool clearance_given[3] = {false, false, false};
     /*! the camera's pose relative to the body taken as follow_camera's
      * start (SetFollowCameraStart), and the start shown */
     QPushButton* set_start = nullptr;
