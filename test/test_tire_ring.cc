@@ -32,22 +32,22 @@ namespace test {
 
 class RingTireTest {
 public:
-  /* a 235/60R15 car tire: the radius and width of its size, its rim's
-  flange at 15 in / 2; 220 kPa (32 psi); the vertical stiffness of the Iowa
-  and Fiala tires' default */
+  /* a 235/60R15 car tire: the radius of its size, the width of its
+  footprint and its rim's flange at 15 in / 2; 220 kPa (32 psi); its
+  vertical stiffness Rhyne's correlation (see
+  ItsFootprintsAndStiffnessFollowTheMeasuredTire), 25.5 kg/mm, 3.45 of them
+  the structure's */
   static void Configure(shift::core::force_module::tire::RingTire& ring,
                         int around = 32) {
     ring.unloaded_radius = 0.344;
-    ring.width = 0.235;
+    ring.width = 0.186;
     ring.rim_radius = 0.1905;
     ring.nodes_around = around;
     ring.tread_mass = 6.0;
     ring.pressure = 220000.0;
-    ring.vertical_stiffness = 310000.0;
+    ring.vertical_stiffness = 250000.0;
+    ring.structural_stiffness = 33800.0;
     ring.reference_load = 4000.0;
-    /* sidewalls ten times as stiff in shear, along the tread, as radially:
-    the tread then flattens rather than shifts as a whole */
-    ring.sidewall_stiffness = {1.0, 1.0, 10.0};
   }
 
   static std::string ExampleModel(const std::string& h5, double time_span) {
@@ -81,6 +81,10 @@ TEST(RingTire, TheSidewallsAreFittedToTheVerticalStiffness) {
   const double delta = ring.reference_load / ring.vertical_stiffness;
   EXPECT_NEAR(ring.StaticLoad(delta, ring.pressure, ring.get_scale()),
               ring.reference_load, 1e-3 * ring.reference_load);
+  /* the structure's part at zero pressure */
+  EXPECT_NEAR(ring.StaticLoad(delta, 0.0, ring.get_scale()),
+              ring.structural_stiffness * delta,
+              1e-3 * ring.structural_stiffness * delta);
 }
 
 TEST(RingTire, TheLoadRisesSmoothlyWithTheDeflectionAndThePressure) {
@@ -118,6 +122,30 @@ TEST(RingTire, TheLoadRisesSmoothlyWithTheDeflectionAndThePressure) {
   EXPECT_LT(mid, high);
 }
 
+/* the length of a tire's contact patch on the plane of a ring at delta:
+the longest of its rows', between where they cross the plane */
+static double PatchLength(const shift::core::force_module::tire::RingTire& ring,
+                          const std::vector<ksl_vec3_t>& nodes, double delta) {
+  const size_t m = size_t(ring.nodes_across), n = size_t(ring.nodes_around);
+  const double plane = ring.unloaded_radius - delta;
+  double length = 0.0;
+  for(size_t j = 0; j < m; j++) {
+    double front = 0.0, back = 0.0;
+    for(size_t i = 0; i < n; i++) {
+      const ksl_vec3_t& a = nodes[i * m + j];
+      const ksl_vec3_t& b = nodes[((i + 1) % n) * m + j];
+      const double da = a.z - plane, db = b.z - plane;
+      if((da > 0.0) != (db > 0.0)) {
+        const double x = a.x + (b.x - a.x) * da / (da - db);
+        front = std::max(front, x);
+        back = std::min(back, x);
+      }
+    }
+    length = std::max(length, front - back);
+  }
+  return length;
+}
+
 /* the patch of a ring of 96 nodes around on flat ground grows with the
 deflection, within the chord of the unloaded tread at the deflection,
 2 sqrt(2 R delta - delta^2) */
@@ -131,14 +159,7 @@ TEST(RingTire, ThePatchGrowsWithinTheChord) {
   for(double delta : {0.01, 0.02, 0.03}) {
     std::vector<ksl_vec3_t> nodes;
     ring.StaticLoad(delta, ring.pressure, ring.get_scale(), &nodes);
-    double front = 0.0, back = 0.0;
-    for(size_t k = 1; k < nodes.size(); k += size_t(ring.nodes_across)) {
-      if(nodes[k].z >= r - delta - 1e-9) { // the middle row on the ground
-        front = std::max(front, nodes[k].x);
-        back = std::min(back, nodes[k].x);
-      }
-    }
-    const double length = front - back;
+    const double length = PatchLength(ring, nodes, delta);
     const double chord = 2.0 * std::sqrt(2.0 * r * delta - delta * delta);
     EXPECT_LT(length, chord) << delta;
     EXPECT_GT(length, spacing) << delta;
@@ -146,6 +167,63 @@ TEST(RingTire, ThePatchGrowsWithinTheChord) {
   }
   EXPECT_GT(lengths[1], lengths[0]);
   EXPECT_GT(lengths[2], lengths[1]);
+}
+
+/* a P205/60R16 tire on a 16x6.0 rim (Gent and Walter, eds., The Pneumatic
+Tire, NHTSA DOT HS 810 561, 2006, figure 15.4: its footprints at 3.1, 2.1
+and 1.1 bar and 44 and 78 % of its 615 kg maximum load), its vertical
+stiffness Rhyne's correlation over 50 tires (ibid., chapter 5, equations 4
+to 6): K_z = 0.00028 P sqrt(W OD) + 3.45 kg/mm, P in kPa, the footprint
+width W = (-0.004 AR + 1.03) S_N and the outside diameter OD in mm, the
+structure's 3.45 kg/mm at zero pressure. Fitted at 2.1 bar and 78 %, the
+tire's deflection follows the correlation at the other pressures and loads,
+and its patch the footprints' lengths, measured from the figure as their
+length over their width (0.585, 0.798; 0.722, 0.895; 1.056, 1.141) times W.
+Both within 25 %: the figure's footprints include the grooves' edges, the
+correlation scatters by about 1.5 kg/mm, and the 3.1 bar stiffness is past
+its data. */
+TEST(RingTire, ItsFootprintsAndStiffnessFollowTheMeasuredTire) {
+  const double kg = 9.81, footprint = (-0.004 * 60.0 + 1.03) * 205.0; // mm
+  const double diameter = 16.0 * 25.4 + 2.0 * 0.60 * 205.0;          // mm
+  const auto rhyne = [&](double p) { // N/m at p Pa
+    return (0.00028 * p / 1000.0 * std::sqrt(footprint * diameter) + 3.45) *
+           kg * 1000.0;
+  };
+  const double pressures[3] = {310000.0, 210000.0, 110000.0};
+  const double loads[2] = {0.44 * 615.0 * kg, 0.78 * 615.0 * kg};
+  const double measured[3][2] = {
+    {0.585, 0.798}, {0.722, 0.895}, {1.056, 1.141}};
+  shift::core::force_module::tire::RingTire ring;
+  ring.unloaded_radius = 0.5e-3 * diameter;
+  ring.width = 1e-3 * footprint;
+  ring.rim_radius = 8.0 * 0.0254;
+  ring.nodes_around = 96;
+  ring.tread_mass = 5.0;
+  ring.pressure = 210000.0;
+  ring.vertical_stiffness = rhyne(ring.pressure);
+  ring.structural_stiffness = 3.45 * kg * 1000.0;
+  ring.reference_load = loads[1];
+  ring.Prepare("test", ksl_vec3(0.0, 0.0, 9.81));
+  const double scale = ring.get_scale();
+  for(int i = 0; i < 3; i++) {
+    for(int j = 0; j < 2; j++) {
+      /* the deflection that carries the load */
+      double low = 0.0, high = 0.06;
+      for(int k = 0; k < 30; k++) {
+        const double mid = 0.5 * (low + high);
+        (ring.StaticLoad(mid, pressures[i], scale) < loads[j] ? low : high) =
+          mid;
+      }
+      const double delta = 0.5 * (low + high);
+      std::vector<ksl_vec3_t> nodes;
+      ring.StaticLoad(delta, pressures[i], scale, &nodes);
+      const double expected = loads[j] / rhyne(pressures[i]);
+      EXPECT_NEAR(delta, expected, 0.25 * expected) << pressures[i];
+      const double length = measured[i][j] * ring.width;
+      EXPECT_NEAR(PatchLength(ring, nodes, delta), length, 0.25 * length)
+        << pressures[i] << " " << loads[j];
+    }
+  }
 }
 
 /* the rim moving at a steady velocity, rolling, in the air: the tread
@@ -164,6 +242,61 @@ TEST(RingTire, ATreadCarriedAlongFeelsNoForce) {
   }
   const ksl_coscrew_t load = ring.RimLoad(nullptr, hub, velocity, false);
   EXPECT_LT(std::fabs(load.lin.x) + std::fabs(load.lin.z), 1e-6);
+}
+
+/* the example's tire on the ground: the forces of an evaluation are a
+function of its time and state alone, bit for bit the same when evaluated
+again, after another state between, and smooth in the state: the change
+of the tire's load with a move of the wheel up or down linear in it */
+TEST(RingTire, TheSameEvaluationGivesTheSameForces) {
+  const std::string h5 = testing::TempDir() + "/ring_same.h5";
+  const std::string path = RingTireTest::ExampleModel(h5, 0.2);
+  shift::core::Context context;
+  context.LoadJSON(path);
+  context.Simulate();
+  const unsigned int q_count = context.get_q_count();
+  const std::vector<double> y = context.get_q();
+  const double t = context.get_force_time() + 2.5e-4;
+  const auto forces = [&](const std::vector<double>& state) {
+    std::vector<double> dy(state.size(), 0.0);
+    context.UpdateDHVA(state.data(), state.data() + q_count);
+    context.SetForces(t, state, dy);
+    std::vector<double> loads;
+    for(const ksl_coscrew_t& load : context.get_body_loads()) {
+      loads.insert(loads.end(), load.at, load.at + 6);
+    }
+    return loads;
+  };
+  /* the wheel's height, the third of its joints' coordinates (C) */
+  const auto moved = [&](double by) {
+    std::vector<double> state = y;
+    state[2] += by;
+    return state;
+  };
+  const std::vector<double> first = forces(y);
+  EXPECT_EQ(forces(y), first);
+  forces(moved(1e-4));
+  EXPECT_EQ(forces(y), first);
+  std::vector<std::vector<double>> change;
+  for(double by : {1e-7, 1e-6, 1e-5}) {
+    const std::vector<double> f = forces(moved(by));
+    std::vector<double> d(f.size());
+    for(size_t c = 0; c < f.size(); c++) {
+      d[c] = f[c] - first[c];
+    }
+    change.push_back(d);
+  }
+  for(size_t k = 1; k < change.size(); k++) {
+    double size = 0.0, off = 0.0;
+    for(size_t c = 0; c < first.size(); c++) {
+      size = std::max(size, std::fabs(change[k][c]));
+      off = std::max(off, std::fabs(change[k][c] - 10.0 * change[k - 1][c]));
+    }
+    EXPECT_GT(size, 0.0) << k;
+    EXPECT_LT(off, 0.02 * size) << k;
+  }
+  std::filesystem::remove(h5);
+  std::filesystem::remove(path);
 }
 
 /* the example rolling and settling for 0.4 s, restarted at 0.25 s from a

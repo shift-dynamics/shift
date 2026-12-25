@@ -150,20 +150,16 @@
           "wheel_body": "tire",
           "ring": {
             "unloaded_radius": 0.344,
-            "width": 0.235,
+            "width": 0.186,
             "rim_radius": 0.1905,
             "tread_mass": 6.0,
             "pressure": 220000,
-            "vertical_stiffness": 310000,
+            "vertical_stiffness": 250000,
+            "structural_stiffness": 33800,
             "reference_load": 4000,
             "contact": {
               "friction": 0.9
-            },
-            "sidewall_stiffness": [
-              1.0,
-              1.0,
-              10.0
-            ]
+            }
           }
         }
       ],

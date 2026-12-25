@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <functional>
 
 #include "ksl/SE3.h"
 #include "ksl/coscrew.h"
@@ -91,6 +93,14 @@ void shift::core::force_module::tire::RingTire::DeclareParameters() {
                    "ground at reference_pressure, to which the sidewalls are "
                    "fitted; needs reference_load",
                    false);
+  DeclareParameter("structural_stiffness", &structural_stiffness,
+                   "secant vertical stiffness (N/m) of the tire at zero "
+                   "pressure, at the deflection of vertical_stiffness: with "
+                   "it, sidewall_stiffness is fitted to it and "
+                   "sidewall_pressure_stiffness, their ratios (default [1, 1, "
+                   "1]), to vertical_stiffness (default 0: the pressure part "
+                   "as given)",
+                   false);
   DeclareParameter("reference_load", &reference_load,
                    "the load (N) of vertical_stiffness", false);
   DeclareParameter("reference_pressure", &reference_pressure,
@@ -157,6 +167,10 @@ void shift::core::force_module::tire::RingTire::Prepare(
     throw shift::core::Exception(
       prefix + "needs sidewall_stiffness or vertical_stiffness");
   }
+  if(structural_stiffness > 0.0 && !(vertical_stiffness > 0.0)) {
+    throw shift::core::Exception(prefix +
+                                 "structural_stiffness needs vertical_stiffness");
+  }
   if(vertical_stiffness > 0.0 && !(reference_load > 0.0)) {
     throw shift::core::Exception(prefix +
                                  "vertical_stiffness needs reference_load");
@@ -184,6 +198,7 @@ void shift::core::force_module::tire::RingTire::Prepare(
   }
   Tables();
   scale_ = 1.0;
+  scale_pressure_ = 1.0;
   if(vertical_stiffness > 0.0) {
     const double p = reference_pressure >= 0.0 ? reference_pressure : pressure;
     const double delta = reference_load / vertical_stiffness;
@@ -191,52 +206,77 @@ void shift::core::force_module::tire::RingTire::Prepare(
       throw shift::core::Exception(
         prefix + "reference_load / vertical_stiffness is past the rim");
     }
-    /* the scale of the sidewalls that carries reference_load at delta:
-    the load rises with the scale; bisection on its logarithm, from
-    sidewalls far softer than any tire's to far stiffer (N/m per m) */
-    double low = 1e2, high = 1e9;
-    double f_low = StaticLoad(delta, p, low) - reference_load;
-    if(f_low > 0.0) {
-      throw shift::core::Exception(
-        prefix + "the tread and pressure alone carry more than "
-                 "reference_load at its deflection: raise vertical_stiffness "
-                 "or lower tread_stiffness");
-    }
-    double f_high = StaticLoad(delta, p, high) - reference_load;
-    if(f_high < 0.0) {
-      throw shift::core::Exception(prefix +
-                                   "vertical_stiffness is out of reach");
-    }
-    /* regula falsi (Illinois) on the logarithm of the scale */
-    double a = std::log(low), b = std::log(high), fa = f_low, fb = f_high;
-    double scale = std::sqrt(low * high);
-    int side = 0;
-    for(int k = 0; k < 60; k++) {
-      const double c = (a * fb - b * fa) / (fb - fa);
-      scale = std::exp(c);
-      const double fc = StaticLoad(delta, p, scale) - reference_load;
-      if(std::fabs(fc) < 1e-4 * reference_load) {
-        break;
+    scale_pressure_ = 1.0;
+    if(structural_stiffness > 0.0) {
+      if(!(structural_stiffness < vertical_stiffness)) {
+        throw shift::core::Exception(
+          prefix + "structural_stiffness must be below vertical_stiffness");
       }
-      if(fc * fb > 0.0) {
-        b = c;
-        fb = fc;
-        if(side == -1) {
-          fa *= 0.5;
-        }
-        side = -1;
-      } else {
-        a = c;
-        fa = fc;
-        if(side == 1) {
-          fb *= 0.5;
-        }
-        side = 1;
-      }
+      /* the structure alone at zero pressure, then the pressure's part */
+      scale_pressure_ = 0.0;
+      scale_ = FitScale(prefix, structural_stiffness * delta, [&](double s) {
+        return StaticLoad(delta, 0.0, s);
+      });
+      scale_pressure_ = FitScale(prefix, reference_load, [&](double s) {
+        scale_pressure_ = s;
+        return StaticLoad(delta, p, scale_);
+      });
+    } else {
+      scale_ = FitScale(prefix, reference_load, [&](double s) {
+        return StaticLoad(delta, p, s);
+      });
     }
-    scale_ = scale;
   }
   started_ = false;
+}
+
+/* the scale of a part of the sidewalls with which load_of carries load:
+the load rises with the scale; regula falsi (Illinois) on its logarithm,
+from sidewalls far softer than any tire's to far stiffer (N/m per m, or
+per m per Pa) */
+double shift::core::force_module::tire::RingTire::FitScale(
+  const std::string& prefix, double load,
+  const std::function<double(double)>& load_of) {
+  double low = 1e-6, high = 1e9;
+  double fa = load_of(low) - load;
+  if(fa > 0.0) {
+    throw shift::core::Exception(
+      prefix + "the tread alone carries more than the load fitted at its "
+               "deflection: raise vertical_stiffness or structural_stiffness, "
+               "or lower tread_stiffness");
+  }
+  double fb = load_of(high) - load;
+  if(fb < 0.0) {
+    throw shift::core::Exception(prefix +
+                                 "vertical_stiffness is out of reach");
+  }
+  double a = std::log(low), b = std::log(high);
+  double scale = std::sqrt(low * high);
+  int side = 0;
+  for(int k = 0; k < 80; k++) {
+    const double c = (a * fb - b * fa) / (fb - fa);
+    scale = std::exp(c);
+    const double fc = load_of(scale) - load;
+    if(std::fabs(fc) < 1e-4 * load) {
+      break;
+    }
+    if(fc * fb > 0.0) {
+      b = c;
+      fb = fc;
+      if(side == -1) {
+        fa *= 0.5;
+      }
+      side = -1;
+    } else {
+      a = c;
+      fa = fc;
+      if(side == 1) {
+        fb *= 0.5;
+      }
+      side = 1;
+    }
+  }
+  return scale;
 }
 
 void shift::core::force_module::tire::RingTire::SidewallStiffness(
@@ -247,7 +287,13 @@ void shift::core::force_module::tire::RingTire::SidewallStiffness(
                        sidewall_stiffness[1] > 0.0 ||
                        sidewall_stiffness[2] > 0.0;
     const double structural = given ? sidewall_stiffness[size_t(a)] : 1.0;
-    const double by_pressure = sidewall_pressure_stiffness[size_t(a)];
+    const bool ratios = structural_stiffness > 0.0 &&
+                        !(sidewall_pressure_stiffness[0] > 0.0 ||
+                          sidewall_pressure_stiffness[1] > 0.0 ||
+                          sidewall_pressure_stiffness[2] > 0.0);
+    const double by_pressure =
+      scale_pressure_ *
+      (ratios ? 1.0 : sidewall_pressure_stiffness[size_t(a)]);
     /* per node: its length of the circumference, shared across */
     k[a] = (scale * structural + by_pressure * p) * length /
            double(nodes_across);
@@ -757,6 +803,8 @@ void shift::core::force_module::tire::RingTire::Integrate(
   trial.x = x_;
   trial.v = v_;
   trial.time = t;
+  trial.hub = hub;
+  trial.velocity = velocity;
   trial.ground = ksl_vec3(0.0, 0.0, 0.0);
   trial.moment = ksl_vec3(0.0, 0.0, 0.0);
   trial.touching = 0;
@@ -814,6 +862,14 @@ void shift::core::force_module::tire::RingTire::Integrate(
   }
 }
 
+bool shift::core::force_module::tire::RingTire::SameTrial(
+  const Trial& trial, double t, const ksl_SE3_t& hub,
+  const ksl_screw_t& velocity) {
+  return trial.time == t &&
+         std::memcmp(&trial.hub, &hub, sizeof(ksl_SE3_t)) == 0 &&
+         std::memcmp(&trial.velocity, &velocity, sizeof(ksl_screw_t)) == 0;
+}
+
 void shift::core::force_module::tire::RingTire::Advance(
   shift::core::Context* context, double t, const ksl_SE3_t& hub,
   const ksl_screw_t& velocity) {
@@ -825,8 +881,8 @@ void shift::core::force_module::tire::RingTire::Advance(
   if(!(t > time_)) {
     return;
   }
-  /* the last evaluation's, that of the accepted state */
-  if(!(trial_.time == t)) {
+  /* the last evaluation's if it was that of the accepted state */
+  if(!SameTrial(trial_, t, hub, velocity)) {
     Integrate(context, t, hub, velocity, trial_);
   }
   x_.swap(trial_.x);
@@ -852,15 +908,20 @@ void shift::core::force_module::tire::RingTire::Advance(
 
 double shift::core::force_module::tire::RingTire::StaticLoad(
   double delta, double p, double scale, std::vector<ksl_vec3_t>* nodes) {
-  /* the hub at the origin, upright, the ground the plane z = R0 - delta:
-  the nodes relaxed to rest under the ground's push (no gravity, no
-  friction, the tread heavily damped), the load the ground's force */
+  /* the hub at the origin, upright, the ground the plane z = R0 - delta,
+the tread pressed on it as in the run (RingContact, without its damping
+and friction): the nodes relaxed to rest (no gravity, the tread heavily
+damped), the load the ground's force */
   const double saved_scale = scale_;
   const bool saved_gas = gas_law;
   const double saved_pressure = pressure;
+  const double saved_friction = contact.friction;
+  const double saved_damping = contact.damping;
   scale_ = scale;
   gas_law = false;
   pressure = p;
+  contact.friction = 0.0;
+  contact.damping = 0.0;
   const ksl_SE3_t hub = ksl_SE3_identity();
   const ksl_screw_t still = ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
   const int count = get_node_count();
@@ -870,34 +931,31 @@ double shift::core::force_module::tire::RingTire::StaticLoad(
     x[size_t(k)] = RestPoint(hub, k);
     v[size_t(k)] = ksl_vec3(0.0, 0.0, 0.0);
   }
-  const double plane = unloaded_radius - delta;
+  std::vector<Ground> ground(static_cast<size_t>(count));
+  for(Ground& under : ground) {
+    under.found = true;
+    under.surface = ksl_vec3(0.0, 0.0, unloaded_radius - delta);
+  }
   std::vector<ksl_vec3_t> f;
   std::vector<double> stiffness, damping;
-  double load = 0.0;
+  ksl_vec3_t total, moment;
+  int touching = 0;
   /* dynamic relaxation with kinetic damping (Barnes, Form finding and
   analysis of tension structures by dynamic relaxation, International
   Journal of Space Structures 14(2), 1999): a unit step, each node of the
   mass of its stiffness bound so that the step is stable, the velocities
-  dropped at each peak of the kinetic energy; the nodes on the plane slide on
-  it, the ground taking what pushes them through */
+  dropped at each peak of the kinetic energy */
   double energy = 0.0;
   for(int iteration = 0; iteration < 200000; iteration++) {
-    NodeForces(hub, still, p, x, v, false, nullptr, f, stiffness, damping,
-               nullptr, nullptr, nullptr);
+    total = ksl_vec3(0.0, 0.0, 0.0);
+    moment = total;
+    NodeForces(hub, still, p, x, v, false, &ground, f, stiffness, damping,
+               &total, &moment, &touching);
     double residual = 0.0, kinetic = 0.0;
     for(int k = 0; k < count; k++) {
-      ksl_vec3_t& force = f[size_t(k)];
-      ksl_vec3_t& point = x[size_t(k)];
-      const bool held = point.z >= plane && force.z > 0.0;
-      if(held) {
-        force.z = 0.0;
-      }
       const double mass = stiffness[size_t(k)];
-      residual = std::max(residual, ksl_vec3_l2norm(&force) / mass);
-      ksl_axpy_vv(1.0 / mass, &force, &v[size_t(k)]);
-      if(held && v[size_t(k)].z > 0.0) {
-        v[size_t(k)].z = 0.0;
-      }
+      residual = std::max(residual, ksl_vec3_l2norm(&f[size_t(k)]) / mass);
+      ksl_axpy_vv(1.0 / mass, &f[size_t(k)], &v[size_t(k)]);
       kinetic += mass * ksl_dot_vv(&v[size_t(k)], &v[size_t(k)]);
     }
     if(kinetic < energy) {
@@ -910,31 +968,26 @@ double shift::core::force_module::tire::RingTire::StaticLoad(
     }
     energy = kinetic;
     for(int k = 0; k < count; k++) {
-      ksl_vec3_t& point = x[size_t(k)];
-      ksl_axpy_vv(1.0, &v[size_t(k)], &point);
-      if(point.z > plane) {
-        point.z = plane;
-        v[size_t(k)].z = 0.0;
-      }
+      ksl_axpy_vv(1.0, &v[size_t(k)], &x[size_t(k)]);
     }
     if(residual < 1e-9 * unloaded_radius && iteration > 10) {
       break;
     }
   }
-  /* the load: the push of the nodes on the plane */
-  NodeForces(hub, still, p, x, v, false, nullptr, f, stiffness, damping,
-             nullptr, nullptr, nullptr);
-  for(int k = 0; k < count; k++) {
-    if(x[size_t(k)].z >= plane - 1e-12) {
-      load += std::max(0.0, f[size_t(k)].z);
-    }
-  }
+  /* the load: the ground's push on the tread */
+  total = ksl_vec3(0.0, 0.0, 0.0);
+  moment = total;
+  NodeForces(hub, still, p, x, v, false, &ground, f, stiffness, damping,
+             &total, &moment, &touching);
+  const double load = -total.z;
   if(nodes) {
     *nodes = x;
   }
   scale_ = saved_scale;
   gas_law = saved_gas;
   pressure = saved_pressure;
+  contact.friction = saved_friction;
+  contact.damping = saved_damping;
   return load;
 }
 

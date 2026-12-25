@@ -1,6 +1,7 @@
 #ifndef SHIFT_FORCEMODULE_TIRE_RING_H_
 #define SHIFT_FORCEMODULE_TIRE_RING_H_
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -95,15 +96,27 @@ reaches it (at zero pressure).
 
 The sidewalls are given by sidewall_stiffness, or by vertical_stiffness: the
 secant stiffness \f$F_z / \delta\f$ at reference_load on flat ground at
-reference_pressure, to which sidewall_stiffness (default [1, 1, 1]) is
-scaled (Fit).
+reference_pressure (the tread pressed on it as in the run), to which
+sidewall_stiffness (default [1, 1, 1]) is scaled. With structural_stiffness,
+the tire's stiffness at zero pressure at the same deflection,
+sidewall_stiffness is scaled to it and then sidewall_pressure_stiffness
+(default [1, 1, 1]) to vertical_stiffness: the structure of a car tire
+carries a small part of its load, 3.45 kg/mm of Rhyne's correlation of the
+vertical stiffness \f$K_z = 0.00028 P \sqrt{W D} + 3.45\f$ (kg/mm, P in kPa,
+the footprint's width W and the outside diameter D in mm; Gent and Walter,
+eds., The Pneumatic Tire, NHTSA DOT HS 810 561, 2006, chapter 5), the
+sidewalls' tension the rest. Fitted to the structure alone, the
+sidewalls are too stiff where the tread meets the ground and the patch is
+short; fitted with both parts, the patch follows the measured footprints
+(test RingTire.ItsFootprintsAndStiffnessFollowTheMeasuredTire).
 
 \code
 {"type": "tire", "name": "front_left", "tire_type": "ring",
  "wheel_body": "front_left_wheel",
- "ring": {"unloaded_radius": 0.344, "width": 0.235, "rim_radius": 0.19,
+ "ring": {"unloaded_radius": 0.344, "width": 0.186, "rim_radius": 0.19,
           "tread_mass": 6.0, "pressure": 220000,
-          "vertical_stiffness": 250000, "reference_load": 4000,
+          "vertical_stiffness": 250000, "structural_stiffness": 33800,
+          "reference_load": 4000,
           "contact": {"friction": 0.9}}}
 \endcode
 */
@@ -133,6 +146,7 @@ public:
   double tread_stiffness = 2e6;  //!< N per m of width (EA)
   double bending_stiffness = 20.0; //!< N m per m of width (EI)
   double vertical_stiffness = 0.0; //!< N/m: fit the sidewalls to it
+  double structural_stiffness = 0.0; //!< N/m: at zero pressure, fitted
   double reference_load = 0.0;     //!< N, with vertical_stiffness
   double reference_pressure = -1.0; //!< Pa; default pressure
   bool gas_law = false;
@@ -200,6 +214,9 @@ public:
                     std::vector<ksl_vec3_t>* nodes = nullptr);
   /*! \brief the factor on sidewall_stiffness, of the fit to
    * vertical_stiffness (1 without) */
+  double get_pressure_scale() const {
+    return scale_pressure_;
+  }
   double get_scale() const {
     return scale_;
   }
@@ -212,6 +229,8 @@ protected:
 private:
   /* the sidewalls' stiffness at the pressure p, per node (N/m), radial,
   lateral and tangential, and their damping */
+  double FitScale(const std::string& prefix, double load,
+                  const std::function<double(double)>& load_of);
   void SidewallStiffness(double p, double scale, double k[3], double c[3]) const;
   /* the ground under a node over a step: the terrain's tangent plane
   where the node was at the step's start, or the soil of a deformable
@@ -244,8 +263,13 @@ private:
   void Tables();
   /* the nodes advanced from the accepted step to the time t, the rim going
   to hub at velocity */
+  /* the nodes advanced from the accepted step to time, the rim at hub
+  moving at velocity there: a function of those and the accepted state
+  alone, so that the same evaluation gives the same forces bit for bit */
   struct Trial {
     double time = -1.0;
+    ksl_SE3_t hub;
+    ksl_screw_t velocity;
     std::vector<ksl_vec3_t> x, v;
     ksl_vec3_t ground = {{0.0, 0.0, 0.0}};
     ksl_vec3_t moment = {{0.0, 0.0, 0.0}};
@@ -254,6 +278,9 @@ private:
   };
   void Integrate(shift::core::Context* context, double t, const ksl_SE3_t& hub,
                  const ksl_screw_t& velocity, Trial& trial);
+  /* the trial is that of time t, hub and velocity, bit for bit */
+  static bool SameTrial(const Trial& trial, double t, const ksl_SE3_t& hub,
+                        const ksl_screw_t& velocity);
   Trial trial_;
   /* the gauge pressure of the nodes x of the rim at hub */
   double Pressure(const ksl_SE3_t& hub, const std::vector<ksl_vec3_t>& x) const;
@@ -263,6 +290,7 @@ private:
   void UpdateDisplacements(const ksl_SE3_t& hub);
 
   double scale_ = 1.0; /* of sidewall_stiffness, Fit's */
+  double scale_pressure_ = 1.0; /* of sidewall_pressure_stiffness */
   /* the radial and tangential directions around, the rest points and
   their second differences along the tread, in the wheel's coordinates */
   std::vector<ksl_vec3_t> radial_, tangential_, rest_, bend_;
