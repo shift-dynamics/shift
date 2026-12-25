@@ -41,6 +41,7 @@ public:
   double friction = 0.9;    //!< Coulomb friction coefficient
   double slip_speed = 0.05; //!< m/s: tanh regularization of the friction
   double rim_stiffness = 1e7; //!< N/m: of the rim on the ground
+  double tread_rim_stiffness = 1e7; //!< N/m: of each tread node on the rim
 
 protected:
   virtual void DeclareParameters() override;
@@ -83,13 +84,21 @@ tread_mass / (nodes_around nodes_across) and feels:
   sinkage left in the soil;
 - gravity.
 
-The tread follows the rim in whole substeps of substep (by default the
-step at which the stiffest node's \f$h^2 k\f$ is 4 % of its mass, so that
-the tread's slowest modes keep their frequencies within 2 %) and one of
-what is left, so that its advance is continuous in time: at each
-evaluation of the forces the nodes advance from the last accepted step to
-the time evaluated, the rim's pose interpolated to its own (screw linear
-interpolation), each node implicitly in its own stiffness and damping, and
+The tread follows the rim in whole substeps of substep and one of what is
+left, so that its advance is continuous in time: at each evaluation of the
+forces the nodes advance from the last accepted step to the time
+evaluated, the rim's pose interpolated to its own (screw linear
+interpolation), in backward Euler steps linearized about the nodes'
+predicted places: the sidewalls and the tread's springs around it (in the
+wheel's plane and along the axle) and across it (along the axle) implicitly
+and exactly, a cyclic block tridiagonal system around the wheel, the rest
+(bending, the ground, what is left of the springs) in a bound of each
+node's stiffness, so that the steps are stable however stiff the tread. By
+default the substep is the longest at which those bounds (at rest and on
+flat ground) are 4 % of a node's mass and the steps' numerical damping
+stays under 0.02 of critical up to 100 Hz: the tread's slow modes keep
+their frequencies within 2 %. The tread's nodes stay outside the rim's
+cylinder (contact.tread_rim_stiffness), as the tire is drawn; and
 the rim feels the sidewalls' forces of the nodes so advanced (RimLoad); the
 advance of the last evaluation of an accepted step, that of the accepted
 state, is kept (Advance), so that a rejected step leaves no trace. With the
@@ -234,6 +243,14 @@ public:
     return scale_;
   }
 
+  /*! \brief solve the symmetric positive definite cyclic block tridiagonal system of n blocks of b x b: a,
+  the diagonal blocks (row major, overwritten), next, block i's coupling to
+  block i + 1 (mod n; i + 1's to i its transpose); r, the right side,
+  overwritten with the solution; work, scratch */
+  static void SolveCyclic(int n, int b, std::vector<double>& a,
+                          const std::vector<double>& next,
+                          std::vector<double>& r, std::vector<double>& work);
+
   void Checkpoint(shift::core::checkpoint::Archive& archive);
 
 protected:
@@ -259,20 +276,52 @@ private:
     double plastic = 0.0;
   };
   /* the ground under each node of x */
+  /* SolveCyclic of blocks of B (0: of size) */
+  template <int B>
+  static void SolveCyclicOf(int n, int size, std::vector<double>& a,
+                            const std::vector<double>& next,
+                            std::vector<double>& r, std::vector<double>& work);
   void FindGround(shift::core::Context* context,
                   const std::vector<ksl_vec3_t>& x,
                   std::vector<Ground>& ground) const;
+  /* the stiffness and damping a substep takes implicitly: in the wheel's
+  plane, 2 x 2 in the hub's v0 and v2 (row major), of each node and between
+  each node and the next around it; along the axle (the hub's v1), of each
+  node, to the next around it and to the next across; and, for the rest, a
+  bound of each node's stiffness and its damping, taken in every direction
+  */
+  struct Implicit {
+    std::vector<double> plane, plane_next, plane_damping;
+    std::vector<double> axis, axis_next, axis_across, axis_damping;
+    std::vector<double> bound, damping;
+    /* the contacts' (the ground's, the rim's on the tread), taken where
+    the substep's end would take the nodes: the rim's in the plane, the
+    rest's bound */
+    std::vector<double> plane_contact, contact;
+    void Reset(size_t count);
+  };
   /* the forces on the nodes x moving at v (fixed frame) of the rim at hub
   moving at velocity, at the pressure p, gravity with it; with ground, the
   contacts with it, their total force and moment about the hub added to the
-  sums; the diagonal stiffness and damping of each node */
+  sums; a bound of the stiffness of each node and its damping; with
+  implicit, the stiffness and damping the substeps take implicitly; the
+  contacts at the nodes ahead (if given) instead of x */
   void NodeForces(const ksl_SE3_t& hub, const ksl_screw_t& velocity,
                   double p, const std::vector<ksl_vec3_t>& x,
                   const std::vector<ksl_vec3_t>& v, bool gravity,
                   const std::vector<Ground>* ground,
                   std::vector<ksl_vec3_t>& f, std::vector<double>& stiffness,
                   std::vector<double>& damping, ksl_vec3_t* total,
-                  ksl_vec3_t* moment, int* touching) const;
+                  ksl_vec3_t* moment, int* touching,
+                  Implicit* implicit = nullptr,
+                  const std::vector<ksl_vec3_t>* ahead = nullptr) const;
+  /* the push of the rim's cylinder on a tread node at point of the rim at
+  hub, outward, zero outside it; its stiffness along u (the direction out
+  from the axle) and the size of its turn with the node around (force / r)
+  */
+  bool TreadOnRim(const ksl_SE3_t& hub, const ksl_vec3_t& point,
+                  ksl_vec3_t& force, ksl_vec3_t& u, double& turn) const;
+
   void Tables();
   /* the nodes advanced from the accepted step to the time t, the rim going
   to hub at velocity */
@@ -295,6 +344,16 @@ private:
   static bool SameTrial(const Trial& trial, double t, const ksl_SE3_t& hub,
                         const ksl_screw_t& velocity);
   Trial trial_;
+  /* the theta of the substeps' theta method: 1, backward Euler. Nearer
+  1/2 the slow modes keep more of their energy, but a flat tire rolled
+  over a step with the ground's friction grew without bound (0.2 bar and
+  less, at theta 0.52 to 0.9, substeps of 3e-5 to 1e-4 s), where backward
+  Euler's damping of the fast modes keeps it */
+  static constexpr double kTheta = 1.0;
+  Implicit implicit_;
+  std::vector<ksl_vec3_t> ahead_;
+  std::vector<double> plane_a_, plane_next_, plane_r_, axis_a_, axis_next_,
+    axis_r_, work_;
   /* the gauge pressure of the nodes x of the rim at hub */
   double Pressure(const ksl_SE3_t& hub, const std::vector<ksl_vec3_t>& x) const;
   /* the rest point of node k at hub, and its velocity */

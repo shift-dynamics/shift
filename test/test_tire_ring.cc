@@ -473,7 +473,7 @@ pluck, even at substeps far longer than the stable explicit step of the
 tread's stiffness (1e-4 s); with the default substep each shape keeps the
 frequency of a run at a quarter of it within 2 %, the n = 1 shape (the
 tread on its sidewalls, the rim's own motion) decays at the sidewalls'
-damping_ratio, and the n = 1 to 4 shapes at 2.1 bar are near those
+damping_ratio (and the substeps' own damping, omega h / 2), and the n = 1 to 4 shapes at 2.1 bar are near those
 measured of a 225/55R17 tire (Simon, Ripamonti, Corradi, La Paglia and Baro,
 "A theoretical model for investigating the structural dynamics of a
 rolling tyre", ASME J. Comput. Nonlinear Dynam., manuscript CND-21-1323,
@@ -512,6 +512,76 @@ TEST(RingTire, APluckedTreadDecaysAtItsFrequency) {
     auto ring = make(210000.0);
     RingTireTest::Pluck(ring, n, 0.002, 0.08, f, z, most);
     EXPECT_NEAR(f, measured[n - 1], 0.15 * measured[n - 1]) << "n = " << n;
+  }
+}
+
+/* a flat tire (0 bar) pressed on flat ground 1 cm past its rim: the rim's
+cylinder holds the tread outside it, as it is drawn, within the tread's
+squeeze between the ground and the rim; without it the tread goes inside */
+TEST(RingTire, TheTreadStaysOutsideTheRim) {
+  const auto inside = [](double stiffness) {
+    shift::core::force_module::tire::RingTire ring;
+    RingTireTest::Configure(ring);
+    ring.rim_radius = 0.233;
+    ring.reference_pressure = 220000.0;
+    ring.pressure = 0.0;
+    ring.contact.tread_rim_stiffness = stiffness;
+    ring.Prepare("test", ksl_vec3(0.0, 0.0, 9.81));
+    std::vector<ksl_vec3_t> nodes;
+    ring.StaticLoad(ring.unloaded_radius - ring.rim_radius + 0.01, 0.0,
+                    ring.get_scale(), &nodes);
+    double closest = 1e9;
+    for(const ksl_vec3_t& x : nodes) {
+      closest = std::min(closest, std::hypot(x.x, x.z));
+    }
+    return ring.rim_radius - closest;
+  };
+  EXPECT_LT(inside(1e7), 0.0015);
+  EXPECT_GT(inside(0.0), 0.005);
+}
+
+/* the cyclic block tridiagonal solve of the substeps: a diagonally
+dominant system of 3 x 3 and 2 x 2 blocks, its residual at rounding */
+TEST(RingTire, TheCyclicBlockSolveSolves) {
+  for(int b : {2, 3}) {
+    const int n = 7;
+    std::vector<double> a(size_t(n * b * b)), next(size_t(n * b * b)),
+      r(size_t(n * b)), work;
+    unsigned seed = 12345;
+    const auto random = [&]() {
+      seed = seed * 1103515245u + 12345u;
+      return double((seed >> 8) & 0xffff) / 65535.0 - 0.5;
+    };
+    for(int i = 0; i < n; i++) {
+      for(int k = 0; k < b; k++) {
+        for(int q = 0; q <= k; q++) {
+          const double v = random() + (k == q ? 8.0 : 0.0);
+          a[size_t(i * b * b + k * b + q)] = v;
+          a[size_t(i * b * b + q * b + k)] = v;
+        }
+        for(int q = 0; q < b; q++) {
+          next[size_t(i * b * b + k * b + q)] = random();
+        }
+        r[size_t(i * b + k)] = random();
+      }
+    }
+    const std::vector<double> a0 = a, r0 = r;
+    shift::core::force_module::tire::RingTire::SolveCyclic(n, b, a, next, r,
+                                                           work);
+    for(int i = 0; i < n; i++) {
+      const int up = (i + 1) % n, down = (i + n - 1) % n;
+      for(int k = 0; k < b; k++) {
+        double sum = 0.0;
+        for(int q = 0; q < b; q++) {
+          sum += a0[size_t(i * b * b + k * b + q)] * r[size_t(i * b + q)] +
+                 next[size_t(i * b * b + k * b + q)] * r[size_t(up * b + q)] +
+                 next[size_t(down * b * b + q * b + k)] *
+                   r[size_t(down * b + q)];
+        }
+        EXPECT_NEAR(sum, r0[size_t(i * b + k)], 1e-12)
+          << "b " << b << " block " << i << " row " << k;
+      }
+    }
   }
 }
 
