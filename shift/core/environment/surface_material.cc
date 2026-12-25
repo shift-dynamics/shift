@@ -93,8 +93,32 @@ void shift::core::environment::SurfaceMaterial::DeclareParameters() {
                    "water content of the ground by mass, kg of water per kg "
                    "of dry soil (gravimetric, 0 to 1): above what its clay "
                    "holds it binds the fine dust, which the air no longer "
-                   "lifts, and wets the treads that roll over it; defaults "
-                   "to 0, dry",
+                   "lifts, wets the treads that roll over it and darkens "
+                   "the ground as the viewer draws it, over the share of "
+                   "its pores the water beyond fills; defaults to 0, dry",
+                   false);
+  DeclareParameter("hex_tiling", &hex_tiling_,
+                   "draw the textures hex-tiled, each hexagon of tiles turned "
+                   "and shifted at random and blended preserving the "
+                   "texture's contrast (Mikkelsen 2022, after Heitz and "
+                   "Neyret 2018), so that no grid of repeats shows; defaults "
+                   "to false",
+                   false);
+  DeclareParameter("variation", &variation_,
+                   "the brightness, hue and fines varied over the ground "
+                   "(see environment::GroundVariation); optional",
+                   false);
+  DeclareParameter("stones_layer", &stones_layer_,
+                   "loose stones drawn over the texture (see "
+                   "environment::GroundStones); optional",
+                   false);
+  DeclareParameter("marks", &marks_,
+                   "the marks the tires leave (see environment::GroundMarks); "
+                   "optional",
+                   false);
+  DeclareParameter("thrown_stones", &thrown_stones_,
+                   "the stones the tires throw (see "
+                   "environment::ThrownStones); optional",
                    false);
 }
 
@@ -127,6 +151,10 @@ void shift::core::environment::SurfaceMaterial::Check() const {
     throw shift::core::Exception(prefix + "loose_depth must not be "
                                  "negative");
   }
+  variation_.Check("surface material " + name_);
+  stones_layer_.Check("surface material " + name_);
+  marks_.Check("surface material " + name_);
+  thrown_stones_.Check("surface material " + name_);
   if(!(color_.x >= 0.0 && color_.y >= 0.0 && color_.z >= 0.0)) {
     throw shift::core::Exception(prefix + "color must not be negative");
   }

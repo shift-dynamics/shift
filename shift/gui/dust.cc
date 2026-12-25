@@ -109,6 +109,7 @@ void Dust::Clear(float gravity) {
   gravity_ = gravity;
   mass_ = 0.0;
   seed_ = 1;
+  stones_.Clear(gravity);
   count_ = 0;
   thrown_count_ = 0;
 }
@@ -119,11 +120,7 @@ float Dust::Random() {
 }
 
 float Dust::SettlingSpeed(float d, float gravity) {
-  const float excess = kParticleDensity / 1.2f - 1.f; /* over air's density */
-  const float viscosity = 1.5e-5f;                    /* kinematic, m^2/s */
-  const float g = excess * gravity;
-  return g * d * d /
-         (18.f * viscosity + std::sqrt(0.75f * g * d * d * d));
+  return Debris::SettlingSpeed(d, gravity);
 }
 
 /* the area particles of diameter d hide per mass: twice their cross section,
@@ -427,8 +424,19 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
     within a few metres */
     const float path = kParcelSpacing * (speed + slip) /
                        std::max(speed + 0.3f * slip, 1e-3f);
-    const float grit_mass = path * ground.width * ground.ground.loose *
-                            ground.ground.density * dryness;
+    float grit_mass = path * ground.width * ground.ground.loose *
+                      ground.ground.density * dryness;
+    /* the stones of it, drawn one by one, from the smallest to the largest;
+    the grit those finer */
+    const DebrisSizes& sizes = ground.ground.thrown_stones;
+    if(sizes.median > 0.f && grit_mass > 0.f) {
+      const float stones =
+        grit_mass * Debris::Share(sizes, sizes.smallest, sizes.largest);
+      stones_.Throw(fine.time, ground.contact ? position : ground.position,
+                    ground.normal, ground.axle, ground.width, velocity, tread,
+                    release, kGritRelease, stones, sizes);
+      grit_mass *= Debris::Share(sizes, 0.f, sizes.smallest);
+    }
     if(grit_mass > 0.f) {
       Emission grit = fine;
       grit.color = DustGround::Albedo(ground.ground.reflectance, 1.f);

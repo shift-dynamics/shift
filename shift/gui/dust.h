@@ -7,6 +7,7 @@
 
 #include "ksl/SE3.h"
 #include "ksl/vec3.h"
+#include "shift/gui/debris.h"
 
 namespace shift {
 namespace gui {
@@ -44,6 +45,13 @@ struct DustGround {
   /*! m, the median diameter of the erodible particles, of the threshold of
    * Shao and Lu (Dust::ThresholdFriction) */
   float diameter = 150e-6f;
+  /*! the darkening of the tires' marks on it (the surface material's
+   * marks, core::environment::GroundMarks), 0: none (TireMarks) */
+  float marks = 0.f;
+  /*! the sizes of the stones its tires throw (the surface material's
+   * thrown_stones), drawn one by one (Debris); median 0: none, all of the
+   * loose layer thrown drawn as grit */
+  DebrisSizes thrown_stones;
   /*! \brief percent of water by mass the clay holds, adsorbed, before
    * capillary bridges bind the particles: w' = 0.0014 c^2 + 0.17 c of the
    * clay c (percent; Fecan, Marticorena and Bergametti, 1999) */
@@ -348,6 +356,14 @@ public:
     return emissions_.empty();
   }
 
+  /*! \brief the stones thrown (DustGround::thrown_stones) */
+  const Debris& get_stones() const {
+    return stones_;
+  }
+  Debris& get_stones() {
+    return stones_;
+  }
+
   /*! \brief kg of dust (the particles the air carries) raised so far */
   double get_mass() const {
     return mass_;
@@ -485,6 +501,7 @@ private:
   float gravity_ = 9.81f;
   double mass_ = 0.0;
   uint32_t seed_ = 1;
+  Debris stones_;
   uint32_t count_ = 0;
   uint32_t thrown_count_ = 0;
 };

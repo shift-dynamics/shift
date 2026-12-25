@@ -1493,6 +1493,65 @@ raises no dust and makes no sound of stones.
      - times the mean of the material's texture, or without one of the
        terrain's, the reflectance of the ground, which colors its dust
 
+The look of a long gravel road needs more than one tiled texture. Five
+keys of a surface material change only how the viewer and the ray tracer
+draw it; the dynamics do not read them. ``hex_tiling`` draws its textures
+hex-tiled, each hexagon of tiles turned and moved at random and blended so
+that the texture keeps its contrast :cite:`heitz2018,mikkelsen2022`: no grid
+of repeats shows. ``variation`` varies its brightness and hue over patches
+``scale`` across (four octaves of value noise) and lays patches of lighter,
+smoother dry fines ``fines_scale`` across over a share ``fines`` of it.
+``stones_layer`` draws loose stones over the texture, at most one in each
+cell of a jittered grid :cite:`worley1996` of the median ``size`` and of two
+and a half times it, each an ellipse of random size, turn and shade raised
+as a low dome of height ``relief``. ``marks`` darkens the ground where the
+tires have rolled by up to ``darkening`` and smooths its stones away by up
+to ``smoothing``, the more the load and slip of the tire, from the tires'
+path in the results: the marks shown are those laid by the time shown, also
+after a seek. ``thrown_stones`` draws stones the tires throw, of diameters
+from ``smallest`` to ``largest`` whose shares by mass follow the
+distribution of Rosin and Rammler :cite:`rosin1933`, of median ``median`` and
+exponent ``spread``: they fly with drag, bounce with the ``restitution``,
+lie on the ground a few seconds and sink into it. Their mass is the share of
+the loose layer between those sizes; the finer rest is the dust's grit.
+
+A material wetter than its clay holds (``moisture`` beyond :math:`w'`)
+shows darker: the share of its pores filled by the water beyond :math:`w'`
+is wet, and a wet surface of albedo :math:`a_d` dry has the albedo
+
+.. math::
+
+   a_w = 1 - \frac{(1 - R)(1 - a_d)}{1 - p\, a_d}
+
+of the light the ground reflects back up through the water, a share
+:math:`p = 0.475` of it reflected back down at the water's surface for a
+Lambertian ground under water and absorbed again, :math:`R = 0.02` the
+water's reflectance at normal incidence :cite:`angstrom1925,lekner1988`.
+
+.. code-block:: javascript
+
+   {"name": "gravel", "texture_filename": "./textures/rocky_trail_diff.jpg",
+    "texture_scale": 2.0, "hex_tiling": true,
+    "variation": {"scale": 40.0, "brightness": 0.15, "hue": 0.06,
+                  "fines": 0.3, "fines_scale": 5.0},
+    "stones_layer": {"coverage": 0.35, "size": 0.025, "relief": 0.006,
+                     "shade": 0.35},
+    "marks": {"darkening": 0.25, "smoothing": 0.6},
+    "thrown_stones": {"median": 0.008, "spread": 1.5, "smallest": 0.003,
+                      "largest": 0.03, "restitution": 0.3}}
+
+.. shift-parameters:: shift/core/environment/ground_look.cc
+   :function: GroundVariation::DeclareParameters
+
+.. shift-parameters:: shift/core/environment/ground_look.cc
+   :function: GroundStones::DeclareParameters
+
+.. shift-parameters:: shift/core/environment/ground_look.cc
+   :function: GroundMarks::DeclareParameters
+
+.. shift-parameters:: shift/core/environment/ground_look.cc
+   :function: ThrownStones::DeclareParameters
+
 A terrain without a ``material_map``, or where its map has no sample, takes
 the surface material its ``surface_material`` names, if any; where the map
 has a sample, the map's material counts. The terrain keeps its own texture

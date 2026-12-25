@@ -90,6 +90,9 @@ class Viewport : public QWindow {
   Q_OBJECT
 
 public:
+  /*! words of the ground buffer kept for the tires' marks: 4 MiB, about
+   * 100,000 pieces (TireMarks), 15 km of the path of a wheel */
+  static constexpr uint32_t kMarkWords = 1u << 20;
   enum class RenderMode { kRaster, kRayTraced };
   /*! The curve that maps the light of the scene to the colors of the
    * screen (shaders/tonemap.glsl): Reinhard's x / (1 + x), or the ACES
@@ -1021,6 +1024,16 @@ private:
   bool smooth_terrain_ = true;
   /*! \brief the dust at the time shown, for the frame */
   void UpdateDust(QRhiResourceUpdateBatch* batch);
+  /*! \brief the tires' marks (TireMarks) and the time shown, into the
+   * ground buffer (ground.glsl) */
+  void UpdateMarks(QRhiResourceUpdateBatch* batch);
+  uint32_t marks_word_ = 0; /*!< first word of the marks, 0 if none */
+  uint64_t marks_version_ = 0;
+  double marks_time_ = -1.0;
+  bool marks_warned_ = false;
+  /*! the first 48 bytes of the ground buffer: counts, the marks' grid and
+   * info */
+  uint32_t ground_header_[12] = {};
   /*! \brief the wetness of the bodies at the time shown (WetSurfaces), as
    * the wetness sensors track it (Simulation::TakeWetnessUpdate) */
   void UpdateWetness(QRhiResourceUpdateBatch* batch);
