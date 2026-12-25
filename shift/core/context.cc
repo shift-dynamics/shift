@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <cerrno>
 #include <cctype>
 #include <cmath>
@@ -54,6 +55,7 @@
 #include "shift/core/constraint/base.h"
 #include "shift/core/constraint/chord.h"
 #include "shift/core/force_module/base.h"
+#include "shift/core/force_module/tire/base.h"
 #include "shift/core/geometry/base.h"
 #include "shift/core/integrator/base.h"
 #include "shift/core/joint/base.h"
@@ -67,6 +69,8 @@
 #include "shift/core/solver/base.h"
 #include "shift/core/gpu/device.h"
 #include "shift/core/terrain/base.h"
+#include "shift/core/terrain/scm.h"
+#include "shift/core/terrain/sph.h"
 #include "shift/core/parameter/include.h"
 #include "shift/core/parameter/array_base.h"
 
@@ -1336,6 +1340,38 @@ void shift::core::Context::SortSignalChain() {
     described += "\n  " + std::to_string(level[i]) + "  " + nodes[i].get_name();
   }
   SHIFT_DEBUG("Signal chain (level, component):" + described);
+  /* the groups of tires evaluated at once: a tire joins the group of the
+  last before it if none of its parents comes at or after that group's first
+  tire, so that the components the group's evaluation skips past do not set
+  or feed it (a tire's children all come after it) */
+  tire_groups_.clear();
+  tire_group_seconds_.clear();
+  std::vector<int> position(n, -1);
+  const size_t first = signal_chain_.size() - order.size();
+  for(size_t p = 0; p < order.size(); p++) {
+    position[order[p]] = static_cast<int>(first + p);
+  }
+  int group = -1, group_start = -1;
+  for(size_t p = 0; p < order.size(); p++) {
+    const size_t i = order[p];
+    auto* tire = dynamic_cast<shift::core::force_module::tire::Base*>(
+      nodes[i].force_module);
+    if(!tire || !tire->Concurrent()) {
+      continue;
+    }
+    bool joins = group >= 0;
+    for(size_t parent : parents[i]) {
+      joins = joins && position[parent] < group_start;
+    }
+    if(!joins) {
+      group = static_cast<int>(tire_groups_.size());
+      group_start = position[i];
+      tire_groups_.emplace_back();
+      tire_group_seconds_.push_back(0.0);
+      signal_chain_[size_t(group_start)].tire_group = group;
+    }
+    tire_groups_[size_t(group)].push_back(tire);
+  }
   signal_chain_sources_.clear();
   for(shift::core::parameter::List* list : lists) {
     signal_chain_sources_.push_back(list);
@@ -4382,7 +4418,19 @@ void shift::core::Context::SetForces(const double t,
   }
   std::vector<ksl_coscrew_t> loads_before;
   std::vector<double> forces_before;
+  /* tires are evaluated together only on rigid terrains: the ring tire
+  writes its sinkage into an SCM soil */
+  bool rigid_terrains = !tire_groups_.empty() && !collecting_tangents_;
+  for(const auto* terrain : active_terrain_) {
+    rigid_terrains =
+      rigid_terrains &&
+      !dynamic_cast<const shift::core::terrain::Scm*>(terrain) &&
+      !dynamic_cast<const shift::core::terrain::Sph*>(terrain);
+  }
   for(const auto& node : signal_chain_) {
+    if(node.tire_group >= 0 && rigid_terrains) {
+      EvaluateTireGroup(node.tire_group, y.data(), dy.data());
+    }
     if(node.state_outputs) {
       node.controller ? node.controller->UpdateStateOutputs(y.data())
                       : node.force_module->UpdateStateOutputs(y.data());
@@ -5055,6 +5103,70 @@ them took this long (s). The number of pairs says little: most of them end at
 the bounding spheres, or are a plane and a sphere, while a mesh pair in contact
 takes tens of microseconds. */
 static constexpr double kParallelTestSeconds = 100e-6;
+
+int shift::core::Context::tire_threads_ = 0;
+
+/* a group of tires is evaluated by threads (by default) once its last
+evaluation took this long on one thread: starting the threads takes some
+microseconds. The Iowa, Fiala and PAC2002 tires take about one each, a ring
+tire some hundred */
+static constexpr double kParallelTireSeconds = 40e-6;
+
+void shift::core::Context::EvaluateTireGroup(int group, const double* y,
+                                             double* dy) {
+  const std::vector<shift::core::force_module::tire::Base*>& tires =
+    tire_groups_[size_t(group)];
+  const int count = static_cast<int>(tires.size());
+  int threads = 1;
+  if(tire_threads_ > 1) {
+    threads = std::min(tire_threads_, count);
+  } else if(tire_threads_ == 0 &&
+            tire_group_seconds_[size_t(group)] > kParallelTireSeconds) {
+    threads = std::min(omp_get_max_threads(), count);
+  }
+  /* the time of the tires themselves, summed over the threads: with the
+  threads' start and wait included, a group once on threads would look
+  slow enough to stay on them */
+  std::vector<double> seconds(static_cast<size_t>(count), 0.0);
+  const auto evaluate = [&](int k) {
+    const auto start = std::chrono::steady_clock::now();
+    tires[size_t(k)]->Evaluate(y, dy);
+    seconds[size_t(k)] =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
+        .count();
+  };
+  const auto total = [&]() {
+    double sum = 0.0;
+    for(double s : seconds) {
+      sum += s;
+    }
+    return sum;
+  };
+  if(threads <= 1) {
+    for(int k = 0; k < count; k++) {
+      evaluate(k);
+    }
+    tire_group_seconds_[size_t(group)] = total();
+    return;
+  }
+  /* an exception may not leave a parallel region: each tire's is kept, and
+  the first in the group's order thrown after it */
+  std::vector<std::exception_ptr> failures(static_cast<size_t>(count));
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+  for(int k = 0; k < count; k++) {
+    try {
+      evaluate(k);
+    } catch(...) {
+      failures[size_t(k)] = std::current_exception();
+    }
+  }
+  tire_group_seconds_[size_t(group)] = total();
+  for(const auto& failure : failures) {
+    if(failure) {
+      std::rethrow_exception(failure);
+    }
+  }
+}
 
 static int ThreadCount(int work) {
   return std::max(1, std::min(omp_get_max_threads(), work / kPoseGrain));

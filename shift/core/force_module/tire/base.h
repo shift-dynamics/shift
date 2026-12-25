@@ -150,6 +150,16 @@ public:
   void Load() override;
   void Connect() override;
   void Service(const double* y, double* dy) override;
+  /*! \brief whether Evaluate may run beside other tires' at once (on other
+   * threads): the Iowa, Fiala, PAC2002 and ring tires, which read the state
+   * and the terrains and write only their own members and states. The
+   * caller keeps them off deformable terrains, which the ring tire writes */
+  bool Concurrent() const;
+  /*! \brief Service but for the load on the wheel, kept for the next Service,
+   * which applies it alone: of a Concurrent tire, so that the tires of a
+   * model may be evaluated together and their loads summed in the order
+   * of the signal chain, as one at a time */
+  void Evaluate(const double* y, double* dy);
   /*! \brief the derivatives of the load on the wheel and of the rates of
    * the tire's states (the relaxation of the slips, the bristles) with
    * respect to the wheel's displacement and twist, by central differences
@@ -223,6 +233,12 @@ private:
   shift::core::body::Base* wheel_body_ = nullptr;
   shift::core::Frame* wheel_origin_ = nullptr;
   int load_index_ = -2; //!< see Context::GetBodyLoadIndex, -2: unresolved
+  /* Evaluate's load on the wheel, which the next Service applies (if
+  pending_apply_) instead of evaluating the tire again */
+  bool evaluated_ = false;
+  long evaluation_ = -1; //!< Context::get_force_evaluation of Evaluate's
+  bool pending_apply_ = false;
+  ksl_coscrew_t pending_load_ = ksl_coscrew(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
   Contact contact_;
   ksl_coscrew_t force_w_;

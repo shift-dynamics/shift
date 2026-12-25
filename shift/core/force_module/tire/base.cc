@@ -521,6 +521,11 @@ void shift::core::force_module::tire::Base::SetContact(
                            ksl_dot_vv(&w.R.v2, &wheel_normal)}};
 }
 
+bool shift::core::force_module::tire::Base::Concurrent() const {
+  return tire_type_ == "ring" || tire_type_ == "iowa" ||
+         tire_type_ == "fiala" || tire_type_ == "pac2002";
+}
+
 void shift::core::force_module::tire::Base::Service(const double* y,
                                                     double* dy) {
   if(tire_type_ == "ancf") {
@@ -528,6 +533,23 @@ void shift::core::force_module::tire::Base::Service(const double* y,
     ancf_.Apply(context_, y);
     return;
   }
+  /* evaluated already in this evaluation of the forces, with the other
+  tires of its group (Context::EvaluateTireGroup) */
+  if(!evaluated_ || evaluation_ != context_->get_force_evaluation()) {
+    Evaluate(y, dy);
+  }
+  evaluated_ = false;
+  if(pending_apply_) {
+    context_->AddBodyLoad(load_index_, pending_load_);
+  }
+}
+
+void shift::core::force_module::tire::Base::Evaluate(const double* y,
+                                                     double* dy) {
+  assert(tire_type_ != "ancf");
+  evaluated_ = true;
+  evaluation_ = context_->get_force_evaluation();
+  pending_apply_ = false;
   if(load_index_ == -2) {
     load_index_ = context_->GetBodyLoadIndex(wheel_body_);
   }
@@ -539,9 +561,8 @@ void shift::core::force_module::tire::Base::Service(const double* y,
     if(!started) {
       RingOutputs(hub, velocity);
     }
-    if(load_index_ >= 0) {
-      context_->AddBodyLoad(load_index_, load);
-    }
+    pending_load_ = load;
+    pending_apply_ = load_index_ >= 0;
     return;
   }
   assert(context_ && model_ && wheel_origin_);
@@ -550,10 +571,8 @@ void shift::core::force_module::tire::Base::Service(const double* y,
 
   const ksl_coscrew_t load =
     WheelLoad(hub, velocity, y + state_offset_, dy + state_offset_);
-  if(!contact_.in_contact) {
-    return;
-  }
-  context_->AddBodyLoad(load_index_, load);
+  pending_load_ = load;
+  pending_apply_ = contact_.in_contact;
 }
 
 std::vector<std::string>

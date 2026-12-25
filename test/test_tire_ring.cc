@@ -10,6 +10,7 @@ log as in the run */
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -581,6 +582,68 @@ TEST(RingTire, TheCyclicBlockSolveSolves) {
         EXPECT_NEAR(sum, r0[size_t(i * b + k)], 1e-12)
           << "b " << b << " block " << i << " row " << k;
       }
+    }
+  }
+}
+
+/* the four tires of the example car evaluated at once on four threads, as
+one at a time: the same states, bit for bit, at every output (Fiala tires,
+then ring tires) */
+TEST(TireThreads, FourTiresOnThreadsAreTheSameRunAsOneAtATime) {
+  const std::string path =
+    (std::filesystem::path(SHIFT_EXAMPLES_DIR) / "vehicle/vehicle.json")
+      .string();
+  const auto run = [&](bool ring, int threads, std::vector<size_t>& groups) {
+    Json::Value model =
+      shift::core::parameter::Include::ReadFile(path, nullptr, nullptr);
+    Json::Value& parameters = model["model_parameters"];
+    parameters["loggers"] = Json::Value(Json::arrayValue);
+    parameters["integrators"][0]["time_span"] = ring ? 0.1 : 0.3;
+    for(Json::Value& assembly : model["assemblies"]) {
+      for(Json::Value& module : assembly["force_modules"]) {
+        if(module["type"].asString() != "tire" || !ring) {
+          continue;
+        }
+        module["tire_type"] = "ring";
+        Json::Value& block = module["ring"];
+        block["unloaded_radius"] = 0.344;
+        block["width"] = 0.186;
+        block["rim_radius"] = 0.233;
+        block["tread_mass"] = 6.0;
+        block["pressure"] = 220000.0;
+        block["vertical_stiffness"] = 250000.0;
+        block["structural_stiffness"] = 33800.0;
+        block["reference_load"] = 4000.0;
+      }
+    }
+    shift::core::Context::set_tire_threads(threads);
+    std::vector<double> states;
+    shift::core::Context context;
+    context.set_state_observer(
+      [&](double, const std::vector<double>& y) {
+        states.insert(states.end(), y.begin(), y.end());
+      });
+    try {
+      context.LoadJSON(model, path, nullptr);
+      context.Simulate();
+    } catch(...) {
+      shift::core::Context::set_tire_threads(0);
+      throw;
+    }
+    shift::core::Context::set_tire_threads(0);
+    groups = context.GetTireGroupSizes();
+    return states;
+  };
+  for(bool ring : {false, true}) {
+    std::vector<size_t> groups;
+    const std::vector<double> serial = run(ring, 1, groups);
+    const std::vector<double> parallel = run(ring, 4, groups);
+    ASSERT_EQ(groups, std::vector<size_t>({4})) << (ring ? "ring" : "fiala");
+    ASSERT_GT(serial.size(), 100u);
+    ASSERT_EQ(serial.size(), parallel.size());
+    for(size_t k = 0; k < serial.size(); k++) {
+      ASSERT_EQ(std::memcmp(&serial[k], &parallel[k], sizeof(double)), 0)
+        << (ring ? "ring" : "fiala") << " state " << k;
     }
   }
 }

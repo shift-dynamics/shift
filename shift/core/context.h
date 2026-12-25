@@ -51,6 +51,12 @@ namespace terrain {
 class Base;
 }
 
+namespace force_module {
+namespace tire {
+class Base;
+}
+} // namespace force_module
+
 namespace gpu {
 class Device;
 }
@@ -213,6 +219,11 @@ public:
     /*! \brief of a force module, its index in active_force_modules_ (that
      * of applied_forces_) */
     size_t force_module_index = 0;
+    /*! \brief of the first of a group of tires (tire::Base::Concurrent)
+     * that no component between them sets or feeds: the group's index in
+     * tire_groups_, all of whose tires are evaluated there, at once, before
+     * the chain services each in its place; -1 otherwise */
+    int tire_group = -1;
     /*! \brief the fully qualified name of the component */
     std::string get_name() const;
   };
@@ -937,6 +948,28 @@ public:
    * loads as usual, and Simulate integrates from the checkpoint to the end
    * of the time span. */
   void set_restart(const std::string& filename, double time);
+  /*! \brief the threads that evaluate the tires of a model at once (the
+   * Iowa, Fiala, PAC2002 and ring tires, on rigid terrains): 1 one at a
+   * time; n > 1 up to n; 0 (the default) up to OpenMP's, where the tires'
+   * last evaluation took long enough for threads to save time. Each tire
+   * writes only its own state, and their loads are summed in the order of
+   * the signal chain, so that the results are the same, bit for bit, for
+   * any count. A setting of the run, for every Context of the program */
+  static void set_tire_threads(int threads) {
+    tire_threads_ = threads;
+  }
+  static int get_tire_threads() {
+    return tire_threads_;
+  }
+  /*! \brief the count of tires in each group the signal chain evaluates at
+   * once (see set_tire_threads) */
+  std::vector<size_t> GetTireGroupSizes() const {
+    std::vector<size_t> sizes;
+    for(const auto& group : tire_groups_) {
+      sizes.push_back(group.size());
+    }
+    return sizes;
+  }
   bool is_restarting() const {
     return !restart_filename_.empty();
   }
@@ -1510,11 +1543,21 @@ private:
   std::vector<light::Base*> active_lights_ = {};
   std::vector<sensor::Base*> active_sensors_ = {};
   std::vector<SignalNode> signal_chain_ = {}; /*!< SortSignalChain */
+  /*! the tires of each group of the signal chain (SignalNode::tire_group) */
+  std::vector<std::vector<force_module::tire::Base*>> tire_groups_ = {};
+  /*! the last evaluation of each group of tires, in seconds of one thread,
+   * see EvaluateTireGroup */
+  std::vector<double> tire_group_seconds_ = {};
+  static int tire_threads_;
   /*! the active sensors, controllers and force modules the chain was sorted
    * from; the chain is sorted again when they change */
   std::vector<const void*> signal_chain_sources_ = {};
   /*! \brief sort the signal chain if the active components changed */
   void EnsureSignalChain();
+  /*! \brief evaluate the tires of tire_groups_[group] (tire::Base::Evaluate),
+   * on threads as set_tire_threads allows; the signal chain then applies
+   * each tire's load in its place */
+  void EvaluateTireGroup(int group, const double* y, double* dy);
   std::vector<terrain::Base*> active_terrain_ = {};
   std::shared_ptr<gpu::Device> gpu_device_;
 
