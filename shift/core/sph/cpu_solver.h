@@ -59,6 +59,9 @@ private:
   uint32_t mask_ = 0;
   State state_;  //!< after the last substep
   State sorted_; //!< sorted by cell, then id
+  /* of each particle of sorted_, whether it is spray (Settings::
+  spray_kernel_sum), from Rates */
+  std::vector<uint8_t> spray_;
   std::vector<uint32_t> start_;
   /* the bodies: their poses now, as the GPU's table, and the impulses of
   their markers, six floats each by id, component by component */

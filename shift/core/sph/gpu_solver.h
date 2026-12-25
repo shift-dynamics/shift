@@ -107,6 +107,10 @@ private:
    * the bits of a float, that sph_momentum.comp finds
    * (Solver::get_stable_step) */
   std::unique_ptr<gpu::Buffer> stable_;
+  /*! of each particle of the sorted order, 1 if it is spray
+   * (Settings::spray_kernel_sum), from sph_rates.comp for
+   * sph_momentum.comp */
+  std::unique_ptr<gpu::Buffer> spray_;
   std::unique_ptr<gpu::SegmentSum> segment_sum_;
   std::unique_ptr<gpu::Commands> commands_;
   /* the moves of the fixed markers (MoveMarkers): the table of the ids
