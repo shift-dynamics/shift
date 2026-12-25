@@ -342,7 +342,9 @@ the body, and turns only with the body's heading.
 In *drone* mode (``--follow-drone``) the camera is that of a camera drone,
 which takes off from where the camera is and keeps that place relative to the
 body: its distance, its height and its bearing from the direction in which the
-body moves. Behind is therefore where the body has come from, whichever way the
+body moves. It starts no nearer the body than 5 m and no farther than 80 m;
+``--frame`` with a small radius, or zooming in, brings it close enough to show
+the wheels and the ground under them. Behind is therefore where the body has come from, whichever way the
 body faces; until the body has moved 1 m, its heading stands in for the
 direction of motion. That direction turns the place followed slowly, with a
 lag of 2 s and at most 0.5 rad/s, so that a hairpin does not swing the place
@@ -363,9 +365,10 @@ up after them. It keeps clear of what is in its way:
   where it cannot climb in time; it stops at a wall rather than flying
   through it;
 - the trees and other upright scenery: it keeps 2.5 m from them, going round
-  them or over them, and never flies into one;
-- the line to the body: it climbs until the body is not hidden behind the
-  ground.
+  them or over them, and its camera never comes within 1 m of one;
+- the line to the body: it climbs until the body is hidden neither behind the
+  ground nor behind a tree, the line passing at least 1 m over the top of each
+  tree it crosses.
 
 On a mountain road the drone keeps to the side of the body that faces down
 the mountain, so that the hill does not stand between it and the body: the

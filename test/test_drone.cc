@@ -68,12 +68,15 @@ TEST(Drone, KeepsClearOfATree) {
   drone.Reset(ksl_vec3f(0.f, 0.2f, -3.f));
   const ksl_vec3f_t goal = ksl_vec3f(40.f, 0.2f, -3.f);
   const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  const float margin = shift::gui::Drone::kTreeCameraMargin;
   for(int k = 0; k < 400; k++) {
     drone.Fly(0.05f, goal, still, still, goal, Flat, trees);
-    const ksl_vec3f_t& p = drone.get_position();
-    const bool in = std::hypot(p.x - 20.f, p.y) < 2.f && p.z > -10.f;
-    ASSERT_FALSE(in) << "in the tree at " << p.x << ", " << p.y << ", "
-                     << p.z;
+    const ksl_vec3f_t c = drone.get_camera();
+    // the camera kept kTreeCameraMargin from the tree, beside or over it
+    const bool in = std::hypot(c.x - 20.f, c.y) < 2.f + margin - 1e-3f &&
+                    c.z > -10.f - margin + 1e-3f;
+    ASSERT_FALSE(in) << "near the tree at " << c.x << ", " << c.y << ", "
+                     << c.z;
   }
   ksl_vec3f_t error;
   ksl_subtract_vvf(&drone.get_position(), &goal, &error);
@@ -464,11 +467,11 @@ TEST(Drone, StartsWithinItsDistancesAndElevation) {
   EXPECT_NEAR(from.y, 0.f, 1e-4f);
   // low and near, to the right: on its bearing, no nearer than the nearest
   const ksl_vec3f_t near =
-    shift::gui::Drone::Start(ksl_vec3f(-3.f, 4.f, -1.f), target);
+    shift::gui::Drone::Start(ksl_vec3f(-1.5f, 2.f, -1.f), target);
   ksl_subtract_vvf(&near, &target, &from);
   EXPECT_NEAR(ksl_vec3f_l2norm(&from), shift::gui::Drone::kStartNearest,
               1e-3f);
-  EXPECT_NEAR(std::atan2(from.y, from.x), std::atan2(4.f, -3.f), 1e-4f);
+  EXPECT_NEAR(std::atan2(from.y, from.x), std::atan2(2.f, -1.5f), 1e-4f);
   EXPECT_NEAR(from.z, 0.f, 1e-4f);
   // within them: where the camera is
   const ksl_vec3f_t eye = ksl_vec3f(-30.f, 8.f, -12.f);
@@ -513,4 +516,53 @@ TEST(Drone, KeepsToAGoalGoingAroundABend) {
   }
   EXPECT_GT(misses[0], 4.f);
   EXPECT_LT(misses[1], 0.5f);
+}
+
+/* a tree 8 m high between the drone, low behind a body, and the body: the
+drone climbs until it sees the body over the tree's top, smoothly, and its
+camera never comes within kTreeCameraMargin of the tree */
+TEST(Drone, SeesTheBodyOverATree) {
+  shift::gui::Scene scene;
+  shift::gui::SceneMesh tree;
+  tree.bounds_min = ksl_vec3f(-2.f, -2.f, -8.f);
+  tree.bounds_max = ksl_vec3f(2.f, 2.f, 0.f);
+  scene.meshes.push_back(tree);
+  shift::gui::SceneInstance instance;
+  instance.mesh_index = 0;
+  instance.body_index = 0;
+  instance.placement.t = ksl_vec3f(-6.f, 0.f, 0.f);
+  scene.instances.push_back(instance);
+  shift::gui::Drone::Obstacles trees;
+  trees.Build(scene, {shift::gui::Identity()});
+  ASSERT_FALSE(trees.empty());
+
+  const float margin = shift::gui::Drone::kTreeCameraMargin;
+  const ksl_vec3f_t body = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t goal = ksl_vec3f(-12.f, 0.f, -4.f);
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  shift::gui::Drone drone;
+  drone.Reset(goal);
+  float last_z = drone.get_position().z, fastest = 0.f;
+  for(int k = 0; k < 200; k++) {
+    drone.Fly(0.05f, goal, still, still, body, Flat, trees);
+    const ksl_vec3f_t c = drone.get_camera();
+    ASSERT_FALSE(std::hypot(c.x + 6.f, c.y) < 2.f + margin - 1e-3f &&
+                 c.z > -8.f - margin + 1e-3f)
+      << "near the tree at " << c.x << ", " << c.y << ", " << c.z;
+    fastest = std::max(fastest, std::fabs(drone.get_position().z - last_z) /
+                                  0.05f);
+    last_z = drone.get_position().z;
+  }
+  // the line from the camera to the body over the tree's top where it
+  // crosses the tree
+  const ksl_vec3f_t c = drone.get_camera();
+  for(int k = 0; k <= 100; k++) {
+    const float f = float(k) / 100.f;
+    const float x = c.x + f * (body.x - c.x), y = c.y + f * (body.y - c.y);
+    if(std::hypot(x + 6.f, y) <= 2.f) {
+      EXPECT_LT(c.z + f * (body.z - c.z), -8.f) << "at " << x;
+    }
+  }
+  // climbed, not jumped
+  EXPECT_LT(fastest, 15.f);
 }

@@ -53,7 +53,10 @@ the place behind it swinging with it) by a / kNaturalFrequency^2. It does not ta
 - the trees (Obstacles, vertical cylinders): the goal is moved out of them,
   over their tops if that is nearer, the drone is pushed away from those
   within kTreeMargin of where it is and will be over the next second, and up
-  over them, and it never enters one.
+  over them, and its camera never comes within kTreeCameraMargin of one; it
+  keeps the point it looks at in sight of them as of the ground, climbing
+  until the line to it passes kSightClearance over the top of each tree it
+  crosses over the first kSightShare of the way.
 
 The viewer looks from its camera (get_camera) and does not draw it.
 Coordinates are the world's, z down.
@@ -142,6 +145,9 @@ public:
   static constexpr float kSightShare = 0.8f;
   static constexpr int kSightSamples = 8;
   static constexpr float kTreeMargin = 2.5f;    /*!< m */
+  /*! m, the least the camera keeps from a tree's cylinder, to its side or
+   * over its top: nearer, the leaves would fill the view */
+  static constexpr float kTreeCameraMargin = 1.f;
   static constexpr float kLeastHeight = 1.5f;   /*!< m, of an obstacle */
   static constexpr float kCell = 10.f;          /*!< m */
   static constexpr float kStep = 1.f / 120.f;   /*!< s, of the integration */
@@ -178,7 +184,7 @@ public:
   static constexpr float kLead = 0.6f;
   /*! m, the nearest and the farthest the drone starts from the body, and
    * rad, the most it starts above the body's level (Start) */
-  static constexpr float kStartNearest = 15.f;
+  static constexpr float kStartNearest = 5.f;
   static constexpr float kStartFarthest = 80.f;
   static constexpr float kStartElevation = 0.44f;
 

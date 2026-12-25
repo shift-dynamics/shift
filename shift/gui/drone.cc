@@ -454,6 +454,36 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
       target.z = std::min(target.z, limit);
     }
   }
+  // and over the trees the line crosses, as over the ground: where it leaves
+  // each tree (the farthest it crosses it, no farther than kSightShare),
+  // where it asks the most
+  const float lx = seen.x - p.x, ly = seen.y - p.y;
+  const float span = std::hypot(lx, ly);
+  if(span > 1e-3f) {
+    obstacles.Visit(
+      p.x + 0.5f * lx, p.y + 0.5f * ly, 0.5f * span,
+      [&](float x, float y, float radius, float top) {
+        // |p + f l - c|^2 = r^2 in the plane
+        const float ox = p.x - x, oy = p.y - y;
+        const float a = lx * lx + ly * ly;
+        const float b = 2.f * (ox * lx + oy * ly);
+        const float c = ox * ox + oy * oy - radius * radius;
+        const float discriminant = b * b - 4.f * a * c;
+        if(discriminant <= 0.f) {
+          return;
+        }
+        const float root = std::sqrt(discriminant);
+        const float enters = (-b - root) / (2.f * a);
+        const float leaves = (-b + root) / (2.f * a);
+        if(leaves <= 0.f || enters >= kSightShare) {
+          return;
+        }
+        const float f = std::min(leaves, kSightShare);
+        const float limit =
+          (top - kSightClearance * (1.f - f) - f * seen.z) / (1.f - f);
+        target.z = std::min(target.z, limit);
+      });
+  }
   // the spring toward the target, the goal's velocity and acceleration fed
   // forward
   const float w = kNaturalFrequency;
@@ -576,20 +606,20 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
         velocity_.z = std::min(velocity_.z, 0.f);
       }
     }
-    // nor into a tree: out over its top or to its side, the nearer, the
-    // velocity into it taken away
+    // nor its camera near a tree: out over its top or to its side, the
+    // nearer, kTreeCameraMargin from it, the velocity into it taken away
     obstacles.Visit(
-      position_.x, position_.y, 0.f,
+      position_.x, position_.y, kTreeCameraMargin,
       [&](float x, float y, float radius, float top) {
-        const float over = position_.z - top;
+        const float over = position_.z + kGimbal - (top - kTreeCameraMargin);
         const float dx = position_.x - x, dy = position_.y - y;
         const float d = std::max(std::hypot(dx, dy), 1e-3f);
-        const float side = radius - d;
+        const float side = radius + kTreeCameraMargin - d;
         if(over <= 0.f || side <= 0.f) {
           return;
         }
         if(over <= side) {
-          position_.z = top;
+          position_.z -= over;
           velocity_.z = std::min(velocity_.z, 0.f);
         } else {
           const float nx = dx / d, ny = dy / d;
