@@ -5,6 +5,7 @@
 
 #include "ksl/coscrew.h"
 #include "shift/core/checkpoint.h"
+#include "shift/core/exception.h"
 
 void shift::core::force_module::tire::Fiala::DeclareParameters() {
   DeclareParameter("unloaded_radius", &unloaded_radius,
@@ -16,7 +17,23 @@ void shift::core::force_module::tire::Fiala::DeclareParameters() {
   DeclareParameter("rolling_resistance", &rolling_resistance,
                    "rolling resistance coefficient; optional, default 0.001",
                    false);
-  DeclareParameter("width", &width, "tire width (m); optional, default 0.235",
+  DeclareParameter("width", &width,
+                   "tire width (m), for the lines of lateral_segments; "
+                   "optional, default 0.235",
+                   false);
+  DeclareParameter("segments", &segments,
+                   "slices of the wheel for the contact with the terrain, "
+                   "as the Iowa tire's, an even number so that one point is "
+                   "under the hub; 0 for the plane tangent to the terrain "
+                   "under the wheel; optional, default 0",
+                   false);
+  DeclareParameter("lateral_segments", &lateral_segments,
+                   "lines of slices across the width of the tread, as the "
+                   "Iowa tire's, each in the middle of an equal strip of "
+                   "it, whose areas below the terrain are summed: a rut's "
+                   "edge or a stone under part of the tread moves the point "
+                   "of action and tilts the normal toward it; 1 for the "
+                   "wheel's plane only; needs segments; optional, default 1",
                    false);
   DeclareParameter("cslip", &cslip,
                    "longitudinal slip stiffness (N); optional, default 50000",
@@ -36,6 +53,16 @@ void shift::core::force_module::tire::Fiala::DeclareParameters() {
   DeclareParameter("y_relaxation_length", &y_relaxation_length,
                    "lateral relaxation length (m); optional, default 0.15",
                    false);
+}
+
+void shift::core::force_module::tire::Fiala::Prepare() {
+  if(segments < 0 || lateral_segments < 1 ||
+     (lateral_segments > 1 && (segments == 0 || !(width > 0.0)))) {
+    throw shift::core::Exception(
+      "Fiala tire: segments not negative and lateral_segments at "
+      "least 1; more than 1 needs segments and a "
+      "positive width");
+  }
 }
 
 void shift::core::force_module::tire::Fiala::Evaluate(

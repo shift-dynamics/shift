@@ -199,6 +199,13 @@ line costs about as much as the single line: on a bicubic map, for 20 segments, 
 2.0, 5.8, 9.6 and 13.3 microseconds per contact for 1, 3, 5 and 7 lines on one core of
 an Intel Core i9-14900K (release build, ``-march=native``).
 
+Fiala and PAC2002 take the same contact with the same keys, ``segments`` and
+``lateral_segments``, in their own objects (``"fiala"`` and ``"pac2002"``), across the
+Fiala ``width`` or the ``WIDTH`` of the PAC2002 property file. By default ``segments`` is 0
+for both, the plane tangent to the terrain under the wheel, as before the keys; the
+deflection :math:`\delta` of the slices takes the place of the depth of that plane in their
+normal force.
+
 *The ground's friction.* Where the surface material under the contact gives ``friction``
 (see :ref:`the surface materials <surface-materials>`), it takes the place of the tire's
 own ``friction_coefficient``: the load sensitivity scales it as it scales

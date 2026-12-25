@@ -14,6 +14,7 @@ ground, on a slope and on a step smaller than the contact patch */
 #include <vector>
 
 #include "ksl/coscrew.h"
+#include "shift/config.h"
 #include "shift/core/context.h"
 #include "shift/core/controller/rally_driver.h"
 #include "shift/core/force_module/tire/base.h"
@@ -308,8 +309,9 @@ static void LoadWheel(shift::core::Context& context, const std::string& tire,
   "assemblies": [{"name": "rig",
     "force_modules": [{"type": "tire", "name": "tire", "tire_type": ")"
          << type << R"(", "wheel_body": "wheel", ")" << type
-         << R"(": {"unloaded_radius": 0.3,
-       "vertical_stiffness": 2e5, "vertical_damping": 4000, )"
+         << R"(": {)"
+         << (type == "pac2002" ? "" : R"("unloaded_radius": 0.3,
+       "vertical_stiffness": 2e5, "vertical_damping": 4000, )")
          << tire << R"(}}],)" << assembly << R"(
     "bodies": [
       {"name": "cart", "center_of_mass": [0, 0, 0],
@@ -856,6 +858,85 @@ TEST(IowaTireContact, OnFlatGroundLateralSegmentsChangeNothing) {
   }
   EXPECT_NEAR(one.second.depth, five.second.depth, 1e-12);
   EXPECT_NEAR(one.second.w_frame.t.y, five.second.w_frame.t.y, 1e-12);
+  std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
+}
+
+/* the keys of a Fiala or a PAC2002 tire without those of the contact */
+static std::string PlainTire(const std::string& type) {
+  return type == "pac2002" ? R"("definition": ")" +
+                               std::string(SHIFT_EXAMPLES_DIR) +
+                               R"(/vehicle/pac2002_235_60R15.tir")"
+                           : R"("rolling_resistance": 0.001)";
+}
+
+/* the keys of a Fiala or a PAC2002 tire (the 235/60 R15 of the examples,
+0.344 m in radius) with the sliced contact of segments and lines across the
+tread */
+static std::string SlicedTire(const std::string& type, int segments,
+                              int lines) {
+  const std::string keys = R"("segments": )" + std::to_string(segments) +
+                           R"(, "lateral_segments": )" +
+                           std::to_string(lines);
+  return type == "pac2002" ? PlainTire(type) + ", " + keys : keys;
+}
+
+TEST(SlicedContact, FialaAndPac2002FeelAStoneUnderHalfTheTread) {
+  // as the Iowa tire's: the outer lines of five over the block 10 cm higher
+  // find it, one line in the wheel's plane does not
+  for(const std::string type : {"fiala", "pac2002"}) {
+    // the hub 0.285 m above the lower ground less the radius past Iowa's
+    const double z0 = type == "pac2002" ? -0.329 : -0.285;
+    const auto contact = [&](int lines) {
+      shift::core::Context context;
+      LoadWheel(context, SlicedTire(type, 20, lines), WriteBlock(), 3.0, z0,
+                0.0, 0.001, type);
+      Simulate(context);
+      return Find(context)->get_contact();
+    };
+    const auto one = contact(1), five = contact(5);
+    ASSERT_TRUE(one.in_contact) << type;
+    ASSERT_TRUE(five.in_contact) << type;
+    EXPECT_NEAR(one.depth, 0.015, 1e-3) << type;
+    EXPECT_NEAR(one.w_frame.t.y, 0.0, 1e-9) << type;
+    EXPECT_GT(five.depth, 0.04) << type;
+    EXPECT_GT(five.w_frame.t.y, 0.03) << type;
+  }
+  std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
+}
+
+TEST(SlicedContact, FialaAndPac2002ByDefaultTakeThePlaneUnderTheWheel) {
+  // without the keys the plane tangent to the terrain under the wheel, as
+  // before them: the same run, bit for bit, as segments 0 and one line
+  for(const std::string type : {"fiala", "pac2002"}) {
+    const double z0 = type == "pac2002" ? -0.329 : -0.285;
+    const auto run = [&](const std::string& keys) {
+      shift::core::Context context;
+      LoadWheel(context, keys,
+                WriteMap2([](double, double) { return 0.0f; }, 0.5, 13, 0.5,
+                          13),
+                3.0, z0, 10.0, 0.05, type);
+      return Simulate(context);
+    };
+    const auto by_default = run(PlainTire(type));
+    const auto plane = run(SlicedTire(type, 0, 1));
+    ASSERT_FALSE(by_default.empty()) << type;
+    EXPECT_EQ(by_default, plane) << type;
+  }
+  std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
+}
+
+TEST(SlicedContact, FialaAndPac2002CheckTheKeys) {
+  const std::string flat =
+    WriteMap2([](double, double) { return 0.0f; }, 0.5, 13, 0.5, 13);
+  for(const std::string type : {"fiala", "pac2002"}) {
+    for(const auto& [segments, lines] :
+        {std::pair{20, 0}, std::pair{0, 5}, std::pair{-2, 1}}) {
+      shift::core::Context context;
+      EXPECT_ANY_THROW(LoadWheel(context, SlicedTire(type, segments, lines),
+                                 flat, 3.0, -0.285, 0.0, 0.001, type))
+        << type << " " << segments << " " << lines;
+    }
+  }
   std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
 }
 
