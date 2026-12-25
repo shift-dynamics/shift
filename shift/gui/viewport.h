@@ -266,6 +266,15 @@ public:
   /*! \brief hold the drone where it is (true) while other times are drawn
    * that are not the playback's, as the video panel's previews are, so that
    * it does not take them for a jump of the playback; false lets it fly on */
+  /*! \brief how the camera drone keeps its distance from the body: the
+   * model's (its environment's drone) when a simulation is set, or the
+   * camera panel's */
+  const Drone::Distances& get_drone_distances() const {
+    return drone_distances_;
+  }
+  void set_drone_distances(const Drone::Distances& distances) {
+    drone_distances_ = distances;
+  }
   void set_drone_held(bool held) {
     drone_held_ = held;
   }
@@ -976,6 +985,7 @@ private:
   bool drone_track_set_ = false;
   bool drone_moving_ = false;
   bool drone_held_ = false; //!< set_drone_held
+  Drone::Distances drone_distances_; //!< set_drone_distances
   /*! where the drone's camera looks (UpdateDrone) */
   ksl_vec3f_t drone_view_at_ = ksl_vec3f(0.f, 0.f, 0.f);
   /*! the ray traced frame being rendered is another sample of the frame

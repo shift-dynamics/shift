@@ -342,9 +342,12 @@ the body, and turns only with the body's heading.
 In *drone* mode (``--follow-drone``) the camera is that of a camera drone,
 which takes off from where the camera is and keeps that place relative to the
 body: its distance, its height and its bearing from the direction in which the
-body moves. It starts no nearer the body than 5 m and no farther than 80 m;
-``--frame`` with a small radius, or zooming in, brings it close enough to show
-the wheels and the ground under them. Behind is therefore where the body has come from, whichever way the
+body moves. It starts no nearer the body than 15 m and no farther than 80 m,
+the model's ``environment`` ``drone`` ``nearest`` and ``farthest``; a nearer
+``nearest`` with ``--frame`` of a small radius, or zooming in, brings it
+close enough to show the wheels and the ground under them. The *Camera* box
+shows these distances and those of the pull back below in drone mode, and
+changes them while the model is open. Behind is therefore where the body has come from, whichever way the
 body faces; until the body has moved 1 m, its heading stands in for the
 direction of motion. That direction turns the place followed slowly, with a
 lag of 2 s and at most 0.5 rad/s, so that a hairpin does not swing the place
@@ -381,7 +384,9 @@ The drone does not hold still where it is asked to be. It rises and sinks
 by 4.5 % of its distance from the body over 17 s, and now and then, at uneven
 times for a few seconds to some tens of seconds, it pulls back to up to two
 and a half times its distance from the body and climbs by up to 22 % of it,
-showing more of the road. The same moment of the run always puts it at the same place, so a
+showing more of the road (the model's ``drone`` ``pull_back``,
+``pull_rise`` and ``pull_periods``, the periods of the two slow waves that
+time the pulls). The same moment of the run always puts it at the same place, so a
 replay or a rendered video repeats it.
 
 Orbiting, panning and zooming set where the drone flies. While the run is

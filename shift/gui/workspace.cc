@@ -861,7 +861,9 @@ QWidget* shift::gui::Workspace::AddModelParametersBox() {
 QWidget* shift::gui::Workspace::AddCameraBox() {
   auto& camera = camera_panel_;
   camera.group_box = new QGroupBox("Camera");
-  auto* camera_layout = new QHBoxLayout(camera.group_box);
+  auto* camera_rows = new QVBoxLayout(camera.group_box);
+  auto* camera_layout = new QHBoxLayout;
+  camera_rows->addLayout(camera_layout);
   camera.follow = new QCheckBox("follow");
   camera.follow->setToolTip(
     "keep the camera where it is relative to the body: it moves and turns "
@@ -886,6 +888,57 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
           &Workspace::UpdateFollow);
   connect(camera.mode, &QComboBox::currentIndexChanged, this,
           &Workspace::UpdateFollow);
+  // the drone's distances: the model's (its environment's drone) until
+  // changed here
+  camera.drone = new QWidget;
+  auto* drone_layout = new QGridLayout(camera.drone);
+  drone_layout->setContentsMargins(0, 0, 0, 0);
+  auto make_box = [](double low, double high, double step, int decimals,
+                     const char* suffix, const char* tip) {
+    auto* box = new QDoubleSpinBox;
+    box->setRange(low, high);
+    box->setSingleStep(step);
+    box->setDecimals(decimals);
+    box->setSuffix(suffix);
+    box->setToolTip(tip);
+    return box;
+  };
+  camera.nearest = make_box(0.5, 1000.0, 1.0, 1, " m",
+                            "the nearest the drone starts from the body");
+  camera.farthest = make_box(0.5, 10000.0, 5.0, 1, " m",
+                             "the farthest the drone starts from the body");
+  camera.pull_back =
+    make_box(1.0, 10.0, 0.1, 2, " ×",
+             "now and then the drone pulls back to show the land about the "
+             "body: out to this many times its distance; 1 for never");
+  camera.pull_rise = make_box(0.0, 2.0, 0.02, 2, " ×",
+                              "how much the drone climbs as it pulls back, "
+                              "times its distance from the body");
+  for(int k = 0; k < 2; k++) {
+    camera.pull_periods[k] =
+      make_box(1.0, 10000.0, 1.0, 1, " s",
+               "the periods of the two slow waves that time the pulls back, "
+               "which come when both are high: longer, rarer and longer pulls");
+  }
+  drone_layout->addWidget(new QLabel("Nearest"), 0, 0);
+  drone_layout->addWidget(camera.nearest, 0, 1);
+  drone_layout->addWidget(new QLabel("Farthest"), 0, 2);
+  drone_layout->addWidget(camera.farthest, 0, 3);
+  drone_layout->addWidget(new QLabel("Pull back"), 1, 0);
+  drone_layout->addWidget(camera.pull_back, 1, 1);
+  drone_layout->addWidget(new QLabel("Rise"), 1, 2);
+  drone_layout->addWidget(camera.pull_rise, 1, 3);
+  drone_layout->addWidget(new QLabel("Periods"), 2, 0);
+  drone_layout->addWidget(camera.pull_periods[0], 2, 1);
+  drone_layout->addWidget(camera.pull_periods[1], 2, 3);
+  camera_rows->addWidget(camera.drone);
+  camera.drone->setVisible(false);
+  for(QDoubleSpinBox* box :
+      {camera.nearest, camera.farthest, camera.pull_back, camera.pull_rise,
+       camera.pull_periods[0], camera.pull_periods[1]}) {
+    connect(box, &QDoubleSpinBox::valueChanged, this,
+            &Workspace::UpdateDroneDistances);
+  }
   camera.group_box->setVisible(false);
   return camera.group_box;
 }
@@ -1055,8 +1108,38 @@ void shift::gui::Workspace::UpdateSection() {
                          sign * float(panel.offset->value()));
 }
 
+void shift::gui::Workspace::UpdateDroneDistances() {
+  const auto& camera = camera_panel_;
+  Drone::Distances distances;
+  distances.nearest = float(camera.nearest->value());
+  distances.farthest =
+    float(std::max(camera.farthest->value(), camera.nearest->value()));
+  distances.pull_back = float(camera.pull_back->value());
+  distances.pull_rise = float(camera.pull_rise->value());
+  distances.pull_periods[0] = float(camera.pull_periods[0]->value());
+  distances.pull_periods[1] = float(camera.pull_periods[1]->value());
+  viewport_->set_drone_distances(distances);
+}
+
+void shift::gui::Workspace::ShowDroneDistances() {
+  auto& camera = camera_panel_;
+  const Drone::Distances& distances = viewport_->get_drone_distances();
+  const std::pair<QDoubleSpinBox*, float> shown[] = {
+    {camera.nearest, distances.nearest},
+    {camera.farthest, distances.farthest},
+    {camera.pull_back, distances.pull_back},
+    {camera.pull_rise, distances.pull_rise},
+    {camera.pull_periods[0], distances.pull_periods[0]},
+    {camera.pull_periods[1], distances.pull_periods[1]}};
+  for(const auto& [box, value] : shown) {
+    const QSignalBlocker blocker(box);
+    box->setValue(double(value));
+  }
+}
+
 void shift::gui::Workspace::UpdateFollow() {
   const auto& camera = camera_panel_;
+  camera.drone->setVisible(camera.mode->currentIndex() == 2);
   if(!camera.follow->isChecked()) {
     if(viewport_->get_follow_body() >= 0) {
       viewport_->set_follow_body(-1);
@@ -1727,6 +1810,7 @@ bool shift::gui::Workspace::LoadModel(const QString& filename,
   playback_panel_.slider->Enable(simulation_.has_results());
   playback_panel_.play_pause_button->setIcon(playback_panel_.play_icon);
   viewport_->set_simulation(&simulation_, !keep_view);
+  ShowDroneDistances();
   camera_panel_.follow->setChecked(false);
   camera_panel_.body->clear();
   for(const auto* body : simulation_.get_bodies()) {

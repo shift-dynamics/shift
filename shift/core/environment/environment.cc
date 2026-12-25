@@ -202,6 +202,48 @@ shift::core::environment::Environment::get_stars() {
   return Given(*this, "stars") ? &stars_ : nullptr;
 }
 
+void shift::core::environment::Drone::DeclareParameters() {
+  DeclareParameter("nearest", &nearest_,
+                   "the nearest the camera drone starts from the body it "
+                   "follows (m), defaults to 15",
+                   false);
+  DeclareParameter("farthest", &farthest_,
+                   "the farthest the camera drone starts from the body (m), "
+                   "defaults to 80",
+                   false);
+  DeclareParameter("pull_back", &pull_back_,
+                   "how far the drone pulls back now and then, to show the "
+                   "land about the body: up to this many times its "
+                   "distance; 1 for never, defaults to 2.5",
+                   false);
+  DeclareParameter("pull_rise", &pull_rise_,
+                   "how much the drone climbs as it pulls back, times its "
+                   "distance from the body, defaults to 0.22",
+                   false);
+  DeclareParameter("pull_periods", &pull_periods_,
+                   "the periods (s) of the two slow waves that time the "
+                   "pulls back, which come when both are high, defaults to "
+                   "[29, 47]",
+                   false)
+    .set_row_dim(2);
+}
+
+void shift::core::environment::Drone::Check() const {
+  if(!(nearest_ > 0.0) || !(farthest_ >= nearest_)) {
+    throw shift::core::Exception("environment: drone: nearest must be "
+                                 "positive and farthest no less than it");
+  }
+  if(!(pull_back_ >= 1.0) || !(pull_rise_ >= 0.0)) {
+    throw shift::core::Exception("environment: drone: pull_back must be at "
+                                 "least 1 and pull_rise not negative");
+  }
+  if(pull_periods_.size() != 2 || !(pull_periods_[0] > 0.0) ||
+     !(pull_periods_[1] > 0.0)) {
+    throw shift::core::Exception(
+      "environment: drone: pull_periods must be two positive periods");
+  }
+}
+
 void shift::core::environment::Environment::DeclareParameters() {
   DeclareParameter("sky", &sky_, "the sky (see environment::Sky); optional",
                    false);
@@ -217,6 +259,10 @@ void shift::core::environment::Environment::DeclareParameters() {
                    "the stars, as seen from an observer in the galaxy (see "
                    "environment::Stars); optional",
                    false);
+  DeclareParameter("drone", &drone_,
+                   "how the viewer's camera drone keeps its distance from "
+                   "the body it follows (see environment::Drone); optional",
+                   false);
 }
 
 void shift::core::environment::Environment::Check() const {
@@ -224,6 +270,7 @@ void shift::core::environment::Environment::Check() const {
   sun_.Check();
   fog_.Check();
   water_.Check();
+  drone_.Check();
   if(get_stars()) {
     stars_.Check();
   }

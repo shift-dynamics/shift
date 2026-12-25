@@ -14,6 +14,22 @@
 namespace shift {
 namespace gui {
 
+/*! \brief how the camera drone (Drone) keeps its distance from the body:
+ * the model's environment drone (core::environment::Drone, whose defaults
+ * these are), or the viewer's camera panel */
+struct DroneDistances {
+  /*! m, the nearest and the farthest it starts from the body (Start) */
+  float nearest = 15.f;
+  float farthest = 80.f;
+  /*! how far it pulls back at most (Wander): out to pull_back times its
+   * distance from the point it looks at, and higher by pull_rise times
+   * that distance */
+  float pull_back = 2.5f;
+  float pull_rise = 0.22f;
+  /*! s, the periods of the two slow waves that time the pulls */
+  float pull_periods[2] = {29.f, 47.f};
+};
+
 /*!
 @brief A camera drone that flies after a point, clear of the ground and the
 trees
@@ -182,18 +198,21 @@ public:
   /*! how far ahead of the body the drone looks (LookAhead): kLead times
    * how far behind it the drone is */
   static constexpr float kLead = 0.6f;
-  /*! m, the nearest and the farthest the drone starts from the body, and
-   * rad, the most it starts above the body's level (Start) */
-  static constexpr float kStartNearest = 5.f;
-  static constexpr float kStartFarthest = 80.f;
+  /*! rad, the most the drone starts above the body's level (Start) */
   static constexpr float kStartElevation = 0.44f;
+
+  /*! how the drone keeps its distance from the body (DroneDistances) */
+  typedef DroneDistances Distances;
+
 
   /*! \brief where the drone starts, from where the camera is (eye, in the
    * frame followed, the body at target): on the camera's bearing from the
-   * body, no nearer than kStartNearest nor farther than kStartFarthest, and
+   * body, no nearer than distances.nearest nor farther than
+   * distances.farthest, and
    * no more than kStartElevation above the body, so that a camera placed
    * high over the body still starts the drone where it sees the road ahead */
-  static ksl_vec3f_t Start(const ksl_vec3f_t& eye, const ksl_vec3f_t& target);
+  static ksl_vec3f_t Start(const ksl_vec3f_t& eye, const ksl_vec3f_t& target,
+                           const Distances& distances = Distances());
 
   /*! \brief the point the drone looks at, from eye, in the frame followed,
    * to show the road ahead with the body (at target): ahead of it by kLead
@@ -219,28 +238,24 @@ public:
    * it and the body. */
   static float DownhillSide(const ksl_SE3f_t& frame, const GroundQuery& ground);
 
-  /*! s, the periods of the slow waves that move the drone about the place
-   * it is asked to be (Wander) */
-  static constexpr float kPullPeriods[2] = {29.f, 47.f};
+  /*! s, the period of the slow wave that bobs the drone up and down
+   * (Wander), and how far, kBobHeight times its distance. The pull back and
+   * the bob are in proportion to the distance, so that zooming (the
+   * distance asked for) does not turn the view up or down. */
   static constexpr float kBobPeriod = 17.f;
-  /*! how far the drone pulls back at most: its distance from the point it
-   * looks at times 1 + kPullDistance, and higher by kPullHeight times that
-   * distance; and how far it bobs up and down, kBobHeight times the
-   * distance. In proportion to the distance, so that zooming (the distance
-   * asked for) does not turn the view up or down. */
-  static constexpr float kPullDistance = 1.5f;
-  static constexpr float kPullHeight = 0.22f;
   static constexpr float kBobHeight = 0.045f;
 
   /*! \brief the place eye asked for, looking at target, moved as a camera
    * operator would over the time of the run: up and down a little, and now
    * and then pulled back and up, to show more of the road ahead and behind.
-   * Two slow waves of incommensurate periods (kPullPeriods) make the pull,
+   * Two slow waves of incommensurate periods (distances.pull_periods) make
+   * the pull, out to distances.pull_back times the distance,
    * so that it comes at uneven times and lasts a few seconds to some tens of
    * seconds; a third (kBobPeriod) the bob. The same time gives the same
    * place, so that playback and rendering repeat it. z down. */
   static ksl_vec3f_t Wander(const ksl_vec3f_t& eye, const ksl_vec3f_t& target,
-                            double time);
+                            double time,
+                            const Distances& distances = Distances());
 
   /*! \brief place the drone at position, at rest or moving at velocity */
   void Reset(const ksl_vec3f_t& position,

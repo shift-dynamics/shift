@@ -286,6 +286,11 @@ private:
   QWidget* AddCameraBox();
   /*! \brief apply the camera box to the viewport */
   void UpdateFollow();
+  /*! \brief the camera panel's drone distances to the viewport */
+  void UpdateDroneDistances();
+  /*! \brief the viewport's drone distances (the model's) shown in the
+   * camera panel */
+  void ShowDroneDistances();
   QWidget* AddSectionBox();
   QWidget* AddParticleBox();
   /*! \brief apply the particle box to the viewport
@@ -667,6 +672,13 @@ private:
     QCheckBox* follow = nullptr;
     QComboBox* body = nullptr; /*!< item i is body i of the simulation */
     QComboBox* mode = nullptr; /*!< item i is Viewport::FollowMode i */
+    /*! the drone's distances (Drone::Distances), shown in drone mode */
+    QWidget* drone = nullptr;
+    QDoubleSpinBox* nearest = nullptr;
+    QDoubleSpinBox* farthest = nullptr;
+    QDoubleSpinBox* pull_back = nullptr;
+    QDoubleSpinBox* pull_rise = nullptr;
+    QDoubleSpinBox* pull_periods[2] = {nullptr, nullptr};
   } camera_panel_;
 
   /* a cross section of the models: a plane of the inertial frame, x-y, y-z

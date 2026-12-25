@@ -2,6 +2,7 @@
 #define SHIFT_ENVIRONMENT_ENVIRONMENT_H_
 
 #include <string>
+#include <vector>
 
 #include "shift/core/environment/stars.h"
 #include "shift/core/parameter/list.h"
@@ -267,9 +268,64 @@ private:
 };
 
 /*!
+@brief How the viewer's camera drone (its follow mode "drone") keeps its
+distance from the body it follows
+
+The drone starts on the camera's bearing from the body, no nearer than
+nearest (m) and no farther than farthest (m). Over the run it now and then
+pulls back from the body, to show the land about it: out to pull_back times
+its distance, and up by pull_rise times that distance, at the times two slow
+waves of periods pull_periods (s) are high together, which come unevenly and
+last a few seconds to some tens of seconds. pull_back 1 holds it at its
+distance. The defaults (15 m, 80 m, 2.5, 0.22, 29 s and 47 s) suit a car on
+a road through hills; a nearer drone shows a body's wheels and the ground
+under them.
+
+JSON:
+\code
+"drone": {"nearest": 5.0, "pull_back": 2.0}
+\endcode
+*/
+class Drone : public parameter::List {
+public:
+  Drone() {
+    DeclareParameters();
+  }
+  virtual ~Drone() override {}
+
+  void Check() const;
+
+  double get_nearest() const {
+    return nearest_;
+  }
+  double get_farthest() const {
+    return farthest_;
+  }
+  double get_pull_back() const {
+    return pull_back_;
+  }
+  double get_pull_rise() const {
+    return pull_rise_;
+  }
+  const std::vector<double>& get_pull_periods() const {
+    return pull_periods_;
+  }
+
+protected:
+  void DeclareParameters() override;
+
+private:
+  double nearest_ = 15.0;
+  double farthest_ = 80.0;
+  double pull_back_ = 2.5;
+  double pull_rise_ = 0.22;
+  std::vector<double> pull_periods_ = {29.0, 47.0};
+};
+
+/*!
 @brief The surroundings of a model as the viewer and the cameras see them:
 the sky, the sun, the fog, water and the stars ("environment" at the root of
-the model file)
+the model file), and how the viewer's camera drone follows a body
 
 None of it acts on the dynamics. Without an environment, the viewer draws
 its own gradient sky and sun, and the sun gives way to the lights of the
@@ -282,7 +338,8 @@ JSON:
   "sun": {"azimuth": 135.0, "elevation": 35.0},
   "fog": {"density": 0.002, "height_falloff": 0.05},
   "water": {"height": -0.5},
-  "stars": {"epoch": "2026-12-18"}
+  "stars": {"epoch": "2026-12-18"},
+  "drone": {"nearest": 5.0}
 }
 \endcode
 */
@@ -312,6 +369,9 @@ public:
   /*! \brief the stars, nullptr if none are given */
   const Stars* get_stars() const;
   Stars* get_stars();
+  const Drone& get_drone() const {
+    return drone_;
+  }
 
 protected:
   void DeclareParameters() override;
@@ -322,6 +382,7 @@ private:
   Fog fog_;
   Water water_;
   Stars stars_;
+  Drone drone_;
 };
 
 } // namespace environment

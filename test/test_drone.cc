@@ -459,7 +459,7 @@ TEST(Drone, StartsWithinItsDistancesAndElevation) {
     shift::gui::Drone::Start(ksl_vec3f(-2.f, 0.f, -400.f), target);
   ksl_vec3f_t from;
   ksl_subtract_vvf(&over, &target, &from);
-  EXPECT_NEAR(ksl_vec3f_l2norm(&from), shift::gui::Drone::kStartFarthest,
+  EXPECT_NEAR(ksl_vec3f_l2norm(&from), shift::gui::Drone::Distances().farthest,
               1e-3f);
   EXPECT_NEAR(std::atan2(-from.z, std::hypot(from.x, from.y)),
               shift::gui::Drone::kStartElevation, 1e-4f);
@@ -467,11 +467,11 @@ TEST(Drone, StartsWithinItsDistancesAndElevation) {
   EXPECT_NEAR(from.y, 0.f, 1e-4f);
   // low and near, to the right: on its bearing, no nearer than the nearest
   const ksl_vec3f_t near =
-    shift::gui::Drone::Start(ksl_vec3f(-1.5f, 2.f, -1.f), target);
+    shift::gui::Drone::Start(ksl_vec3f(-3.f, 4.f, -1.f), target);
   ksl_subtract_vvf(&near, &target, &from);
-  EXPECT_NEAR(ksl_vec3f_l2norm(&from), shift::gui::Drone::kStartNearest,
+  EXPECT_NEAR(ksl_vec3f_l2norm(&from), shift::gui::Drone::Distances().nearest,
               1e-3f);
-  EXPECT_NEAR(std::atan2(from.y, from.x), std::atan2(2.f, -1.5f), 1e-4f);
+  EXPECT_NEAR(std::atan2(from.y, from.x), std::atan2(4.f, -3.f), 1e-4f);
   EXPECT_NEAR(from.z, 0.f, 1e-4f);
   // within them: where the camera is
   const ksl_vec3f_t eye = ksl_vec3f(-30.f, 8.f, -12.f);
@@ -565,4 +565,42 @@ TEST(Drone, SeesTheBodyOverATree) {
   }
   // climbed, not jumped
   EXPECT_LT(fastest, 15.f);
+}
+
+/* the distances given (the model's environment drone, or the camera panel):
+a nearer start, and pulls back to pull_back times the distance, timed by the
+periods; pull_back 1 holds the drone at its distance */
+TEST(Drone, KeepsTheDistancesGiven) {
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  shift::gui::Drone::Distances near;
+  near.nearest = 5.f;
+  ksl_vec3f_t from;
+  const ksl_vec3f_t start =
+    shift::gui::Drone::Start(ksl_vec3f(-1.5f, 2.f, -1.f), target, near);
+  ksl_subtract_vvf(&start, &target, &from);
+  EXPECT_NEAR(ksl_vec3f_l2norm(&from), 5.f, 1e-3f);
+  // within the defaults' nearest: kept where the camera is
+  const ksl_vec3f_t eye = ksl_vec3f(-6.f, 0.f, -3.f);
+  const ksl_vec3f_t kept = shift::gui::Drone::Start(eye, target, near);
+  for(int k = 0; k < 3; k++) {
+    EXPECT_NEAR(kept.at[k], eye.at[k], 1e-3f);
+  }
+
+  shift::gui::Drone::Distances held = near;
+  held.pull_back = 1.f;
+  shift::gui::Drone::Distances wide = near;
+  wide.pull_back = 4.f;
+  float most_held = 0.f, most_wide = 0.f;
+  for(int k = 0; k <= 3000; k++) {
+    const double time = 0.1 * double(k);
+    for(auto [distances, most] :
+        {std::make_pair(&held, &most_held), std::make_pair(&wide, &most_wide)}) {
+      const ksl_vec3f_t p =
+        shift::gui::Drone::Wander(eye, target, time, *distances);
+      *most = std::max(*most, std::hypot(p.x - target.x, p.y - target.y));
+    }
+  }
+  EXPECT_NEAR(most_held, 6.f, 1e-3f);
+  EXPECT_GT(most_wide, 6.f * 3.5f);
+  EXPECT_LE(most_wide, 6.f * 4.f + 1e-3f);
 }

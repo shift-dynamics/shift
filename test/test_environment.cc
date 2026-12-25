@@ -6,6 +6,7 @@ root of the model file: "environment" (sky, sun, fog and water) and
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -134,6 +135,39 @@ TEST(Environment, Checks) {
   EXPECT_NE(Error(R"("environment": {"stars": {"catalog": "missing.csv",
                      "epoch": "2026-13-01"}},)")
               .find("epoch"),
+            std::string::npos);
+}
+
+/* the camera drone's distances: the defaults, those given, and checked */
+TEST(Environment, Drone) {
+  shift::core::Context context;
+  Load(context, "environment_drone_defaults",
+       R"("environment": {"sky": {"type": "gradient"}},)");
+  ASSERT_NE(context.get_environment(), nullptr);
+  const auto& defaults = context.get_environment()->get_drone();
+  EXPECT_EQ(defaults.get_nearest(), 15.0);
+  EXPECT_EQ(defaults.get_farthest(), 80.0);
+  EXPECT_EQ(defaults.get_pull_back(), 2.5);
+  EXPECT_EQ(defaults.get_pull_rise(), 0.22);
+  EXPECT_EQ(defaults.get_pull_periods(), (std::vector<double>{29.0, 47.0}));
+  shift::core::Context given;
+  Load(given, "environment_drone",
+       R"("environment": {"drone": {"nearest": 5.0, "pull_back": 2.0,
+                                     "pull_periods": [20.0, 33.0]}},)");
+  const auto& drone = given.get_environment()->get_drone();
+  EXPECT_EQ(drone.get_nearest(), 5.0);
+  EXPECT_EQ(drone.get_farthest(), 80.0);
+  EXPECT_EQ(drone.get_pull_back(), 2.0);
+  EXPECT_EQ(drone.get_pull_periods(), (std::vector<double>{20.0, 33.0}));
+  EXPECT_NE(Error(R"("environment": {"drone": {"pull_back": 0.5}},)")
+              .find("pull_back"),
+            std::string::npos);
+  EXPECT_NE(Error(R"("environment": {"drone": {"nearest": 50.0,
+                                               "farthest": 20.0}},)")
+              .find("nearest"),
+            std::string::npos);
+  EXPECT_NE(Error(R"("environment": {"drone": {"pull_periods": [10.0, 0.0]}},)")
+              .find("pull_periods"),
             std::string::npos);
 }
 

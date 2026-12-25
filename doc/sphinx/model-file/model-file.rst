@@ -1810,6 +1810,24 @@ nothing in the dynamics acts on it yet.
 .. shift-parameters:: shift/core/environment/environment.cc
    :function: Water::DeclareParameters
 
+``drone`` sets how the viewer's camera drone (the camera's *drone* follow
+mode, ``--follow-drone``) keeps its distance from the body it follows: the
+nearest and farthest it starts from the body, and how far and how high it
+pulls back now and then to show the land about the body. The camera panel
+of the viewer shows them and changes them while the model is open; a
+rendered video takes them from the model. The defaults suit a car on a road
+through hills; a vehicle fording a river, seen close enough to show its
+wheels and the ground under them, might take:
+
+.. code-block:: json
+
+   "environment": {
+     "drone": {"nearest": 6.0, "pull_back": 2.0}
+   }
+
+.. shift-parameters:: shift/core/environment/environment.cc
+   :function: Drone::DeclareParameters
+
 Stars
 *****
 

@@ -1166,6 +1166,13 @@ void shift::gui::Viewport::set_simulation(Simulation* simulation,
   drone_obstacles_built_ = false;
   if(simulation_) {
     simulation_->TakePoses(poses_);
+    const SceneEnvironment& e = simulation_->get_scene().environment;
+    drone_distances_.nearest = e.drone_nearest;
+    drone_distances_.farthest = e.drone_farthest;
+    drone_distances_.pull_back = e.drone_pull_back;
+    drone_distances_.pull_rise = e.drone_pull_rise;
+    drone_distances_.pull_periods[0] = e.drone_pull_periods[0];
+    drone_distances_.pull_periods[1] = e.drone_pull_periods[1];
   }
   scene_dirty_ = true;
   frame_stale_ = true;
@@ -1801,7 +1808,8 @@ void shift::gui::Viewport::UpdateDrone() {
     camera_.set_turntable(eye_turntable, target_turntable);
   }
   // up and down, and now and then pulled back to show more of the road
-  eye_local = Drone::Wander(eye_local, target_local, poses_.time);
+  eye_local =
+    Drone::Wander(eye_local, target_local, poses_.time, drone_distances_);
   ksl_vec3f_t goal, look_at;
   ksl_product_dvf(&frame, &eye_local, &goal);
   ksl_product_dvf(&frame, &target_local, &look_at);
@@ -1944,7 +1952,8 @@ void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
       ksl_vec3f_t eye_local, target_local;
       ksl_product_dinvvf(&ground, &position, &eye_local);
       ksl_product_dinvvf(&ground, &poses_.bodies[body].t, &target_local);
-      const ksl_vec3f_t start = Drone::Start(eye_local, target_local);
+      const ksl_vec3f_t start =
+        Drone::Start(eye_local, target_local, drone_distances_);
       ksl_product_dvf(&ground, &start, &position);
       camera_.ClearFollow();
       camera_.set_turntable(position, poses_.bodies[body].t);

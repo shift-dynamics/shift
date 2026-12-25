@@ -241,13 +241,15 @@ float shift::gui::Drone::DownhillSide(const ksl_SE3f_t& frame,
 }
 
 ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
-                                      const ksl_vec3f_t& target,
-                                      double time) {
+                                      const ksl_vec3f_t& target, double time,
+                                      const Distances& distances) {
   const double two_pi = 2.0 * M_PI;
   // the two waves, each 0 to 1, high together now and then
   const float wave =
-    float(0.25 * (2.0 + std::sin(two_pi * time / kPullPeriods[0]) +
-                  std::sin(two_pi * time / kPullPeriods[1] + 1.0)));
+    float(0.25 * (2.0 +
+                  std::sin(two_pi * time / double(distances.pull_periods[0])) +
+                  std::sin(two_pi * time / double(distances.pull_periods[1]) +
+                           1.0)));
   // pulled back above the middle of the waves' range, smoothly
   const float t = std::clamp((wave - 0.55f) / 0.35f, 0.f, 1.f);
   const float pull = t * t * (3.f - 2.f * t);
@@ -255,20 +257,21 @@ ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
   ksl_vec3f_t away;
   ksl_subtract_vvf(&eye, &target, &away);
   ksl_vec3f_t moved = target;
-  ksl_axpy_vvf(1.f + kPullDistance * pull, &away, &moved);
+  ksl_axpy_vvf(1.f + (distances.pull_back - 1.f) * pull, &away, &moved);
   const float distance = ksl_vec3f_l2norm(&away);
-  moved.z -= (kPullHeight * pull + kBobHeight * bob) * distance;
+  moved.z -= (distances.pull_rise * pull + kBobHeight * bob) * distance;
   return moved;
 }
 
 ksl_vec3f_t shift::gui::Drone::Start(const ksl_vec3f_t& eye,
-                                     const ksl_vec3f_t& target) {
+                                     const ksl_vec3f_t& target,
+                                     const Distances& distances) {
   // z down: up from the body is negative z
   const float x = eye.x - target.x, y = eye.y - target.y,
               z = eye.z - target.z;
   const float level = std::hypot(x, y);
   const float distance = std::clamp(std::sqrt(level * level + z * z),
-                                    kStartNearest, kStartFarthest);
+                                    distances.nearest, distances.farthest);
   const float elevation =
     std::clamp(std::atan2(-z, std::max(level, 1e-3f)), 0.f, kStartElevation);
   // the camera's bearing, or behind the body when it is right over it
