@@ -2679,7 +2679,7 @@ void shift::gui::Simulation::ShowTires(const double* y, long i0, long i1,
       for(int i = 0; i < shape.nodes && found; i++) {
         for(int j = 0; j < m; j++) {
           const ksl_vec3_t q = TireConformNodePoint(shape, i, j);
-          if(ksl_dot_vv(&q, &contact.down) < 0.5 * r0) {
+          if(ksl_dot_vv(&q, &contact.down) < 0.05 * r0) {
             continue;
           }
           ksl_vec3_t world, at, normal;
@@ -2747,8 +2747,8 @@ void shift::gui::Simulation::ShowTires(const double* y, long i0, long i1,
         for(int i = 0; i < n; i++) {
           for(int j = 0; j < 3; j++) {
             const ksl_vec3_t q = TireConformNodePoint(shape, i, j);
-            if(ksl_dot_vv(&q, &contact.down) < 0.5 * r0) {
-              continue; // far from the patch
+            if(ksl_dot_vv(&q, &contact.down) < 0.05 * r0) {
+              continue; // side on or away: never lifted onto the ground
             }
             ksl_vec3_t world;
             ksl_product_dv(&hub, &q, &world);

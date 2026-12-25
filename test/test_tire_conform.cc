@@ -320,6 +320,58 @@ TEST(TireConform, TheRimAndBeadStayRigidAndTheSidewallBlends) {
   check(d);
 }
 
+/* a ring's tread pushed toward the axis by the whole height of its
+sidewall under the patch: the carcass compresses under it and no vertex,
+of the tread's outer surface or of the inner one under it, ends inside the
+rim and its bead, where it would show through the wheel */
+TEST(TireConform, ATreadPushedToTheRimStaysOutsideIt) {
+  const double bead = 0.005, r0 = TireConformTest::kRadius,
+               ri = TireConformTest::kRim;
+  const int n = 32, m = 3;
+  std::vector<ksl_vec3_t> rest;
+  for(double y : {-1.0, 1.0}) {
+    rest.push_back(ksl_vec3(r0, y * TireConformTest::kHalfWidth, 0.0));
+  }
+  for(int k = 0; k <= 200; k++) { // around the bottom, through the carcass
+    const double phi = 0.3 * M_PI + 0.4 * M_PI * k / 200.0;
+    for(double r = ri; r <= r0 + 1e-12; r += 0.002) {
+      for(double y : {-0.9, 0.0, 0.9}) {
+        rest.push_back(ksl_vec3(r * std::cos(phi),
+                                y * TireConformTest::kHalfWidth,
+                                r * std::sin(phi)));
+      }
+    }
+  }
+  const auto shape =
+    shift::gui::MakeTireConformShape(rest, r0, ri, 0.25, n, m, bead);
+  /* the nodes under the hub moved in by the sidewall's height, those
+  beside them partly, along their radial direction */
+  std::vector<double> nodes(size_t(3 * n * m), 0.0);
+  for(int i = 0; i < n; i++) {
+    const double phi = 2.0 * M_PI * i / n;
+    const double by = (r0 - ri - bead) *
+                      std::max(0.0, std::cos(phi - 0.5 * M_PI) * 3.0 - 2.0);
+    for(int j = 0; j < m; j++) {
+      nodes[size_t(3 * (m * i + j))] = -by * std::cos(phi);
+      nodes[size_t(3 * (m * i + j) + 2)] = -by * std::sin(phi);
+    }
+  }
+  shift::gui::TireConformContact contact; // not touching: no lift
+  std::vector<float> d;
+  shift::gui::TireNodeVertices(shape, contact, nodes, d);
+  double closest = 1e9, most = 0.0;
+  for(size_t v = 2; v < rest.size(); v++) {
+    if(std::hypot(rest[v].x, rest[v].z) < ri + bead) {
+      continue; // the rim's and the bead's own
+    }
+    const double x = rest[v].x + d[3 * v], z = rest[v].z + d[3 * v + 2];
+    closest = std::min(closest, std::hypot(x, z));
+    most = std::max(most, std::hypot(double(d[3 * v]), double(d[3 * v + 2])));
+  }
+  EXPECT_GT(most, 0.9 * (r0 - ri - bead));
+  EXPECT_GE(closest, ri + bead - 1e-6);
+}
+
 TEST(TireConform, TheShapeIsSmoothAroundTheWheel) {
   /* points of the tread's middle on either side of each node, and halfway:
   the second differences of the moves are those of a smooth curve, no

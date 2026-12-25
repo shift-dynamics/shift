@@ -4,6 +4,32 @@
 #include <cmath>
 
 /* the smoothstep of x clamped to [0, 1]: C1, 0 and 1 at its ends */
+/* the radial weight of a vertex at q, 0 at the bead to 1 at the tread: q
+itself past a quarter of the way, so that a tread moved toward the axis by
+up to the sidewall's height compresses the carcass under it and no vertex
+of its inner surface reaches inside the bead; from the bead, q times the
+smoothstep over that quarter, so that the weight and its slope are 0 at the
+bead and the sidewall leaves the rigid rim without a crease */
+static double RadialWeight(double q) {
+  if(!(q > 0.0)) {
+    return 0.0;
+  }
+  if(q >= 1.0) {
+    return 1.0;
+  }
+  const double s = std::min(q / 0.25, 1.0);
+  return q * s * s * (3.0 - 2.0 * s);
+}
+
+/* the share of the lift onto the ground of a node or vertex whose
+direction from the axis is at facing (the cosine) to the ground's down: 0
+where it faces the ground at 0.05 or less (side on), smoothly to 1 at 0.2,
+so that the lift, which divides by facing, does not switch on in a step */
+static double FacingRamp(double facing) {
+  const double x = std::clamp((facing - 0.05) / 0.15, 0.0, 1.0);
+  return x * x * (3.0 - 2.0 * x);
+}
+
 static double SmoothStep(double x) {
   x = std::clamp(x, 0.0, 1.0);
   return x * x * (3.0 - 2.0 * x);
@@ -101,7 +127,7 @@ shift::gui::TireConformShape shift::gui::MakeTireConformShape(
     the bead's flange rigid, the sidewall blended without a crease */
     const double q =
       (r - ri - shape.bead) / std::max(height - shape.bead, 1e-6);
-    shape.weight[v] = q > 0.0 ? float(SmoothStep(q)) : 0.0f;
+    shape.weight[v] = float(RadialWeight(q));
     /* the sidewall: out past 0.6 of the half width, most halfway up */
     const double out = SmoothStep((std::fabs(y) - 0.6) / 0.4);
     shape.side[v] =
@@ -164,7 +190,8 @@ void shift::gui::TireConformNodes(const TireConformShape& shape,
       const double d =
         shaped ? contact.node_ground[size_t(m * i + j)] : contact.ground;
       const double e = ksl_dot_vv(&q, &contact.down) - d;
-      t[size_t(m * i + j)] = std::min(SmoothPositive(e, eps) / facing, most);
+      t[size_t(m * i + j)] =
+        FacingRamp(facing) * std::min(SmoothPositive(e, eps) / facing, most);
     }
   }
   /* the shear along the patch, scaled so that c_p times its integral is the
@@ -281,7 +308,9 @@ void shift::gui::TireNodeVertices(const TireConformShape& shape,
       ksl_axpy_vv(1.0, &move, &x);
       const double e = ksl_dot_vv(&x, &contact.down) - gk;
       const double lift = SmoothPositive(e, eps);
-      ksl_axpy_vv(-std::min(1.0, 4.0 * weight) * lift / facing, &u, &move);
+      ksl_axpy_vv(-std::min(1.0, 4.0 * weight) * FacingRamp(facing) * lift /
+                    facing,
+                  &u, &move);
     }
     for(int c = 0; c < 3; c++) {
       displacement[3 * k + size_t(c)] = float(move.at[c]);

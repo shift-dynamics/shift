@@ -21,8 +21,11 @@ scalars: t, its move toward the axis, and v, its move across the ground
 along the shear direction. A vertex takes them by the uniform Catmull-Rom
 spline around the wheel (C1, through the nodes) and the quadratic through
 the three nodes across (y clamped to the tread), times its radial weight,
-the smoothstep from 0 at the rim radius and its bead to 1 at the unloaded
-radius, exactly 0 inside, so that the rim does not move. It
+0 out to the rim radius and its bead, rising C1 (as q times a smoothstep)
+from there and then as q, the share of the way from the bead to the
+unloaded radius, so that the rim does not move and a tread pushed in as far
+as the bead compresses the carcass under it without passing inside the
+bead. It
 moves by \f$-t\,\underline{u}\f$, its own direction from the axis, by
 \f$v\,\underline{s}\f$, and, on the sidewalls, out along y by bulge t
 times the sine bump that is 1 halfway up the sidewall. Last, a vertex left
