@@ -2,7 +2,7 @@
 // floor.frag and raytrace.comp; keep in sync with LightUniforms in
 // viewport.cc. The including shader defines LIGHTS_BINDING and IES_BINDING.
 
-const int kMaxLights = 16;
+const int kMaxLights = 32;
 const int kLightPoint = 0;
 const int kLightSpot = 1;
 const int kLightDirectional = 2;

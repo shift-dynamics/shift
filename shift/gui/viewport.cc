@@ -190,7 +190,7 @@ struct LightData {
   float specular[4];    // rgb: pi Ks intensity
   float attenuation[4]; // xyz: c, l, q
 };
-static constexpr int kMaxLights = 16;
+static constexpr int kMaxLights = 32;
 struct LightUniforms {
   int32_t count[4]; // x: lights, y: IES profiles
   float ambient[4]; // rgb: sum of Ka
@@ -1057,6 +1057,12 @@ static int FillLights(const shift::gui::Scene& scene,
       continue;
     }
     model_count += light.flame ? 0 : 1;
+    // a lamp switched off (a direction indicator between flashes) lights
+    // nothing: it takes no place among the kMaxLights
+    if(!(intensity > 0.f)) {
+      ksl_xpy_vvf(&light.ambient, &ambient);
+      continue;
+    }
     ksl_SE3f_t frame;
     ksl_product_ddf(&poses.bodies[light.body_index], &light.frame, &frame);
     LightData& d = out.lights[count++];
