@@ -118,7 +118,8 @@ void shift::core::force_module::tire::RingTire::DeclareParameters() {
                    "gas_law",
                    false);
   DeclareParameter("substep", &substep,
-                   "longest step (s) the nodes advance by (default 1e-4)",
+                   "longest step (s) the nodes advance by (default 0: "
+                   "chosen from the tread's stiffness and mass)",
                    false);
   DeclareParameter("contact", &contact,
                    "the tread's contact with the ground (RingContact)", false);
@@ -181,7 +182,7 @@ void shift::core::force_module::tire::RingTire::Prepare(
       prefix + "tread_stiffness must be well above the hoop tension "
                "pressure x unloaded_radius");
   }
-  if(!(substep > 0.0) || !(gamma > 0.0) ||
+  if(substep < 0.0 || !(gamma > 0.0) ||
      bending_stiffness < 0.0 || damping_ratio < 0.0 ||
      contact.stiffness < 0.0 || contact.friction < 0.0 ||
      !(contact.slip_speed > 0.0)) {
@@ -226,6 +227,24 @@ void shift::core::force_module::tire::RingTire::Prepare(
         return StaticLoad(delta, p, s);
       });
     }
+  }
+  /* the substep: that with which the stiffest node's h^2 k is 4 % of its
+  mass, at rest at the pressure, so that the tread's slowest modes, which
+  the substeps' implicit stiffness slows as an added mass, keep their
+  frequencies within 2 % */
+  {
+    const size_t count = size_t(get_node_count());
+    std::vector<ksl_vec3_t> x(count), v(count, ksl_vec3(0.0, 0.0, 0.0)), f;
+    const ksl_SE3_t hub = ksl_SE3_identity();
+    for(int k = 0; k < get_node_count(); k++) {
+      x[size_t(k)] = RestPoint(hub, k);
+    }
+    std::vector<double> stiffness, damping;
+    NodeForces(hub, ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0), pressure, x, v,
+               false, nullptr, f, stiffness, damping, nullptr, nullptr,
+               nullptr);
+    const double most = *std::max_element(stiffness.begin(), stiffness.end());
+    step_ = substep > 0.0 ? substep : 0.2 * std::sqrt(node_mass_ / most);
   }
   started_ = false;
 }
@@ -428,8 +447,12 @@ void shift::core::force_module::tire::RingTire::NodeForces(
     const double tension = k * (l - rest) / l;
     ksl_axpy_vv(tension, &d, &f[a]);
     ksl_axpy_vv(-tension, &d, &f[b]);
-    stiffness[a] += k;
-    stiffness[b] += k;
+    /* 3/4 of the rows' sums of the spring's |stiffness| (its k along it
+    and its tension's across it, at each end and between them), with which
+    the substeps are stable however stiff the tread (see Integrate) */
+    const double bound = 1.5 * (k + std::fabs(tension));
+    stiffness[a] += bound;
+    stiffness[b] += bound;
   };
   /* the hoop tension that carries the pressure at rest, T = p R w cos(pi /
   n) of each row of width w: the springs along are shorter at rest by T / k */
@@ -462,10 +485,10 @@ void shift::core::force_module::tire::RingTire::NodeForces(
         ksl_axpy_vv(-kb, &e, &f[at(i - 1, j)]);
         ksl_axpy_vv(2.0 * kb, &e, &f[at(i, j)]);
         ksl_axpy_vv(-kb, &e, &f[at(i + 1, j)]);
-        /* the rows' sums of |kb s s^T|, s = (1, -2, 1): bounds of it */
-        stiffness[at(i - 1, j)] += 4.0 * kb;
-        stiffness[at(i, j)] += 8.0 * kb;
-        stiffness[at(i + 1, j)] += 4.0 * kb;
+        /* 3/4 of the rows' sums of |kb s s^T|, s = (1, -2, 1) */
+        stiffness[at(i - 1, j)] += 3.0 * kb;
+        stiffness[at(i, j)] += 6.0 * kb;
+        stiffness[at(i + 1, j)] += 3.0 * kb;
       }
     }
   }
@@ -648,6 +671,25 @@ void shift::core::force_module::tire::RingTire::Place(
   UpdateDisplacements(hub);
 }
 
+void shift::core::force_module::tire::RingTire::PlaceDisplaced(
+  const ksl_SE3_t& hub, double t, const std::vector<double>& d) {
+  if(d.size() != size_t(3 * get_node_count())) {
+    throw shift::core::Exception(
+      "ring tire: PlaceDisplaced needs three displacements per node");
+  }
+  Place(hub, ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+  for(int k = 0; k < get_node_count(); k++) {
+    const ksl_vec3_t local =
+      ksl_vec3(d[size_t(3 * k)], d[size_t(3 * k + 1)], d[size_t(3 * k + 2)]);
+    ksl_vec3_t moved;
+    ksl_product_drv(&hub.R, &local, &moved);
+    ksl_axpy_vv(1.0, &moved, &x_[size_t(k)]);
+  }
+  time_ = t;
+  trial_.time = -1.0;
+  UpdateDisplacements(hub);
+}
+
 void shift::core::force_module::tire::RingTire::UpdateDisplacements(
   const ksl_SE3_t& hub) {
   const int count = get_node_count();
@@ -816,8 +858,8 @@ void shift::core::force_module::tire::RingTire::Integrate(
   /* whole substeps of substep, then one of what is left up to t: the
   advance, and the forces with it, continuous in t (no jump where the
   count of substeps changes) */
-  const int whole = int(std::floor(span / substep));
-  const double rest = span - double(whole) * substep;
+  const int whole = int(std::floor(span / step_));
+  const double rest = span - double(whole) * step_;
   const int steps = whole + (rest > 0.0 ? 1 : 0);
   const ksl_SE3_t from = hub_;
   const ksl_screw_t from_velocity = velocity_;
@@ -829,10 +871,10 @@ void shift::core::force_module::tire::RingTire::Integrate(
     ground_.assign(x_.size(), Ground());
   }
   for(int s = 1; s <= steps; s++) {
-    const double h = s <= whole ? substep : rest;
+    const double h = s <= whole ? step_ : rest;
     /* the rim along its path from the accepted step */
     const double share =
-      s <= whole ? std::min(1.0, double(s) * substep / span) : 1.0;
+      s <= whole ? std::min(1.0, double(s) * step_ / span) : 1.0;
     ksl_SE3_t at;
     ksl_SE3_sclerp(&from, &hub, &share, &at);
     ksl_screw_t twist;
@@ -845,7 +887,13 @@ void shift::core::force_module::tire::RingTire::Integrate(
     /* backward Euler, each node linearized in its own stiffness and
     damping about where its velocity would take it, x + h v: m dv = h f(x +
     h v, v) / (1 + (h c + h^2 k) / m), the rim at the end of the substep,
-    so that the tread carried along at the rim's velocity feels no force */
+    so that the tread carried along at the rim's velocity feels no force.
+    A mode of the tread's stiffness of eigenvalue l advances in it by
+    (x, h v) -> (1 - a) (x + h v, h v - a x / (1 - a)), a = h^2 l / (m +
+    h^2 k), whose eigenvalues are inside the unit circle for a < 4 / 3: k,
+    3/4 of the Gershgorin bound of l, keeps every mode stable however stiff
+    the tread to the substep, and the substep (Prepare) keeps h^2 k small
+    against m */
     for(size_t k = 0; k < trial.x.size(); k++) {
       predicted[k] = trial.x[k];
       ksl_axpy_vv(h, &trial.v[k], &predicted[k]);

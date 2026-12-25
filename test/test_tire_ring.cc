@@ -50,6 +50,78 @@ public:
     ring.reference_load = 4000.0;
   }
 
+  /* the ring, its rim held in the air, no gravity, plucked into its n-th
+  shape (radial amplitude a, m; inextensible for n > 0) and let go for
+  duration (s): the frequency (Hz) and the damping ratio of the motion of
+  that shape, from its first peaks (0, 0 without three), and the largest
+  share of a it reached */
+  static void Pluck(shift::core::force_module::tire::RingTire& ring, int n,
+                    double a, double duration, double& frequency,
+                    double& ratio, double& most) {
+    ring.Prepare("test", ksl_vec3(0.0, 0.0, 0.0));
+    const int around = ring.nodes_around, across = ring.nodes_across;
+    std::vector<double> d(size_t(3 * around * across), 0.0);
+    for(int i = 0; i < around; i++) {
+      const double phi = 2.0 * M_PI * i / around;
+      for(int j = 0; j < across; j++) {
+        const size_t k = size_t(3 * (across * i + j));
+        /* inextensible for n > 0: the tangential move v = -w / n
+        integrated, so that the tread is not stretched */
+        const double w = a * std::cos(n * phi),
+                     v = n > 0 ? -a * std::sin(n * phi) / n : 0.0;
+        d[k] = w * std::cos(phi) - v * std::sin(phi);
+        d[k + 2] = w * std::sin(phi) + v * std::cos(phi);
+      }
+    }
+    const ksl_SE3_t hub = ksl_SE3_identity();
+    const ksl_screw_t still = ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    ring.PlaceDisplaced(hub, 0.0, d);
+    const double dt = 2e-4;
+    std::vector<double> y;
+    for(int s = 0; s <= int(std::lround(duration / dt)); s++) {
+      if(s > 0) {
+        ring.Advance(nullptr, dt * s, hub, still);
+      }
+      const auto& u = ring.get_displacements();
+      double sum = 0.0;
+      for(int i = 0; i < around; i++) {
+        const double phi = 2.0 * M_PI * i / around;
+        for(int j = 0; j < across; j++) {
+          const size_t k = size_t(3 * (across * i + j));
+          sum += std::cos(n * phi) *
+                 (u[k] * std::cos(phi) + u[k + 2] * std::sin(phi));
+        }
+      }
+      y.push_back(sum / (a * around * across * (n == 0 ? 1.0 : 0.5)));
+    }
+    /* the peaks of |y| (both signs: half periods), interpolated */
+    std::vector<double> times, heights;
+    for(size_t s = 1; s + 1 < y.size() && times.size() < 7; s++) {
+      const double l = std::fabs(y[s - 1]), c = std::fabs(y[s]),
+                   r = std::fabs(y[s + 1]);
+      if(c > l && c >= r && c > 1e-3) {
+        const double den = l - 2.0 * c + r;
+        const double off = den != 0.0 ? 0.5 * (l - r) / den : 0.0;
+        times.push_back(dt * (double(s) + off));
+        heights.push_back(c - 0.25 * (l - r) * off);
+      }
+    }
+    most = 0.0;
+    for(double v : y) {
+      most = std::max(most, std::fabs(v));
+    }
+    frequency = ratio = 0.0;
+    if(times.size() < 3) {
+      return;
+    }
+    const size_t last = times.size() - 1;
+    const double half = (times[last] - times[0]) / double(last);
+    frequency = 0.5 / half;
+    const double decrement = std::log(heights[0] / heights[last]) /
+                             (0.5 * double(last));
+    ratio = decrement / std::sqrt(4.0 * M_PI * M_PI + decrement * decrement);
+  }
+
   static std::string ExampleModel(const std::string& h5, double time_span) {
     const std::string path =
       (std::filesystem::path(SHIFT_EXAMPLES_DIR) / "vehicle/tire_ring.json")
@@ -393,6 +465,54 @@ TEST(RingTire, TheTreadIsDrawnTheSameFromTheLog) {
   EXPECT_LT(apart, 1e-5);
   std::filesystem::remove(h5);
   std::filesystem::remove(path);
+}
+
+/* the free ring, its rim held, plucked into a shape and let go: at 0 bar,
+where only the structure holds the tread, its motion never grows past the
+pluck, even at substeps far longer than the stable explicit step of the
+tread's stiffness (1e-4 s); with the default substep each shape keeps the
+frequency of a run at a quarter of it within 2 %, the n = 1 shape (the
+tread on its sidewalls, the rim's own motion) decays at the sidewalls'
+damping_ratio, and the n = 1 to 4 shapes at 2.1 bar are near those
+measured of a 225/55R17 tire (Simon, Ripamonti, Corradi, La Paglia and Baro,
+"A theoretical model for investigating the structural dynamics of a
+rolling tyre", ASME J. Comput. Nonlinear Dynam., manuscript CND-21-1323,
+2021, Table 3: 78.7, 100.3, 121.4 and 145.5 Hz) */
+TEST(RingTire, APluckedTreadDecaysAtItsFrequency) {
+  const auto make = [](double p) {
+    shift::core::force_module::tire::RingTire ring;
+    RingTireTest::Configure(ring, 64);
+    ring.rim_radius = 0.233;
+    ring.reference_pressure = 220000.0;
+    ring.pressure = p;
+    return ring;
+  };
+  double f, z, most;
+  for(int n : {0, 2}) {
+    auto ring = make(0.0);
+    ring.substep = 1e-4;
+    RingTireTest::Pluck(ring, n, n == 0 ? 1e-4 : 0.002, 0.15, f, z, most);
+    EXPECT_LE(most, 1.0 + 1e-9) << "n = " << n;
+  }
+  for(int n : {1, 3}) {
+    auto ring = make(0.0);
+    RingTireTest::Pluck(ring, n, 0.002, 0.15, f, z, most);
+    auto fine = make(0.0);
+    fine.substep = 0.25 * ring.get_substep();
+    double f_fine, z_fine, most_fine;
+    RingTireTest::Pluck(fine, n, 0.002, 0.15, f_fine, z_fine, most_fine);
+    EXPECT_NEAR(f, f_fine, 0.02 * f_fine) << "n = " << n;
+    EXPECT_LE(most, 1.0 + 1e-9) << "n = " << n;
+    if(n == 1) {
+      EXPECT_NEAR(z, ring.damping_ratio, 0.01);
+    }
+  }
+  const double measured[4] = {78.7, 100.3, 121.4, 145.5};
+  for(int n = 1; n <= 4; n++) {
+    auto ring = make(210000.0);
+    RingTireTest::Pluck(ring, n, 0.002, 0.08, f, z, most);
+    EXPECT_NEAR(f, measured[n - 1], 0.15 * measured[n - 1]) << "n = " << n;
+  }
 }
 
 } // namespace test

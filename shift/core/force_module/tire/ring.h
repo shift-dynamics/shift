@@ -83,8 +83,10 @@ tread_mass / (nodes_around nodes_across) and feels:
   sinkage left in the soil;
 - gravity.
 
-The tread follows the rim in whole substeps of substep and one of what is
-left, so that its advance is continuous in time: at each
+The tread follows the rim in whole substeps of substep (by default the
+step at which the stiffest node's \f$h^2 k\f$ is 4 % of its mass, so that
+the tread's slowest modes keep their frequencies within 2 %) and one of
+what is left, so that its advance is continuous in time: at each
 evaluation of the forces the nodes advance from the last accepted step to
 the time evaluated, the rim's pose interpolated to its own (screw linear
 interpolation), each node implicitly in its own stiffness and damping, and
@@ -153,7 +155,7 @@ public:
   bool gas_law = false;
   double gamma = 1.0;
   double atmospheric_pressure = 101325.0;
-  double substep = 1e-4; //!< s
+  double substep = 0.0; //!< s; 0: from the tread's stiffness and mass
   RingContact contact;
 
   /*! \brief check the parameters, fit the sidewalls; \p owner names the
@@ -175,6 +177,13 @@ public:
    * the hub going to pose hub at twist velocity */
   void Advance(shift::core::Context* context, double t,
                const ksl_SE3_t& hub, const ksl_screw_t& velocity);
+
+  /*! \brief the state accepted at time t: the rim at pose hub, at rest, the
+   * nodes moved from rest by the displacements d (the wheel's
+   * coordinates, as get_displacements), at rest with it; an initial
+   * state, a pluck */
+  void PlaceDisplaced(const ksl_SE3_t& hub, double t,
+                      const std::vector<double>& d);
 
   /*! \brief the nodes' displacements from rest in the wheel's coordinates
    * at the last accepted step, 3 per node, node (i, j) at i nodes_across +
@@ -217,6 +226,9 @@ public:
    * vertical_stiffness (1 without) */
   double get_pressure_scale() const {
     return scale_pressure_;
+  }
+  double get_substep() const {
+    return step_;
   }
   double get_scale() const {
     return scale_;
@@ -298,6 +310,7 @@ private:
   std::vector<Ground> ground_;
   mutable std::vector<double> depth_, elastic_; /* NodeForces' */
   double node_mass_ = 0.0;
+  double step_ = 1e-4; /* the substep, substep's or Prepare's */
   std::vector<double> share_; /* of the width, of each place across */
   std::vector<double> y_;     /* of each place across */
   ksl_vec3_t gravity_ = {{0.0, 0.0, 9.81}};
