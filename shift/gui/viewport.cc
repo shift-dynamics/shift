@@ -1680,6 +1680,17 @@ bool shift::gui::Viewport::UpdatePoses() {
     UpdateDrone();
     const ksl_vec3f_t flown = drone_.get_camera();
     changed = changed || std::memcmp(&camera, &flown, sizeof(camera)) != 0;
+  } else if(changed && drone_shutter_ && is_drone_flying() &&
+            size_t(follow_body_) < poses_.bodies.size()) {
+    // a sub-frame of the shutter: the camera where the drone flew at the
+    // frame's time, carried along with the body from there, so that the
+    // body it follows stays sharp and what it passes blurs
+    const ksl_vec3f_t flown = drone_.get_camera();
+    ksl_vec3f_t carried, eye, look_at;
+    ksl_subtract_vvf(&poses_.bodies[follow_body_].t, &drone_body_at_, &carried);
+    ksl_add_vvf(&flown, &carried, &eye);
+    ksl_add_vvf(&drone_view_at_, &carried, &look_at);
+    camera_.set_follow_looking(eye, look_at);
   }
   if(blur_bodies_dirty_ && WantsMotionBlur()) {
     UpdateBlurPoses();
@@ -1941,6 +1952,7 @@ void shift::gui::Viewport::UpdateDrone() {
   drone_time_ = poses_.time;
   drone_goal_ = goal;
   drone_view_at_ = view_at;
+  drone_body_at_ = poses_.bodies[follow_body_].t;
   camera_.set_follow_looking(drone_.get_camera(), view_at);
 }
 
@@ -1962,12 +1974,19 @@ bool shift::gui::Viewport::BlurCameraViews(const QMatrix4x4& projection,
       if(!is_drone_flying()) {
         return false;
       }
-      // the drone along its velocity; where it looks, with the body
-      const float sign = k == 0 ? -h : h;
-      const ksl_vec3f_t velocity = drone_.get_velocity();
       ksl_vec3f_t eye = drone_.get_camera(), moved, look_at;
-      ksl_axpy_vvf(sign, &velocity, &eye);
-      ksl_subtract_vvf(&pose.t, &poses_.bodies[b].t, &moved);
+      if(drone_shutter_) {
+        // a sub-frame of the shutter: carried along with the body, as the
+        // sub-frame's camera is (UpdatePoses)
+        ksl_subtract_vvf(&pose.t, &drone_body_at_, &moved);
+        ksl_add_vvf(&moved, &eye, &eye);
+      } else {
+        // the drone along its velocity; where it looks, with the body
+        const float sign = k == 0 ? -h : h;
+        const ksl_vec3f_t velocity = drone_.get_velocity();
+        ksl_axpy_vvf(sign, &velocity, &eye);
+        ksl_subtract_vvf(&pose.t, &poses_.bodies[b].t, &moved);
+      }
       ksl_add_vvf(&drone_view_at_, &moved, &look_at);
       camera.set_follow_looking(eye, look_at);
     } else {
@@ -2519,16 +2538,21 @@ bool shift::gui::Viewport::RenderOffscreen(
   // the camera drone flies once a frame, at the frame's time: the shutter's
   // sub-frames before and after it are not its flight, and a sub-frame
   // earlier than the last would be taken for a jump of the playback, which
-  // puts the drone where it is asked to be at once
+  // puts the drone where it is asked to be at once; through them its camera
+  // is carried along with the body it follows (UpdatePoses), which stays
+  // sharp while what it passes blurs
   struct HeldDrone {
     bool& held;
     const bool was;
+    bool& carried;
     ~HeldDrone() {
       held = was;
+      carried = false;
     }
-  } held_drone{drone_held_, drone_held_};
+  } held_drone{drone_held_, drone_held_, drone_shutter_};
   if(shutter) {
     drone_held_ = true;
+    drone_shutter_ = true;
   }
   for(int s = 0; s < count; s++) {
     if(shutter) {

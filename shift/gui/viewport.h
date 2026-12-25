@@ -1006,6 +1006,12 @@ private:
   Drone::Distances drone_distances_; //!< set_drone_distances
   /*! where the drone's camera looks (UpdateDrone) */
   ksl_vec3f_t drone_view_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! where the body the drone follows was when the drone last flew
+   * (UpdateDrone) */
+  ksl_vec3f_t drone_body_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! the sub-frames of a shutter are being rendered (RenderOffscreen): the
+   * drone, held, has its camera carried along with the body it follows */
+  bool drone_shutter_ = false;
   /*! the ray traced frame being rendered is another sample of the frame
    * before, nothing changed between them (RenderOffscreen) */
   bool rt_still_ = false;
