@@ -1386,6 +1386,8 @@ Each soil of ``soils`` has the keys of a soil and its ``value``:
 .. shift-parameters:: shift/core/terrain/soil_map.cc
    :function: MappedSoil::DeclareParameters
 
+.. _surface-materials:
+
 Surface materials and material maps
 ************************************
 
@@ -1436,6 +1438,16 @@ loading.
 
 .. shift-parameters:: shift/core/environment/surface_material.cc
    :function: SurfaceMaterial::DeclareParameters
+
+What the tires feel of a material comes from three things. Its ``soil``
+sets the sinkage, the compaction resistance (rolling resistance beyond the
+tire's own) and, for the Iowa tire with ``"saturation": "soil"`` or a
+``loose_shape``, the shape of the force against the slip: on soil it rises
+to the friction with no peak. Its ``friction`` sets the size of the force,
+the friction coefficient; without it, the tire's own applies on every
+ground, so that grass and gravel differ only in shape and sinkage. Unlike the
+soil, which is that of the nearest sample, the friction is blended between
+samples.
 
 The ground's properties for the dust the viewer raises and the sound of the
 tires are the material's keys, set explicitly; nothing is taken from the
@@ -1492,6 +1504,13 @@ raises no dust and makes no sound of stones.
      - [1, 1, 1]
      - times the mean of the material's texture, or without one of the
        terrain's, the reflectance of the ground, which colors its dust
+   * - ``friction``
+     - coefficient
+     - 0
+     - the tires' friction coefficient on this ground, in place of their own
+       (Iowa ``friction_coefficient``, Fiala ``u_max``, PAC2002 its lateral
+       peak; see :doc:`../force-modules/tire`), blended bilinearly between the
+       samples of a material map; 0, the tires' own
 
 The look of a long gravel road needs more than one tiled texture. Five
 keys of a surface material change only how the viewer and the ray tracer

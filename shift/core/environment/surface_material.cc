@@ -97,6 +97,15 @@ void shift::core::environment::SurfaceMaterial::DeclareParameters() {
                    "the ground as the viewer draws it, over the share of "
                    "its pores the water beyond fills; defaults to 0, dry",
                    false);
+  DeclareParameter("friction", &friction_,
+                   "the tires' friction coefficient on this ground, in place "
+                   "of their own: Iowa's friction_coefficient, Fiala's u_max "
+                   "(u_min by the same ratio) and PAC2002's lateral peak "
+                   "|PDY1| LMUY (LMUX and LMUY by the same ratio); blended "
+                   "between the samples of a material map, so that it has "
+                   "no step at the edge of a zone; defaults to 0, the "
+                   "tires' own",
+                   false);
   DeclareParameter("hex_tiling", &hex_tiling_,
                    "draw the textures hex-tiled, each hexagon of tiles turned "
                    "and shifted at random and blended preserving the "
@@ -133,6 +142,9 @@ void shift::core::environment::SurfaceMaterial::Check() const {
   }
   if(!(roughness_ >= 0.0 && roughness_ <= 1.0)) {
     throw shift::core::Exception(prefix + "roughness must be from 0 to 1");
+  }
+  if(!(friction_ >= 0.0)) {
+    throw shift::core::Exception(prefix + "friction must not be negative");
   }
   if(!(moisture_ >= 0.0 && moisture_ <= 1.0)) {
     throw shift::core::Exception(prefix + "moisture must be from 0 to 1");

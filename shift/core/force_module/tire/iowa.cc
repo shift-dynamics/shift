@@ -30,6 +30,14 @@ void shift::core::force_module::tire::Iowa::DeclareParameters() {
                    "even number so that one point is under the hub; 0 for a "
                    "single point of contact; optional, default 20",
                    false);
+  DeclareParameter("lateral_segments", &lateral_segments,
+                   "lines of slices across the width of the tread, each in "
+                   "the middle of an equal strip of it, whose areas below "
+                   "the terrain are summed: a rut's edge or a stone under "
+                   "part of the tread moves the point of action and tilts "
+                   "the normal toward it; 1 for the wheel's plane only; "
+                   "needs segments; optional, default 1",
+                   false);
   DeclareParameter("low_speed", &low_speed,
                    "speed below which the slips fade out (m/s); optional, "
                    "default 0.0635",
@@ -72,7 +80,8 @@ void shift::core::force_module::tire::Iowa::DeclareParameters() {
                    false)
     .set_row_dim(3);
   DeclareParameter("width", &width,
-                   "tire width (m), for the soft soil; optional, default 0.235",
+                   "tire width (m), for the soft soil and the lines of "
+                   "lateral_segments; optional, default 0.235",
                    false);
   DeclareParameter("soil", &soil_,
                    "the soil (see force_module::Soil): the tire sinks into "
@@ -87,11 +96,12 @@ void shift::core::force_module::tire::Iowa::Prepare() {
   if(!(unloaded_radius > 0.0) || !(vertical_stiffness > 0.0) ||
      vertical_damping < 0.0 || !(friction_coefficient > 0.0) ||
      rolling_resistance < 0.0 || cornering_stiffness < 0.0 ||
-     aligning_coefficient < 0.0 || segments < 0 || !(low_speed > 0.0) ||
-     !(relaxation_length >= 0.0) || !(width > 0.0)) {
+     aligning_coefficient < 0.0 || segments < 0 || lateral_segments < 1 ||
+     !(low_speed > 0.0) || !(relaxation_length >= 0.0) || !(width > 0.0)) {
     throw shift::core::Exception(
       "Iowa tire: unloaded_radius, vertical_stiffness, friction_coefficient, "
-      "low_speed and width must be positive, and the others not negative");
+      "low_speed, width and lateral_segments must be positive, and the "
+      "others not negative");
   }
   if(combined_slip && !(cornering_stiffness > 0.0)) {
     throw shift::core::Exception(
@@ -160,11 +170,14 @@ void shift::core::force_module::tire::Iowa::SoilLoad(
 }
 
 double shift::core::force_module::tire::Iowa::Friction(double normal) const {
+  /* on ground whose material gives the friction, that in place of the
+  tire's own, and the load sensitivity about it */
+  const double mu = ground_scale_ != 1.0 ? ground_scale_ * friction_coefficient
+                                         : friction_coefficient;
   if(load_sensitivity == 0.0 || !(normal > 0.0)) {
-    return friction_coefficient;
+    return mu;
   }
-  return friction_coefficient *
-         std::pow(normal / reference_load, load_sensitivity);
+  return mu * std::pow(normal / reference_load, load_sensitivity);
 }
 
 double shift::core::force_module::tire::Iowa::LongitudinalFriction(
@@ -354,6 +367,10 @@ void shift::core::force_module::tire::Iowa::Evaluate(const Contact& contact,
   if(!contact.in_contact || contact.depth <= 0.0) {
     return;
   }
+  ground_scale_ = contact.friction_share > 0.0
+                    ? contact.GroundFriction(friction_coefficient) /
+                        friction_coefficient
+                    : 1.0;
 
   /* the load, and the force that resists the rolling, before its sign: on
   soil, the tire's own soil or else the terrain's, the tire and the soil in

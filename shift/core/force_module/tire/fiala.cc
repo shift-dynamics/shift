@@ -71,7 +71,12 @@ void shift::core::force_module::tire::Fiala::Evaluate(
   /* friction falls from u_max to u_min with the combined slip */
   const double combined_slip =
     std::min(1.0, std::sqrt(kappa * kappa + alpha * alpha));
-  const double u = u_max - (u_max - u_min) * combined_slip;
+  double u = u_max - (u_max - u_min) * combined_slip;
+  /* on ground whose material gives the friction, that in place of u_max,
+  and u_min by the same ratio */
+  if(contact.friction_share > 0.0) {
+    u *= contact.GroundFriction(u_max) / u_max;
+  }
 
   /* longitudinal force */
   double fx;

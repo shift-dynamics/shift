@@ -622,6 +622,26 @@ void shift::core::force_module::tire::Pac2002::Evaluate(
     return;
   }
 
+  /* on ground whose material gives the friction, that in place of the
+  lateral peak |PDY1| LMUY, LMUX and LMUY scaled by the same ratio for this
+  evaluation, and restored on every return */
+  struct FrictionScale {
+    Pac2002Coefficients& p;
+    const double lmux, lmuy;
+    ~FrictionScale() {
+      p.lmux = lmux;
+      p.lmuy = lmuy;
+    }
+  } friction_scale{p_, p_.lmux, p_.lmuy};
+  if(contact.friction_share > 0.0) {
+    const double own = std::fabs(p_.pdy1) * p_.lmuy;
+    if(own > 0.0) {
+      const double ratio = contact.GroundFriction(own) / own;
+      p_.lmux *= ratio;
+      p_.lmuy *= ratio;
+    }
+  }
+
   /* kinematics in the ISO W axes: (x, y, z)_ISO = (x, -y, -z)_SAE; the
   spin axis of the ISO wheel points left, the opposite of the hub y axis */
   const ksl_vec3_t& v = contact.center_velocity_w;

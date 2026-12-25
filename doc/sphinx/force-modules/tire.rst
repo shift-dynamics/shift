@@ -185,6 +185,30 @@ so the force, its point of action and the normal follow bumps, steps and slopes 
 than the contact patch. Use an even number of ``segments``, so that a point is under the
 hub; ``"segments": 0`` is the plane tangent to the terrain, as for the other models.
 
+With ``lateral_segments`` :math:`n > 1` the slices lie on :math:`n` lines across the
+tread, each in the middle of an equal strip of the ``width`` :math:`w`, at
+:math:`y_k = w\bigl(\tfrac{2k+1}{2n} - \tfrac12\bigr)` along the axle from the hub,
+:math:`k = 0 \ldots n-1`. The areas of every line are summed: the point of action is the
+centroid of all of them, the normal their mean, and the deflection that of the mean area of
+a line, :math:`a_s = \frac{1}{n}\sum_k a_k`. A rut's edge or a stone under part of the
+tread moves the point of action toward it, so that the load makes a moment about the
+heading, and tilts the normal away from it, which pushes the tire sideways. Each line's
+area changes continuously as the wheel moves, so the contact has no switch as a line
+crosses an edge. With the default 1 the lines are the wheel's plane alone, as before. Each
+line costs about as much as the single line: on a bicubic map, for 20 segments, about
+2.0, 5.8, 9.6 and 13.3 microseconds per contact for 1, 3, 5 and 7 lines on one core of
+an Intel Core i9-14900K (release build, ``-march=native``).
+
+*The ground's friction.* Where the surface material under the contact gives ``friction``
+(see :ref:`the surface materials <surface-materials>`), it takes the place of the tire's
+own ``friction_coefficient``: the load sensitivity scales it as it scales
+``friction_coefficient``, and the loose shape and the peak follow it, the shape of the
+force against the slip unchanged. Between the samples of a material map it is the bilinear
+blend of theirs, a material without ``friction`` taking the tire's own, so it has no step
+at the edge of a zone. The Fiala tire scales ``u_max`` and ``u_min`` by the ratio of the
+ground's friction to ``u_max``, and PAC2002 its ``LMUX`` and ``LMUY`` by the ratio to its
+lateral peak at the nominal load, :math:`|p_{Dy1}|\,\lambda_{\mu y}`.
+
 *The forces.* In SAE axes, with the hub's velocity :math:`(v_x, v_y, v_z)` in the contact
 frame and the spin :math:`\omega` about the hub's y axis (negative rolling forward), the
 load is a spring and a damper that do not pull, :math:`f_n = \max(k\delta + c\,v_z, 0)`.

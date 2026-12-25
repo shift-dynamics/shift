@@ -31,6 +31,13 @@ explicitly; nothing is taken from the names: a material that sets no silt
 and no loose_depth raises no dust. The moisture is the ground's water
 content by mass, kg of water per kg of dry soil (gravimetric, 0 to 1, dry by
 default); ground wetter than its clay holds raises none and wets the treads.
+The grip of the tires on the ground is their own friction coefficient
+unless the material gives friction, the coefficient on this ground, which
+takes its place (see tire::Contact::GroundFriction). The soil and the
+saturation of a tire model on it (Iowa's loose shape) set the shape of the
+force against the slip and the sinkage and compaction resistance; friction
+sets its size. Without friction, grass and gravel differ in the shape and
+the sinkage only.
 The look of a long gravel road needs more than one tiled texture: hex_tiling
 draws the textures without a grid of repeats, variation varies their
 brightness and hue over the ground and lays patches of fines, stones_layer
@@ -103,6 +110,11 @@ public:
     return soil_;
   }
   /*! \brief kg of water per kg of dry soil */
+  /*! \brief the tires' friction coefficient on this ground, 0 for the
+   * tires' own (see tire::Contact::GroundFriction) */
+  double get_friction() const {
+    return friction_;
+  }
   double get_moisture() const {
     return moisture_;
   }
@@ -189,6 +201,7 @@ private:
   double roughness_ = 0.9;
   force_module::Soil soil_;
   double moisture_ = 0.0;
+  double friction_ = 0.0;
   double silt_ = 0.0;
   double clay_ = 0.0;
   double bulk_density_ = 1600.0;

@@ -279,7 +279,8 @@ TEST(IowaTire, OnSoftSoilTheLoadAndTheResistanceAreBekkers) {
 static void LoadWheel(shift::core::Context& context, const std::string& tire,
                       const std::string& terrain, double x0, double z0,
                       double v0, double time_span,
-                      const std::string& type = "iowa") {
+                      const std::string& type = "iowa",
+                      const std::string& root = "") {
   const std::string path = testing::TempDir() + "/iowa_test.json";
   {
     std::ofstream file(path);
@@ -300,7 +301,7 @@ static void LoadWheel(shift::core::Context& context, const std::string& tire,
   "frames": [{"name": "terrain", "T": [0, 0, 0],
               "R": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}],
   "terrain": [)"
-         << terrain << R"(],
+         << terrain << R"(],)" << root << R"(
   "assemblies": [{"name": "rig",
     "force_modules": [{"type": "tire", "name": "tire", "tire_type": ")"
          << type << R"(", "wheel_body": "wheel", ")" << type
@@ -760,4 +761,196 @@ TEST(IowaTire, CombinedSlipNeedsACorneringStiffness) {
   tire.Prepare();
   tire.cornering_stiffness = 0.0;
   EXPECT_THROW(tire.Prepare(), std::exception);
+}
+
+/* a single channel float elevation map of the surface z(x, y) over columns
+of x_scale from x = 0 and rows of y_scale from y = 0 */
+static std::string WriteMap2(const std::function<float(double, double)>& z,
+                             double x_scale, int columns, double y_scale,
+                             int rows) {
+  const std::string name = "iowa_map.tiff";
+  TIFF* tiff = TIFFOpen((testing::TempDir() + "/" + name).c_str(), "w");
+  TIFFSetField(tiff, TIFFTAG_IMAGEWIDTH, columns);
+  TIFFSetField(tiff, TIFFTAG_IMAGELENGTH, rows);
+  TIFFSetField(tiff, TIFFTAG_SAMPLESPERPIXEL, 1);
+  TIFFSetField(tiff, TIFFTAG_BITSPERSAMPLE, 32);
+  TIFFSetField(tiff, TIFFTAG_SAMPLEFORMAT, SAMPLEFORMAT_IEEEFP);
+  TIFFSetField(tiff, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK);
+  TIFFSetField(tiff, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+  TIFFSetField(tiff, TIFFTAG_ROWSPERSTRIP, 1);
+  std::vector<float> row(columns);
+  for(int r = 0; r < rows; r++) {
+    for(int c = 0; c < columns; c++) {
+      row[c] = z(c * x_scale, r * y_scale);
+    }
+    TIFFWriteScanline(tiff, row.data(), r, 0);
+  }
+  TIFFClose(tiff);
+  std::ostringstream terrain;
+  terrain << R"({"type": "basic", "name": "map", "filename": ")" << name
+          << R"(", "parent": [["fixed"], "terrain"], "x_scale": )" << x_scale
+          << R"(, "y_scale": )" << y_scale << R"(, "z_scale": 1.0,
+              "interpolation_type": "bilinear")";
+  return terrain.str() + "}";
+}
+
+/* a ground 10 cm higher from y = 0.05 (ramping up over 2 cm from y = 0.03):
+under the tread's outer half, not under the wheel's plane at y = 0 */
+static std::string WriteBlock() {
+  return WriteMap2(
+    [](double, double y) {
+      return y < 0.03 ? 0.0f
+                      : (y > 0.05 ? -0.1f : -0.1f * float(y - 0.03) / 0.02f);
+    },
+    0.01, 601, 0.01, 40);
+}
+
+TEST(IowaTireContact, WithLateralSegmentsAStoneUnderHalfTheTreadIsFelt) {
+  // the wheel 0.285 m above the lower ground; its plane at y = 0 is off the
+  // block, which the outer lines of five (at y = 0.047 and 0.094 of the
+  // 0.235 m tread) are over: they find it, one line does not
+  const auto contact = [](int lines) {
+    shift::core::Context context;
+    LoadWheel(context,
+              R"("segments": 20, "lateral_segments": )" +
+                std::to_string(lines),
+              WriteBlock(), 3.0, -0.285, 0.0, 0.001);
+    Simulate(context);
+    return Find(context)->get_contact();
+  };
+  const auto one = contact(1), five = contact(5);
+  ASSERT_TRUE(one.in_contact);
+  ASSERT_TRUE(five.in_contact);
+  EXPECT_NEAR(one.depth, 0.015, 1e-3);
+  EXPECT_NEAR(one.w_frame.t.y, 0.0, 1e-9);
+  // two of five lines 10 cm deeper: far deeper than the lower ground's
+  EXPECT_GT(five.depth, 0.04);
+  // the point of action moves toward the block, and the normal leans away
+  // from its edge
+  EXPECT_GT(five.w_frame.t.y, 0.03);
+  std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
+}
+
+TEST(IowaTireContact, OnFlatGroundLateralSegmentsChangeNothing) {
+  // a locked wheel sliding on flat ground: the same contact and the same run
+  // with one line and five, to rounding
+  const auto run = [](int lines) {
+    shift::core::Context context;
+    LoadWheel(context,
+              R"("segments": 20, "friction_coefficient": 0.5,
+                 "rolling_resistance": 0, "lateral_segments": )" +
+                std::to_string(lines),
+              WriteMap2([](double, double) { return 0.0f; }, 0.5, 13, 0.5,
+                        13),
+              3.0, -0.285, 10.0, 0.05);
+    const auto state = Simulate(context);
+    return std::make_pair(state, Find(context)->get_contact());
+  };
+  const auto one = run(1), five = run(5);
+  ASSERT_EQ(one.first.size(), five.first.size());
+  for(size_t i = 0; i < one.first.size(); i++) {
+    EXPECT_NEAR(one.first[i], five.first[i], 1e-9) << i;
+  }
+  EXPECT_NEAR(one.second.depth, five.second.depth, 1e-12);
+  EXPECT_NEAR(one.second.w_frame.t.y, five.second.w_frame.t.y, 1e-12);
+  std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
+}
+
+/* an 8 bit material map of 13 by 13 samples 0.5 m apart, value 0 for x < 3
+and 1 beyond, and the two surface materials of those values, of frictions
+friction_0 and friction_1 (0: none) */
+static std::string WriteZones(double friction_0, double friction_1,
+                              std::string* root) {
+  const std::string name = "iowa_materials.tiff";
+  TIFF* tiff = TIFFOpen((testing::TempDir() + "/" + name).c_str(), "w");
+  TIFFSetField(tiff, TIFFTAG_IMAGEWIDTH, 13);
+  TIFFSetField(tiff, TIFFTAG_IMAGELENGTH, 13);
+  TIFFSetField(tiff, TIFFTAG_SAMPLESPERPIXEL, 1);
+  TIFFSetField(tiff, TIFFTAG_BITSPERSAMPLE, 8);
+  TIFFSetField(tiff, TIFFTAG_SAMPLEFORMAT, SAMPLEFORMAT_UINT);
+  TIFFSetField(tiff, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK);
+  TIFFSetField(tiff, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+  TIFFSetField(tiff, TIFFTAG_ROWSPERSTRIP, 1);
+  std::vector<uint8_t> row(13);
+  for(int c = 0; c < 13; c++) {
+    row[c] = c * 0.5 < 3.0 ? 0 : 1;
+  }
+  for(int r = 0; r < 13; r++) {
+    TIFFWriteScanline(tiff, row.data(), r, 0);
+  }
+  TIFFClose(tiff);
+  std::ostringstream materials;
+  materials.precision(17);
+  const auto material = [&materials](const char* label, double friction) {
+    materials << R"({"name": ")" << label << R"(")";
+    if(friction > 0.0) {
+      materials << R"(, "friction": )" << friction;
+    }
+    materials << "}";
+  };
+  materials << R"(
+  "surface_materials": [)";
+  material("zone_0", friction_0);
+  materials << ", ";
+  material("zone_1", friction_1);
+  materials << "],";
+  *root = materials.str();
+  std::string terrain =
+    WriteMap2([](double, double) { return 0.0f; }, 0.5, 13, 0.5, 13);
+  terrain.insert(terrain.rfind('}'), R"(, "material_map": {"filename": ")" +
+                                       name + R"(", "x_scale": 0.5,
+                 "y_scale": 0.5, "materials": [
+                   {"value": 0, "material": "zone_0"},
+                   {"value": 1, "material": "zone_1"}]})");
+  return terrain;
+}
+
+/* the velocity lost in t by a wheel locked sliding from 10 m/s at x0 on the
+zones of WriteZones, the tire type's friction 0.5 */
+static double Lost(const std::string& type, double friction_0,
+                   double friction_1, double x0, double t) {
+  std::string root;
+  const std::string terrain = WriteZones(friction_0, friction_1, &root);
+  const std::string tire =
+    type == "iowa" ? R"("segments": 20, "friction_coefficient": 0.5,
+                        "rolling_resistance": 0)"
+                   : R"("u_max": 0.5, "u_min": 0.5, "rolling_resistance": 0,
+                        "x_relaxation_length": 0.05)";
+  shift::core::Context context;
+  LoadWheel(context, tire, terrain, x0, -0.285, -10.0, t, type, root);
+  const auto state = Simulate(context);
+  std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
+  std::remove((testing::TempDir() + "/iowa_materials.tiff").c_str());
+  return -10.0 - Velocity(context, state, "x");
+}
+
+TEST(TireGroundFriction, EachZoneGivesItsFriction) {
+  // sliding back from x = 1.8 (zone 0) and from x = 5.8 (zone 1) for 0.1 s,
+  // about 1 m: the velocities lost are mu g t, in the ratio of the zones'
+  // frictions; a zone with none takes the tire's own, 0.5
+  for(const char* type : {"iowa", "fiala"}) {
+    EXPECT_NEAR(Lost(type, 0.3, 0.6, 1.8, 0.1) / Lost(type, 0.3, 0.6, 5.8, 0.1),
+                0.5, 0.02)
+      << type;
+    EXPECT_NEAR(Lost(type, 0.0, 0.6, 1.8, 0.1) / Lost(type, 0.0, 0.6, 5.8, 0.1),
+                0.5 / 0.6, 0.02)
+      << type;
+  }
+}
+
+TEST(TireGroundFriction, NoStepAtTheEdgeOfAZone) {
+  // across the edge between samples at x = 2.5 and 3 the friction is the
+  // bilinear blend of the two: half way, their mean
+  std::string root;
+  const std::string terrain = WriteZones(0.3, 0.6, &root);
+  shift::core::Context context;
+  LoadWheel(context, R"("segments": 20)", terrain, 2.75, -0.285, 0.0, 0.001,
+            "iowa", root);
+  Simulate(context);
+  const auto& c = Find(context)->get_contact();
+  ASSERT_TRUE(c.in_contact);
+  EXPECT_NEAR(c.w_frame.t.x, 2.75, 1e-6);
+  EXPECT_NEAR(c.GroundFriction(0.9), 0.45, 1e-6);
+  std::remove((testing::TempDir() + "/iowa_map.tiff").c_str());
+  std::remove((testing::TempDir() + "/iowa_materials.tiff").c_str());
 }

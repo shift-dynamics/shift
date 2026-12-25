@@ -243,7 +243,8 @@ public:
   /*! B, C, E of the Magic Formula of the loose ground's forces, D the
   friction; B 0: the exponential */
   std::vector<double> loose_shape = {0.0, 0.0, 0.0};
-  double width = 0.235;           //!< for the soft soil, m
+  double width = 0.235;           //!< for the soft soil and the lines, m
+  int lateral_segments = 1;       //!< lines of slices across the width
   SoilProperties soil;            //!< see ResolveSoil; used if is_soft()
 
   /*! \brief sets soil from the "soil" of the model's JSON, if one is given;
@@ -283,6 +284,14 @@ public:
     return segments;
   }
 
+  int get_contact_lateral_segments() const override {
+    return lateral_segments;
+  }
+
+  double get_contact_width() const override {
+    return width;
+  }
+
   void Evaluate(const Contact& contact, const double* states,
                 double* state_rates, ksl_coscrew_t* force_w) override;
 
@@ -292,6 +301,13 @@ public:
   /*! \brief the friction coefficient under the load normal: \f$\mu\f$, or
    * \f$\mu (f_n / f_0)^{n_\mu}\f$ with a load_sensitivity */
   double Friction(double normal) const;
+
+  /*! \brief the ratio of the friction of the ground under the last
+   * contact (Contact::GroundFriction) to friction_coefficient, which
+   * Friction scales by; 1 off such ground */
+  double get_ground_scale() const {
+    return ground_scale_;
+  }
 
   /*! \brief the longitudinal friction coefficient at the slip \f$s \ge 0\f$,
    * for the friction_coefficient; loose: the exponential saturation */
@@ -370,6 +386,8 @@ protected:
 private:
   Soil soil_;
   bool soft_ = false;
+  /*! the ground's friction over friction_coefficient, set by Evaluate */
+  double ground_scale_ = 1.0;
   double slip_ = 0.0, slip_angle_ = 0.0;
 };
 

@@ -46,6 +46,22 @@ struct Contact {
   /*! the soil of the terrain under the contact (terrain::Base::SoilAt), null
    * if it has none: rigid ground */
   const SoilProperties* soil = nullptr;
+  /*! the tires' friction coefficient of the ground under the contact
+   * (terrain::Base::FrictionAt): friction_sum, of the surface materials that
+   * give one by their weights, and friction_share, the sum of those
+   * weights; 0 and 0 where none does */
+  double friction_sum = 0.0;
+  double friction_share = 0.0;
+
+  /*! \brief the friction coefficient of the ground for a tire whose own is
+   * own: own where no material gives one, else the materials' blended with
+   * own by the share of those that give none */
+  double GroundFriction(double own) const {
+    if(!(friction_share > 0.0)) {
+      return own;
+    }
+    return friction_sum + (1.0 - friction_share) * own;
+  }
 };
 
 /*!
@@ -80,6 +96,19 @@ public:
    * to the terrain under the wheel */
   virtual int get_contact_segments() const {
     return 0;
+  }
+
+  /*! \brief the number of lines of slices across the tread with which
+   * tire::Base finds the sliced contact (see Iowa), each in the middle of
+   * an equal strip of get_contact_width(); 1, the wheel's plane only */
+  virtual int get_contact_lateral_segments() const {
+    return 1;
+  }
+
+  /*! \brief the width of the tread across which the lines of the sliced
+   * contact lie */
+  virtual double get_contact_width() const {
+    return 0.0;
   }
 
   /*! \brief compute the force and moment on the wheel in the w frame

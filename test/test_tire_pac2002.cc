@@ -275,3 +275,22 @@ TEST_F(TirePac2002, RelaxedSlipsLagKinematicSlips) {
                 std::sin(2.0 * std::atan(1.0 / coefficients_.pty2)) * r0,
               1e-12);
 }
+
+/* on ground whose material gives the friction, LMUX and LMUY are scaled by
+its ratio to the lateral peak |PDY1| LMUY: sliding sideways at 20 m/s on
+ground of half the tire's peak, the saturated lateral force is about half;
+the coefficients are as they were after the evaluation */
+TEST_F(TirePac2002, OnGroundOfHalfTheFrictionTheSlidingForceHalves) {
+  shift::core::force_module::tire::Pac2002 model(coefficients_, 9.81);
+  double states[2] = {0.0, 0.0};
+  double rates[2];
+  auto contact = MakeContact(20.0, 10.0);
+  const double own = Evaluate(model, contact, states, rates).lin.y;
+  contact.friction_share = 1.0;
+  contact.friction_sum = 0.5 * std::fabs(coefficients_.pdy1) *
+                         coefficients_.lmuy;
+  const double half = Evaluate(model, contact, states, rates).lin.y;
+  EXPECT_NEAR(half / own, 0.5, 0.05);
+  contact.friction_share = 0.0;
+  EXPECT_EQ(Evaluate(model, contact, states, rates).lin.y, own);
+}
