@@ -142,7 +142,7 @@ if not is_disabler(shift_gui_dep)
                    'test_opacity_micromap.cc',
                    'test_light_glow.cc', 'test_sky.cc', 'test_scene_placement.cc',
                    'test_overlay_playback.cc',
-                   'test_ocean_waves.cc', 'test_flex_playback.cc', 'test_tire_conform.cc',
+                   'test_ocean_waves.cc', 'test_flex_playback.cc', 'test_tire_conform.cc', 'test_tire_ring.cc',
                    'test_sparse_terrain_scene.cc', 'test_terrain_tree.cc',
                    'test_flex_gpu.cc', 'test_sound_tracks.cc',
                    'test_liquid_field.cc', 'test_wetness.cc',

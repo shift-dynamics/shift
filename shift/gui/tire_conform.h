@@ -30,6 +30,7 @@ smooth maximum), so that no part of the tread passes through the ground.
 */
 struct TireConformShape {
   int nodes = 96;
+  int across_count = 3; /*!< nodes across the tread */
   double unloaded_radius = 0.0;
   double rim_radius = 0.0;
   double middle = 0.0;     /*!< y of the tread's middle */
@@ -53,7 +54,7 @@ struct TireConformShape {
 TireConformShape MakeTireConformShape(const std::vector<ksl_vec3_t>& rest,
                                       double unloaded_radius,
                                       double rim_radius, double bulge,
-                                      int nodes);
+                                      int nodes, int across = 3);
 
 /*! \brief the tire's contact at the time shown, in the wheel's coordinates */
 struct TireConformContact {
@@ -81,7 +82,8 @@ struct TireConformContact {
   ksl_vec3_t lateral = {{0.0, 1.0, 0.0}};
 };
 
-/*! \brief the rest point of node (i, j), j = 0, 1, 2 across */
+/*! \brief the rest point of node (i, j), j = 0 to across_count - 1
+ * across */
 ksl_vec3_t TireConformNodePoint(const TireConformShape& shape, int i, int j);
 
 /*! \brief the brush model's lateral deflection of the tread at xi = x / a
@@ -94,8 +96,8 @@ double TireBrushDeflection(double xi, double a, double slip_angle,
                            double normal_force, double cornering_stiffness,
                            double friction);
 
-/*! \brief the nodes' moves t (toward the axis) and v (across), 3 n each,
- * node (i, j) at 3 i + j */
+/*! \brief the nodes' moves t (toward the axis) and v (across),
+ * across_count n each, node (i, j) at across_count i + j */
 void TireConformNodes(const TireConformShape& shape,
                       const TireConformContact& contact,
                       std::vector<double>& t, std::vector<double>& v);
@@ -105,6 +107,17 @@ void TireConformNodes(const TireConformShape& shape,
 void TireConformVertices(const TireConformShape& shape,
                          const TireConformContact& contact,
                          std::vector<float>& displacement);
+
+/*! \brief the displacement of each vertex of the nodes' displacements
+ * nodes (3 each, wheel coordinates, node (i, j) at across_count i + j): by
+ * the Catmull-Rom splines around the wheel (periodic) and across it
+ * (clamped), times the vertex's radial weight, the sidewalls bulging by
+ * bulge times the radial move; in contact, a vertex left under the ground
+ * is lifted onto it (a smooth maximum) */
+void TireNodeVertices(const TireConformShape& shape,
+                      const TireConformContact& contact,
+                      const std::vector<double>& nodes,
+                      std::vector<float>& displacement);
 
 } // namespace gui
 } // namespace shift

@@ -14,6 +14,7 @@
 #include "shift/core/force_module/tire/iowa.h"
 #include "shift/core/force_module/tire/model.h"
 #include "shift/core/force_module/tire/pac2002.h"
+#include "shift/core/force_module/tire/ring.h"
 
 namespace shift {
 namespace core {
@@ -125,6 +126,19 @@ public:
   const AncfTire& get_ancf() const {
     return ancf_;
   }
+  /*! \brief the ring tire (tire_type ring); null for the others */
+  const RingTire* get_ring() const {
+    return tire_type_ == "ring" ? &ring_ : nullptr;
+  }
+  RingTire* get_ring() {
+    return tire_type_ == "ring" ? &ring_ : nullptr;
+  }
+  /*! \brief the unloaded radius of the tire of a model or of a ring; 0 for
+   * the others */
+  double get_unloaded_radius() const {
+    return model_ ? model_->get_unloaded_radius()
+                  : tire_type_ == "ring" ? ring_.unloaded_radius : 0.0;
+  }
 
   void DeclareParameters() override;
 
@@ -141,6 +155,8 @@ public:
    * respect to the wheel's displacement and twist, by central differences
    * of the tire's own law (24 evaluations of it, not of the model) */
   bool AddTangents(const double* y, Tangents& tangents) override;
+  /*! \brief the ring tire's nodes advance to the accepted state */
+  void AcceptStep() override;
 
   /*! \brief the names of the outputs, in the order of outputs_.
    * Bekker-Wong: sinkage, slip, drawbar_pull (\f$f_x\f$), load (\f$-f_z\f$),
@@ -149,7 +165,10 @@ public:
    * evaluation; Iowa, Fiala and PAC2002: deflection, slip, slip_angle,
    * normal_force, longitudinal_force, lateral_force and aligning_moment;
    * ancf: contact_force_x, contact_force_y, contact_force_z (the sum of the
-   * contact forces on the tire, in the fixed frame) and contact_nodes */
+   * contact forces on the tire, in the fixed frame) and contact_nodes;
+   * ring: those of Iowa, Fiala and PAC2002, of the last accepted step (the
+   * forces the ground's on the tread and rim, the deflection the deepest
+   * node's radial move), then contact_nodes and pressure */
   std::vector<std::string> OutputNames() const;
   void UpdateOutputs(double t, const double* y) override;
 
@@ -193,6 +212,9 @@ private:
   BekkerWong bekker_wong_;
   Iowa iowa_;
   AncfTire ancf_;
+  RingTire ring_;
+  /* the ring tire's outputs of the hub at pose hub moving at velocity */
+  void RingOutputs(const ksl_SE3_t& hub, const ksl_screw_t& velocity);
   Conform conform_;
   bool conform_given_ = false;
   Model* model_ = nullptr; //!< the one of them that tire_type selects, or

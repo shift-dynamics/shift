@@ -1,0 +1,294 @@
+#ifndef SHIFT_FORCEMODULE_TIRE_RING_H_
+#define SHIFT_FORCEMODULE_TIRE_RING_H_
+
+#include <string>
+#include <vector>
+
+#include "ksl/types.h"
+
+#include "shift/core/parameter/list.h"
+
+namespace shift {
+namespace core {
+class Context;
+namespace checkpoint {
+class Archive;
+}
+namespace terrain {
+class Base;
+class Scm;
+}
+namespace force_module {
+struct SoilProperties;
+namespace tire {
+
+/*!
+@brief the contact of the ring tire's tread nodes with the ground
+(RingTire): a penalty on the depth of each node under the terrain,
+regularized Coulomb friction, and the rim's own contact once the tire is
+flat
+*/
+class RingContact : public parameter::List {
+public:
+  RingContact() {
+    DeclareParameters();
+  }
+  virtual ~RingContact() {}
+
+  double stiffness = 1e8;   //!< Pa/m: pressure per depth of a node
+  double damping = 0.0;     //!< Pa s/m
+  double friction = 0.9;    //!< Coulomb friction coefficient
+  double slip_speed = 0.05; //!< m/s: tanh regularization of the friction
+  double rim_stiffness = 1e7; //!< N/m: of the rim on the ground
+
+protected:
+  virtual void DeclareParameters() override;
+};
+
+/*!
+@brief a discrete flexible ring tire: a rigid rim and a tread of point
+masses, nodes_around around it at nodes_across places across its width,
+carried by the sidewalls and loaded by the inflation pressure, each node in
+contact with the ground on its own (tire_type "ring").
+
+The tread nodes \f$\underline{x}_k\f$ (fixed frame) are at rest at
+\f$\underline{p}_k = R_0 \underline{u}_i + y_j \underline{e}_y\f$ of the
+wheel's origin frame (\f$\underline{u}_i\f$ at the angle \f$2\pi i / n\f$
+from x toward z, \f$y_j\f$ evenly across the width). Each node has the mass
+tread_mass / (nodes_around nodes_across) and feels:
+- the sidewalls: springs and dampers from its rest point, carried by the
+  rim, of stiffness \f$k = k_s + k_p p\f$ in the radial, lateral and
+  tangential directions of the wheel (sidewall_stiffness and
+  sidewall_pressure_stiffness, per metre of circumference, both sidewalls,
+  shared out by the node's length of the circumference);
+- the inflation pressure \f$p\f$ (gauge) on its panel of the tread, along
+  the panel's normal and of its area as the tread deforms; with gas_law, \f$p
+  = (p_0 + p_a) (V_0 / V)^\gamma - p_a\f$ of the volume the tread encloses;
+- the tread: springs between neighbours along and across it
+  (tread_stiffness, \f$EA\f$ per metre of width), those along it
+  prestressed to the hoop tension \f$T = p R_0 w \cos(\pi / n)\f$ of each
+  row of width w that carries the pressure at rest, so that the tread's
+  tension, as on a string on an elastic foundation, spreads a deflection
+  and stiffens the tire with the pressure; and its bending, the
+  second differences of the nodes along it from those at rest
+  (bending_stiffness, \f$EI\f$ per metre of width);
+- the ground (RingContact): on a rigid terrain the pressure \f$k_c \delta\f$
+  of the tread's depth \f$\delta\f$ under it, taken linear between the
+  nodes along each row and shared by the ends of each segment, so that the
+  force changes smoothly as the tire rolls from node to node, with the
+  damping \f$c_c \dot\delta\f$ over the node's share; and friction \f$\mu f_n \tanh(|v_t| / v_s)\f$ against its sliding
+  velocity \f$v_t\f$; on a deformable terrain (terrain::Scm) the soil's
+  pressure-sinkage law instead, of the tread's width, and the nodes'
+  sinkage left in the soil;
+- gravity.
+
+The tread follows the rim in substeps no longer than substep: at each
+evaluation of the forces the nodes advance from the last accepted step to
+the time evaluated, the rim's pose interpolated to its own (screw linear
+interpolation), each node implicitly in its own stiffness and damping, and
+the rim feels the sidewalls' forces of the nodes so advanced (RimLoad); the
+advance of the last evaluation of an accepted step, that of the accepted
+state, is kept (Advance), so that a rejected step leaves no trace. With the
+nodes held over the step instead, the ground's force on the rim lags a step
+behind its motion and the wheel's hop grows. The rim touches the ground itself, rim_stiffness, where it
+reaches it (at zero pressure).
+
+The sidewalls are given by sidewall_stiffness, or by vertical_stiffness: the
+secant stiffness \f$F_z / \delta\f$ at reference_load on flat ground at
+reference_pressure, to which sidewall_stiffness (default [1, 1, 1]) is
+scaled (Fit).
+
+\code
+{"type": "tire", "name": "front_left", "tire_type": "ring",
+ "wheel_body": "front_left_wheel",
+ "ring": {"unloaded_radius": 0.344, "width": 0.235, "rim_radius": 0.19,
+          "tread_mass": 6.0, "pressure": 220000,
+          "vertical_stiffness": 250000, "reference_load": 4000,
+          "contact": {"friction": 0.9}}}
+\endcode
+*/
+class RingTire : public parameter::List {
+public:
+  RingTire() {
+    DeclareParameters();
+  }
+  virtual ~RingTire() {}
+
+  double unloaded_radius = 0.0; //!< m, required
+  double width = 0.0;           //!< m, required
+  double rim_radius = 0.0;      //!< m, required
+  int nodes_around = 32;
+  int nodes_across = 3;
+  double tread_mass = 0.0; //!< kg, required
+  double pressure = 0.0;   //!< Pa gauge, required
+  /*! N/m per m of circumference: radial, lateral, tangential; zeros: none
+   * given */
+  std::vector<double> sidewall_stiffness = {0.0, 0.0, 0.0};
+  /*! N/m per m of circumference per Pa */
+  std::vector<double> sidewall_pressure_stiffness = {0.0, 0.0, 0.0};
+  double damping_ratio = 0.1; //!< of the sidewalls, per node
+  /*! N s/m per m of circumference: radial, lateral, tangential; negative:
+   * of damping_ratio */
+  std::vector<double> sidewall_damping = {-1.0, -1.0, -1.0};
+  double tread_stiffness = 2e6;  //!< N per m of width (EA)
+  double bending_stiffness = 20.0; //!< N m per m of width (EI)
+  double vertical_stiffness = 0.0; //!< N/m: fit the sidewalls to it
+  double reference_load = 0.0;     //!< N, with vertical_stiffness
+  double reference_pressure = -1.0; //!< Pa; default pressure
+  bool gas_law = false;
+  double gamma = 1.0;
+  double atmospheric_pressure = 101325.0;
+  double substep = 1e-4; //!< s
+  RingContact contact;
+
+  /*! \brief check the parameters, fit the sidewalls; \p owner names the
+   * tire in messages, \p gravity the model's gravity */
+  void Prepare(const std::string& owner, const ksl_vec3_t& gravity);
+
+  /*! \brief the load on the rim, at the fixed origin in fixed coordinates,
+   * of the hub (the wheel's origin frame) at pose hub with the twist
+   * velocity (fixed coordinates, referred to the fixed origin), the nodes
+   * held; on the first call the nodes are placed at rest on the rim. With
+   * apply, the nodes' sinkage is written to the deformable terrains'
+   * trials of this evaluation (\p evaluation, Context::get_force_evaluation)
+   */
+  ksl_coscrew_t RimLoad(shift::core::Context* context,
+                        const ksl_SE3_t& hub, const ksl_screw_t& velocity,
+                        bool apply, bool advance = true);
+
+  /*! \brief advance the nodes from the last accepted step to the time t,
+   * the hub going to pose hub at twist velocity */
+  void Advance(shift::core::Context* context, double t,
+               const ksl_SE3_t& hub, const ksl_screw_t& velocity);
+
+  /*! \brief the nodes' displacements from rest in the wheel's coordinates
+   * at the last accepted step, 3 per node, node (i, j) at i nodes_across +
+   * j; empty before the first */
+  const std::vector<double>& get_displacements() const {
+    return displacements_;
+  }
+  /*! \brief the sum of the ground's forces on the nodes and the rim over
+   * the last accepted step (fixed frame, mean over its substeps), and
+   * their moment about the hub; the deepest node's depth (m, the radial
+   * deflection under the hub) */
+  const ksl_vec3_t& get_ground_force() const {
+    return ground_force_;
+  }
+  const ksl_vec3_t& get_ground_moment() const {
+    return ground_moment_;
+  }
+  double get_deflection() const {
+    return deflection_;
+  }
+  double get_contact_nodes() const {
+    return contact_nodes_;
+  }
+  double get_current_pressure() const {
+    return current_pressure_;
+  }
+  bool is_started() const {
+    return started_;
+  }
+  int get_node_count() const {
+    return nodes_around * nodes_across;
+  }
+
+  /*! \brief the static load on the ground of the rim held at the
+   * deflection delta over flat ground, z down, upright, at the pressure
+   * p, the sidewalls scaled by scale */
+  double StaticLoad(double delta, double p, double scale,
+                    std::vector<ksl_vec3_t>* nodes = nullptr);
+  /*! \brief the factor on sidewall_stiffness, of the fit to
+   * vertical_stiffness (1 without) */
+  double get_scale() const {
+    return scale_;
+  }
+
+  void Checkpoint(shift::core::checkpoint::Archive& archive);
+
+protected:
+  virtual void DeclareParameters() override;
+
+private:
+  /* the sidewalls' stiffness at the pressure p, per node (N/m), radial,
+  lateral and tangential, and their damping */
+  void SidewallStiffness(double p, double scale, double k[3], double c[3]) const;
+  /* the ground under a node over a step: the terrain's tangent plane
+  where the node was at the step's start, or the soil of a deformable
+  terrain's grid node */
+  struct Ground {
+    bool found = false;
+    ksl_vec3_t surface = {{0.0, 0.0, 0.0}};
+    ksl_vec3_t down = {{0.0, 0.0, 1.0}};
+    const shift::core::force_module::SoilProperties* soil = nullptr;
+    const shift::core::terrain::Scm* scm = nullptr;
+    ksl_vec3_t origin = {{0.0, 0.0, 0.0}}; // of the terrain frame
+    double undisturbed = 0.0; // z of the undisturbed surface there
+    double plastic = 0.0;
+  };
+  /* the ground under each node of x */
+  void FindGround(shift::core::Context* context,
+                  const std::vector<ksl_vec3_t>& x,
+                  std::vector<Ground>& ground) const;
+  /* the forces on the nodes x moving at v (fixed frame) of the rim at hub
+  moving at velocity, at the pressure p, gravity with it; with ground, the
+  contacts with it, their total force and moment about the hub added to the
+  sums; the diagonal stiffness and damping of each node */
+  void NodeForces(const ksl_SE3_t& hub, const ksl_screw_t& velocity,
+                  double p, const std::vector<ksl_vec3_t>& x,
+                  const std::vector<ksl_vec3_t>& v, bool gravity,
+                  const std::vector<Ground>* ground,
+                  std::vector<ksl_vec3_t>& f, std::vector<double>& stiffness,
+                  std::vector<double>& damping, ksl_vec3_t* total,
+                  ksl_vec3_t* moment, int* touching) const;
+  void Tables();
+  /* the nodes advanced from the accepted step to the time t, the rim going
+  to hub at velocity */
+  struct Trial {
+    double time = -1.0;
+    std::vector<ksl_vec3_t> x, v;
+    ksl_vec3_t ground = {{0.0, 0.0, 0.0}};
+    ksl_vec3_t moment = {{0.0, 0.0, 0.0}};
+    int touching = 0;
+    double pressure = 0.0;
+  };
+  void Integrate(shift::core::Context* context, double t, const ksl_SE3_t& hub,
+                 const ksl_screw_t& velocity, Trial& trial);
+  Trial trial_;
+  /* the gauge pressure of the nodes x of the rim at hub */
+  double Pressure(const ksl_SE3_t& hub, const std::vector<ksl_vec3_t>& x) const;
+  /* the rest point of node k at hub, and its velocity */
+  ksl_vec3_t RestPoint(const ksl_SE3_t& hub, int k) const;
+  void Place(const ksl_SE3_t& hub, const ksl_screw_t& velocity);
+  void UpdateDisplacements(const ksl_SE3_t& hub);
+
+  double scale_ = 1.0; /* of sidewall_stiffness, Fit's */
+  /* the radial and tangential directions around, the rest points and
+  their second differences along the tread, in the wheel's coordinates */
+  std::vector<ksl_vec3_t> radial_, tangential_, rest_, bend_;
+  std::vector<Ground> ground_;
+  mutable std::vector<double> depth_, elastic_; /* NodeForces' */
+  double node_mass_ = 0.0;
+  std::vector<double> share_; /* of the width, of each place across */
+  std::vector<double> y_;     /* of each place across */
+  ksl_vec3_t gravity_ = {{0.0, 0.0, 9.81}};
+
+  bool started_ = false;
+  double time_ = 0.0;
+  ksl_SE3_t hub_;
+  ksl_screw_t velocity_;
+  std::vector<ksl_vec3_t> x_, v_;
+  std::vector<double> displacements_;
+  ksl_vec3_t ground_force_ = {{0.0, 0.0, 0.0}};
+  ksl_vec3_t ground_moment_ = {{0.0, 0.0, 0.0}};
+  double deflection_ = 0.0;
+  double contact_nodes_ = 0.0;
+  double current_pressure_ = 0.0;
+};
+
+} // namespace tire
+} // namespace force_module
+} // namespace core
+} // namespace shift
+
+#endif

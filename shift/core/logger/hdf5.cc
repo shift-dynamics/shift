@@ -14,6 +14,7 @@
 #include "shift/core/factory.h"
 #include "shift/core/force_module/base.h"
 #include "shift/core/force_module/dem.h"
+#include "shift/core/force_module/tire/base.h"
 #include "shift/core/force_module/sph_fluid.h"
 #include "shift/core/logger/base.h"
 #include "shift/core/logger/hdf5.h"
@@ -244,11 +245,13 @@ void shift::core::logger::HDF5::WriteStates(const double t,
   if(rows_ == 0) {
     CreateTerrainLogs();
     CreateDemLogs();
+    CreateRingLogs();
     CreateSphFluidLogs();
     CreateWetnessLogs();
   }
   AppendTerrainLogs();
   AppendDemLogs();
+  AppendRingLogs();
   AppendSphFluidLogs();
   AppendWetnessLogs();
   Append(time_, &t);
@@ -454,6 +457,22 @@ void shift::core::logger::HDF5::ContinueLog() {
       ShrinkRows(*dataset, rows_);
     }
     dem_logs_.push_back(std::move(log));
+  }
+
+  /* the ring tires' nodes of the rows kept */
+  ring_logs_.clear();
+  for(auto module : context_->get_active_force_modules()) {
+    auto tire = dynamic_cast<shift::core::force_module::tire::Base*>(module);
+    if(!tire || !tire->get_ring()) {
+      continue;
+    }
+    RingLog log;
+    log.tire = tire;
+    log.nodes = hsize_t(tire->get_ring()->get_node_count());
+    log.displacement = open(
+      "/tire/" + tire->FullyQualifiedName(tire->get_name()) + "/displacement");
+    ShrinkRows(log.displacement, rows_);
+    ring_logs_.push_back(std::move(log));
   }
 
   /* the length of a list of changes with the first change of each row at
@@ -1105,6 +1124,48 @@ void shift::core::logger::HDF5::AppendDemLogs() {
     }
     AppendParticleRow(log.angular_velocity, rows_, n, 3, log.values.data(),
                       H5::PredType::NATIVE_FLOAT);
+  }
+}
+
+void shift::core::logger::HDF5::CreateRingLogs() {
+  ring_logs_.clear();
+  H5::Group group;
+  for(auto module : context_->get_active_force_modules()) {
+    auto tire = dynamic_cast<shift::core::force_module::tire::Base*>(module);
+    if(!tire || !tire->get_ring()) {
+      continue;
+    }
+    if(ring_logs_.empty()) {
+      group = hdf5_file_.createGroup("/tire");
+    }
+    H5::Group node =
+      group.createGroup(tire->FullyQualifiedName(tire->get_name()));
+    const auto* ring = tire->get_ring();
+    for(const auto& [name, value] :
+        {std::pair<const char*, int64_t>{"nodes_around", ring->nodes_around},
+         {"nodes_across", ring->nodes_across}}) {
+      H5::Attribute a = node.createAttribute(
+        name, H5::PredType::NATIVE_INT64, H5::DataSpace(H5S_SCALAR));
+      a.write(H5::PredType::NATIVE_INT64, &value);
+    }
+    RingLog log;
+    log.tire = tire;
+    log.nodes = hsize_t(ring->get_node_count());
+    log.displacement = CreateParticleSeries(node, "displacement", log.nodes, 3,
+                                            H5::PredType::NATIVE_FLOAT);
+    ring_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::AppendRingLogs() {
+  for(auto& log : ring_logs_) {
+    const std::vector<double>& d = log.tire->get_ring()->get_displacements();
+    log.values.assign(3 * log.nodes, 0.f);
+    for(size_t k = 0; k < d.size() && k < log.values.size(); k++) {
+      log.values[k] = float(d[k]);
+    }
+    AppendParticleRow(log.displacement, rows_, log.nodes, 3,
+                      log.values.data(), H5::PredType::NATIVE_FLOAT);
   }
 }
 

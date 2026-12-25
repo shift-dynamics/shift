@@ -118,7 +118,7 @@ void shift::core::force_module::SoilContact::Evaluate(bool apply,
   }
   shift::core::terrain::Scm& scm = *terrain_;
   if(apply) {
-    scm.ClearTrials();
+    scm.BeginTrials(context_->get_force_evaluation());
   }
   for(size_t k = 0; k < bodies_.size(); k++) {
     if(load_indices_[k] == -2) {

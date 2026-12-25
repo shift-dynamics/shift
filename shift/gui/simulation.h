@@ -686,12 +686,18 @@ private:
      * rows of a recording (empty if it has none) */
     const double* outputs[4] = {nullptr, nullptr, nullptr, nullptr};
     std::vector<double> recorded[4];
+    /*! a ring tire's: its tread nodes' displacements drawn
+     * (TireNodeVertices), of the run or of the rows of a recording, 3 per
+     * node each */
+    bool ring = false;
+    std::vector<float> recorded_nodes;
+    std::vector<double> nodes;
     TireConformContact contact;
     bool changed = true; /*!< since TakeFlexUpdates */
   };
-  /*! \brief the tire with a conform of wheel body body that draws its mesh
-   * geometry geometry (Conform::geometry, or any if it names none); null if
-   * none */
+  /*! \brief the tire with a conform, or a ring tire, of wheel body body
+   * that draws its mesh geometry geometry (Conform::geometry, or any if it
+   * names none); null if none */
   const shift::core::force_module::tire::Base*
   ConformingTire(const shift::core::body::Base* body,
                  const std::string& geometry) const;

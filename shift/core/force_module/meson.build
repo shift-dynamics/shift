@@ -36,4 +36,5 @@ core_src += files(
   'tire/fiala.cc',
   'tire/iowa.cc',
   'tire/pac2002.cc',
+  'tire/ring.cc',
 )

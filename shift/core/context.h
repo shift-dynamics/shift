@@ -769,6 +769,12 @@ public:
   double get_force_time() const {
     return force_time_;
   }
+  /*! \brief incremented by each SetForces: the evaluation of the forces
+   * under way, so that the modules that share a model (the trials of a
+   * deformable terrain, terrain::Scm::BeginTrials) can tell a new one */
+  long get_force_evaluation() const {
+    return force_evaluation_;
+  }
 
   /*! \brief while set, SetForces lets the modules that need it record what
    * their AddTangents uses (the points of contact), and records the body
@@ -1551,6 +1557,7 @@ private:
   double mobility_ = 0.0;
   double rms_constraint_error_ = 0;
   double force_time_ = 0; /*!< t of the last SetForces */
+  long force_evaluation_ = 0; /*!< SetForces calls */
   bool collecting_tangents_ = false; /*!< see set_collecting_tangents */
 
   /*! the body loads (load indices) and joint forces (generalized

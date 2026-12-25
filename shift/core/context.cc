@@ -4358,6 +4358,7 @@ void shift::core::Context::SetForces(const double t,
                                      const std::vector<double>& y,
                                      std::vector<double>& dy) {
   force_time_ = t;
+  force_evaluation_++;
   std::fill(f_.begin(), f_.end(), 0);
   body_loads_.resize(non_rigid_joint_count_);
   std::fill(body_loads_.begin(), body_loads_.end(),

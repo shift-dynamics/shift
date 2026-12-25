@@ -2538,11 +2538,12 @@ shift::gui::Simulation::ConformingTire(const shift::core::body::Base* body,
   for(auto module : context_->get_active_force_modules()) {
     auto tire = dynamic_cast<const shift::core::force_module::tire::Base*>(
       module);
-    if(!tire || !tire->get_conform() || !tire->get_model() ||
-       tire->get_wheel_body() != body) {
+    if(!tire || tire->get_wheel_body() != body ||
+       !(tire->get_ring() || (tire->get_conform() && tire->get_model()))) {
       continue;
     }
-    const std::string& name = tire->get_conform()->geometry;
+    const std::string& name =
+      tire->get_conform() ? tire->get_conform()->geometry : std::string();
     if(name.empty() || name == geometry) {
       return tire;
     }
@@ -2585,11 +2586,22 @@ void shift::gui::Simulation::AddTireViews(
                          mesh.vertices[v].position[1],
                          mesh.vertices[v].position[2]);
     }
-    const auto& conform = *tire->get_conform();
     view->meshes.push_back(mesh_index);
-    view->shapes.push_back(MakeTireConformShape(
-      rest, tire->get_model()->get_unloaded_radius(), conform.rim_radius,
-      conform.bulge, conform.nodes));
+    const shift::core::force_module::tire::Conform defaults;
+    const auto& conform =
+      tire->get_conform() ? *tire->get_conform() : defaults;
+    if(const auto* ring = tire->get_ring()) {
+      /* the ring's own nodes, its rim unless conform names another */
+      view->ring = true;
+      view->shapes.push_back(MakeTireConformShape(
+        rest, ring->unloaded_radius,
+        conform.rim_radius > 0.0 ? conform.rim_radius : ring->rim_radius,
+        conform.bulge, ring->nodes_around, ring->nodes_across));
+    } else {
+      view->shapes.push_back(MakeTireConformShape(
+        rest, tire->get_model()->get_unloaded_radius(), conform.rim_radius,
+        conform.bulge, conform.nodes));
+    }
   }
   if(!tire_views_.empty()) {
     tire_dhva_ = context_->get_dhva();
@@ -2603,7 +2615,7 @@ void shift::gui::Simulation::ShowTires(const double* y, long i0, long i1,
   for(TireView& view : tire_views_) {
     const auto* tire = view.tire;
     const auto* model = tire->get_model();
-    const double r0 = model->get_unloaded_radius();
+    const double r0 = tire->get_unloaded_radius();
     /* the outputs: of the rows shown, or of the run */
     double out[4];
     bool known[4];
@@ -2638,6 +2650,54 @@ void shift::gui::Simulation::ShowTires(const double* y, long i0, long i1,
     ksl_vec3_t to_ground;
     ksl_subtract_vv(&surface, &hub.t, &to_ground);
     const double height = ksl_dot_vv(&to_ground, &down);
+    if(view.ring) {
+      /* the ring's nodes, of the rows shown or of the run; the ground under
+      the hub keeps the drawn tread above it */
+      const auto* ring = tire->get_ring();
+      const size_t values = size_t(3 * ring->get_node_count());
+      view.nodes.assign(values, 0.0);
+      const auto& rows = view.recorded_nodes;
+      const size_t knots = rows.size() / std::max<size_t>(values, 1);
+      if(i0 >= 0 && size_t(std::max(i0, i1)) < knots) {
+        const float* a = rows.data() + size_t(i0) * values;
+        const float* b = rows.data() + size_t(i1) * values;
+        for(size_t c = 0; c < values; c++) {
+          view.nodes[c] = a[c] + p * (b[c] - a[c]);
+        }
+      } else if(i0 < 0 || rows.empty()) {
+        const auto& d = ring->get_displacements();
+        std::copy(d.begin(), d.begin() + std::min(d.size(), values),
+                  view.nodes.begin());
+      }
+      contact.in_contact = true; // the ground under the hub, or z = 0
+      contact.ground = height;
+      ksl_product_drinvv(&hub.R, &down, &contact.down);
+      const TireConformShape& shape = view.shapes.front();
+      const int m = shape.across_count;
+      contact.node_ground.assign(size_t(m * shape.nodes), height);
+      for(int i = 0; i < shape.nodes && found; i++) {
+        for(int j = 0; j < m; j++) {
+          const ksl_vec3_t q = TireConformNodePoint(shape, i, j);
+          if(ksl_dot_vv(&q, &contact.down) < 0.5 * r0) {
+            continue;
+          }
+          ksl_vec3_t world, at, normal;
+          ksl_product_dv(&hub, &q, &world);
+          for(auto terrain : context_->get_active_terrain()) {
+            if(terrain->Query(world, at, normal)) {
+              ksl_vec3_t offset;
+              ksl_subtract_vv(&at, &surface, &offset);
+              contact.node_ground[size_t(m * i + j)] +=
+                ksl_dot_vv(&offset, &down);
+              break;
+            }
+          }
+        }
+      }
+      view.contact = contact;
+      view.changed = true;
+      continue;
+    }
     /* the ground at the deflection the tire reports, where it does: on
     soft soil the drawn ruts are under the undisturbed surface */
     const double deflection = known[0] ? out[0] : r0 - height;
@@ -2672,7 +2732,8 @@ void shift::gui::Simulation::ShowTires(const double* y, long i0, long i1,
       contact.lateral_force = known[3] ? out[3] : 0.0;
       contact.slip_angle = known[1] ? out[1] : 0.0;
       double c = 0.0, mu = 0.0;
-      if(model->BrushParameters(std::max(contact.normal_force, 1.0), c, mu)) {
+      if(model &&
+         model->BrushParameters(std::max(contact.normal_force, 1.0), c, mu)) {
         contact.cornering_stiffness = c;
         contact.friction = mu;
       }
@@ -4431,7 +4492,13 @@ void shift::gui::Simulation::TakeFlexUpdates(std::vector<FlexUpdate>& updates,
     for(size_t m = 0; m < view.meshes.size(); m++) {
       FlexUpdate update;
       update.mesh = view.meshes[m];
-      TireConformVertices(view.shapes[m], view.contact, update.coefficients);
+      if(view.ring) {
+        TireNodeVertices(view.shapes[m], view.contact, view.nodes,
+                         update.coefficients);
+      } else {
+        TireConformVertices(view.shapes[m], view.contact,
+                            update.coefficients);
+      }
       updates.push_back(std::move(update));
     }
   }
@@ -6041,7 +6108,38 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         }
       }
     }
+    /* the ring tires' nodes the recording holds, by its rows */
+    std::vector<std::vector<float>> ring_rows(tire_views_.size());
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      const auto* tire = tire_views_[v].tire;
+      if(!tire_views_[v].ring) {
+        continue;
+      }
+      const std::string path = "/tire/" +
+                               tire->FullyQualifiedName(tire->get_name()) +
+                               "/displacement";
+      if(file.nameExists("/tire") &&
+         file.nameExists(path.substr(0, path.rfind('/'))) &&
+         file.nameExists(path)) {
+        H5::DataSet dataset = file.openDataSet(path);
+        const size_t values = size_t(3 * tire->get_ring()->get_node_count());
+        H5::DataSpace space = dataset.getSpace();
+        if(space.getSimpleExtentNpoints() == hssize_t(Rows(dataset) * values) &&
+           Rows(dataset) >= rows) {
+          ring_rows[v].resize(Rows(dataset) * values);
+          dataset.read(ring_rows[v].data(), H5::PredType::NATIVE_FLOAT);
+        }
+      }
+    }
     std::lock_guard<std::mutex> lock(mutex_);
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      tire_views_[v].recorded_nodes.clear();
+      if(!ring_rows[v].empty()) {
+        tire_views_[v].recorded_nodes.assign(
+          times_.size() * size_t(3 * tire_views_[v].tire->get_ring()->get_node_count()),
+          0.f);
+      }
+    }
     /* by the knot points: those before the recording's have none */
     for(size_t v = 0; v < tire_views_.size(); v++) {
       for(int c = 0; c < 4; c++) {
@@ -6061,6 +6159,13 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
           if(!tire_rows[v][size_t(c)].empty()) {
             tire_views_[v].recorded[c].push_back(tire_rows[v][size_t(c)][r]);
           }
+        }
+        if(!ring_rows[v].empty()) {
+          const size_t values =
+            size_t(3 * tire_views_[v].tire->get_ring()->get_node_count());
+          const float* row = ring_rows[v].data() + r * values;
+          tire_views_[v].recorded_nodes.insert(
+            tire_views_[v].recorded_nodes.end(), row, row + values);
         }
       }
       if(logged_particles) {
