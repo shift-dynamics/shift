@@ -147,6 +147,10 @@
           "type": "tire",
           "name": "tire",
           "tire_type": "iowa",
+          "conform": {
+            "rim_radius": 0.233,
+            "bead_margin": 0.005
+          },
           "wheel_body": "tire",
           "iowa": {
             "friction_coefficient": 0.9,

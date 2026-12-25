@@ -21,7 +21,8 @@ scalars: t, its move toward the axis, and v, its move across the ground
 along the shear direction. A vertex takes them by the uniform Catmull-Rom
 spline around the wheel (C1, through the nodes) and the quadratic through
 the three nodes across (y clamped to the tread), times its radial weight,
-the smoothstep from 0 at the rim radius to 1 at the unloaded radius. It
+the smoothstep from 0 at the rim radius and its bead to 1 at the unloaded
+radius, exactly 0 inside, so that the rim does not move. It
 moves by \f$-t\,\underline{u}\f$, its own direction from the axis, by
 \f$v\,\underline{s}\f$, and, on the sidewalls, out along y by bulge t
 times the sine bump that is 1 halfway up the sidewall. Last, a vertex left
@@ -33,6 +34,9 @@ struct TireConformShape {
   int across_count = 3; /*!< nodes across the tread */
   double unloaded_radius = 0.0;
   double rim_radius = 0.0;
+  /*! past rim_radius, the rim's flange and the tire's bead: the radial
+   * weight is 0 out to rim_radius + bead */
+  double bead = 0.0;
   double middle = 0.0;     /*!< y of the tread's middle */
   double half_width = 0.0; /*!< of the tread, from the mesh */
   double bulge = 0.25;
@@ -54,7 +58,8 @@ struct TireConformShape {
 TireConformShape MakeTireConformShape(const std::vector<ksl_vec3_t>& rest,
                                       double unloaded_radius,
                                       double rim_radius, double bulge,
-                                      int nodes, int across = 3);
+                                      int nodes, int across = 3,
+                                      double bead = 0.0);
 
 /*! \brief the tire's contact at the time shown, in the wheel's coordinates */
 struct TireConformContact {

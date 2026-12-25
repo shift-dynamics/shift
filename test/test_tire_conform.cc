@@ -250,6 +250,76 @@ TEST(TireConform, TheTreadLiesOnTheGroundAndTheRimStaysStill) {
   EXPECT_EQ(*std::max_element(d.begin(), d.end()), 0.f);
 }
 
+/* a deflected, slipping tire, and a ring's tread nodes moved at random:
+no vertex out to the rim's flange and bead moves at all, and the move
+grows from zero continuously across the bead, along lines out from the rim
+to the tread under the patch */
+TEST(TireConform, TheRimAndBeadStayRigidAndTheSidewallBlends) {
+  const double bead = 0.01, step = 0.0005;
+  const double r0 = TireConformTest::kRadius, ri = TireConformTest::kRim;
+  std::vector<ksl_vec3_t> rest;
+  for(double y : {-1.0, 1.0}) { // the tread's edges, of its width
+    rest.push_back(ksl_vec3(r0, y * TireConformTest::kHalfWidth, 0.0));
+  }
+  const size_t first = rest.size();
+  const int count = int((r0 - (ri - 0.03)) / step);
+  for(double phi : {0.45 * M_PI, 0.5 * M_PI, 0.55 * M_PI}) {
+    for(double y : {-0.9, 0.0, 0.9}) {
+      for(int k = 0; k <= count; k++) {
+        const double r = ri - 0.03 + step * k;
+        rest.push_back(ksl_vec3(r * std::cos(phi),
+                                y * TireConformTest::kHalfWidth,
+                                r * std::sin(phi)));
+      }
+    }
+  }
+  const auto check = [&](const std::vector<float>& d) {
+    double most = 0.0, jump = 0.0;
+    for(size_t v = first; v < rest.size(); v++) {
+      const double r = std::hypot(rest[v].x, rest[v].z);
+      const double size = std::sqrt(double(d[3 * v] * d[3 * v] +
+                                           d[3 * v + 1] * d[3 * v + 1] +
+                                           d[3 * v + 2] * d[3 * v + 2]));
+      if(r <= ri + bead - 1e-12) { // inside, to the rounding of r
+        EXPECT_EQ(size, 0.0) << r;
+      }
+      most = std::max(most, size);
+      if((v - first) % size_t(count + 1) != 0) { // along its line
+        double change = 0.0;
+        for(int c = 0; c < 3; c++) {
+          change = std::max(change, std::fabs(double(d[3 * v + size_t(c)]) -
+                                              double(d[3 * (v - 1) + size_t(c)])));
+        }
+        if(r <= ri + bead + 0.01) {
+          jump = std::max(jump, change);
+        }
+      }
+    }
+    EXPECT_GT(most, 0.01);
+    /* within 1 cm past the bead each 0.5 mm moves it a small part of the
+    most */
+    EXPECT_LT(jump, 0.02 * most);
+  };
+  const auto shape = shift::gui::MakeTireConformShape(
+    rest, r0, ri, 0.25, 96, 3, bead);
+  std::vector<float> d;
+  auto contact = TireConformTest::Contact(2000.0);
+  contact.slip_angle = 0.08;
+  shift::gui::TireConformVertices(shape, contact, d);
+  check(d);
+  /* a ring's nodes */
+  const auto ring = shift::gui::MakeTireConformShape(rest, r0, ri, 0.25, 32,
+                                                     3, bead);
+  std::vector<double> nodes(size_t(3 * 32 * 3));
+  for(size_t k = 0; k < nodes.size(); k++) {
+    nodes[k] = 0.02 * std::sin(1.7 * double(k) + 0.3);
+  }
+  auto touching = contact;
+  touching.node_ground.clear();
+  shift::gui::TireNodeVertices(ring, touching, nodes, d);
+  check(d);
+}
+
 TEST(TireConform, TheShapeIsSmoothAroundTheWheel) {
   /* points of the tread's middle on either side of each node, and halfway:
   the second differences of the moves are those of a smooth curve, no

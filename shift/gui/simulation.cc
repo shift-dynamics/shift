@@ -2596,11 +2596,12 @@ void shift::gui::Simulation::AddTireViews(
       view->shapes.push_back(MakeTireConformShape(
         rest, ring->unloaded_radius,
         conform.rim_radius > 0.0 ? conform.rim_radius : ring->rim_radius,
-        conform.bulge, ring->nodes_around, ring->nodes_across));
+        conform.bulge, ring->nodes_around, ring->nodes_across,
+        conform.bead_margin));
     } else {
       view->shapes.push_back(MakeTireConformShape(
         rest, tire->get_model()->get_unloaded_radius(), conform.rim_radius,
-        conform.bulge, conform.nodes));
+        conform.bulge, conform.nodes, 3, conform.bead_margin));
     }
   }
   if(!tire_views_.empty()) {

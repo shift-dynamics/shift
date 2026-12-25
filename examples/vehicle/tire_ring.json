@@ -147,6 +147,10 @@
           "type": "tire",
           "name": "tire",
           "tire_type": "ring",
+          "conform": {
+            "rim_radius": 0.233,
+            "bead_margin": 0.005
+          },
           "wheel_body": "tire",
           "ring": {
             "unloaded_radius": 0.344,

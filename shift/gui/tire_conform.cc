@@ -45,7 +45,7 @@ static void AcrossWeights(double y, int count, int& first, double w[4]) {
 
 shift::gui::TireConformShape shift::gui::MakeTireConformShape(
   const std::vector<ksl_vec3_t>& rest, double unloaded_radius,
-  double rim_radius, double bulge, int nodes, int across) {
+  double rim_radius, double bulge, int nodes, int across, double bead) {
   TireConformShape shape;
   shape.nodes = std::max(nodes, 8);
   shape.across_count = std::max(across, 1);
@@ -53,6 +53,7 @@ shift::gui::TireConformShape shift::gui::MakeTireConformShape(
   shape.rim_radius =
     rim_radius > 0.0 ? rim_radius : 0.6 * unloaded_radius;
   shape.bulge = bulge;
+  shape.bead = std::max(bead, 0.0);
   shape.rest = rest;
   const double r0 = shape.unloaded_radius, ri = shape.rim_radius;
   const double height = std::max(r0 - ri, 1e-6);
@@ -96,8 +97,11 @@ shift::gui::TireConformShape shift::gui::MakeTireConformShape(
                        ? (p.y - shape.middle) / shape.half_width
                        : 0.0;
     shape.across[v] = float(std::clamp(y, -1.0, 1.0));
-    const double q = (r - ri) / height;
-    shape.weight[v] = float(SmoothStep(q));
+    /* 0 out to the bead, C1 (smoothstep) to 1 at the tread: the rim and
+    the bead's flange rigid, the sidewall blended without a crease */
+    const double q =
+      (r - ri - shape.bead) / std::max(height - shape.bead, 1e-6);
+    shape.weight[v] = q > 0.0 ? float(SmoothStep(q)) : 0.0f;
     /* the sidewall: out past 0.6 of the half width, most halfway up */
     const double out = SmoothStep((std::fabs(y) - 0.6) / 0.4);
     shape.side[v] =

@@ -33,17 +33,22 @@ it at the radius of the unloaded tire, each moved:
   \delta^2}\f$, the chord of the unloaded tire at the deflection \f$\delta\f$.
 
 Each vertex takes the nodes' displacements by the uniform Catmull-Rom
-spline around the wheel (C1, through the nodes), times a weight that rises
-smoothly (smoothstep) from 0 at rim_radius to 1 at the unloaded radius, so
-that the rim does not move and the sidewall blends into it without a
+spline around the wheel (C1, through the nodes), times a weight that is 0 out to rim_radius plus bead_margin and rises
+smoothly (smoothstep, C1) to 1 at the unloaded radius, so that the rim
+does not move at all and the sidewall blends into it without a
 crease; the sidewalls bulge out by bulge times the tread's radial
 deflection, most at mid height.
 
 \code
 {"type": "tire", "tire_type": "fiala", "wheel_body": "wheel",
- "fiala": {...}, "conform": {"geometry": "tire", "rim_radius": 0.25}}
+ "fiala": {...}, "conform": {"geometry": "tire", "rim_radius": 0.25,
+                                    "bead_margin": 0.005}}
 \endcode
-"conform": true is the same as "conform": {}.
+"conform": true is the same as "conform": {}. Where the rim and the tire
+are one mesh, rim_radius is the radius of the rim's flange in it; where
+they are separate geometries, geometry names the tire's alone. A ring tire
+(RingTire) takes geometry, rim_radius, bead_margin and bulge from conform
+for its drawing (its own rim_radius by default).
 */
 class Conform : public parameter::List {
 public:
@@ -54,6 +59,7 @@ public:
 
   std::string geometry;    //!< the wheel body's mesh drawn; "" all of them
   double rim_radius = 0.0; //!< m; 0: 0.6 of the unloaded radius
+  double bead_margin = 0.0; //!< m past rim_radius that does not deform
   double bulge = 0.25;     //!< of the tread's radial deflection
   int nodes = 96;          //!< around the wheel
 

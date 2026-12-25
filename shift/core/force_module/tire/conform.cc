@@ -13,6 +13,12 @@ void shift::core::force_module::tire::Conform::DeclareParameters() {
                    "(default 0: 0.6 of the unloaded radius, a typical "
                    "aspect for car and light truck tires)",
                    false);
+  DeclareParameter("bead_margin", &bead_margin,
+                   "the margin (m) past rim_radius that does not deform "
+                   "either, the rim's flange and the tire's bead: the "
+                   "sidewall blends from rim_radius + bead_margin (default "
+                   "0)",
+                   false);
   DeclareParameter("bulge", &bulge,
                    "the sidewalls' bulge, of the tread's radial deflection "
                    "(default 0.25)",
@@ -25,8 +31,9 @@ void shift::core::force_module::tire::Conform::DeclareParameters() {
 
 void shift::core::force_module::tire::Conform::Prepare(
   const std::string& owner) const {
-  if(rim_radius < 0.0 || bulge < 0.0 || nodes < 8) {
+  if(rim_radius < 0.0 || bead_margin < 0.0 || bulge < 0.0 || nodes < 8) {
     throw shift::core::Exception(
-      owner + ": conform needs rim_radius >= 0, bulge >= 0 and nodes >= 8");
+      owner + ": conform needs rim_radius >= 0, bead_margin >= 0, bulge >= 0 "
+              "and nodes >= 8");
   }
 }
