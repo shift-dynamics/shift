@@ -942,7 +942,7 @@ damped), the load the ground's force */
   int touching = 0;
   /* dynamic relaxation with kinetic damping (Barnes, Form finding and
   analysis of tension structures by dynamic relaxation, International
-  Journal of Space Structures 14(2), 1999): a unit step, each node of the
+  Journal of Space Structures 14(2):89-104, 1999): a unit step, each node of the
   mass of its stiffness bound so that the step is stable, the velocities
   dropped at each peak of the kinetic energy */
   double energy = 0.0;

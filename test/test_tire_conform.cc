@@ -5,6 +5,8 @@ model's shear along the patch, and only the tires with a conform deformed,
 in a run and played back from its log */
 
 #include <gtest/gtest.h>
+
+#include <H5Cpp.h>
 #include <tiffio.h>
 
 #include <algorithm>
@@ -337,10 +339,20 @@ TEST(TireConform, ConformIsTrueOrABlockAndOnlyItsTireDeforms) {
       ASSERT_TRUE(simulation.get_error().empty()) << simulation.get_error();
       simulation.ShowTime(0.05);
       TireConformTest::Updates(simulation, updates, largest);
-      /* tire a's mesh only, 2 cm into the ground */
+      /* tire a's mesh only, drawn as deflected as the tire's logged
+      deflection, about 2 cm: within the smooth lift onto the ground and the
+      bulge and shear */
       ASSERT_EQ(updates.size(), 1u);
       EXPECT_GT(largest[0], 0.01);
-      EXPECT_LT(largest[0], 0.05);
+      const double deflection = [&] {
+        H5::H5File file(h5, H5F_ACC_RDONLY);
+        H5::DataSet set = file.openDataSet("/force_modules/rig__a/deflection");
+        std::vector<double> values(
+          size_t(set.getSpace().getSimpleExtentNpoints()));
+        set.read(values.data(), H5::PredType::NATIVE_DOUBLE);
+        return values.back();
+      }();
+      EXPECT_NEAR(largest[0], deflection, 0.1 * deflection);
       const auto& mesh =
         simulation.get_scene().meshes[size_t(updates[0].mesh)];
       EXPECT_TRUE(mesh.flex_direct);
