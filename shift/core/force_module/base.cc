@@ -26,6 +26,7 @@
 #include "shift/core/force_module/terrain_contact.h"
 #include "shift/core/force_module/track.h"
 #include "shift/core/force_module/track_soil.h"
+#include "shift/core/force_module/vegetation.h"
 
 bool shift::core::force_module::Modules::is_initialized() {
   if(!shift::core::force_module::Contact::is_registered()) {
@@ -105,6 +106,9 @@ bool shift::core::force_module::Modules::is_initialized() {
     return false;
   }
   if(!shift::core::force_module::SphFluid::is_registered()) {
+    return false;
+  }
+  if(!shift::core::force_module::Vegetation::is_registered()) {
     return false;
   }
   return true;
