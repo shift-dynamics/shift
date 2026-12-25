@@ -9,6 +9,7 @@
 #include "shift/core/force_module/soil.h"
 #include "shift/core/force_module/tire/ancf.h"
 #include "shift/core/force_module/tire/bekker_wong.h"
+#include "shift/core/force_module/tire/conform.h"
 #include "shift/core/force_module/tire/fiala.h"
 #include "shift/core/force_module/tire/iowa.h"
 #include "shift/core/force_module/tire/model.h"
@@ -115,6 +116,11 @@ public:
     return force_w_;
   }
 
+  /*! \brief how the viewer draws the tire conforming to the ground; null
+   * if the tire has no "conform" (Conform) */
+  const Conform* get_conform() const {
+    return conform_given_ ? &conform_ : nullptr;
+  }
   /*! \brief the ANCF tire (tire_type ancf) */
   const AncfTire& get_ancf() const {
     return ancf_;
@@ -136,15 +142,14 @@ public:
    * of the tire's own law (24 evaluations of it, not of the model) */
   bool AddTangents(const double* y, Tangents& tangents) override;
 
-  /*! \brief Bekker-Wong: sinkage, slip, drawbar_pull (\f$f_x\f$), load (\f$-f_z\f$),
+  /*! \brief the names of the outputs, in the order of outputs_.
+   * Bekker-Wong: sinkage, slip, drawbar_pull (\f$f_x\f$), load (\f$-f_z\f$),
    * shear_torque (BekkerWong::get_shear_torque), camber
    * (BekkerWong::get_camber) and side_force (\f$f_y\f$), of the last force
-   * evaluation; Iowa: deflection, slip, slip_angle, normal_force,
-   * longitudinal_force, lateral_force and aligning_moment; ancf:
-   * contact_force_x, contact_force_y, contact_force_z (the sum of the
-   * contact forces on the tire, in the fixed frame) and contact_nodes; the
-   * other tire models have no outputs */
-  /*! \brief the names of the outputs, in the order of outputs_ */
+   * evaluation; Iowa, Fiala and PAC2002: deflection, slip, slip_angle,
+   * normal_force, longitudinal_force, lateral_force and aligning_moment;
+   * ancf: contact_force_x, contact_force_y, contact_force_z (the sum of the
+   * contact forces on the tire, in the fixed frame) and contact_nodes */
   std::vector<std::string> OutputNames() const;
   void UpdateOutputs(double t, const double* y) override;
 
@@ -188,6 +193,8 @@ private:
   BekkerWong bekker_wong_;
   Iowa iowa_;
   AncfTire ancf_;
+  Conform conform_;
+  bool conform_given_ = false;
   Model* model_ = nullptr; //!< the one of them that tire_type selects, or
                            //!< nullptr for ancf
 

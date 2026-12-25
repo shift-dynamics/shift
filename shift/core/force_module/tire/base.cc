@@ -46,6 +46,11 @@ void shift::core::force_module::tire::Base::DeclareParameters() {
   DeclareParameter("iowa", &iowa_, "the Iowa tire; optional", false);
   DeclareParameter("ancf", &ancf_,
                    "the ANCF tire: tire_body, pressure and contact", false);
+  DeclareParameter("conform", &conform_,
+                   "draw the tire of a tire model conforming to the ground "
+                   "(Conform): geometry, rim_radius, bulge and nodes; true is "
+                   "{}; only the drawing, not the forces (optional)",
+                   false);
 }
 
 std::string shift::core::force_module::tire::Base::FindFile(
@@ -59,6 +64,19 @@ std::string shift::core::force_module::tire::Base::FindFile(
 }
 
 void shift::core::force_module::tire::Base::ReadJSON(Json::Value& json_value) {
+  /* "conform": true is "conform": {}, false none */
+  conform_given_ = false;
+  if(json_value.isMember("conform")) {
+    Json::Value& conform = json_value["conform"];
+    if(conform.isBool()) {
+      if(conform.asBool()) {
+        conform = Json::Value(Json::objectValue);
+      } else {
+        json_value.removeMember("conform");
+      }
+    }
+    conform_given_ = json_value.isMember("conform");
+  }
   for(const std::string& key : json_value.getMemberNames()) {
     if(key != "comment" && Find(key) == nullptr) {
       throw shift::core::Exception(
@@ -111,6 +129,12 @@ void shift::core::force_module::tire::Base::Load() {
     iowa_.ResolveSoil("Tire " + get_name());
     model_ = &iowa_;
   } else if(tire_type_ == "ancf") {
+    if(conform_given_) {
+      throw shift::core::Exception(
+        "Tire " + get_name() +
+        ": conform is for the Fiala, Iowa and PAC2002 tires; an ancf tire "
+        "deforms of itself");
+    }
     ancf_.Prepare("Tire " + get_name());
     model_ = nullptr;
     equation_count_ = 0;
@@ -124,6 +148,14 @@ void shift::core::force_module::tire::Base::Load() {
                                  tire_type_ + "\" is not supported");
   }
   model_->Prepare();
+  if(conform_given_) {
+    if(tire_type_ == "bekker_wong") {
+      throw shift::core::Exception(
+        "Tire " + get_name() +
+        ": conform is for the Fiala, Iowa and PAC2002 tires");
+    }
+    conform_.Prepare("Tire " + get_name());
+  }
   equation_count_ = model_->get_state_count();
   q_0_.assign(equation_count_, 0.0);
   force_w_ = ksl_coscrew(0, 0, 0, 0, 0, 0);

@@ -321,6 +321,7 @@ shift_gui_lib = static_library(
   'simulation.cc',
   'sound_tracks.cc',
   'terrain_tree.cc',
+  'tire_conform.cc',
   'video_encoder.cc',
   'video_trimmer.cc',
   'viewport.cc',

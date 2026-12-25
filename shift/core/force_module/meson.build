@@ -31,6 +31,7 @@ core_src += files(
   'track_soil.cc',
   'tire/ancf.cc',
   'tire/base.cc',
+  'tire/conform.cc',
   'tire/bekker_wong.cc',
   'tire/fiala.cc',
   'tire/iowa.cc',
