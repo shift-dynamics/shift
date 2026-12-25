@@ -813,8 +813,12 @@ void shift::core::force_module::tire::RingTire::Integrate(
   if(!(span > 0.0)) {
     return;
   }
-  const int steps = std::max(1, int(std::ceil(span / substep - 1e-9)));
-  const double h = span / steps;
+  /* whole substeps of substep, then one of what is left up to t: the
+  advance, and the forces with it, continuous in t (no jump where the
+  count of substeps changes) */
+  const int whole = int(std::floor(span / substep));
+  const double rest = span - double(whole) * substep;
+  const int steps = whole + (rest > 0.0 ? 1 : 0);
   const ksl_SE3_t from = hub_;
   const ksl_screw_t from_velocity = velocity_;
   std::vector<ksl_vec3_t> f, predicted(x_.size());
@@ -825,8 +829,10 @@ void shift::core::force_module::tire::RingTire::Integrate(
     ground_.assign(x_.size(), Ground());
   }
   for(int s = 1; s <= steps; s++) {
+    const double h = s <= whole ? substep : rest;
     /* the rim along its path from the accepted step */
-    const double share = double(s) / steps;
+    const double share =
+      s <= whole ? std::min(1.0, double(s) * substep / span) : 1.0;
     ksl_SE3_t at;
     ksl_SE3_sclerp(&from, &hub, &share, &at);
     ksl_screw_t twist;
@@ -856,8 +862,8 @@ void shift::core::force_module::tire::RingTire::Integrate(
       ksl_axpy_vv(h / denominator, &f[k], &trial.v[k]);
       ksl_axpy_vv(h, &trial.v[k], &trial.x[k]);
     }
-    ksl_axpy_vv(1.0 / steps, &g, &trial.ground);
-    ksl_axpy_vv(1.0 / steps, &mo, &trial.moment);
+    ksl_axpy_vv(h / span, &g, &trial.ground);
+    ksl_axpy_vv(h / span, &mo, &trial.moment);
     trial.touching = std::max(trial.touching, touch);
   }
 }

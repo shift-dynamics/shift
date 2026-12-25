@@ -246,8 +246,9 @@ TEST(RingTire, ATreadCarriedAlongFeelsNoForce) {
 
 /* the example's tire on the ground: the forces of an evaluation are a
 function of its time and state alone, bit for bit the same when evaluated
-again, after another state between, and smooth in the state: the change
-of the tire's load with a move of the wheel up or down linear in it */
+again, after another state between, smooth in the state (the change of
+the tire's load with a move of the wheel up or down linear in it) and
+continuous in time where the count of the nodes' substeps changes */
 TEST(RingTire, TheSameEvaluationGivesTheSameForces) {
   const std::string h5 = testing::TempDir() + "/ring_same.h5";
   const std::string path = RingTireTest::ExampleModel(h5, 0.2);
@@ -256,16 +257,20 @@ TEST(RingTire, TheSameEvaluationGivesTheSameForces) {
   context.Simulate();
   const unsigned int q_count = context.get_q_count();
   const std::vector<double> y = context.get_q();
-  const double t = context.get_force_time() + 2.5e-4;
-  const auto forces = [&](const std::vector<double>& state) {
+  const double start = context.get_force_time(); // the accepted step
+  const double t = start + 2.5e-4;
+  const auto forces_at = [&](const std::vector<double>& state, double at) {
     std::vector<double> dy(state.size(), 0.0);
     context.UpdateDHVA(state.data(), state.data() + q_count);
-    context.SetForces(t, state, dy);
+    context.SetForces(at, state, dy);
     std::vector<double> loads;
     for(const ksl_coscrew_t& load : context.get_body_loads()) {
       loads.insert(loads.end(), load.at, load.at + 6);
     }
     return loads;
+  };
+  const auto forces = [&](const std::vector<double>& state) {
+    return forces_at(state, t);
   };
   /* the wheel's height, the third of its joints' coordinates (C) */
   const auto moved = [&](double by) {
@@ -295,6 +300,22 @@ TEST(RingTire, TheSameEvaluationGivesTheSameForces) {
     EXPECT_GT(size, 0.0) << k;
     EXPECT_LT(off, 0.02 * size) << k;
   }
+  /* about the time of two whole substeps from the accepted step, 1e-9 s
+  either side changes the loads by about 1e-9 s of their rate, not by a
+  jump: a thousandth of their change 1e-6 s either side */
+  const double boundary = start + 2.0e-4;
+  const auto apart = [&](double by) {
+    const std::vector<double> before = forces_at(y, boundary - by);
+    const std::vector<double> after = forces_at(y, boundary + by);
+    double most = 0.0;
+    for(size_t c = 0; c < before.size(); c++) {
+      most = std::max(most, std::fabs(after[c] - before[c]));
+    }
+    return most;
+  };
+  const double near = apart(1e-9), far = apart(1e-6);
+  EXPECT_GT(far, 0.0);
+  EXPECT_LT(near, 0.01 * far);
   std::filesystem::remove(h5);
   std::filesystem::remove(path);
 }

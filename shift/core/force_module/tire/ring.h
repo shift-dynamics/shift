@@ -83,7 +83,8 @@ tread_mass / (nodes_around nodes_across) and feels:
   sinkage left in the soil;
 - gravity.
 
-The tread follows the rim in substeps no longer than substep: at each
+The tread follows the rim in whole substeps of substep and one of what is
+left, so that its advance is continuous in time: at each
 evaluation of the forces the nodes advance from the last accepted step to
 the time evaluated, the rim's pose interpolated to its own (screw linear
 interpolation), each node implicitly in its own stiffness and damping, and
