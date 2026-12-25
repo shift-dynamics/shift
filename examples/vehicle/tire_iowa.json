@@ -170,12 +170,6 @@
           "name": "3"
         },
         {
-          "name": "4"
-        },
-        {
-          "name": "5"
-        },
-        {
           "name": "tire",
           "geometry": [
             {
@@ -275,57 +269,11 @@
           "initial_velocity": 0.0
         },
         {
-          "name": "D",
-          "type": "revolute",
-          "parent": [
-            [
-              "3"
-            ],
-            "origin"
-          ],
-          "child": [
-            [
-              "4"
-            ],
-            "origin"
-          ],
-          "axis": [
-            0,
-            0,
-            1
-          ],
-          "initial_displacement": 0.0,
-          "initial_velocity": 0.0
-        },
-        {
-          "name": "E",
-          "type": "revolute",
-          "parent": [
-            [
-              "4"
-            ],
-            "origin"
-          ],
-          "child": [
-            [
-              "5"
-            ],
-            "origin"
-          ],
-          "axis": [
-            1,
-            0,
-            0
-          ],
-          "initial_displacement": 0.0,
-          "initial_velocity": 0.0
-        },
-        {
           "name": "F",
           "type": "revolute",
           "parent": [
             [
-              "5"
+              "3"
             ],
             "origin"
           ],
