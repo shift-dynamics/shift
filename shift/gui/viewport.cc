@@ -2413,6 +2413,20 @@ bool shift::gui::Viewport::RenderOffscreen(
   const double exposure = get_exposure_time();
   QRhiReadbackResult readback;
   offscreen_samples_ = count;
+  // the camera drone flies once a frame, at the frame's time: the shutter's
+  // sub-frames before and after it are not its flight, and a sub-frame
+  // earlier than the last would be taken for a jump of the playback, which
+  // puts the drone where it is asked to be at once
+  struct HeldDrone {
+    bool& held;
+    const bool was;
+    ~HeldDrone() {
+      held = was;
+    }
+  } held_drone{drone_held_, drone_held_};
+  if(shutter) {
+    drone_held_ = true;
+  }
   for(int s = 0; s < count; s++) {
     if(shutter) {
       show_offset(exposure * ((double(s) + 0.5) / double(count) - 0.5));
