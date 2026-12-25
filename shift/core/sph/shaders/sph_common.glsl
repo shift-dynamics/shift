@@ -20,6 +20,9 @@ layout(push_constant) uniform Constants {
   // y1 whose sides it lines, and its width and greatest rate (0: none)
   vec4 absorbing_box;
   vec4 absorbing;
+  // spray (shift::core::sph::Settings): spray_viscosity, spray_kernel_sum,
+  // and cfl
+  vec4 spray;
 };
 
 // the share of a particle's velocity left after the substep at x, y in the

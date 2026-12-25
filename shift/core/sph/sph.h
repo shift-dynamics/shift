@@ -140,6 +140,13 @@ struct Settings {
   float spacing = 0.02f;         //!< of the particles at rest, m
   float smoothing_ratio = 1.3f;  //!< h / spacing
   float artificial_viscosity = 0.5f; //!< Monaghan's alpha
+  /*! Monaghan's alpha between a liquid's spray particle and any other
+   * (spray_kernel_sum): its impact on a surface is inelastic */
+  float spray_viscosity = 0.0f;
+  /*! a liquid's particle is spray when its kernel sum, sum_j V_j W_ij over
+   * its liquid's particles (itself included), is below this: 0.19 alone,
+   * 0.5 at a level free surface, 1 inside */
+  float spray_kernel_sum = 0.0f;
   float cfl = 0.25f;             //!< substep over h / c
   float sound_speed = 0.0f;      //!< c, m/s; 0 for that of the materials
   std::array<float, 3> gravity = {0.0f, 0.0f, 9.81f}; //!< m/s^2
@@ -407,13 +414,17 @@ uint32_t HashTableSize(size_t count);
 std::vector<std::array<float, 8>> MaterialTable(
   const Settings& settings, const std::vector<Material>& materials);
 
-/*! \brief max((c_i + |v|) / h, sqrt(|a| / h)) (1/s) of a particle of
- * material (a row of MaterialTable) at density with velocity v and
- * acceleration a, as both solvers compute it (Solver::get_stable_step): a
- * liquid's speed of sound at its density is \f$c_i = c (\rho /
- * \rho_0)^3\f$, a soil's is c */
+/*! \brief max((c_i + |v|) / h, sqrt(|a| / h), 0.8 cfl alpha c_i / h) (1/s)
+ * of a particle of material (a row of MaterialTable) at density with
+ * velocity v and acceleration a, and spray, the alpha of the spray's
+ * viscosity on it (0 if it is not spray), as both solvers compute it
+ * (Solver::get_stable_step): a liquid's speed of sound at its density is
+ * \f$c_i = c (\rho / \rho_0)^3\f$, a soil's is c. The last is the bound
+ * \f$\Delta t \le 0.125 h^2 / \nu\f$ of a viscosity \f$\nu = \alpha c_i h
+ * / 10\f$ (Morris et al. 1997, Monaghan 2005) */
 float StableRate(const std::array<float, 8>& material, float density,
-                 const float v[3], const float a[3], float h);
+                 const float v[3], const float a[3], float h, float spray,
+                 float cfl);
 
 /*! \brief the cell of the grid a point is in, and its hash, as both solvers
  * compute them */

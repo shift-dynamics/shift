@@ -141,6 +141,21 @@ void shift::core::force_module::SphFluid::DeclareParameters() {
                    "(by 1.4 % at 0.01); default 0: delta-SPH keeps the "
                    "pressure smooth",
                    false);
+  DeclareParameter("spray_viscosity", &spray_viscosity_,
+                   "Monaghan's alpha between a spray particle "
+                   "(spray_kernel_sum) and any other, approaching or "
+                   "receding: a viscosity of about alpha h c / 10 that makes "
+                   "a drop's impact on the water inelastic, so that it "
+                   "merges rather than skipping across the surface; default "
+                   "0, none",
+                   false);
+  DeclareParameter("spray_kernel_sum", &spray_kernel_sum_,
+                   "a particle is spray when its kernel sum, sum_j V_j W_ij "
+                   "over the particles and markers around it, itself "
+                   "included, is below this: 0.19 for a particle alone, "
+                   "about 0.5 at a level free surface, 1 inside the liquid "
+                   "or against a wall; default 0, none",
+                   false);
   DeclareParameter("cfl", &cfl_,
                    "substep over smoothing length / sound_speed; default "
                    "0.25",
@@ -189,11 +204,17 @@ void shift::core::force_module::SphFluid::Load() {
   const std::string prefix = "SPH fluid " + get_name() + ": ";
   if(!(spacing_ > 0.0) || !(sound_speed_ > 0.0) || !(smoothing_ratio_ > 0.0) ||
      artificial_viscosity_ < 0.0 || !(cfl_ > 0.0) || marker_layers_ < 1 ||
-     !(load_time_constant_ >= 0.0)) {
+     !(load_time_constant_ >= 0.0) || !(spray_viscosity_ >= 0.0) ||
+     !(spray_kernel_sum_ >= 0.0)) {
     throw shift::core::Exception(
       prefix + "spacing, sound_speed, smoothing_ratio and cfl must be "
-               "positive, artificial_viscosity and load_time_constant not "
-               "negative, marker_layers at least 1");
+               "positive, artificial_viscosity, spray_viscosity, "
+               "spray_kernel_sum and load_time_constant not negative, "
+               "marker_layers at least 1");
+  }
+  if((spray_viscosity_ > 0.0) != (spray_kernel_sum_ > 0.0)) {
+    throw shift::core::Exception(
+      prefix + "spray_viscosity and spray_kernel_sum are given together");
   }
   if(device_ != "gpu" && device_ != "cpu") {
     throw shift::core::Exception(prefix + "device is \"gpu\" or \"cpu\", not "
@@ -203,6 +224,8 @@ void shift::core::force_module::SphFluid::Load() {
   settings_.spacing = static_cast<float>(spacing_);
   settings_.smoothing_ratio = static_cast<float>(smoothing_ratio_);
   settings_.artificial_viscosity = static_cast<float>(artificial_viscosity_);
+  settings_.spray_viscosity = static_cast<float>(spray_viscosity_);
+  settings_.spray_kernel_sum = static_cast<float>(spray_kernel_sum_);
   settings_.cfl = static_cast<float>(cfl_);
   settings_.sound_speed = static_cast<float>(sound_speed_);
   const ksl_vec3_t* g = context_->get_model_parameters().get_gravity();

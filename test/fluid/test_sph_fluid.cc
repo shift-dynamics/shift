@@ -1,7 +1,8 @@
 /* SPH water (shift/core/sph, Material::fluid): water at rest in a tank
 carries its weight onto the tank's floor; the GPU does the CPU's arithmetic
 in a tank that accelerates; the water in a tank sloshes at the frequency of
-its first mode; a lone drop bounces off a wall no faster than it came. The
+its first mode; a lone drop bounces off a wall no faster than it came, and
+merges into a pool it is fired at. The
 GPU tests are skipped when shift is built without
 Vulkan, or when no device is found unless the GPU is required
 (test::Options). */
@@ -370,6 +371,96 @@ TEST_F(SphFluidTest, DropBouncesOffAWallNoFasterThanItCame) {
       /* its speed off the wall (gravity is along it) */
       EXPECT_GT(v[0], 0.5f * speed) << (k == 0 ? "cpu" : "gpu");
       EXPECT_LT(v[0], 1.04f * speed) << (k == 0 ? "cpu" : "gpu");
+    }
+  }
+}
+
+/* a drop of one particle fired at 5 m/s onto a still pool 12 cm deep, 2 cm
+particles, straight down and at a slant (3 m/s along x, 4 down), merges
+into the pool: it rises no more than two spacings above the surface after
+it meets it, and it keeps less than a third of its speed along the surface,
+which goes to the pool (a third of it at least, 30 ms on: the walls, which
+the impact's pressure waves reach in milliseconds, take the rest). Without the spray's viscosity (Settings::spray_viscosity) its impact
+was elastic but for half its speed: it bounced 0.33 m above the surface
+and skipped on along it */
+TEST_F(SphFluidTest, DropMergesIntoAPool) {
+  const float s = 0.02f, surface = -0.12f;
+  const shift::core::sph::Material water = Water();
+  shift::core::sph::Settings settings = Settings(s, 30.0f);
+  settings.spray_viscosity = 5.0f;
+  settings.spray_kernel_sum = 0.3f;
+  std::unique_ptr<shift::core::gpu::Device> device = TestDevice();
+  for(const bool slant : {false, true}) {
+    shift::core::sph::State state;
+    state.AddLiquidBox({-0.12, -0.12, surface}, {0.12, 0.12, 0.0}, 0, water,
+                       settings);
+    state.AddParticle({slant ? -0.1f : 0.01f, 0.01f, -0.27f}, 0, water, s);
+    state.velocity.back() = {slant ? 3.0f : 0.0f, 0.0f, slant ? 4.0f : 5.0f,
+                             0.0f};
+    const uint32_t drop = state.id.back();
+    const float mass = state.position.back()[3];
+    /* the floor and the walls, three markers deep, up to 12 cm above the
+    surface */
+    for(int i = -9; i < 9; i++) {
+      for(int j = -9; j < 9; j++) {
+        const float x = (i + 0.5f) * s, y = (j + 0.5f) * s;
+        const bool inside = std::abs(x) < 0.12f && std::abs(y) < 0.12f;
+        for(int k = inside ? 0 : -12; k < (inside ? 3 : 18); k++) {
+          state.AddMarker({x, y, (k + 0.5f) * s}, water, s);
+        }
+      }
+    }
+    std::vector<std::unique_ptr<shift::core::sph::Solver>> solvers;
+    solvers.push_back(std::make_unique<shift::core::sph::CpuSolver>(
+      settings, std::vector<shift::core::sph::Material>{water}, state));
+    if(device) {
+      solvers.push_back(std::make_unique<shift::core::sph::GpuSolver>(
+        *device, settings, std::vector<shift::core::sph::Material>{water},
+        state));
+    }
+    for(size_t k = 0; k < solvers.size(); k++) {
+      shift::core::sph::Solver& solver = *solvers[k];
+      const char* name = k == 0 ? "cpu" : "gpu";
+      double met = -1.0;
+      float highest = 1.0f, pool_px = 0.0f, drop_vx = 0.0f;
+      while(solver.get_time() < 0.1) {
+        solver.Advance(
+          std::min(double(shift::core::sph::StableStep(settings, {water})),
+                   0.1 - solver.get_time() + 1e-9));
+        shift::core::sph::State now;
+        solver.GetState(now);
+        const long d = now.Find(drop);
+        ASSERT_GE(d, 0);
+        const std::array<float, 4>& p = now.position[size_t(d)];
+        if(met < 0.0 && p[2] > surface - 1.5f * s) {
+          met = solver.get_time();
+        }
+        if(met >= 0.0) {
+          highest = std::min(highest, p[2]);
+        }
+        /* the pool's momentum along x 30 ms after the drop met it, before
+        the waves reach the walls */
+        if(met >= 0.0 && pool_px == 0.0f && solver.get_time() > met + 0.03) {
+          for(size_t m = 0; m < now.size(); m++) {
+            if(!(now.kind[m] & shift::core::sph::State::kMarker) &&
+               now.id[m] != drop) {
+              pool_px += now.position[m][3] * now.velocity[m][0];
+            }
+          }
+          drop_vx = now.velocity[size_t(d)][0];
+        }
+      }
+      ASSERT_GE(met, 0.0) << name;
+      std::printf("drop%s on the %s: met the pool at %.3f s, rose to %.3f m "
+                  "above it; 30 ms on along x the drop %.3f m/s, the pool "
+                  "%.4f of its %.4f kg m/s\n",
+                  slant ? " at a slant" : "", name, met, surface - highest,
+                  drop_vx, pool_px, slant ? 3.0f * mass : 0.0f);
+      EXPECT_LT(surface - highest, 2.0f * s) << name;
+      if(slant) {
+        EXPECT_LT(std::abs(drop_vx), 1.0f) << name;
+        EXPECT_GT(pool_px, 0.3f * 3.0f * mass) << name;
+      }
     }
   }
 }

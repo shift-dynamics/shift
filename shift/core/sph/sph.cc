@@ -597,7 +597,8 @@ float StableStep(const Settings& settings,
 }
 
 float StableRate(const std::array<float, 8>& material, float density,
-                 const float v[3], const float a[3], float h) {
+                 const float v[3], const float a[3], float h, float spray,
+                 float cfl) {
   float c = material[3];
   if(material[7] > 0.0f) {
     const float ratio = density / material[0];
@@ -607,7 +608,11 @@ float StableRate(const std::array<float, 8>& material, float density,
   const float acceleration = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
   /* one that is not a number stays one */
   const float acoustic = (c + speed) / h, force = std::sqrt(acceleration / h);
-  return acoustic < force || std::isnan(force) ? force : acoustic;
+  /* a spray particle's viscosity nu = alpha c h / 10 (Monaghan 2005): no
+  longer than 0.125 h^2 / nu (Morris et al. 1997) */
+  const float viscous = 0.8f * cfl * spray * c / h;
+  const float most = std::max(acoustic, viscous);
+  return most < force || std::isnan(force) ? force : most;
 }
 
 uint32_t HashTableSize(size_t count) {

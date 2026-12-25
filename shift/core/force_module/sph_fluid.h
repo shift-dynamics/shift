@@ -448,6 +448,8 @@ private:
   double spacing_ = 0.01;
   double smoothing_ratio_ = 1.3;
   double artificial_viscosity_ = 0.0;
+  double spray_viscosity_ = 0.0;  //!< sph::Settings::spray_viscosity
+  double spray_kernel_sum_ = 0.0; //!< sph::Settings::spray_kernel_sum
   double cfl_ = 0.25;
   double load_time_constant_ = 0.0;
   double sound_speed_ = 0.0;
