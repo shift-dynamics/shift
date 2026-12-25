@@ -737,13 +737,27 @@ static float Cubic(const float c[4], float s) {
   return c[0] + s * (c[1] + s * (c[2] + s * c[3]));
 }
 
+/* how far under the surface a point at z_a or z_b may be and be taken as on
+it: 8 roundings of a float of the larger |z|, at least 1 m */
+static float SurfaceTolerance(float z_a, float z_b) {
+  return 8.0f * std::numeric_limits<float>::epsilon() *
+         std::max(1.0f, std::max(std::fabs(z_a), std::fabs(z_b)));
+}
+
 /* the first fraction tau of the way from p0 to p1, while the blend goes
 from alpha0 to alpha1, at which the point meets the surface of a grid: the
 gap g(tau) = z_surface - z (z down, the liquid where g >= 0) turns negative;
 -1 if it does not. In each cell the way crosses, g is a cubic in tau
 (bilinear along a line, blended linearly in time): fitted through four of
 its values, cut where it turns, and bisected in the first part whose ends
-change sign. The fraction returned is on the liquid's side of the root */
+change sign. The fraction returned is on the liquid's side of the root.
+A start under the surface, by the rounding of floats or under a surface
+that rose, is no crossing: the point meets the surface only where the gap
+turns from non-negative to below minus SurfaceTolerance, and Sweep's last
+test lifts a point still under it at the end.
+Taking such a start as a crossing, or the rounding of the gap along a short
+part, would hold a point that leaves the surface in place, substep after
+substep, whatever its velocity */
 static float FirstCrossing(const shift::core::sph::HeightGrid& grid,
                            const float* levels, const float p0[3],
                            const float p1[3], float alpha0, float alpha1) {
@@ -768,6 +782,7 @@ static float FirstCrossing(const shift::core::sph::HeightGrid& grid,
   }
   cuts[n++] = 1.0f;
   std::sort(cuts, cuts + n);
+  const float tolerance = SurfaceTolerance(p0[2], p1[2]);
   for(int piece = 0; piece + 1 < n; piece++) {
     const float ta = cuts[piece], tb = cuts[piece + 1];
     if(!(tb > ta)) {
@@ -785,10 +800,7 @@ static float FirstCrossing(const shift::core::sph::HeightGrid& grid,
       const float z = p0[2] + tau * (p1[2] - p0[2]);
       g[k] = CellLevel(grid, levels, i, j, u0 + tau * du, v0 + tau * dv,
                        alpha) -
-             z;
-    }
-    if(g[0] < 0.0f) {
-      return ta;
+             z + tolerance;
     }
     /* the cubic in s = (tau - ta) / (tb - ta), from its forward
     differences at s = 0, 1/3, 2/3, 1 */
@@ -897,10 +909,11 @@ bool shift::core::sph::Sweep(const HeightGrid& grid, const float* levels,
     a0 = alpha;
   }
   /* on or above the surface at the substep's end, carried by it where it
-  rose past */
+  rose past; one within the tolerance of it is on it, and moves no faster
+  into it than it */
   if(HeightAt(grid, levels, p1[0], p1[1], alpha1, z, z_x, z_y, z_a) &&
-     p1[2] > z) {
-    p1[2] = z;
+     p1[2] > z - SurfaceTolerance(p1[2], z)) {
+    p1[2] = std::min(p1[2], z);
     StopIntoSurface(z_x, z_y, z_a * rate, v);
     met = true;
   }

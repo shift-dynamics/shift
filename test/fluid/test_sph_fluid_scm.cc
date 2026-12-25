@@ -1113,6 +1113,97 @@ TEST_F(SphFluidScmTest, FiredParticlesStayAboveTheHeights) {
   }
 }
 
+/* particles on a sloped, rippled height grid, eight placed on its surface
+and eight a micrometre under it, as the rounding of floats can leave them,
+each sliding up the slope away from the surface at 2 m/s, with no gravity:
+every one leaves where it started at about its speed, and none ends below
+the surface. A start under the surface is no crossing of it (FirstCrossing),
+or the particle would be held there, substep after substep */
+TEST_F(SphFluidScmTest, ParticlesOnTheSurfaceSlideOff) {
+  shift::core::sph::Material water;
+  water.fluid = true;
+  water.density = 1000.0f;
+  water.viscosity = 0.0f;
+  shift::core::sph::Settings settings;
+  settings.spacing = 0.01f;
+  settings.sound_speed = 10.0f;
+  settings.artificial_viscosity = 0.0f;
+  settings.gravity = {0.0f, 0.0f, 0.0f};
+  shift::core::sph::HeightGrid grid;
+  grid.x0 = -1.0f;
+  grid.y0 = -1.0f;
+  grid.spacing = 0.04f;
+  grid.nx = 51;
+  grid.ny = 51;
+  std::vector<float> levels;
+  for(uint32_t j = 0; j < grid.ny; j++) {
+    for(uint32_t i = 0; i < grid.nx; i++) {
+      const float x = grid.x0 + i * grid.spacing;
+      const float y = grid.y0 + j * grid.spacing;
+      /* z down: the ground rises 0.2 m a metre along +x */
+      const float z = -0.2f * x + 0.01f * std::sin(y / 0.05f);
+      levels.push_back(z);
+      levels.push_back(z);
+    }
+  }
+  shift::core::sph::HeightGrid rounded = grid;
+  rounded.inverse = 1.0f / grid.spacing;
+  shift::core::sph::State state;
+  for(int k = 0; k < 16; k++) {
+    /* on grid lines and inside cells, far apart */
+    const float x = -0.6f + 0.16f * float(k % 8);
+    const float y = k < 8 ? -0.4f : 0.4f + 0.013f;
+    float z, z_x, z_y, z_a;
+    ASSERT_TRUE(shift::core::sph::HeightAt(rounded, levels.data(), x, y, 0.0f,
+                                           z, z_x, z_y, z_a));
+    state.AddParticle({x, y, k % 2 == 0 ? z : z + 1e-6f}, 0, water,
+                      settings.spacing);
+    /* up the slope, along it and a little away from it */
+    state.velocity.back() = {2.0f, 0.0f, -0.5f, 0.0f};
+  }
+  const float dt = 1e-3f;
+  const int steps = 20;
+  auto check = [&](shift::core::sph::Solver& solver, const char* name) {
+    for(int step = 0; step < steps; step++) {
+      solver.Step(dt);
+    }
+    shift::core::sph::State end;
+    solver.GetState(end);
+    const shift::core::sph::HeightGrid& g = solver.get_height_grids()[0];
+    for(size_t k = 0; k < end.size(); k++) {
+      const size_t n = end.id[k];
+      const float moved = end.position[k][0] - state.position[n][0];
+      EXPECT_GT(moved, 0.5f * 2.0f * dt * steps) << name << " particle " << n;
+      float z, z_x, z_y, z_a;
+      ASSERT_TRUE(shift::core::sph::HeightAt(g, solver.get_height_levels().data(),
+                                             end.position[k][0],
+                                             end.position[k][1], 0.0f, z, z_x,
+                                             z_y, z_a));
+      EXPECT_LE(end.position[k][2] - z, 1e-6f) << name << " particle " << n;
+    }
+  };
+  {
+    shift::core::sph::CpuSolver cpu(settings, {water}, state);
+    cpu.SetHeightGrids({grid}, levels);
+    check(cpu, "cpu");
+  }
+  if(!shift::core::gpu::Device::is_built()) {
+    return;
+  }
+  std::unique_ptr<shift::core::gpu::Device> device;
+  try {
+    device = std::make_unique<shift::core::gpu::Device>();
+  } catch(const shift::core::Exception& e) {
+    if(shift::test::Options::is_gpu_required()) {
+      ADD_FAILURE() << e.what();
+    }
+    return;
+  }
+  shift::core::sph::GpuSolver gpu(*device, settings, {water}, state);
+  gpu.SetHeightGrids({grid}, levels);
+  check(gpu, "gpu");
+}
+
 /* a wheel, 0.25 m in radius, 0.2 m wide and 60 kg on its hanger, driven at
 1 m/s through an SCM bed of wet clay under 0.3 m of water in a box with
 walls: rolling at the spin of no slip, its height held, or digging in at 30 %
