@@ -219,11 +219,13 @@ void shift::core::environment::Environment::DeclareParameters() {
                    false);
   DeclareParameter("white_lux", &white_lux_,
                    "the illuminance (lux) that shows a white, matte surface "
-                   "as white at exposure 0, which ties the lights given in "
-                   "photometric units (a light's luminous_intensity and "
-                   "glow_luminance) to the sky and the sun; defaults to a "
-                   "third of the 100,000 lux of a high sun, whose intensity "
-                   "defaults to 3",
+                   "as white at exposure 0, the adaptation of the eyes or "
+                   "the camera: the lights given in photometric units (a "
+                   "light's luminous_intensity and glow_luminance), the sky "
+                   "and the sun are shown in its units, so a scene at dusk "
+                   "or at night gives a lower one; defaults to a third of "
+                   "the 100,000 lux of a high sun, whose intensity defaults "
+                   "to 3",
                    false);
 }
 

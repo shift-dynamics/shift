@@ -92,6 +92,8 @@
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -957,11 +959,71 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
   drone_layout->addWidget(new QLabel("Periods"), 2, 0);
   drone_layout->addWidget(camera.pull_periods[0], 2, 1);
   drone_layout->addWidget(camera.pull_periods[1], 2, 3);
+  camera.ground_clearance =
+    make_box(0.01, 100.0, 0.1, 2, " m",
+             "the height the drone keeps over the ground; until set, 3 m, "
+             "less for a nearest under 15 m in proportion");
+  camera.least_height =
+    make_box(0.01, 100.0, 0.1, 2, " m",
+             "the least the drone comes down to over the ground; until set, "
+             "1.2 m, less for a nearest under 15 m in proportion");
+  camera.tree_clearance =
+    make_box(0.0, 100.0, 0.1, 2, " m",
+             "how far the drone keeps from the trees; until set, 2.5 m, less "
+             "for a nearest under 15 m in proportion");
+  camera.body_clearance =
+    make_box(-1.0, 100.0, 0.05, 2, " m",
+             "how far the drone's camera keeps from the box of each moving "
+             "body, the one it follows too; none: not kept from them (until "
+             "set, for a nearest of 15 m or more), 0.3 m nearer");
+  // below 0: not kept from the bodies
+  camera.body_clearance->setSpecialValueText("none");
+  drone_layout->addWidget(new QLabel("Over ground"), 3, 0);
+  drone_layout->addWidget(camera.ground_clearance, 3, 1);
+  drone_layout->addWidget(new QLabel("Lowest"), 3, 2);
+  drone_layout->addWidget(camera.least_height, 3, 3);
+  drone_layout->addWidget(new QLabel("From trees"), 4, 0);
+  drone_layout->addWidget(camera.tree_clearance, 4, 1);
+  drone_layout->addWidget(new QLabel("From bodies"), 4, 2);
+  drone_layout->addWidget(camera.body_clearance, 4, 3);
   camera_rows->addWidget(camera.drone);
+  // the shutter angle of the motion blur: the model's, saved with File >
+  // Save
+  camera.shutter_angle = new QDoubleSpinBox;
+  camera.shutter_angle->setRange(1.0, 360.0);
+  camera.shutter_angle->setDecimals(0);
+  camera.shutter_angle->setSingleStep(15.0);
+  camera.shutter_angle->setSuffix(" °");
+  camera.shutter_angle->setValue(settings_.get_shutter_angle());
+  camera.shutter_angle->setToolTip(
+    "the share of each frame's time, of 360°, that the shutter is open in "
+    "the shutter's motion blur: the model's model_parameters follow_camera "
+    "shutter_angle, saved with File > Save; until set, the viewer's setting");
+  // after the drone's boxes, the first of the box's spin boxes
+  auto* shutter_layout = new QHBoxLayout;
+  shutter_layout->addWidget(new QLabel("Shutter angle"));
+  shutter_layout->addWidget(camera.shutter_angle);
+  shutter_layout->addStretch(1);
+  camera_rows->addLayout(shutter_layout);
+  connect(camera.shutter_angle, &QDoubleSpinBox::valueChanged, this,
+          [this](double degrees) {
+            viewport_->set_shutter_angle(float(degrees));
+            SetFollowCameraKey({"shutter_angle"}, degrees);
+          });
   camera.drone->setVisible(false);
+  // a clearance set here is given from now on (before the
+  // distances are taken from the boxes)
+  QDoubleSpinBox* const clearances[3] = {
+    camera.ground_clearance, camera.least_height, camera.tree_clearance};
+  for(int k = 0; k < 3; k++) {
+    connect(clearances[k], &QDoubleSpinBox::valueChanged, this,
+            [this, k](double) { camera_panel_.clearance_given[k] = true; });
+  }
   for(QDoubleSpinBox* box :
       {camera.nearest, camera.farthest, camera.pull_back, camera.pull_rise,
-       camera.pull_periods[0], camera.pull_periods[1]}) {
+       camera.pull_periods[0], camera.pull_periods[1],
+       camera.ground_clearance, camera.least_height, camera.tree_clearance,
+       camera.body_clearance}) {
     connect(box, &QDoubleSpinBox::valueChanged, this,
             &Workspace::UpdateDroneDistances);
   }
@@ -970,7 +1032,11 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
     {camera.nearest, "nearest"},
     {camera.farthest, "farthest"},
     {camera.pull_back, "pull_back"},
-    {camera.pull_rise, "pull_rise"}};
+    {camera.pull_rise, "pull_rise"},
+    {camera.ground_clearance, "ground_clearance"},
+    {camera.least_height, "least_height"},
+    {camera.tree_clearance, "tree_clearance"},
+    {camera.body_clearance, "body_clearance"}};
   for(const auto& [box, key] : keys) {
     const std::string name = key;
     connect(box, &QDoubleSpinBox::valueChanged, this,
@@ -1156,7 +1222,23 @@ void shift::gui::Workspace::UpdateSection() {
 }
 
 void shift::gui::Workspace::UpdateDroneDistances() {
-  const auto& camera = camera_panel_;
+  auto& camera = camera_panel_;
+  // the clearances not given as near as nearest asks
+  {
+    QDoubleSpinBox* const boxes[3] = {
+      camera.ground_clearance, camera.least_height, camera.tree_clearance};
+    const double defaults[3] = {
+      shift::core::FollowCameraDrone::kGroundClearance,
+      shift::core::FollowCameraDrone::kLeastHeight,
+      shift::core::FollowCameraDrone::kTreeClearance};
+    for(int k = 0; k < 3; k++) {
+      if(!camera.clearance_given[k]) {
+        const QSignalBlocker blocker(boxes[k]);
+        boxes[k]->setValue(shift::core::FollowCameraDrone::Scaled(
+          defaults[k], camera.nearest->value()));
+      }
+    }
+  }
   Drone::Distances distances;
   distances.nearest = float(camera.nearest->value());
   distances.farthest =
@@ -1165,6 +1247,10 @@ void shift::gui::Workspace::UpdateDroneDistances() {
   distances.pull_rise = float(camera.pull_rise->value());
   distances.pull_periods[0] = float(camera.pull_periods[0]->value());
   distances.pull_periods[1] = float(camera.pull_periods[1]->value());
+  distances.ground_clearance = float(camera.ground_clearance->value());
+  distances.least_height = float(camera.least_height->value());
+  distances.tree_clearance = float(camera.tree_clearance->value());
+  distances.body_clearance = float(camera.body_clearance->value());
   viewport_->set_drone_distances(distances);
 }
 
@@ -1177,7 +1263,11 @@ void shift::gui::Workspace::ShowDroneDistances() {
     {camera.pull_back, distances.pull_back},
     {camera.pull_rise, distances.pull_rise},
     {camera.pull_periods[0], distances.pull_periods[0]},
-    {camera.pull_periods[1], distances.pull_periods[1]}};
+    {camera.pull_periods[1], distances.pull_periods[1]},
+    {camera.ground_clearance, distances.ground_clearance},
+    {camera.least_height, distances.least_height},
+    {camera.tree_clearance, distances.tree_clearance},
+    {camera.body_clearance, distances.body_clearance}};
   for(const auto& [box, value] : shown) {
     const QSignalBlocker blocker(box);
     box->setValue(double(value));
@@ -1225,9 +1315,27 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
     distances.pull_rise = float(drone.get_pull_rise());
     distances.pull_periods[0] = float(drone.get_pull_periods()[0]);
     distances.pull_periods[1] = float(drone.get_pull_periods()[1]);
+    distances.ground_clearance = float(drone.get_ground_clearance());
+    distances.least_height = float(drone.get_least_height());
+    distances.tree_clearance = float(drone.get_tree_clearance());
+    distances.body_clearance = float(drone.get_body_clearance());
+  }
+  const char* const clearance_keys[3] = {"ground_clearance", "least_height",
+                                         "tree_clearance"};
+  for(int k = 0; k < 3; k++) {
+    camera.clearance_given[k] =
+      follow && follow->get_drone().is_given(clearance_keys[k]);
   }
   viewport_->set_drone_distances(distances);
   ShowDroneDistances();
+  {
+    // the model's shutter angle, under the command line's
+    const double angle = ShutterAngle(follow, settings_.get_shutter_angle(),
+                                      double(shutter_angle_given_));
+    viewport_->set_shutter_angle(float(angle));
+    const QSignalBlocker blocker(camera.shutter_angle);
+    camera.shutter_angle->setValue(angle);
+  }
   const shift::core::FollowCameraStart* given =
     follow ? follow->get_start() : nullptr;
   camera.start->setText(given ? StartText(StartPose(*given).t) : QString());
@@ -2359,9 +2467,31 @@ bool shift::gui::Workspace::SaveModel(QString* error) {
     }
     return false;
   }
+  // a log is not written: the edits to its model go to the model file it
+  // was written from, if that is still there and can be written
+  std::string target = model_filename_.toStdString();
+  if(simulation_.is_log()) {
+    target = simulation_.get_log_model_file();
+    if(target.empty()) {
+      if(error) {
+        *error = "The log does not say which model file it was written "
+                 "from, and none of its name lies beside it, so the edits "
+                 "have nowhere to go. Use File > Save and flatten to write "
+                 "the model, edits and all, to a new file.";
+      }
+      return false;
+    }
+    if(::access(target.c_str(), W_OK) != 0) {
+      if(error) {
+        *error = QString("The log's model file %1 cannot be written.")
+                   .arg(QString::fromStdString(target));
+      }
+      return false;
+    }
+  }
   try {
     shift::core::parameter::ModelWriter::SaveInPlace(
-      saved_json_, model_json_, model_filename_.toStdString(),
+      saved_json_, model_json_, target,
       simulation_.get_context()->get_origins());
   } catch(const std::exception& e) {
     if(error) {
@@ -2458,7 +2588,23 @@ void shift::gui::Workspace::set_motion_blur(Viewport::MotionBlur blur) {
 
 void shift::gui::Workspace::set_shutter_angle(float degrees) {
   settings_.set_shutter_angle(degrees);
+  shutter_angle_given_ = degrees;
   viewport_->set_shutter_angle(degrees);
+  if(camera_panel_.shutter_angle) {
+    const QSignalBlocker blocker(camera_panel_.shutter_angle);
+    camera_panel_.shutter_angle->setValue(double(degrees));
+  }
+}
+
+double shift::gui::Workspace::ShutterAngle(
+  const shift::core::FollowCamera* follow, double setting, double given) {
+  if(given > 0.0) {
+    return given;
+  }
+  if(follow && follow->is_given("shutter_angle")) {
+    return follow->get_shutter_angle();
+  }
+  return setting;
 }
 
 void shift::gui::Workspace::set_section(int plane, int side, double offset,

@@ -276,7 +276,15 @@ follows: ``mode`` ``"body"`` moves and turns the camera with the body,
 turning with its heading, and ``"drone"`` flies a camera drone after the
 body (see :ref:`following-a-body`). ``body`` is the name the viewer's
 *Camera* box lists. Without ``follow_camera`` the viewer opens with the view
-that frames the model and follows nothing. None of it acts on the dynamics.
+that frames the model and follows nothing. ``shutter_angle`` is the share of
+each frame's time, of 360 degrees, that the camera's shutter is open in the
+viewer's shutter motion blur (``--motion-blur shutter``): a camera in
+daylight without a neutral density filter shoots at a short shutter, as
+60 degrees, which shows small fast things such as thrown stones as short
+streaks; film's 180 degrees smears them. Not given, the viewer's own setting
+holds (180 degrees unless changed in its settings), and ``--shutter-angle``
+takes the place of either. The *Camera* box shows and sets it, written to
+the file with File > Save. None of it acts on the dynamics.
 
 .. code-block:: json
 
@@ -285,7 +293,8 @@ that frames the model and follows nothing. None of it acts on the dynamics.
        "body": "chassis",
        "mode": "drone",
        "start": {"T": [-9.0, 0.0, -4.0]},
-       "drone": {"nearest": 8.0}
+       "drone": {"nearest": 8.0},
+       "shutter_angle": 60.0
      }
    }
 
@@ -306,7 +315,19 @@ drone mode the drone takes the start's bearing from the body, within its
 defaults suit a car on a road through hills, as the Glendora Mountain Road
 run, which pulls back now and then to show the land; a vehicle fording a
 river, seen close enough to show its wheels and the ruts under them, might
-take ``"nearest": 8.0``.
+take ``"nearest": 8.0``. ``ground_clearance``, ``least_height`` and
+``tree_clearance`` set how near the ground and the trees the drone comes;
+not given, they are 3 m, 1.2 m and 2.5 m times ``nearest`` / 15 m for a
+``nearest`` under 15 m, so that ``"nearest": 1.0`` follows a vehicle 1 m
+behind at the height of its wheels. ``body_clearance`` keeps the camera out
+of the box of each moving body's meshes, the body followed among them: a
+camera asked to be nearer the body than its box stays over the box or at its
+side; not given, it is 0.3 m for a ``nearest`` under 15 m. With ``nearest``
+15 m or more and none of the clearances given, the drone flies exactly as it
+did before the keys: its camera is not kept from the bodies, and of the
+scenery it keeps clear of only what stands as high as a tree, 1.5 m, not the
+lower bushes. The distances are from the body's origin, which may be deep in a
+vehicle: a start 1 m behind its back follows it that close.
 
 .. shift-parameters:: shift/core/follow_camera.cc
    :function: FollowCameraDrone::DeclareParameters
@@ -1441,6 +1462,8 @@ Each soil of ``soils`` has the keys of a soil and its ``value``:
 .. shift-parameters:: shift/core/terrain/soil_map.cc
    :function: MappedSoil::DeclareParameters
 
+.. _surface-materials:
+
 Surface materials and material maps
 ************************************
 
@@ -1491,6 +1514,16 @@ loading.
 
 .. shift-parameters:: shift/core/environment/surface_material.cc
    :function: SurfaceMaterial::DeclareParameters
+
+What the tires feel of a material comes from three things. Its ``soil``
+sets the sinkage, the compaction resistance (rolling resistance beyond the
+tire's own) and, for the Iowa tire with ``"saturation": "soil"`` or a
+``loose_shape``, the shape of the force against the slip: on soil it rises
+to the friction with no peak. Its ``friction`` sets the size of the force,
+the friction coefficient; without it, the tire's own applies on every
+ground, so that grass and gravel differ only in shape and sinkage. Unlike the
+soil, which is that of the nearest sample, the friction is blended between
+samples.
 
 The ground's properties for the dust the viewer raises and the sound of the
 tires are the material's keys, set explicitly; nothing is taken from the
@@ -1547,6 +1580,101 @@ raises no dust and makes no sound of stones.
      - [1, 1, 1]
      - times the mean of the material's texture, or without one of the
        terrain's, the reflectance of the ground, which colors its dust
+   * - ``friction``
+     - coefficient
+     - 0
+     - the tires' friction coefficient on this ground, in place of their own
+       (Iowa ``friction_coefficient``, Fiala ``u_max``, PAC2002 its lateral
+       peak; see :doc:`../force-modules/tire`), blended bilinearly between the
+       samples of a material map; 0, the tires' own
+
+The look of a long gravel road needs more than one tiled texture. Five
+keys of a surface material change only how the viewer and the ray tracer
+draw it; the dynamics do not read them. ``hex_tiling`` draws its textures
+hex-tiled, each hexagon of tiles turned and moved at random and blended so
+that the texture keeps its contrast :cite:`heitz2018,mikkelsen2022`: no grid
+of repeats shows. ``variation`` varies its brightness and hue over patches
+``scale`` across (four octaves of value noise) and lays patches of lighter,
+smoother dry fines ``fines_scale`` across over a share ``fines`` of it.
+``stones_layer`` draws loose stones over the texture, at most one in each
+cell of a jittered grid :cite:`worley1996` of the median ``size`` and of two
+and a half times it, each an ellipse of random size, turn and shade raised
+as a low dome of height ``relief``. ``marks`` darkens the ground where the
+tires have rolled by up to ``darkening`` and smooths its stones away by up
+to ``smoothing``, the more the load and slip of the tire, from the tires'
+path in the results: the marks shown are those laid by the time shown, also
+after a seek. ``thrown_stones`` draws stones the tires throw, of diameters
+from ``smallest`` to ``largest`` whose shares by mass follow the
+distribution of Rosin and Rammler :cite:`rosin1933`, of median ``median`` and
+exponent ``spread``, truncated at ``largest``, the top size, which all of the
+material passes: they fly with drag, bounce with the ``restitution``,
+lie on the ground a few seconds and sink into it. Their mass is the share of
+the loose layer between those sizes; the finer rest is the dust's grit. They
+are drawn one for one, as many of each size as that mass holds, at four
+diameters, 6, 10, 16 and 25 mm, each standing for the sizes nearest it by
+ratio. The forest stage's gravel follows the gravel surfacing of South
+Dakota's standard specifications :cite:`skorseth2000` (table 1: all of it
+passing 19 mm, 50 to 78 % 4.75 mm, 37 to 67 % 2.36 mm, 13 to 35 % 0.425 mm and
+4 to 15 % 0.075 mm): a distribution of median 3.8 mm and exponent 0.545,
+truncated at its top size ``largest`` of 19 mm, passes 67, 51, 23 and 9.7 %
+at those sieves, near the middle of each band, and of it the stones from 6 to
+19 mm are drawn, none larger. Its berms are coarser: the traffic loosens the
+surface, its fines are lost to dust and the stone and sand left loose are
+whipped off to the edges :cite:`skorseth2000`, the gravel moved from the
+wheel paths into ridges at the roadway edges :cite:`walker2002paser`. With
+no gradation of such ridges found, they take the coarse limit of the same
+bands (median 9.6 mm, exponent 0.665: 53, 36, 12.6 and 4.1 % passing), of the
+same top size, 4 % fines (``silt``), and a loose layer of 3 mm, the depth a
+wheel sinks into the heap; the wheel paths a loose layer of half the
+gravel's, an estimate. The grit under the smallest stone is its sand
+and fine gravel from 75 µm, in three classes by the sieves: fine sand to
+0.425 mm, coarse sand to 2 mm and gravel above, each thrown with the share of
+the distribution between its bounds and flying with the settling speed of
+Ferguson and Church :cite:`ferguson2004` at the geometric mean of its
+bounds. Thrown, it falls within a few metres, a short, low spray; it lofts
+no dust of its own. The fines under 75 µm (the specification's 4 to 15 %
+passing 0.075 mm) are the dust's, given by the material's ``silt`` (8.3 %
+for the stage, at the middle of that range), ``clay`` and ``moisture``,
+loosened at the rate of AP-42's unpaved roads :cite:`epa2006ap42unpaved`,
+of which the vehicle's wake lofts a share, whatever the stones. Without ``thrown_stones`` all of the loose layer thrown
+is grit of 2 mm.
+
+A material wetter than its clay holds (``moisture`` beyond :math:`w'`)
+shows darker: the share of its pores filled by the water beyond :math:`w'`
+is wet, and a wet surface of albedo :math:`a_d` dry has the albedo
+
+.. math::
+
+   a_w = 1 - \frac{(1 - R)(1 - a_d)}{1 - p\, a_d}
+
+of the light the ground reflects back up through the water, a share
+:math:`p = 0.475` of it reflected back down at the water's surface for a
+Lambertian ground under water and absorbed again, :math:`R = 0.02` the
+water's reflectance at normal incidence :cite:`angstrom1925,lekner1988`.
+
+.. code-block:: javascript
+
+   {"name": "gravel", "texture_filename": "./textures/rocky_trail_diff.jpg",
+    "texture_scale": 2.0, "hex_tiling": true,
+    "variation": {"scale": 40.0, "brightness": 0.15, "hue": 0.06,
+                  "fines": 0.3, "fines_scale": 5.0},
+    "stones_layer": {"coverage": 0.35, "size": 0.025, "relief": 0.006,
+                     "shade": 0.35},
+    "marks": {"darkening": 0.25, "smoothing": 0.6},
+    "thrown_stones": {"median": 0.0038, "spread": 0.545, "smallest": 0.006,
+                      "largest": 0.019, "restitution": 0.3}}
+
+.. shift-parameters:: shift/core/environment/ground_look.cc
+   :function: GroundVariation::DeclareParameters
+
+.. shift-parameters:: shift/core/environment/ground_look.cc
+   :function: GroundStones::DeclareParameters
+
+.. shift-parameters:: shift/core/environment/ground_look.cc
+   :function: GroundMarks::DeclareParameters
+
+.. shift-parameters:: shift/core/environment/ground_look.cc
+   :function: ThrownStones::DeclareParameters
 
 A terrain without a ``material_map``, or where its map has no sample, takes
 the surface material its ``surface_material`` names, if any; where the map
@@ -1808,15 +1936,34 @@ bluish away from the sun and brighter toward it: under a sky of turbidity
 .. _environment-white-lux:
 
 ``white_lux`` is the illuminance, in lux, that shows a white, matte surface
-as white at the viewer's exposure 0, and so the scale of the lights given in
-photometric units (``luminous_intensity`` and ``glow_luminance``, see
-`Lights`_). It defaults to a third of the 100,000 lux of a high sun in a
-clear sky, about 33,000 lux, since the sun's ``intensity`` defaults to 3 in
-those units: a stop lamp of 80 cd lights gravel 2 m behind it with a few
-lux, under a thousandth of daylight. At night the same lamps light the road
-as they should once the exposure (the viewer's ``--exposure``, in stops)
-adapts to the dark, as an eye or a camera does, with no change to the
-lamps.
+as white at the viewer's exposure 0: the adaptation of the eyes or of the
+camera. The lights given in photometric units (``luminous_intensity`` and
+``glow_luminance``, see `Lights`_), the sky and the sun are all shown in its
+units. It defaults to a third of the 100,000 lux of a high sun in a clear
+sky, about 33,000 lux, since the sun's ``intensity`` defaults to 3 in those
+units: a stop lamp of 80 cd lights gravel 2 m behind it with a few lux,
+under a thousandth of daylight. A scene at dusk or at night gives the
+illuminance of its sky, or a little more: the sky, the sun and the lamps
+are then brighter together by the ratio of the default to it, as eyes
+adapted to the dark see them. Under a physical sky the light of the sky
+falls through the twilight as the sun sets (below 1.15°, where the model
+of Preetham, Shirley and Smits holds no longer), as the illuminance
+measured on a horizontal surface under a clear sky at Sacramento Peak
+(Koomen, Lock, Packer, Scolnik, Tousey and Hulburt, *J. Opt. Soc. Am.*
+42:353, 1952, table III):
+430 lux at sunset, 43 lux with the sun 3° below the horizon, 1.3 lux at 6°,
+0.27 lux at 9°, and on at the same rate to the 0.002 lux of a moonless
+night at 18°; the glow about the sun fades into the even light of the
+twilight by the time the sun is 6° below the horizon. The two low beams of the example cars (about 28,000 cd below
+the cutoff, 0.65 m above the road) light it with about 30 lux 10 m ahead,
+5 lux at 20 m and 1.3 lux at 30 m, a few percent of the light at sunset, so
+their light shows on the road in the late twilight and at night, as it
+does on a real road. For a scene lit by headlamps, ``"white_lux"`` of 5
+to 10 shows the road in their light about as eyes adapted to them see it:
+the sky of the late twilight (the sun 6° below the horizon) dim, and that of
+the night dark. The viewer's ``--exposure`` (in stops)
+brightens or darkens the image on top of it. The stars keep their own
+brightness (see Stars).
 
 .. shift-parameters:: shift/core/environment/environment.cc
    :function: Environment::DeclareParameters
@@ -2038,6 +2185,19 @@ times ``intensity``.
     "luminous_intensity": 80.0, "intensity": 0.0,
     "attenuation": [0.0, 0.0, 1.0],
     "glow": ["right_stop_lamp_lens"], "glow_luminance": 8876.4}
+
+The ray traced view finds the shadows of every light with its shadow rays.
+The raster view gives shadows to the four point, spot and IES lights that
+are brightest at the camera, a lamp switched off taking no place among them:
+it draws the depth of what stands around each on the six faces of a cube
+(512 by 512 texels a face), out to the distance at which its light has fallen
+to 1/300 of that of a light of ``Kd`` 1 at 1 m (at most 40 m, and on each
+face by the most the light sends into it), and lights a surface only where nothing nearer stands
+between. The bodies cast the shadows; the scenery within 15 m of the lamp
+casts them too, at its coarsest level of detail; cut-out meshes such as
+foliage, terrains, particles, CAD geometry and what lets light through cast
+none. Directional lights and the flames' light have no shadows in the raster
+view.
 
 .. shift-parameters:: shift/core/light/base.cc shift/core/light/spot.cc shift/core/light/ies.cc
 

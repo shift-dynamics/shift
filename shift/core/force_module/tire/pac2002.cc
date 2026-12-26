@@ -335,6 +335,20 @@ void shift::core::force_module::tire::Pac2002::DeclareParameters() {
                    "relax the slips with the relaxation lengths of the "
                    "property file (PTX1-3, PTY1-2); optional, default false",
                    false);
+  DeclareParameter("segments", &segments,
+                   "slices of the wheel for the contact with the terrain, "
+                   "as the Iowa tire's, an even number so that one point is "
+                   "under the hub; 0 for the plane tangent to the terrain "
+                   "under the wheel; optional, default 0",
+                   false);
+  DeclareParameter("lateral_segments", &lateral_segments,
+                   "lines of slices across the WIDTH of the property file, as the "
+                   "Iowa tire's, each in the middle of an equal strip of "
+                   "it, whose areas below the terrain are summed: a rut's "
+                   "edge or a stone under part of the tread moves the point "
+                   "of action and tilts the normal toward it; 1 for the "
+                   "wheel's plane only; needs segments; optional, default 1",
+                   false);
 }
 
 shift::core::force_module::tire::Pac2002::Pac2002(
@@ -354,6 +368,15 @@ void shift::core::force_module::tire::Pac2002::Configure(
   if(use_transient_slip && (p_.ptx1 <= 0.0 || p_.pty1 <= 0.0 || p_.pty2 == 0.0)) {
     throw shift::core::Exception(
       "Pac2002: transient slip requires PTX1 > 0, PTY1 > 0 and PTY2 != 0");
+  }
+}
+
+void shift::core::force_module::tire::Pac2002::Prepare() {
+  if(segments < 0 || lateral_segments < 1 ||
+     (lateral_segments > 1 && (segments == 0 || !(p_.width > 0.0)))) {
+    throw shift::core::Exception(
+      "Pac2002: segments not negative and lateral_segments at least "
+      "1; more than 1 needs segments and a positive WIDTH");
   }
 }
 
@@ -381,6 +404,24 @@ double shift::core::force_module::tire::Pac2002::NormalStiffnessForce(
   return (p_.qfz1 * depth / r0 + p_.qfz2 * std::pow(depth / r0, 2) +
           p_.qfz3 * std::pow(gamma, 2) * depth / r0) *
          (1.0 + p_.qpfz1 * dpi_) * p_.lcz * p_.fnomin;
+}
+
+bool shift::core::force_module::tire::Pac2002::BrushParameters(
+  double fz, double& cornering_stiffness, double& friction) const {
+  if(!(fz0_prime_ > 0.0) || !(p_.pky2 != 0.0)) {
+    return false;
+  }
+  const double dfz = (fz - fz0_prime_) / fz0_prime_;
+  const double dpi = dpi_;
+  cornering_stiffness = std::fabs(
+    p_.pky1 * p_.fnomin * (1 + p_.ppy1 * dpi) *
+    std::sin(2.0 * std::atan(fz / (p_.pky2 * fz0_prime_ *
+                                   (1.0 + p_.ppy2 * dpi)))) *
+    p_.lfzo * p_.lmuy);
+  friction = std::abs((p_.pdy1 + p_.pdy2 * dfz) *
+                      (1.0 + p_.ppy3 * dpi + p_.ppy4 * std::pow(dpi, 2)) *
+                      p_.lmuy);
+  return cornering_stiffness > 0.0 && friction > 0.0;
 }
 
 void shift::core::force_module::tire::Pac2002::CalcFxyMz(
@@ -620,6 +661,26 @@ void shift::core::force_module::tire::Pac2002::Evaluate(
   }
   if(!contact.in_contact) {
     return;
+  }
+
+  /* on ground whose material gives the friction, that in place of the
+  lateral peak |PDY1| LMUY, LMUX and LMUY scaled by the same ratio for this
+  evaluation, and restored on every return */
+  struct FrictionScale {
+    Pac2002Coefficients& p;
+    const double lmux, lmuy;
+    ~FrictionScale() {
+      p.lmux = lmux;
+      p.lmuy = lmuy;
+    }
+  } friction_scale{p_, p_.lmux, p_.lmuy};
+  if(contact.friction_share > 0.0) {
+    const double own = std::fabs(p_.pdy1) * p_.lmuy;
+    if(own > 0.0) {
+      const double ratio = contact.GroundFriction(own) / own;
+      p_.lmux *= ratio;
+      p_.lmuy *= ratio;
+    }
   }
 
   /* kinematics in the ISO W axes: (x, y, z)_ISO = (x, -y, -z)_SAE; the

@@ -39,7 +39,7 @@ void shift::core::controller::SlideEquilibrium::Deflection(
 void shift::core::controller::SlideEquilibrium::Wheels(
   double vx, double vy, double r, double ax, double ay, double carrier,
   const double* difference, double delta, Totals* totals, State* state,
-  double normal) const {
+  double normal, double grip) const {
   /* the loads of the wheels: left front, right front, left rear, right
   rear, of gravity normal to the road */
   const double g = normal < 0.0 ? gravity : normal;
@@ -93,7 +93,7 @@ void shift::core::controller::SlideEquilibrium::Wheels(
     double tx = 0.0, ty = 0.0, aligning = 0.0;
     if(load[i] > 0.0) {
       tire.TreadForces(kappa, alpha, wx, wy, load[i], tire.is_soft(), &tx, &ty,
-                       &aligning);
+                       &aligning, grip);
     }
     totals->torque[i] = tx * rolling;
     totals->omega[i] = omega[i];
@@ -267,7 +267,7 @@ bool shift::core::controller::SlideEquilibrium::Find(double rho, double beta,
 
 void shift::core::controller::SlideEquilibrium::Derivatives(
   const double* s, double delta, double torque, double* ds,
-  double* differences, const double* slope) const {
+  double* differences, const double* slope, double grip) const {
   const double gx = slope ? slope[0] : 0.0, gy = slope ? slope[1] : 0.0;
   const double normal = slope ? slope[2] : -1.0;
   const double vx = s[0], vy = s[1], r = s[2], carrier = s[3];
@@ -282,7 +282,7 @@ void shift::core::controller::SlideEquilibrium::Derivatives(
   }
   Totals t;
   for(int pass = 0; pass < 4; ++pass) {
-    Balance(vx, vy, r, ax, ay, carrier, delta, d, &t, normal);
+    Balance(vx, vy, r, ax, ay, carrier, delta, d, &t, normal, grip);
     const double r_dot = t.moment / yaw_inertia;
     /* the tires' forces carry the loads over; gravity in the road's plane
     adds to the motion */
@@ -302,7 +302,8 @@ void shift::core::controller::SlideEquilibrium::Derivatives(
 
 void shift::core::controller::SlideEquilibrium::Balance(
   double vx, double vy, double r, double ax, double ay, double carrier,
-  double delta, double* d, Totals* totals, double normal) const {
+  double delta, double* d, Totals* totals, double normal,
+  double grip) const {
   /* the differences of the axles' wheels that balance their differentials,
   each by the secant method from the last */
   Totals& t = *totals;
@@ -313,17 +314,17 @@ void shift::core::controller::SlideEquilibrium::Balance(
     {
       double y[2] = {d[0], d[1]};
       y[a] = d0;
-      Wheels(vx, vy, r, ax, ay, carrier, y, delta, &t, nullptr, normal);
+      Wheels(vx, vy, r, ax, ay, carrier, y, delta, &t, nullptr, normal, grip);
       f0 = Differential(t, a);
       y[a] = d1;
-      Wheels(vx, vy, r, ax, ay, carrier, y, delta, &t, nullptr, normal);
+      Wheels(vx, vy, r, ax, ay, carrier, y, delta, &t, nullptr, normal, grip);
       f1 = Differential(t, a);
     }
     for(int k = 0; k < 30 && std::fabs(f1) > 1e-12 && f1 != f0; ++k) {
       const double d2 = d1 - f1 * (d1 - d0) / (f1 - f0);
       double y[2] = {d[0], d[1]};
       y[a] = d2;
-      Wheels(vx, vy, r, ax, ay, carrier, y, delta, &t, nullptr, normal);
+      Wheels(vx, vy, r, ax, ay, carrier, y, delta, &t, nullptr, normal, grip);
       d0 = d1;
       f0 = f1;
       d1 = d2;
@@ -331,13 +332,13 @@ void shift::core::controller::SlideEquilibrium::Balance(
     }
     d[a] = d1;
   }
-  Wheels(vx, vy, r, ax, ay, carrier, d, delta, &t, nullptr, normal);
+  Wheels(vx, vy, r, ax, ay, carrier, d, delta, &t, nullptr, normal, grip);
 }
 
 void shift::core::controller::SlideEquilibrium::PathDerivatives(
   const double* s, double delta, double torque, double curvature, double* ds,
-  double* differences, const double* slope) const {
-  Derivatives(s, delta, torque, ds, differences, slope);
+  double* differences, const double* slope, double grip) const {
+  Derivatives(s, delta, torque, ds, differences, slope, grip);
   const double vx = s[0], vy = s[1], v2 = vx * vx + vy * vy;
   const double v = std::sqrt(v2);
   /* the lateral error grows with the course from the path's direction, which

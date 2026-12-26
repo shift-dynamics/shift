@@ -928,7 +928,7 @@ vec4 SampleLayer(int layer, vec2 p, float lod) {
 // have no gradients here
 float hex_lod = 0.0;
 vec4 HexLookup(int layer, vec2 st, vec2 dx, vec2 dy) {
-  return textureLod(textures, vec3(st, float(layer)), hex_lod);
+  return LayerTexel(layer, st, hex_lod);
 }
 #include "hex_tiling.glsl"
 
@@ -1177,8 +1177,15 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
         float scale = g.scale.x;
         float ground_lod =
           max(lod + log2(scale / max(instance.material.w, 1e-20)), 0.0);
-        height[e] = SampleTriplanar(g.layers.w, relief * scale, w,
-                                    ground_lod, vary).r;
+        if(g.scale.w > 0.5) {
+          hex_lod = ground_lod;
+          HexPlanes hp = HexPlanesSetup(relief * scale, w, vec3(0.0),
+                                        vec3(0.0));
+          height[e] = HexPlanesSample(hp, g.layers.w).r;
+        } else {
+          height[e] = SampleTriplanar(g.layers.w, relief * scale, w,
+                                      ground_lod, vary).r;
+        }
       }
     }
     weight = GroundHeightBlend(count, k, weight, height);
@@ -1186,6 +1193,13 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
     vec3 normal_sum = vec3(0.0);
     float roughness_sum = 0.0;
     float brightness_sum = 0.0;
+    // the map frame's x, y and its axes in body coordinates, for the
+    // variation and the loose stones (as in mesh.frag)
+    mat4 world_to_map = ground_maps[ground_map].world_to_map;
+    vec2 map_xy = (world_to_map * vec4(s.position, 1.0)).xy;
+    mat3 map_to_body = transpose(rotation) * transpose(mat3(world_to_map));
+    vec3 map_x = map_to_body[0], map_y = map_to_body[1];
+    float mark = GroundMarkAt(s.position.xy);
     for(int e = 0; e < count; e++) {
       GroundMaterial g = ground_materials[k[e]];
       float scale = g.scale.x;
@@ -1193,22 +1207,38 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
       // its own level of detail, for its own tile size
       float ground_lod =
         max(lod + log2(scale / max(instance.material.w, 1e-20)), 0.0);
+      bool hexed = g.scale.w > 0.5;
+      HexPlanes hp;
+      if(hexed) {
+        hex_lod = ground_lod;
+        hp = HexPlanesSetup(q, w, vec3(0.0), vec3(0.0));
+      }
       vec3 c = g.color.rgb;
       float brightness = 0.5;
       if(g.layers.x >= 0) {
-        vec4 t = SampleTriplanar(g.layers.x, q, w, ground_lod, vary);
+        vec4 t = hexed ? HexPlanesColor(hp, g.layers.x)
+                       : SampleTriplanar(g.layers.x, q, w, ground_lod, vary);
         brightness = dot(t.rgb, vec3(0.333));
         c *= SrgbToLinear(t.rgb);
       }
       float r = g.color.w;
       if(g.layers.z >= 0) {
-        r *= SampleTriplanar(g.layers.z, q, w, ground_lod, vary).g;
+        r *= (hexed ? HexPlanesSample(hp, g.layers.z)
+                    : SampleTriplanar(g.layers.z, q, w, ground_lod, vary)).g;
       }
       vec3 ng = geometric;
       if(g.layers.y >= 0) {
-        ng = side * TriplanarNormal(g.layers.y, q, side * geometric, w,
-                                    g.scale.y, ground_lod, vary);
+        ng = side * (hexed ? HexPlanesNormal(hp, g.layers.y, side * geometric,
+                                             g.scale.y)
+                           : TriplanarNormal(g.layers.y, q, side * geometric,
+                                             w, g.scale.y, ground_lod, vary));
       }
+      GroundSurfaceLook look =
+        GroundLookAt(g, map_xy, road_footprint, c, r, mark);
+      c = look.color;
+      r = look.roughness;
+      ng = normalize(mix(ng, geometric, look.flatten) -
+                     look.slope.x * map_x - look.slope.y * map_y);
       albedo_sum += weight[e] * c;
       roughness_sum += weight[e] * r;
       normal_sum += weight[e] * ng;
@@ -1490,6 +1520,11 @@ Surface GetBounceSurface(vec3 origin, vec3 direction, Hit hit) {
       vec3 q = (instance.world_to_body * vec4(s.position, 1.0)).xyz * scale;
       c *= SrgbToLinear(SampleFacingPlane(g.layers.x, q, w, ground_lod).rgb);
     }
+    // its variation and fines, without the stones, too small for these rays
+    GroundVaried varied =
+      GroundVariationAt(g, (m.world_to_map * vec4(s.position, 1.0)).xy);
+    c *= varied.tint;
+    c = mix(c, GroundFinesColor(c), varied.fines);
     vec4 image = GroundImage(ground_map, s.position, footprint);
     s.albedo = mix(c, SrgbToLinear(image.rgb), image.w);
     s.roughness = g.color.w;

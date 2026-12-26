@@ -363,6 +363,15 @@ public:
   /*! \brief drop the trials of the previous evaluation, at the start of an
    * evaluation of the forces */
   void ClearTrials();
+  /*! \brief ClearTrials once in each evaluation of the forces
+   * (Context::get_force_evaluation), by the first of the models that act on
+   * the soil to call it, so that they write their trials together */
+  void BeginTrials(long evaluation) {
+    if(evaluation != trial_evaluation_) {
+      ClearTrials();
+      trial_evaluation_ = evaluation;
+    }
+  }
 
   /*!
   @brief a body over node (i, j), at level of it (down from the undisturbed
@@ -524,6 +533,7 @@ private:
   the references Trial returns stay valid, reused from one evaluation to the
   next, and their keys */
   uint32_t trial_generation_ = 1;
+  long trial_evaluation_ = -1; /*!< of the last BeginTrials */
   std::deque<Node> trial_nodes_;
   std::vector<long long> trial_keys_;
   /* the nodes in contact since the last bulldozing, and how far each was

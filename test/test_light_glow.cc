@@ -89,6 +89,12 @@ TEST(LightGlow, InPhotometricUnitsTheCastAndTheGlowAreApart) {
   ASSERT_EQ(scene.lights.size(), 1u);
   const shift::gui::SceneLight& lamp = scene.lights[0];
   EXPECT_FLOAT_EQ(scene.environment.white_lux, 1000.f);
+  // the sun and the sky in the same units: as bright as at the default
+  // white_lux times the ratio of the default to it
+  const float adapted =
+    float(shift::core::environment::Environment::kWhiteLux) / 1000.f;
+  EXPECT_FLOAT_EQ(scene.environment.sun_intensity, 3.f * adapted);
+  EXPECT_FLOAT_EQ(scene.environment.sky_intensity, adapted);
   EXPECT_FLOAT_EQ(lamp.Cast(0.5f, scene.environment.white_lux), 0.04f);
   EXPECT_FLOAT_EQ(lamp.Glow(0.5f, scene.environment.white_lux),
                   float(M_PI) * 4.f);

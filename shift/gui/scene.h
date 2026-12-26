@@ -335,6 +335,27 @@ struct SceneGroundMaterial {
   ksl_vec3f_t color = ksl_vec3f(1.f, 1.f, 1.f); /*!< linear factor of the texture */
   float roughness = 0.9f;         /*!< factor of the roughness map */
   std::string label;              /*!< what cameras label its pixels */
+  bool hex_tiling = false; /*!< textures hex-tiled (hex_tiling.glsl) */
+  /*! the variation of its look over the ground
+   * (core::environment::GroundVariation): size of its patches (m, 0 for
+   * none), brightness, hue and fines shares, size of the fines' patches */
+  float variation_scale = 0.f;
+  float variation_brightness = 0.f;
+  float variation_hue = 0.f;
+  float variation_fines = 0.f;
+  float variation_fines_scale = 5.f;
+  /*! the loose stones drawn over it (core::environment::GroundStones):
+   * coverage (0 for none), median size (m), relief (m) and shade */
+  float stones_coverage = 0.f;
+  float stones_size = 0.02f;
+  float stones_relief = 0.005f;
+  float stones_shade = 0.3f;
+  /*! the tires' marks (core::environment::GroundMarks): darkening (0 for
+   * none) and smoothing of the stones */
+  float marks_darkening = 0.f;
+  float marks_smoothing = 0.5f;
+  /*! share of its surface wet, darkened as wet ground (WetShare) */
+  float wet = 0.f;
 };
 
 /*! \brief the surface materials of a terrain by area
@@ -569,6 +590,10 @@ struct Scene {
    * follow the bodies' in Poses::bodies, from body_count, and each is drawn
    * as an instance of the mesh of its shape */
   int dem_particle_count = 0;
+  /*! the stones the tires throw (Debris): their poses follow the
+   * particles', each drawn as an instance of the mesh of its shape and
+   * size */
+  int debris_count = 0;
   /*! texture images, all kTextureSize square, RGBA8888 */
   std::vector<QImage> texture_layers;
   /*! the texture images larger than kTextureSize, all kLargeTextureSize

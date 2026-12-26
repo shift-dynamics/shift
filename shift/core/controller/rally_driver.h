@@ -214,6 +214,17 @@ JSON:
 */
 class RallyDriver : public Driver {
 public:
+  /*! \brief the tires' friction coefficient on the ground under the car at
+   * the last outputs: friction_coefficient times GroundGrip there, which the
+   * driver's bounds take */
+  double Friction() const {
+    return grip_ * tire_.friction_coefficient;
+  }
+  /*! \brief the ground's friction at x, y over the tires' own
+   * friction_coefficient, blended from the surface materials' friction as
+   * the tires' contact blends it (tire::Contact::GroundFriction); 1 on ground
+   * that gives none */
+  double GroundGrip(double x, double y) const;
   RallyDriver()
     : Driver() {
     Initialize();
@@ -318,7 +329,8 @@ private:
   /*! \brief the parameters and outputs of the rally driver, beyond those of
    * the driver controller */
   void DeclareRallyParameters();
-  /*! \brief the greatest lateral force of the front axle (N) */
+  /*! \brief the greatest lateral force of the front axle (N), on the ground
+   * under the car (Friction) */
   double FrontFriction() const;
   /*! \brief the throttle and the brake, with longitudinal_gains, from the
    * speed along the car (m/s), the path's curvature (1/m) and the front's
@@ -550,6 +562,9 @@ private:
 
   double handbrake_ = 0.0;
   double sideslip_ = 0.0;
+  /*! the ground's friction under the car over the tires' own (GroundGrip),
+   * at the last DriveMotion */
+  double grip_ = 1.0;
   double sideslip_target_ = 0.0;
   double yaw_rate_ = 0.0;
   double yaw_rate_target_ = 0.0;

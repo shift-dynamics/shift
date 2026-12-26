@@ -141,3 +141,57 @@ TEST(FollowCamera, Checks) {
               .find("pull_periods"),
             std::string::npos);
 }
+
+/* the clearances: the defaults for a drone 15 m or more from the body, in
+proportion nearer, and those given as given */
+TEST(FollowCamera, Clearances) {
+  shift::core::Context defaults;
+  LoadFollow(defaults, "follow_camera_clearances_defaults",
+             R"("follow_camera": {"body": "bob"},)");
+  const auto& far = defaults.get_model_parameters().get_follow_camera()
+                      ->get_drone();
+  EXPECT_EQ(far.get_ground_clearance(), 3.0);
+  EXPECT_EQ(far.get_least_height(), 1.2);
+  EXPECT_EQ(far.get_tree_clearance(), 2.5);
+  // at 15 m and farther, not kept from the bodies, as before the keys
+  EXPECT_LT(far.get_body_clearance(), 0.0);
+  shift::core::Context near;
+  LoadFollow(near, "follow_camera_clearances_near", R"("follow_camera": {
+    "body": "bob", "drone": {"nearest": 1.0, "tree_clearance": 0.5}},)");
+  const auto& close =
+    near.get_model_parameters().get_follow_camera()->get_drone();
+  EXPECT_NEAR(close.get_ground_clearance(), 0.2, 1e-12);
+  EXPECT_NEAR(close.get_least_height(), 0.08, 1e-12);
+  EXPECT_EQ(close.get_tree_clearance(), 0.5);
+  EXPECT_EQ(close.get_body_clearance(), 0.3);
+  EXPECT_FALSE(close.is_given("ground_clearance"));
+  EXPECT_TRUE(close.is_given("tree_clearance"));
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"least_height": 0.0}},)")
+              .find("least_height"),
+            std::string::npos);
+}
+
+/* the shutter angle: 180 degrees and not given unless the model gives it,
+as given if it does, and 1 to 360 degrees */
+TEST(FollowCamera, ShutterAngle) {
+  shift::core::Context plain;
+  LoadFollow(plain, "follow_camera_shutter_default",
+             R"("follow_camera": {"body": "bob"},)");
+  const auto* none = plain.get_model_parameters().get_follow_camera();
+  EXPECT_EQ(none->get_shutter_angle(), 180.0);
+  EXPECT_FALSE(none->is_given("shutter_angle"));
+  shift::core::Context given;
+  LoadFollow(given, "follow_camera_shutter_given",
+             R"("follow_camera": {"body": "bob", "shutter_angle": 60.0},)");
+  const auto* sixty = given.get_model_parameters().get_follow_camera();
+  EXPECT_EQ(sixty->get_shutter_angle(), 60.0);
+  EXPECT_TRUE(sixty->is_given("shutter_angle"));
+  for(const char* angle : {"0.5", "400.0"}) {
+    EXPECT_NE(FollowError(std::string(R"("follow_camera": {"body": "bob",
+                             "shutter_angle": )") + angle + "},")
+                .find("shutter_angle"),
+              std::string::npos)
+      << angle;
+  }
+}

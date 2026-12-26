@@ -1150,7 +1150,7 @@ TEST(WorkspaceTree, ParameterEditorFields) {
   for(int i = 0; i < choices->count(); i++) {
     items << choices->itemText(i);
   }
-  EXPECT_EQ(items.join(",").toStdString(), "fiala,pac2002,bekker_wong,iowa,ancf");
+  EXPECT_EQ(items.join(",").toStdString(), "fiala,pac2002,bekker_wong,iowa,ancf,ring");
   EXPECT_EQ(choices->currentText().toStdString(), "fiala");
 }
 
@@ -1536,6 +1536,9 @@ TEST(WorkspaceTree, FollowCameraStartsInItsMode) {
     EXPECT_EQ(box.mode->currentText(), mode);
     EXPECT_EQ(box.nearest->value(), 6.0);
     EXPECT_EQ(viewport->get_drone_distances().nearest, 6.f);
+    // the clearances not given, as near as nearest asks: 6 / 15 of 3 m
+    EXPECT_NEAR(viewport->get_drone_distances().ground_clearance, 1.2f,
+                1e-5f);
     const ksl_SE3f_t& pose =
       viewport->get_body_pose(viewport->get_follow_body());
     // the body's frame turned by the joint: the start is in it
@@ -1643,4 +1646,18 @@ TEST(WorkspaceTree, FollowCameraSavedFromThePanel) {
   EXPECT_EQ(box.nearest->value(), 7.0);
   // the camera where it was when the start was taken, to the file's 0.1 mm
   ExpectNear(viewport->get_camera().get_position(), start_world, 2e-3f);
+}
+
+/* the shutter angle the viewer takes: the command line's over the model's
+follow_camera shutter_angle, the model's over the viewer's setting */
+TEST(WorkspaceShutter, CommandLineOverTheModelOverTheSetting) {
+  shift::core::FollowCamera follow;
+  EXPECT_EQ(shift::gui::Workspace::ShutterAngle(nullptr, 180.0, 0.0), 180.0);
+  EXPECT_EQ(shift::gui::Workspace::ShutterAngle(&follow, 120.0, 0.0), 120.0);
+  Json::Value keys(Json::objectValue);
+  keys["body"] = "bob";
+  keys["shutter_angle"] = 60.0;
+  follow.ReadJSON(keys);
+  EXPECT_EQ(shift::gui::Workspace::ShutterAngle(&follow, 180.0, 0.0), 60.0);
+  EXPECT_EQ(shift::gui::Workspace::ShutterAngle(&follow, 180.0, 90.0), 90.0);
 }

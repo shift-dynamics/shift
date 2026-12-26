@@ -13,6 +13,11 @@
 
 namespace shift {
 namespace core {
+namespace force_module {
+namespace tire {
+class Base;
+}
+} // namespace force_module
 namespace terrain {
 class Scm;
 }
@@ -67,6 +72,11 @@ At each output time step the logger appends a row to each of:
   velocity (float32, rows x n x 3, m/s) and angular_velocity (float32, rows x
   n x 3, rad/s, in the particle's principal axes) are the particles' states
   (Dem::GetParticles), as a file of Dem's save holds them.
+- /tire/\<assembly\>__\<name\>, for each ring tire
+  (force_module::tire::RingTire): displacement (float32, rows x nodes x 3,
+  m), each tread node's displacement from rest in the wheel's coordinates
+  (RingTire::get_displacements), node (i, j) at i nodes_across + j; its
+  attributes nodes_around and nodes_across
 - /sph_fluid/\<assembly\>__\<name\>, for each SPH liquid
   (force_module::SphFluid): its particles at each row, not its markers, so
   that the liquid can be drawn again without simulating it. Its attribute
@@ -252,6 +262,19 @@ private:
   void CreateDemLogs();
   void AppendDemLogs();
   std::vector<DemLog> dem_logs_;
+
+  /*! \brief the tread nodes of a ring tire */
+  struct RingLog {
+    shift::core::force_module::tire::Base* tire = nullptr;
+    hsize_t nodes = 0;
+    H5::DataSet displacement; //!< float32, rows x nodes x 3
+    std::vector<float> values;
+  };
+  /*! \brief /tire/\<assembly\>__\<name\> for each ring tire, on the first
+   * row */
+  void CreateRingLogs();
+  void AppendRingLogs();
+  std::vector<RingLog> ring_logs_;
 
   /*! \brief the particles of an SPH liquid */
   struct SphFluidLog {

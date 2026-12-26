@@ -10,7 +10,8 @@ namespace shift {
 namespace gui {
 
 void shift::gui::Drone::Obstacles::Build(const Scene& scene,
-                                         const std::vector<ksl_SE3f_t>& poses) {
+                                         const std::vector<ksl_SE3f_t>& poses,
+                                         float least_height) {
   cylinders_.clear();
   cells_.clear();
   largest_ = 0.f;
@@ -21,9 +22,9 @@ void shift::gui::Drone::Obstacles::Build(const Scene& scene,
       continue;
     }
     const SceneMesh& mesh = scene.meshes[size_t(instance.mesh_index)];
-    if(mesh.terrain >= 0 ||
-       instance.scale * (mesh.bounds_max.z - mesh.bounds_min.z) <
-         kLeastHeight) {
+    const float height =
+      instance.scale * (mesh.bounds_max.z - mesh.bounds_min.z);
+    if(mesh.terrain >= 0 || height < least_height) {
       continue;
     }
     ksl_SE3f_t pose;
@@ -42,7 +43,7 @@ void shift::gui::Drone::Obstacles::Build(const Scene& scene,
       0.5f * instance.scale *
       std::max(mesh.bounds_max.x - mesh.bounds_min.x,
                mesh.bounds_max.y - mesh.bounds_min.y);
-    cylinders_.push_back({top.x, top.y, radius, top.z});
+    cylinders_.push_back({top.x, top.y, radius, top.z, height});
     largest_ = std::max(largest_, radius);
   }
   std::vector<std::pair<int64_t, int>> keyed(cylinders_.size());
@@ -64,7 +65,8 @@ void shift::gui::Drone::Obstacles::Build(const Scene& scene,
 
 void shift::gui::Drone::Obstacles::Visit(
   float x, float y, float reach,
-  const std::function<void(float, float, float, float)>& visit) const {
+  const std::function<void(float, float, float, float)>& visit,
+  float least) const {
   if(cylinders_.empty()) {
     return;
   }
@@ -85,7 +87,7 @@ void shift::gui::Drone::Obstacles::Visit(
                                               : (it + 1)->second;
       for(int k = it->second; k < last; k++) {
         const Cylinder& c = cylinders_[size_t(k)];
-        if(std::hypot(c.x - x, c.y - y) <= reach + c.radius) {
+        if(c.height >= least && std::hypot(c.x - x, c.y - y) <= reach + c.radius) {
           visit(c.x, c.y, c.radius, c.top);
         }
       }
@@ -301,6 +303,89 @@ float shift::gui::Drone::TurnHeading(float heading, float wanted,
   return std::remainder(heading + turn, two_pi);
 }
 
+void shift::gui::Drone::set_distances(const Distances& distances) {
+  distances_ = distances;
+  // the clearances asked of the way ahead and the line of sight in
+  // proportion to that over the ground, the camera's from the trees to the
+  // drone's, and what counts as a tree to how low it flies
+  clearance_ = distances.ground_clearance;
+  floor_ = std::max(distances.least_height, kGimbal + kCameraFloor);
+  pass_clearance_ = kPassClearance * clearance_ / kClearance;
+  sight_clearance_ = kSightClearance * clearance_ / kClearance;
+  tree_margin_ = distances.tree_clearance;
+  tree_camera_margin_ = kTreeCameraMargin * tree_margin_ / kTreeMargin;
+  tree_height_ = kLeastHeight * distances.least_height / kFloor;
+}
+
+float shift::gui::Drone::get_obstacle_height() const {
+  // the camera, at its lowest floor_ - kGimbal over the ground, reaches what
+  // stands that high; and the trees, which it keeps clear of. Flying no
+  // lower than kFloor, the trees only, as the drone always kept from
+  if(floor_ >= kFloor) {
+    return tree_height_;
+  }
+  return std::min(tree_height_, std::max(floor_ - kGimbal, kCameraFloor));
+}
+
+bool shift::gui::Drone::OutOfBox(const BodyBox& box, float clearance,
+                                 ksl_vec3f_t& point) {
+  ksl_vec3f_t local;
+  ksl_product_dinvvf(&box.pose, &point, &local);
+  for(int k = 0; k < 3; k++) {
+    if(local.at[k] <= box.min.at[k] - clearance ||
+       local.at[k] >= box.max.at[k] + clearance) {
+      return false;
+    }
+  }
+  // out over its top (z down) or to its side, the nearer, as from a tree:
+  // to the side along the level line from the box's middle, never under
+  // the body
+  const float over = local.z - (box.min.z - clearance);
+  float from[2], half[2];
+  for(int k = 0; k < 2; k++) {
+    from[k] = local.at[k] - 0.5f * (box.min.at[k] + box.max.at[k]);
+    half[k] = 0.5f * (box.max.at[k] - box.min.at[k]) + clearance;
+  }
+  if(std::fabs(from[0]) + std::fabs(from[1]) < 1e-6f) {
+    from[0] = -1e-3f; // at the middle: behind it
+  }
+  float t = 1e30f;
+  for(int k = 0; k < 2; k++) {
+    if(std::fabs(from[k]) > 1e-9f) {
+      t = std::min(t, half[k] / std::fabs(from[k]));
+    }
+  }
+  const float side = (t - 1.f) * std::hypot(from[0], from[1]);
+  if(over <= side) {
+    local.z -= over;
+  } else {
+    for(int k = 0; k < 2; k++) {
+      local.at[k] = 0.5f * (box.min.at[k] + box.max.at[k]) + t * from[k];
+    }
+  }
+  ksl_product_dvf(&box.pose, &local, &point);
+  return true;
+}
+
+bool shift::gui::Drone::OutOfBodies(ksl_vec3f_t& point) const {
+  bool moved = false;
+  if(distances_.body_clearance < 0.f) {
+    return false; // not kept from the bodies
+  }
+  // a box pushed out of may be pushed into another: a few passes
+  for(int pass = 0; pass < 4; pass++) {
+    bool any = false;
+    for(const BodyBox& box : bodies_) {
+      any = OutOfBox(box, distances_.body_clearance, point) || any;
+    }
+    moved = moved || any;
+    if(!any) {
+      break;
+    }
+  }
+  return moved;
+}
+
 void shift::gui::Drone::Reset(const ksl_vec3f_t& position,
                               const ksl_vec3f_t& velocity) {
   position_ = position;
@@ -314,19 +399,19 @@ ksl_vec3f_t shift::gui::Drone::Clear(const ksl_vec3f_t& goal,
   for(int pass = 0; pass < 3; pass++) {
     float z;
     if(ground(clear.x, clear.y, z)) {
-      clear.z = std::min(clear.z, z - kClearance);
+      clear.z = std::min(clear.z, z - clearance_);
     }
     // out of the trees: over the top or out to the side, the nearer
     obstacles.Visit(
-      clear.x, clear.y, kTreeMargin,
+      clear.x, clear.y, tree_margin_,
       [&](float x, float y, float radius, float top) {
-        const float over = clear.z - (top - kTreeMargin);
+        const float over = clear.z - (top - tree_margin_);
         if(over <= 0.f) {
           return; // above it
         }
         const float dx = clear.x - x, dy = clear.y - y;
         const float d = std::max(std::hypot(dx, dy), 1e-3f);
-        const float side = radius + kTreeMargin - d;
+        const float side = radius + tree_margin_ - d;
         if(side <= 0.f) {
           return;
         }
@@ -336,7 +421,13 @@ ksl_vec3f_t shift::gui::Drone::Clear(const ksl_vec3f_t& goal,
           clear.x += dx / d * side;
           clear.y += dy / d * side;
         }
-      });
+      },
+      tree_height_);
+    // and out of the bodies, its camera clear of them
+    ksl_vec3f_t camera = ksl_vec3f(clear.x, clear.y, clear.z + kGimbal);
+    if(OutOfBodies(camera)) {
+      clear = ksl_vec3f(camera.x, camera.y, camera.z - kGimbal);
+    }
   }
   return clear;
 }
@@ -393,7 +484,7 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   for(int k = 1; k <= samples; k++) {
     const float f = float(k) / float(samples);
     if(ground(p.x + f * way.x, p.y + f * way.y, z)) {
-      target.z = std::min(target.z, z - kClearance);
+      target.z = std::min(target.z, z - clearance_);
     }
   }
   // the way it will fly over the next kPreview seconds (Predict), every
@@ -431,9 +522,9 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
           continue;
         }
         if(t <= kLookAhead) {
-          target.z = std::min(target.z, z - kClearance);
+          target.z = std::min(target.z, z - clearance_);
         }
-        const float pass = z - kPassClearance;
+        const float pass = z - pass_clearance_;
         climb = std::min(climb, 2.f * (pass - q.z) / (t * t));
       }
     }
@@ -447,13 +538,13 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   // would throw it up far over the body
   ksl_vec3f_t seen = look_at;
   if(ground(look_at.x, look_at.y, z)) {
-    seen.z = std::min(seen.z, z - kSightClearance);
+    seen.z = std::min(seen.z, z - sight_clearance_);
   }
   for(int k = 1; k <= kSightSamples; k++) {
     const float f = kSightShare * float(k) / float(kSightSamples);
     if(ground(p.x + f * (seen.x - p.x), p.y + f * (seen.y - p.y), z)) {
       const float limit =
-        (z - kSightClearance * (1.f - f) - f * seen.z) / (1.f - f);
+        (z - sight_clearance_ * (1.f - f) - f * seen.z) / (1.f - f);
       target.z = std::min(target.z, limit);
     }
   }
@@ -483,9 +574,10 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
         }
         const float f = std::min(leaves, kSightShare);
         const float limit =
-          (top - kSightClearance * (1.f - f) - f * seen.z) / (1.f - f);
+          (top - sight_clearance_ * (1.f - f) - f * seen.z) / (1.f - f);
         target.z = std::min(target.z, limit);
-      });
+      },
+      tree_height_);
   }
   // the spring toward the target, the goal's velocity and acceleration fed
   // forward
@@ -498,8 +590,8 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   }
   // the ground right under it: up, harder the closer
   constexpr float kFloorFrequency = 4.f;
-  if(ground(p.x, p.y, z) && p.z > z - kClearance) {
-    a.z -= kFloorFrequency * kFloorFrequency * (p.z - (z - kClearance)) +
+  if(ground(p.x, p.y, z) && p.z > z - clearance_) {
+    a.z -= kFloorFrequency * kFloorFrequency * (p.z - (z - clearance_)) +
            2.f * kFloorFrequency * std::max(v.z, 0.f);
   }
   // a hillside beside it: away from it, and up
@@ -511,7 +603,7 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
       if(!ground(p.x + r * cx, p.y + r * cy, z)) {
         continue;
       }
-      const float above = p.z + kFloor - z; // ground over the drone's level
+      const float above = p.z + floor_ - z; // ground over the drone's level
       if(above > 0.f) {
         const float push = kWallGain * above * (3.f / r);
         a.x -= push * cx;
@@ -524,23 +616,25 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   constexpr float kTreePush = 25.f, kTreeClimb = 15.f;
   for(const float t : {0.f, 0.25f, 0.5f, 1.f}) {
     const float qx = p.x + t * v.x, qy = p.y + t * v.y, qz = p.z + t * v.z;
-    obstacles.Visit(qx, qy, kTreeMargin,
+    obstacles.Visit(qx, qy, tree_margin_,
                     [&](float x, float y, float radius, float top) {
-                      if(qz < top - kTreeMargin) {
+                      if(qz < top - tree_margin_) {
                         return; // over it
                       }
                       const float dx = qx - x, dy = qy - y;
                       const float d = std::max(std::hypot(dx, dy), 1e-3f);
                       const float gap = d - radius;
-                      if(gap >= kTreeMargin) {
+                      if(gap >= tree_margin_) {
                         return;
                       }
                       const float s = std::min(
-                        (kTreeMargin - gap) / kTreeMargin, 2.f);
+                        (tree_margin_ - gap) / std::max(tree_margin_, 1e-3f),
+                        2.f);
                       a.x += kTreePush * s * dx / d;
                       a.y += kTreePush * s * dy / d;
                       a.z -= kTreeClimb * s;
-                    });
+                    },
+                    tree_height_);
   }
   // the climb first: what the way ahead asks for, the rest of the
   // acceleration across; where it cannot climb in time, it also brakes, to
@@ -596,7 +690,7 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
     // never into the ground: up over it where it rises gradually, and
     // stopped at it where it rises as a wall
     float z, z_before;
-    if(ground(position_.x, position_.y, z) && position_.z > z - kFloor) {
+    if(ground(position_.x, position_.y, z) && position_.z > z - floor_) {
       if(ground(before.x, before.y, z_before) && z < z_before - kStepUp) {
         position_.x = before.x;
         position_.y = before.y;
@@ -604,20 +698,21 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
         velocity_.y = 0.f;
         z = z_before;
       }
-      if(position_.z > z - kFloor) {
-        position_.z = z - kFloor;
+      if(position_.z > z - floor_) {
+        position_.z = z - floor_;
         velocity_.z = std::min(velocity_.z, 0.f);
       }
     }
     // nor its camera near a tree: out over its top or to its side, the
     // nearer, kTreeCameraMargin from it, the velocity into it taken away
     obstacles.Visit(
-      position_.x, position_.y, kTreeCameraMargin,
+      position_.x, position_.y, tree_camera_margin_,
       [&](float x, float y, float radius, float top) {
-        const float over = position_.z + kGimbal - (top - kTreeCameraMargin);
+        const float over =
+          position_.z + kGimbal - (top - tree_camera_margin_);
         const float dx = position_.x - x, dy = position_.y - y;
         const float d = std::max(std::hypot(dx, dy), 1e-3f);
-        const float side = radius + kTreeCameraMargin - d;
+        const float side = radius + tree_camera_margin_ - d;
         if(over <= 0.f || side <= 0.f) {
           return;
         }
@@ -635,8 +730,107 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
           }
         }
       });
+    // nor its camera into a moving body: out of its box, the velocity into
+    // it, relative to the goal's (that of the body followed, which it moves
+    // with), taken away
+    ksl_vec3f_t camera = get_camera();
+    const ksl_vec3f_t was = camera;
+    if(OutOfBodies(camera)) {
+      ksl_vec3f_t out;
+      ksl_subtract_vvf(&camera, &was, &out);
+      const float length = ksl_vec3f_l2norm(&out);
+      position_ = ksl_vec3f(camera.x, camera.y, camera.z - kGimbal);
+      if(length > 1e-6f) {
+        ksl_vec3f_scale(&out, 1.f / length);
+        ksl_vec3f_t relative;
+        ksl_subtract_vvf(&velocity_, &moving, &relative);
+        const float in = ksl_dot_vvf(&relative, &out);
+        if(in < 0.f) {
+          ksl_axpy_vvf(-in, &out, &velocity_);
+        }
+      }
+    }
   }
 }
 
 } // namespace gui
 } // namespace shift
+
+void shift::gui::BuildLiquidSurface(const std::vector<float>& centers,
+                                    float radius, const float* domain,
+                                    LiquidSurface& out) {
+  out.nx = out.ny = 0;
+  out.z.clear();
+  out.count.clear();
+  const auto inside = [domain](const float* p) {
+    return !domain || (p[0] >= domain[0] && p[0] <= domain[1] &&
+                       p[1] >= domain[2] && p[1] <= domain[3] &&
+                       p[2] <= domain[4]);
+  };
+  float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+  for(size_t k = 0; k + 3 < centers.size(); k += 4) {
+    const float* p = &centers[k];
+    if(!inside(p)) {
+      continue;
+    }
+    for(int c = 0; c < 2; c++) {
+      lo[c] = std::min(lo[c], p[c]);
+      hi[c] = std::max(hi[c], p[c]);
+    }
+  }
+  if(!(hi[0] >= lo[0])) {
+    return;
+  }
+  out.x0 = lo[0];
+  out.y0 = lo[1];
+  out.nx = int((hi[0] - lo[0]) / kLiquidSurfaceCell) + 1;
+  out.ny = int((hi[1] - lo[1]) / kLiquidSurfaceCell) + 1;
+  const size_t cells = size_t(out.nx) * size_t(out.ny);
+  const size_t n = size_t(kLiquidSurfaceParticles);
+  // the n highest tops in each cell, highest first: the surface is the
+  // lowest of them, so that fewer than n drops over the water do not
+  // raise it
+  std::vector<float> tops(cells * n, 1e30f);
+  out.count.assign(cells, 0);
+  for(size_t k = 0; k + 3 < centers.size(); k += 4) {
+    const float* p = &centers[k];
+    if(!inside(p)) {
+      continue;
+    }
+    const int i =
+      std::min(int((p[0] - out.x0) / kLiquidSurfaceCell), out.nx - 1);
+    const int j =
+      std::min(int((p[1] - out.y0) / kLiquidSurfaceCell), out.ny - 1);
+    const size_t cell = size_t(j) * size_t(out.nx) + size_t(i);
+    float top = p[2] - radius;
+    float* kept = &tops[cell * n];
+    for(size_t m = 0; m < n; m++) {
+      if(top < kept[m]) {
+        std::swap(top, kept[m]);
+      }
+    }
+    out.count[cell]++;
+  }
+  out.z.resize(cells);
+  for(size_t cell = 0; cell < cells; cell++) {
+    out.z[cell] = tops[cell * n + n - 1];
+  }
+}
+
+bool shift::gui::LiquidSurfaceZ(const LiquidSurface& surface, float x,
+                                float y, float& z) {
+  if(surface.nx == 0) {
+    return false;
+  }
+  const int i = int(std::floor((x - surface.x0) / kLiquidSurfaceCell));
+  const int j = int(std::floor((y - surface.y0) / kLiquidSurfaceCell));
+  if(i < 0 || j < 0 || i >= surface.nx || j >= surface.ny) {
+    return false;
+  }
+  const size_t cell = size_t(j) * size_t(surface.nx) + size_t(i);
+  if(surface.count[cell] < kLiquidSurfaceParticles) {
+    return false;
+  }
+  z = surface.z[cell];
+  return true;
+}
