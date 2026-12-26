@@ -245,6 +245,15 @@ public:
   void AcceptStep() override;
   void UpdateOutput() override;
 
+  /*! \brief the nodes that differ from the undisturbed state, as arrays by
+   * field (the shear displacements, slip velocities and contacts only of
+   * the nodes that have them), the tiles made, the nodes pressed since the
+   * last bulldozing, the unsettled and changed nodes, the contacts, the
+   * time of the last accepted step and of the next bulldozing, and then the
+   * regions (Base::Checkpoint), which may start from this surface; the trials of an evaluation are dropped
+   * when loading */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   double SurfaceZ(double x, double y, double& z_x,
                   double& z_y) const override;
 
@@ -354,6 +363,15 @@ public:
   /*! \brief drop the trials of the previous evaluation, at the start of an
    * evaluation of the forces */
   void ClearTrials();
+  /*! \brief ClearTrials once in each evaluation of the forces
+   * (Context::get_force_evaluation), by the first of the models that act on
+   * the soil to call it, so that they write their trials together */
+  void BeginTrials(long evaluation) {
+    if(evaluation != trial_evaluation_) {
+      ClearTrials();
+      trial_evaluation_ = evaluation;
+    }
+  }
 
   /*!
   @brief a body over node (i, j), at level of it (down from the undisturbed
@@ -515,6 +533,7 @@ private:
   the references Trial returns stay valid, reused from one evaluation to the
   next, and their keys */
   uint32_t trial_generation_ = 1;
+  long trial_evaluation_ = -1; /*!< of the last BeginTrials */
   std::deque<Node> trial_nodes_;
   std::vector<long long> trial_keys_;
   /* the nodes in contact since the last bulldozing, and how far each was

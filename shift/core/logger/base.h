@@ -108,6 +108,14 @@ public:
   virtual void WriteHeader() = 0;
   virtual void WriteStates(const double t, const std::vector<double>& q) = 0;
 
+  /*! \brief called after each accepted integration step at time t
+   * (Context::CheckpointStep): a logger that takes checkpoints saves the
+   * state of the simulation when it is due (logger::HDF5); nothing by
+   * default */
+  virtual void CheckpointStep(const double t) {
+    (void)t;
+  }
+
   void RegisterLogValue(shift::core::parameter::Value* value) {
     for(auto& val : log_values_) {
       if(val == value) {

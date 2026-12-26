@@ -6,6 +6,7 @@
 #include "ksl/vec3.h"
 #include "shift/core/body/base.h"
 #include "shift/core/collision_geometry/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -117,7 +118,7 @@ void shift::core::force_module::SoilContact::Evaluate(bool apply,
   }
   shift::core::terrain::Scm& scm = *terrain_;
   if(apply) {
-    scm.ClearTrials();
+    scm.BeginTrials(context_->get_force_evaluation());
   }
   for(size_t k = 0; k < bodies_.size(); k++) {
     if(load_indices_[k] == -2) {
@@ -550,4 +551,13 @@ void shift::core::force_module::SoilContact::UpdateOutputs(double,
       sph_force_ -= z.x * load.lin.x + z.y * load.lin.y + z.z * load.lin.z;
     }
   }
+}
+
+void shift::core::force_module::SoilContact::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::SoilContact", 1);
+  archive.Value("normal_force", normal_force_);
+  archive.Value("sph_force", sph_force_);
+  archive.Value("contact_nodes", contact_nodes_);
+  archive.Value("sinkage", sinkage_);
 }

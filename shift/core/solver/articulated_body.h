@@ -106,6 +106,11 @@ public:
 
   virtual void Initialize() override;
 
+  /*! \brief the factors of the iteration matrix of the implicit
+   * integrators, which a step may use again: the dense factors, and the
+   * Schur complement and mass state of the sparse blocks of rigid trees */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
+
   virtual bool Solve(const double t, const std::vector<double>& y,
                      std::vector<double>& dy) override;
 

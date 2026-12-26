@@ -6,7 +6,10 @@
 #include "shift/core/body/ancf.h"
 #include "shift/core/body/flex.h"
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
+#include "shift/core/factory.h"
+#include "shift/core/logger/base.h"
 #include "shift/core/exception.h"
 #include "shift/core/body/base.h"
 #include "shift/core/force_module/dem.h"
@@ -37,6 +40,10 @@
 #include <H5Cpp.h>
 #include <QImage>
 
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -49,6 +56,7 @@
 #include <iterator>
 #include <random>
 #include <sstream>
+#include <limits>
 #include <map>
 #include <tuple>
 #include <unordered_map>
@@ -159,7 +167,8 @@ nodes (vertex_point: the point of each vertex) with the same weights, for
 the stress */
 static void FlexSampleBasis(const shift::core::body::Flex& flex,
                             const std::vector<int>& vertex_point,
-                            shift::gui::SceneCad& cad) {
+                            shift::gui::SceneCad& cad,
+                            std::vector<float>* distances = nullptr) {
   const auto& positions = flex.get_positions();
   const auto& shapes = flex.get_shapes();
   const auto& computed_shapes = flex.get_computed_shapes();
@@ -169,6 +178,9 @@ static void FlexSampleBasis(const shift::core::body::Flex& flex,
   const auto& boundary = flex.get_mesh_boundary();
   const size_t samples = cad.sample_points.size() / 4;
   cad.sample_basis.assign(3 * columns * samples, 0.f);
+  if(distances) {
+    distances->assign(samples, std::numeric_limits<float>::max());
+  }
   cad.sample_vertices.clear();
   cad.sample_weights.clear();
   if(boundary.empty() || samples == 0) {
@@ -264,6 +276,9 @@ static void FlexSampleBasis(const shift::core::body::Flex& flex,
         triangle = t;
         std::copy(b, b + 3, l);
       }
+    }
+    if(distances) {
+      (*distances)[k] = float(std::sqrt(best_distance));
     }
     /* quadratic triangle: corners l_i (2 l_i - 1), mid-sides 4 l_i l_j
     (3 between 0 and 1, 4 between 1 and 2, 5 between 2 and 0) */
@@ -828,6 +843,25 @@ static void LoadMapImage(const shift::core::terrain::MapImage& image,
   }
 }
 
+/*! \brief the share of the surface of a ground that shows wet: the share of
+ * its pores the water beyond what its clay holds fills. The water held
+ * w' (Fecan, Marticorena and Bergametti 1999; DustGround::HeldWater) coats
+ * the particles and leaves the surface looking dry; the rest, by volume
+ * (m - w') rho_b / rho_w of the ground, fills the pores, a share
+ * phi = 1 - rho_b / rho_s of it, rho_s = 2650 kg/m^3 of quartz */
+static float WetShare(const shift::core::environment::SurfaceMaterial& m) {
+  shift::gui::DustGround ground;
+  ground.clay = float(100.0 * m.get_clay());
+  const double held = 0.01 * double(ground.HeldWater());
+  const double free = m.get_moisture() - held;
+  const double porosity = 1.0 - m.get_bulk_density() / 2650.0;
+  if(!(free > 0.0) || !(porosity > 0.0)) {
+    return 0.f;
+  }
+  return float(std::min(free * m.get_bulk_density() / (1000.0 * porosity),
+                        1.0));
+}
+
 static int AddTerrain(const shift::core::terrain::Basic& terrain,
                       shift::gui::TextureLoader& textures,
                       shift::gui::Scene& scene) {
@@ -1021,6 +1055,21 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
         g.color = ToVec3f(material->get_color());
         g.roughness = float(material->get_roughness());
         g.label = material->get_label();
+        g.hex_tiling = material->get_hex_tiling();
+        const auto& variation = material->get_variation();
+        g.variation_scale = float(variation.get_scale());
+        g.variation_brightness = float(variation.get_brightness());
+        g.variation_hue = float(variation.get_hue());
+        g.variation_fines = float(variation.get_fines());
+        g.variation_fines_scale = float(variation.get_fines_scale());
+        const auto& stones = material->get_stones_layer();
+        g.stones_coverage = float(stones.get_coverage());
+        g.stones_size = float(stones.get_size());
+        g.stones_relief = float(stones.get_relief());
+        g.stones_shade = float(stones.get_shade());
+        g.marks_darkening = float(material->get_marks().get_darkening());
+        g.marks_smoothing = float(material->get_marks().get_smoothing());
+        g.wet = WetShare(*material);
         m.materials.push_back(g);
       }
       if(map->get_image().is_given()) {
@@ -1477,11 +1526,17 @@ MakeEnvironment(const shift::core::environment::Environment* model) {
   e.turbidity = float(sky.get_turbidity());
   e.image_path = sky.get_path();
   e.image_rotation = float(sky.get_rotation() * M_PI / 180.0);
-  e.sky_intensity = float(sky.get_intensity());
+  e.white_lux = float(model->get_white_lux());
+  // the sky and the sun in the units of white_lux: brighter by as much as
+  // white_lux is below its default, the eyes or the camera adapted to the
+  // dark
+  const float adapted =
+    float(shift::core::environment::Environment::kWhiteLux) / e.white_lux;
+  e.sky_intensity = float(sky.get_intensity()) * adapted;
   const auto& sun = model->get_sun();
   e.sun_direction = ToVec3f(sun.Direction());
   ksl_vec3f_normalize(&e.sun_direction);
-  e.sun_intensity = float(sun.get_intensity());
+  e.sun_intensity = float(sun.get_intensity()) * adapted;
   e.sun_color_given = sun.has_color();
   if(e.sun_color_given) {
     e.sun_color = ToVec3f(sun.get_color());
@@ -1568,6 +1623,8 @@ static void AddLight(const shift::core::light::Base& light,
   l.specular = color(light.get_Ks(), 1.0);
   l.intensity = float(light.get_intensity());
   l.attenuation = color(light.get_attenuation(), 1.0);
+  l.luminous_intensity = float(light.get_luminous_intensity());
+  l.glow_luminance = float(light.get_glow_luminance());
   if(auto spot = dynamic_cast<const shift::core::light::Spot*>(&light)) {
     l.cone_angle = float(spot->get_cone_angle());
     l.inner_cone_angle = float(spot->get_inner_cone_angle());
@@ -1592,12 +1649,20 @@ static void AddLight(const shift::core::light::Base& light,
 
 shift::gui::Simulation::~Simulation() {
   JoinWorker();
+  EndResume();
   context_.reset();
   RemoveLogDirectory();
 }
 
 void shift::gui::Simulation::Unload() {
   JoinWorker();
+  EndResume();
+  log_path_.clear();
+  log_model_file_.clear();
+  log_logger_ = Json::Value();
+  resume_time_ = std::nan("");
+  resume_problem_.clear();
+  log_results_ = false;
   scm_views_.clear();
   sph_views_.clear();
   wet_views_.clear();
@@ -1606,6 +1671,7 @@ void shift::gui::Simulation::Unload() {
   dem_views_.clear();
   particle_records_ = 0;
   flex_views_.clear();
+  tire_views_.clear();
   preview_view_ = -1;
   context_.reset();
   bodies_.clear();
@@ -1698,6 +1764,10 @@ void shift::gui::Simulation::LoadModel(
     geometry_meshes; // for the lights that geometries glow with
   /* the body and the mesh of each mesh drawn on a flexible body */
   std::vector<std::pair<int, int>> flex_visuals;
+  /* the tire, body and mesh of each mesh of a tire drawn conforming */
+  std::vector<
+    std::tuple<const shift::core::force_module::tire::Base*, int, int>>
+    tire_meshes;
   for(size_t i = 0; i < bodies_.size(); i++) {
     ReportLoad("Preparing the meshes for drawing", int(i), int(bodies_.size()));
     for(auto& geometry : bodies_[i]->get_geometry()) {
@@ -1725,6 +1795,25 @@ void shift::gui::Simulation::LoadModel(
           flex_visuals.emplace_back(static_cast<int>(i), own.back());
           scene_.meshes.push_back(
             MakeSceneMesh(data, mesh->get_material_data(), textures));
+          mesh_bodies.push_back({static_cast<int>(i)});
+        }
+        geometry_meshes[geometry.get()] = own;
+        continue;
+      }
+      /* a tire drawn conforming to the ground: its own meshes, deformed as
+      its contact says (AddTireViews), not shared */
+      if(const auto* tire = ConformingTire(bodies_[i], mesh->get_name())) {
+        textures.AddEmbedded(mesh->get_asset()->embedded_textures);
+        std::vector<int> own;
+        for(const auto& data : mesh->get_mesh_data()) {
+          if(data.faces.empty()) {
+            continue;
+          }
+          own.push_back(static_cast<int>(scene_.meshes.size()));
+          tire_meshes.emplace_back(tire, static_cast<int>(i), own.back());
+          scene_.meshes.push_back(
+            MakeSceneMesh(data, mesh->get_material_data(), textures));
+          scene_.meshes.back().deformable = true;
           mesh_bodies.push_back({static_cast<int>(i)});
         }
         geometry_meshes[geometry.get()] = own;
@@ -1848,6 +1937,7 @@ void shift::gui::Simulation::LoadModel(
   AddFlexViews();
   AddFlexVisuals(flex_visuals);
   AddCableViews();
+  AddTireViews(tire_meshes);
   /* CAD geometry: one SceneCad per file read (geometry::Cad::get_asset),
   scale, color and opacity, drawn once per body */
   std::map<std::tuple<const shift::core::geometry::CadAsset*, double,
@@ -2062,6 +2152,7 @@ void shift::gui::Simulation::LoadModel(
   other_dhva_ = context_->get_dhva();
   other_state_.assign(state_size_, 0.0);
   StartDust();
+  AddDebris(textures);
 
   sound_tracks_.Reset(context_.get());
   context_->set_state_observer(
@@ -2086,6 +2177,7 @@ void shift::gui::Simulation::Run() {
     return;
   }
   JoinWorker();
+  log_results_ = false;
 
   // start from the configuration currently shown
   if(has_results()) {
@@ -2104,6 +2196,8 @@ void shift::gui::Simulation::Run() {
   error_.clear();
   wall_start_ = WallTime();
   real_time_factor_ = 0.0;
+  run_start_time_ = 0.0;
+  replay_until_ = -HUGE_VAL;
   worker_ = std::thread(&Simulation::Work, this);
 }
 
@@ -2115,6 +2209,7 @@ void shift::gui::Simulation::Work() {
   } catch(std::exception& e) {
     error = e.what();
   }
+  EndResume();
   std::lock_guard<std::mutex> lock(mutex_);
   computing_ = false;
   error_ = error;
@@ -2123,6 +2218,27 @@ void shift::gui::Simulation::Work() {
 void shift::gui::Simulation::Observe(double time,
                                      const std::vector<double>& y) {
   // runs on the worker thread from Context::WriteStates at each output step
+  if(time <= replay_until_) {
+    /* a resumed run computing again a knot point read from the log, which
+    stays as it was read */
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(stop_requested_) {
+      throw StopRequested();
+    }
+    const auto at = std::lower_bound(times_.begin(), times_.end(), time);
+    if(at != times_.end() && *at == time && !replay_differed_) {
+      const double* logged =
+        states_.data() + size_t(at - times_.begin()) * state_size_;
+      if(std::memcmp(logged, y.data(), state_size_ * sizeof(double)) != 0) {
+        replay_differed_ = true;
+        SHIFT_WARNING("The continued run differs from the log at t = " +
+                      std::to_string(time) +
+                      " s; the log holds the continued run from its "
+                      "checkpoint on");
+      }
+    }
+    return;
+  }
   sound_tracks_.Append(time);
   bool knot = false;
   {
@@ -2171,6 +2287,27 @@ void shift::gui::Simulation::Observe(double time,
         overlay_values_.push_back(source.time ? time : *source.value);
       }
     }
+    /* the tires' outputs and a ring's nodes at this knot: the run's own
+    are of its last step, which runs ahead of the knot shown, and a wheel
+    turned since would carry the patch's shape around it */
+    const size_t knots = times_.size();
+    for(TireView& view : tire_views_) {
+      for(int c = 0; c < 4; c++) {
+        if(view.outputs[c]) {
+          view.recorded[c].resize(knots - 1, *view.outputs[c]);
+          view.recorded[c].push_back(*view.outputs[c]);
+        }
+      }
+      if(view.ring) {
+        const auto* ring = view.tire->get_ring();
+        const size_t values = size_t(3 * ring->get_node_count());
+        const auto& d = ring->get_displacements();
+        view.recorded_nodes.resize((knots - 1) * values, 0.f);
+        for(size_t c = 0; c < values; c++) {
+          view.recorded_nodes.push_back(c < d.size() ? float(d[c]) : 0.f);
+        }
+      }
+    }
   }
   // the particles, at the knot point just recorded (or the last one)
   for(SphView& view : sph_views_) {
@@ -2204,7 +2341,7 @@ void shift::gui::Simulation::Observe(double time,
     RaiseDust(times_[k > 0 ? k - 1 : 0], time, y.data(), knot_deltas_[k]);
   }
   const double wall = WallTime() - wall_start_;
-  real_time_factor_ = wall > 0.0 ? time / wall : 0.0;
+  real_time_factor_ = wall > 0.0 ? (time - run_start_time_) / wall : 0.0;
 }
 
 void shift::gui::Simulation::Stop() {
@@ -2227,6 +2364,7 @@ void shift::gui::Simulation::Reset() {
     return;
   }
   Stop();
+  log_results_ = false;
   RestartTerrains(true);
   RestartParticles(true);
   for(SphView& view : sph_views_) {
@@ -2259,11 +2397,18 @@ void shift::gui::Simulation::ClearResults() {
   deltas_.clear();
   knot_deltas_.clear();
   particles_.clear();
+  for(TireView& view : tire_views_) {
+    for(auto& recorded : view.recorded) {
+      recorded.clear();
+    }
+    view.recorded_nodes.clear();
+  }
   flames_.Clear();
   if(context_) {
     dust_.Clear(float(ksl_vec3_l2norm(context_->get_model_parameters()
                                         .get_gravity())));
   }
+  marks_.Clear();
   shown_i0_ = 1;
   shown_i1_ = 0;
   base_delta_ = partial_begin_ = partial_end_ = 0;
@@ -2377,6 +2522,9 @@ void shift::gui::Simulation::ShowTime(double t) {
     const size_t i0 = i1 > 0 ? i1 - 1 : 0;
     const double span = times_[i1] - times_[i0];
     const double p = span > 0.0 ? (t - times_[i0]) / span : 1.0;
+    tire_i0_ = i0;
+    tire_i1_ = i1;
+    tire_p_ = p;
     const double* y0 = states_.data() + i0 * state_size_;
     const double* y1 = states_.data() + i1 * state_size_;
     for(size_t i = 0; i < state_size_; i++) {
@@ -2431,6 +2579,9 @@ void shift::gui::Simulation::ShowTime(double t) {
                                            context_->get_free_state_offset());
   UpdatePoses(playback_dhva_);
   ShowElastic(interpolated_.data());
+  if(!tire_views_.empty()) {
+    ShowTires(interpolated_.data(), long(tire_i0_), long(tire_i1_), tire_p_);
+  }
 }
 
 bool shift::gui::Simulation::BodyPosesAt(double t,
@@ -2452,6 +2603,9 @@ bool shift::gui::Simulation::BodyPosesAt(double t,
     const size_t i0 = i1 > 0 ? i1 - 1 : 0;
     const double span = times_[i1] - times_[i0];
     const double p = span > 0.0 ? (t - times_[i0]) / span : 1.0;
+    tire_i0_ = i0;
+    tire_i1_ = i1;
+    tire_p_ = p;
     const double* y0 = states_.data() + i0 * state_size_;
     const double* y1 = states_.data() + i1 * state_size_;
     for(size_t i = 0; i < state_size_; i++) {
@@ -2474,6 +2628,248 @@ bool shift::gui::Simulation::BodyPosesAt(double t,
 }
 
 // ---------------------------------------------------------------- dust
+
+const shift::core::force_module::tire::Base*
+shift::gui::Simulation::ConformingTire(const shift::core::body::Base* body,
+                                       const std::string& geometry) const {
+  for(auto module : context_->get_active_force_modules()) {
+    auto tire = dynamic_cast<const shift::core::force_module::tire::Base*>(
+      module);
+    if(!tire || tire->get_wheel_body() != body ||
+       !(tire->get_ring() || (tire->get_conform() && tire->get_model()))) {
+      continue;
+    }
+    const std::string& name =
+      tire->get_conform() ? tire->get_conform()->geometry : std::string();
+    if(name.empty() || name == geometry) {
+      return tire;
+    }
+  }
+  return nullptr;
+}
+
+void shift::gui::Simulation::AddTireViews(
+  const std::vector<std::tuple<const shift::core::force_module::tire::Base*,
+                               int, int>>& meshes) {
+  tire_views_.clear();
+  for(const auto& [tire, body, mesh_index] : meshes) {
+    auto view = std::find_if(
+      tire_views_.begin(), tire_views_.end(),
+      [&, tire = tire](const TireView& v) { return v.tire == tire; });
+    if(view == tire_views_.end()) {
+      TireView added;
+      added.tire = tire;
+      added.body = body;
+      added.load_index = context_->GetBodyLoadIndex(tire->get_wheel_body());
+      const char* names[4] = {"deflection", "slip_angle", "normal_force",
+                              "lateral_force"};
+      for(int c = 0; c < 4; c++) {
+        if(tire->has_output(names[c])) {
+          added.outputs[c] = tire->GetOutputAddress(names[c]);
+        }
+      }
+      tire_views_.push_back(std::move(added));
+      view = tire_views_.end() - 1;
+    }
+    SceneMesh& mesh = scene_.meshes[size_t(mesh_index)];
+    mesh.deformable = true;
+    mesh.flex_direct = true;
+    mesh.flex_columns = uint32_t(3 * mesh.vertices.size());
+    /* no levels of detail: they would show the tire undeformed */
+    mesh.lods.clear();
+    std::vector<ksl_vec3_t> rest(mesh.vertices.size());
+    for(size_t v = 0; v < rest.size(); v++) {
+      rest[v] = ksl_vec3(mesh.vertices[v].position[0],
+                         mesh.vertices[v].position[1],
+                         mesh.vertices[v].position[2]);
+    }
+    view->meshes.push_back(mesh_index);
+    const shift::core::force_module::tire::Conform defaults;
+    const auto& conform =
+      tire->get_conform() ? *tire->get_conform() : defaults;
+    if(const auto* ring = tire->get_ring()) {
+      /* the ring's own nodes, its rim unless conform names another */
+      view->ring = true;
+      view->shapes.push_back(MakeTireConformShape(
+        rest, ring->unloaded_radius,
+        conform.rim_radius > 0.0 ? conform.rim_radius : ring->rim_radius,
+        conform.bulge, ring->nodes_around, ring->nodes_across,
+        conform.bead_margin));
+    } else {
+      view->shapes.push_back(MakeTireConformShape(
+        rest, tire->get_model()->get_unloaded_radius(), conform.rim_radius,
+        conform.bulge, conform.nodes, 3, conform.bead_margin));
+    }
+  }
+  if(!tire_views_.empty()) {
+    tire_dhva_ = context_->get_dhva();
+  }
+}
+
+void shift::gui::Simulation::ShowTires(const double* y, long i0, long i1,
+                                       double p) {
+  context_->UpdateDHVA(tire_dhva_, y, y + context_->get_q_count());
+  context_->UpdateFreeDV(tire_dhva_, y + context_->get_free_state_offset());
+  for(TireView& view : tire_views_) {
+    const auto* tire = view.tire;
+    const auto* model = tire->get_model();
+    const double r0 = tire->get_unloaded_radius();
+    /* the outputs: of the rows shown, or of the run */
+    double out[4];
+    bool known[4];
+    for(int c = 0; c < 4; c++) {
+      const auto& rows = view.recorded[c];
+      if(i0 >= 0 && size_t(std::max(i0, i1)) < rows.size()) {
+        out[c] = rows[size_t(i0)] + p * (rows[size_t(i1)] - rows[size_t(i0)]);
+        known[c] = true;
+      } else if(view.outputs[c] && (i0 < 0 || rows.empty())) {
+        /* the run's last: a running simulation shows its last knot */
+        out[c] = *view.outputs[c];
+        known[c] = true;
+      } else {
+        out[c] = 0.0;
+        known[c] = false;
+      }
+    }
+    const ksl_SE3_t hub = tire_dhva_.d[tire->get_wheel_frame_index()];
+    TireConformContact contact;
+    ksl_vec3_t surface, down;
+    bool found = false;
+    for(auto terrain : context_->get_active_terrain()) {
+      if((found = terrain->Query(hub.t, surface, down))) {
+        break;
+      }
+    }
+    if(!found) {
+      /* flat ground at z = 0, the normal +z (z down) */
+      surface = ksl_vec3(hub.t.x, hub.t.y, 0.0);
+      down = ksl_vec3(0.0, 0.0, 1.0);
+    }
+    ksl_vec3_t to_ground;
+    ksl_subtract_vv(&surface, &hub.t, &to_ground);
+    const double height = ksl_dot_vv(&to_ground, &down);
+    if(view.ring) {
+      /* the ring's nodes, of the rows shown or of the run; the ground under
+      the hub keeps the drawn tread above it */
+      const auto* ring = tire->get_ring();
+      const size_t values = size_t(3 * ring->get_node_count());
+      view.nodes.assign(values, 0.0);
+      const auto& rows = view.recorded_nodes;
+      const size_t knots = rows.size() / std::max<size_t>(values, 1);
+      if(i0 >= 0 && size_t(std::max(i0, i1)) < knots) {
+        const float* a = rows.data() + size_t(i0) * values;
+        const float* b = rows.data() + size_t(i1) * values;
+        for(size_t c = 0; c < values; c++) {
+          view.nodes[c] = a[c] + p * (b[c] - a[c]);
+        }
+      } else if(i0 < 0 || rows.empty()) {
+        const auto& d = ring->get_displacements();
+        std::copy(d.begin(), d.begin() + std::min(d.size(), values),
+                  view.nodes.begin());
+      }
+      contact.in_contact = true; // the ground under the hub, or z = 0
+      contact.ground = height;
+      ksl_product_drinvv(&hub.R, &down, &contact.down);
+      const TireConformShape& shape = view.shapes.front();
+      const int m = shape.across_count;
+      contact.node_ground.assign(size_t(m * shape.nodes), height);
+      for(int i = 0; i < shape.nodes && found; i++) {
+        for(int j = 0; j < m; j++) {
+          const ksl_vec3_t q = TireConformNodePoint(shape, i, j);
+          if(ksl_dot_vv(&q, &contact.down) < 0.05 * r0) {
+            continue;
+          }
+          ksl_vec3_t world, at, normal;
+          ksl_product_dv(&hub, &q, &world);
+          for(auto terrain : context_->get_active_terrain()) {
+            if(terrain->Query(world, at, normal)) {
+              ksl_vec3_t offset;
+              ksl_subtract_vv(&at, &surface, &offset);
+              contact.node_ground[size_t(m * i + j)] +=
+                ksl_dot_vv(&offset, &down);
+              break;
+            }
+          }
+        }
+      }
+      view.contact = contact;
+      view.changed = true;
+      continue;
+    }
+    /* the ground at the deflection the tire reports, where it does: on
+    soft soil the drawn ruts are under the undisturbed surface */
+    const double deflection = known[0] ? out[0] : r0 - height;
+    contact.in_contact =
+      deflection > 0.0 && (!known[2] || out[2] > 0.0) && height > 0.0;
+    if(contact.in_contact) {
+      contact.ground = r0 - deflection;
+      /* the wheel's coordinates: R^T of the fixed frame's vectors */
+      ksl_product_drinvv(&hub.R, &down, &contact.down);
+      const ksl_vec3_t axle = hub.v1;
+      ksl_vec3_t heading;
+      ksl_cross_vv(&axle, &down, &heading);
+      if(ksl_vec3_l2norm(&heading) < 0.01) {
+        contact.in_contact = false;
+      } else {
+        ksl_vec3_normalize(&heading);
+        ksl_vec3_t side;
+        ksl_cross_vv(&down, &heading, &side);
+        ksl_product_drinvv(&hub.R, &side, &contact.lateral);
+        /* the direction of travel: the patch's leading edge */
+        const ksl_screw_t twist =
+          context_->GetBodyVelocity(view.load_index, tire_dhva_);
+        ksl_vec3_t velocity;
+        ksl_cross_vv(&twist.ang, &hub.t, &velocity);
+        ksl_axpy_vv(1.0, &twist.lin, &velocity);
+        if(ksl_dot_vv(&velocity, &heading) < 0.0) {
+          ksl_vec3_scale(&heading, -1.0);
+        }
+        ksl_product_drinvv(&hub.R, &heading, &contact.heading);
+      }
+      contact.normal_force = known[2] ? out[2] : 0.0;
+      contact.lateral_force = known[3] ? out[3] : 0.0;
+      contact.slip_angle = known[1] ? out[1] : 0.0;
+      double c = 0.0, mu = 0.0;
+      if(model &&
+         model->BrushParameters(std::max(contact.normal_force, 1.0), c, mu)) {
+        contact.cornering_stiffness = c;
+        contact.friction = mu;
+      }
+      /* the terrain's shape under the patch: its height at the nodes that
+      face the ground, about that under the hub */
+      const TireConformShape& shape = view.shapes.front();
+      const int n = shape.nodes;
+      contact.node_ground.assign(size_t(3 * n), contact.ground);
+      if(found) {
+        for(int i = 0; i < n; i++) {
+          for(int j = 0; j < 3; j++) {
+            const ksl_vec3_t q = TireConformNodePoint(shape, i, j);
+            if(ksl_dot_vv(&q, &contact.down) < 0.05 * r0) {
+              continue; // side on or away: never lifted onto the ground
+            }
+            ksl_vec3_t world;
+            ksl_product_dv(&hub, &q, &world);
+            ksl_vec3_t at, normal;
+            bool hit = false;
+            for(auto terrain : context_->get_active_terrain()) {
+              if((hit = terrain->Query(world, at, normal))) {
+                break;
+              }
+            }
+            if(hit) {
+              ksl_vec3_t offset;
+              ksl_subtract_vv(&at, &surface, &offset);
+              contact.node_ground[size_t(3 * i + j)] +=
+                ksl_dot_vv(&offset, &down);
+            }
+          }
+        }
+      }
+    }
+    view.contact = contact;
+    view.changed = true;
+  }
+}
 
 void shift::gui::Simulation::StartDust() {
   dust_tires_.clear();
@@ -2534,6 +2930,7 @@ void shift::gui::Simulation::StartDust() {
   }
   dust_dhva_ = context_->get_dhva();
   dust_.Clear(float(gravity));
+  marks_.Clear();
   FindDustShells();
 }
 
@@ -2666,6 +3063,18 @@ void shift::gui::Simulation::DustAt(double t,
   dust_.At(t, parcels);
 }
 
+bool shift::gui::Simulation::TakeMarks(uint64_t& version, uint32_t first,
+                                       std::vector<uint32_t>& words,
+                                       float grid[3], int32_t info[4]) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if(marks_.get_version() == version) {
+    return false;
+  }
+  version = marks_.get_version();
+  marks_.Pack(first, words, grid, info);
+  return true;
+}
+
 void shift::gui::Simulation::SetReflectance(const std::string& texture,
                                             const ksl_vec3_t& color,
                                             DustGround& ground) const {
@@ -2779,6 +3188,13 @@ shift::gui::Simulation::GroundAt(const ksl_vec3_t& point) const {
     ground.density = float(material->get_bulk_density());
     ground.loose = float(material->get_loose_depth());
     ground.diameter = float(material->get_particle_diameter());
+    ground.marks = float(material->get_marks().get_darkening());
+    const auto& thrown = material->get_thrown_stones();
+    ground.thrown_stones.median = float(thrown.get_median());
+    ground.thrown_stones.spread = float(thrown.get_spread());
+    ground.thrown_stones.smallest = float(thrown.get_smallest());
+    ground.thrown_stones.largest = float(thrown.get_largest());
+    ground.thrown_stones.restitution = float(thrown.get_restitution());
     /* the color of the dust: the material's texture, or without one the
     terrain's, times the material's color */
     SetReflectance(material->get_texture_path().empty()
@@ -2881,6 +3297,7 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       }
     }
     dust_.AddWheel(int(i), t, wheel);
+    marks_.AddWheel(int(i), t, wheel);
   }
   for(size_t i = 0; i < dust_shells_.size(); i++) {
     const DustShell& shell = dust_shells_[i];
@@ -3096,6 +3513,12 @@ void shift::gui::Simulation::ShowContextState() {
   context_->ComputeMobility();
   UpdatePoses(context_->get_dhva());
   ShowElastic(context_->get_q().data());
+  if(!tire_views_.empty()) {
+    std::vector<double> y(context_->get_q());
+    const double* dq = context_->get_dq();
+    y.insert(y.end(), dq, dq + context_->get_dq_count());
+    ShowTires(y.data(), -1, -1, 0.0);
+  }
   /* the state edited is not one recorded: no peak but its own */
   for(auto& view : flex_views_) {
     if(view.peak_count != 0) {
@@ -3119,7 +3542,8 @@ void shift::gui::Simulation::UpdatePoses(
   poses_.lights = shown_lights_;
   poses_.overlay = shown_overlay_;
   // the particles' poses after the bodies' stay as they are
-  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count));
+  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count) +
+                       size_t(scene_.debris_count));
   for(size_t i = 0; i < bodies_.size(); i++) {
     if(bodies_[i] == context_->get_fixed_body()) {
       ksl_SE3f_setIdentity(&poses_.bodies[i]);
@@ -3128,6 +3552,7 @@ void shift::gui::Simulation::UpdatePoses(
         ToPose(context_->get_body_origin_pose(bodies_[i], dhva));
     }
   }
+  ShowDebris();
   poses_changed_ = true;
 }
 
@@ -3463,16 +3888,44 @@ void shift::gui::Simulation::AddFlexVisuals(
                                   {vertex.position[0], vertex.position[1],
                                    vertex.position[2], 0.f});
     }
-    FlexSampleBasis(*view->flex, {}, points);
+    std::vector<float> distances;
+    FlexSampleBasis(*view->flex, {}, points, &distances);
     const SceneMesh& surface = scene_.meshes[size_t(view->mesh)];
     mesh.deformable = true;
-    mesh.flex_visual_body = body;
     mesh.flex_columns = surface.flex_columns;
     mesh.flex_centroid = surface.flex_centroid;
     mesh.flex_basis = std::move(points.sample_basis);
     /* the levels of detail would be drawn undeformed */
     mesh.lods.clear();
     view->visual_meshes.push_back(m);
+    /* the triangles on the body's surface (each vertex within half the
+    spacing of its nodes, at least 2 cm) give way to its stress; the others
+    (what hangs from it: brackets, linkages, lamps) are drawn always */
+    const float near =
+      std::max(0.02f, float(0.5 * FlexNodeSpacing(*view->flex)));
+    std::vector<uint32_t> on, off;
+    for(size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+      const bool covered = distances[mesh.indices[t]] <= near &&
+                           distances[mesh.indices[t + 1]] <= near &&
+                           distances[mesh.indices[t + 2]] <= near;
+      auto& to = covered ? on : off;
+      to.insert(to.end(), mesh.indices.begin() + long(t),
+                mesh.indices.begin() + long(t) + 3);
+    }
+    if(on.empty()) {
+      continue;
+    }
+    if(!off.empty()) {
+      SceneMesh kept = mesh;
+      kept.indices = std::move(off);
+      const int k = static_cast<int>(scene_.meshes.size());
+      scene_.meshes.push_back(std::move(kept));
+      scene_.instances.push_back({k, body});
+      view->visual_meshes.push_back(k);
+    }
+    SceneMesh& covered = scene_.meshes[size_t(m)];
+    covered.indices = std::move(on);
+    covered.flex_visual_body = body;
   }
 }
 
@@ -3882,6 +4335,13 @@ void shift::gui::Simulation::AddShellView(
       }
     }
   }
+  if(shell->is_bicubic_shell()) {
+    mesh.flex_direct_stress = true;
+    view.element_vertices.resize(size_t(nx) * ny);
+    for(size_t v = 0; v < view.vertex_element.size(); v++) {
+      view.element_vertices[view.vertex_element[v]].push_back(uint32_t(v));
+    }
+  }
   mesh.vertices.resize(view.vertex_element.size());
   view.rest = ShellVertices(view, zero.data());
   for(size_t v = 0; v < mesh.vertices.size(); v++) {
@@ -3921,6 +4381,10 @@ void shift::gui::Simulation::CableCoefficients(const FlexView& view,
         update.coefficients[3 * v + size_t(c)] =
           float(x.at[c] - view.rest[v].at[c]);
       }
+    }
+    SetFlexStress(view, update);
+    if(update.stress != FlexUpdate::Stress::kNone) {
+      update.stress_coefficients = ShellStresses(view, view.eta.data());
     }
     return;
   }
@@ -4008,7 +4472,8 @@ void shift::gui::Simulation::set_flex_stress_peak(bool peak) {
 bool shift::gui::Simulation::has_flex_stresses(int body) const {
   for(const auto& view : flex_views_) {
     if(view.body == body) {
-      return !scene_.meshes[size_t(view.mesh)].flex_stress_basis.empty();
+      const SceneMesh& mesh = scene_.meshes[size_t(view.mesh)];
+      return mesh.flex_direct_stress || !mesh.flex_stress_basis.empty();
     }
   }
   return false;
@@ -4046,6 +4511,58 @@ void shift::gui::Simulation::ClearShapePreview() {
   preview_view_ = -1;
 }
 
+void shift::gui::Simulation::SetFlexStress(const FlexView& view,
+                                           FlexUpdate& update) const {
+  const bool stress = size_t(view.body) < stress_bodies_.size() &&
+                      stress_bodies_[size_t(view.body)] &&
+                      has_flex_stresses(view.body);
+  update.stress = !stress              ? FlexUpdate::Stress::kNone
+                  : stress_automatic_ ? FlexUpdate::Stress::kAutomatic
+                                      : FlexUpdate::Stress::kRange;
+  update.stress_range[0] = float(stress_range_[0]);
+  update.stress_range[1] = float(stress_range_[1]);
+  update.quantity = stress_quantity_;
+  const double yield_strength = view.flex->get_yield_strength();
+  update.yield_strength = float(yield_strength);
+  if(stress_quantity_ == FlexUpdate::Quantity::kSafetyFactor) {
+    /* none without a yield strength; always over its own range */
+    if(!(yield_strength > 0.0)) {
+      update.stress = FlexUpdate::Stress::kNone;
+    } else if(update.stress != FlexUpdate::Stress::kNone) {
+      update.stress = FlexUpdate::Stress::kRange;
+      update.stress_range[0] = float(safety_range_[0]);
+      update.stress_range[1] = float(safety_range_[1]);
+    }
+  }
+}
+
+std::vector<float>
+shift::gui::Simulation::ShellStresses(const FlexView& view,
+                                      const double* eta) const {
+  std::vector<float> stress(6 * view.vertex_element.size());
+  const int elements = int(view.element_vertices.size());
+#pragma omp parallel for schedule(static)
+  for(int k = 0; k < elements; k++) {
+    const std::vector<uint32_t>& vertices = view.element_vertices[size_t(k)];
+    const size_t count = vertices.size();
+    std::vector<double> xi(count), zeta(count), s(6 * count);
+    std::vector<int> side(count);
+    for(size_t i = 0; i < count; i++) {
+      xi[i] = view.vertex_xi[vertices[i]];
+      zeta[i] = view.vertex_zeta[vertices[i]];
+      side[i] = view.vertex_side[vertices[i]];
+    }
+    view.cable->LayeredFaceStresses((unsigned int)k, count, xi.data(),
+                                    zeta.data(), side.data(), eta, s.data());
+    for(size_t i = 0; i < count; i++) {
+      for(size_t c = 0; c < 6; c++) {
+        stress[6 * size_t(vertices[i]) + c] = float(s[6 * i + c]);
+      }
+    }
+  }
+  return stress;
+}
+
 void shift::gui::Simulation::FlexCoefficients(const FlexView& view,
                                               FlexUpdate& update) const {
   update.mesh = view.mesh;
@@ -4064,27 +4581,7 @@ void shift::gui::Simulation::FlexCoefficients(const FlexView& view,
   /* the stress: of the elastic coordinates, or of the shape previewed (its
   coefficients set below), not magnified */
   update.stress_coefficients.assign(n + computed, 0.f);
-  const bool stress =
-    size_t(view.body) < stress_bodies_.size() &&
-    stress_bodies_[size_t(view.body)] &&
-    !scene_.meshes[size_t(view.mesh)].flex_stress_basis.empty();
-  update.stress = !stress              ? FlexUpdate::Stress::kNone
-                  : stress_automatic_ ? FlexUpdate::Stress::kAutomatic
-                                      : FlexUpdate::Stress::kRange;
-  update.stress_range[0] = float(stress_range_[0]);
-  update.stress_range[1] = float(stress_range_[1]);
-  update.quantity = stress_quantity_;
-  update.yield_strength = float(flex.get_yield_strength());
-  if(stress_quantity_ == FlexUpdate::Quantity::kSafetyFactor) {
-    /* none without a yield strength; always over its own range */
-    if(!(flex.get_yield_strength() > 0.0)) {
-      update.stress = FlexUpdate::Stress::kNone;
-    } else if(update.stress != FlexUpdate::Stress::kNone) {
-      update.stress = FlexUpdate::Stress::kRange;
-      update.stress_range[0] = float(safety_range_[0]);
-      update.stress_range[1] = float(safety_range_[1]);
-    }
-  }
+  SetFlexStress(view, update);
   /* the peak of the motion recorded, not of a shape previewed */
   update.peak = update.stress != FlexUpdate::Stress::kNone && stress_peak_ &&
                 !preview;
@@ -4136,6 +4633,24 @@ void shift::gui::Simulation::FlexCoefficients(const FlexView& view,
 void shift::gui::Simulation::TakeFlexUpdates(std::vector<FlexUpdate>& updates,
                                              bool all) {
   updates.clear();
+  for(auto& view : tire_views_) {
+    if(!view.changed && !all) {
+      continue;
+    }
+    view.changed = false;
+    for(size_t m = 0; m < view.meshes.size(); m++) {
+      FlexUpdate update;
+      update.mesh = view.meshes[m];
+      if(view.ring) {
+        TireNodeVertices(view.shapes[m], view.contact, view.nodes,
+                         update.coefficients);
+      } else {
+        TireConformVertices(view.shapes[m], view.contact,
+                            update.coefficients);
+      }
+      updates.push_back(std::move(update));
+    }
+  }
   for(auto& view : flex_views_) {
     /* the yield strength is a key that may change as the model runs */
     if(view.flex->get_yield_strength() != view.yield_strength) {
@@ -4920,9 +5435,92 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem,
   dem_views_.push_back(view);
 }
 
+void shift::gui::Simulation::AddDebris(TextureLoader& textures) {
+  scene_.debris_count = 0;
+  debris_first_ = 0;
+  /* only if a ground's tires throw stones */
+  bool thrown = false;
+  for(auto* top : context_->get_active_terrain()) {
+    auto terrain = dynamic_cast<const shift::core::terrain::Basic*>(top);
+    const auto* map = terrain ? terrain->get_material_map() : nullptr;
+    if(!map) {
+      continue;
+    }
+    for(const auto* material : map->get_materials()) {
+      thrown = thrown || material->get_thrown_stones().get_median() > 0.0;
+    }
+  }
+  if(!thrown || dust_tires_.empty()) {
+    return;
+  }
+  debris_first_ = bodies_.size() + size_t(scene_.dem_particle_count);
+  /* the stones' meshes, shaded with a photograph of rock as the particles
+  of a DEM, in grays and browns */
+  static constexpr float kTints[Debris::kShapes][3] = {
+    {0.62f, 0.58f, 0.54f}, {0.5f, 0.47f, 0.43f}, {0.7f, 0.64f, 0.56f},
+    {0.45f, 0.43f, 0.42f}};
+  int first_mesh = static_cast<int>(scene_.meshes.size());
+  for(int m = 0; m < Debris::kMeshes; m++) {
+    std::vector<float> vertices;
+    std::vector<int> triangles;
+    Debris::Mesh(m % Debris::kShapes, vertices, triangles);
+    const float d = Debris::kDiameters[Debris::MeshSize(m)];
+    std::vector<std::array<float, 3>> corners;
+    for(size_t v = 0; v + 2 < vertices.size(); v += 3) {
+      corners.push_back(
+        {d * vertices[v], d * vertices[v + 1], d * vertices[v + 2]});
+    }
+    std::vector<std::array<uint32_t, 3>> faces;
+    for(size_t f = 0; f + 2 < triangles.size(); f += 3) {
+      faces.push_back({uint32_t(triangles[f]), uint32_t(triangles[f + 1]),
+                       uint32_t(triangles[f + 2])});
+    }
+    SceneMesh mesh;
+    EmptyBox(mesh.bounds_min, mesh.bounds_max);
+    AddTriangles(corners, faces, mesh);
+    const float* tint = kTints[m % Debris::kShapes];
+    mesh.albedo = ksl_vec3f(tint[0], tint[1], tint[2]);
+    mesh.roughness = 0.85f;
+    mesh.base_color_layer = textures.Load("qrc:/textures/rock.jpg");
+    mesh.normal_layer = textures.Load("qrc:/textures/rock_normal.jpg");
+    mesh.triplanar = true;
+    mesh.texture_scale = d;
+    scene_.meshes.push_back(std::move(mesh));
+  }
+  for(int k = 0; k < Debris::kSlots; k++) {
+    scene_.instances.push_back(
+      {first_mesh + Debris::SlotMesh(k), static_cast<int>(debris_first_) + k});
+  }
+  scene_.debris_count = Debris::kSlots;
+  /* the stones land on the ground the terrains hold */
+  dust_.get_stones().set_ground([this](const ksl_vec3f_t& point,
+                                       ksl_vec3f_t& surface, ksl_vec3f_t& up) {
+    const ksl_vec3_t p = {{point.x, point.y, point.z}};
+    ksl_vec3_t s, down;
+    for(auto terrain : context_->get_active_terrain()) {
+      if(terrain->Query(p, s, down)) {
+        surface = ksl_vec3f(float(s.x), float(s.y), float(s.z));
+        up = ksl_vec3f(float(-down.x), float(-down.y), float(-down.z));
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+void shift::gui::Simulation::ShowDebris() {
+  if(scene_.debris_count == 0) {
+    return;
+  }
+  poses_.bodies.resize(debris_first_ + size_t(scene_.debris_count));
+  std::lock_guard<std::mutex> lock(mutex_);
+  dust_.get_stones().At(shown_time_, &poses_.bodies[debris_first_]);
+}
+
 void shift::gui::Simulation::ShowDemParticles(
   const DemView& view, const shift::core::dem::State& state) {
-  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count));
+  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count) +
+                       size_t(scene_.debris_count));
   poses_.particle_speeds.resize(size_t(scene_.dem_particle_count), 0.f);
   const size_t first_particle = view.first - bodies_.size();
   for(size_t g = 0; g < state.size(); g++) {
@@ -5058,6 +5656,7 @@ bool shift::gui::Simulation::AdoptShownState() {
     RestartParticles(false);
     ClearResults();
     context_->UpdateDHVA();
+    log_results_ = false;
   }
   return true;
 }
@@ -5283,8 +5882,59 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         throw shift::core::Exception(error_prefix + "its model: " + errors);
       }
     }
+    /* the logger that wrote the log, for Resume: an hdf5 logger with
+    checkpoints, the one of the log's name if there are several */
+    log_path_ = std::filesystem::absolute(filename).lexically_normal().string();
+    if(model.isMember("model_parameters") &&
+       model["model_parameters"]["loggers"].isArray()) {
+      const std::string name = std::filesystem::path(filename).filename();
+      for(const auto& entry : model["model_parameters"]["loggers"]) {
+        if(!entry.isObject() || entry.get("type", "").asString() != "hdf5" ||
+           !entry.get("checkpoint", false).asBool()) {
+          continue;
+        }
+        const std::string logfile =
+          std::filesystem::path(entry.get("logfile", "").asString())
+            .filename();
+        if(log_logger_.isNull() || logfile == name) {
+          log_logger_ = entry;
+        }
+      }
+      if(!log_logger_.isNull()) {
+        log_logger_["logfile"] = log_path_;
+        log_logger_["timestamp_logfile"] = false;
+      }
+    }
+    if(file.nameExists("/checkpoints")) {
+      try {
+        int index = -1;
+        shift::core::checkpoint::FindLatest(filename, std::nan(""),
+                                            resume_time_, index);
+      } catch(const shift::core::Exception& e) {
+        resume_time_ = std::nan("");
+        resume_problem_ = e.what();
+      }
+    }
     if(model.isMember("model_parameters")) {
       model["model_parameters"].removeMember("loggers");
+    }
+    /* the model file the log was written from, if it is still there: by
+    its path, or by its name beside the log (a log older than the path) */
+    {
+      std::error_code ignored;
+      std::filesystem::path source;
+      if(json_dataset.attrExists("path")) {
+        source = ReadStringAttribute(json_dataset, "path");
+      }
+      if(source.empty() || !std::filesystem::is_regular_file(source, ignored)) {
+        source =
+          std::filesystem::absolute(filename).parent_path() /
+          std::filesystem::path(ReadStringAttribute(json_dataset, "filename"))
+            .filename();
+      }
+      log_model_file_ = std::filesystem::is_regular_file(source, ignored)
+                          ? source.lexically_normal().string()
+                          : std::string();
     }
     std::filesystem::path model_file =
       model_directory /
@@ -5724,10 +6374,89 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         }
       }
     }
+    /* the conforming tires' outputs the recording holds, by its rows */
+    std::vector<std::array<std::vector<double>, 4>> tire_rows(
+      tire_views_.size());
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      const auto* tire = tire_views_[v].tire;
+      const char* names[4] = {"deflection", "slip_angle", "normal_force",
+                              "lateral_force"};
+      const std::string group =
+        "/force_modules/" + tire->FullyQualifiedName(tire->get_name());
+      const bool held =
+        file.nameExists("/force_modules") && file.nameExists(group);
+      for(int c = 0; held && c < 4; c++) {
+        const std::string path = group + "/" + names[c];
+        if(file.nameExists(path)) {
+          H5::DataSet dataset = file.openDataSet(path);
+          tire_rows[v][size_t(c)].resize(Rows(dataset));
+          dataset.read(tire_rows[v][size_t(c)].data(),
+                       H5::PredType::NATIVE_DOUBLE);
+          if(tire_rows[v][size_t(c)].size() < rows) {
+            tire_rows[v][size_t(c)].clear();
+          }
+        }
+      }
+    }
+    /* the ring tires' nodes the recording holds, by its rows */
+    std::vector<std::vector<float>> ring_rows(tire_views_.size());
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      const auto* tire = tire_views_[v].tire;
+      if(!tire_views_[v].ring) {
+        continue;
+      }
+      const std::string path = "/tire/" +
+                               tire->FullyQualifiedName(tire->get_name()) +
+                               "/displacement";
+      if(file.nameExists("/tire") &&
+         file.nameExists(path.substr(0, path.rfind('/'))) &&
+         file.nameExists(path)) {
+        H5::DataSet dataset = file.openDataSet(path);
+        const size_t values = size_t(3 * tire->get_ring()->get_node_count());
+        H5::DataSpace space = dataset.getSpace();
+        if(space.getSimpleExtentNpoints() == hssize_t(Rows(dataset) * values) &&
+           Rows(dataset) >= rows) {
+          ring_rows[v].resize(Rows(dataset) * values);
+          dataset.read(ring_rows[v].data(), H5::PredType::NATIVE_FLOAT);
+        }
+      }
+    }
     std::lock_guard<std::mutex> lock(mutex_);
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      tire_views_[v].recorded_nodes.clear();
+      if(!ring_rows[v].empty()) {
+        tire_views_[v].recorded_nodes.assign(
+          times_.size() * size_t(3 * tire_views_[v].tire->get_ring()->get_node_count()),
+          0.f);
+      }
+    }
+    /* by the knot points: those before the recording's have none */
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      for(int c = 0; c < 4; c++) {
+        auto& recorded = tire_views_[v].recorded[c];
+        recorded.clear();
+        if(!tire_rows[v][size_t(c)].empty()) {
+          recorded.assign(times_.size(), 0.0);
+        }
+      }
+    }
     for(size_t r = 0; r < rows; r++) {
       if(!times_.empty() && !(times[r] > times_.back())) {
         continue; // a repeated time: Observe keeps the first
+      }
+      for(size_t v = 0; v < tire_views_.size(); v++) {
+        for(int c = 0; c < 4; c++) {
+          if(!tire_rows[v][size_t(c)].empty()) {
+            tire_views_[v].recorded[c].push_back(tire_rows[v][size_t(c)][r]);
+          }
+        }
+        if(!ring_rows[v].empty()) {
+          const size_t values =
+            size_t(3 * tire_views_[v].tire->get_ring()->get_node_count());
+          const float* row = ring_rows[v].data() + r * values;
+          tire_views_[v].recorded_nodes.insert(
+            tire_views_[v].recorded_nodes.end(), row, row + values);
+        }
       }
       if(logged_particles) {
         const size_t first = particles_.size();
@@ -5878,7 +6607,114 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     std::lock_guard<std::mutex> lock(mutex_);
     shown_time_ = times_.front();
   }
+  log_results_ = true;
   ShowTime(shown_time_);
+}
+
+// --------------------------------------------------------------- resume
+
+bool shift::gui::Simulation::is_resumable() {
+  if(!context_ || !log_results_ || log_logger_.isNull() || is_computing()) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  return !std::isnan(resume_time_) && !times_.empty() &&
+         times_.back() < get_end_time();
+}
+
+double shift::gui::Simulation::get_resume_time() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return resume_time_;
+}
+
+std::string shift::gui::Simulation::ResumeRefusal() {
+  if(!resume_problem_.empty()) {
+    return resume_problem_;
+  }
+  if(log_path_.empty()) {
+    return "";
+  }
+  if(::access(log_path_.c_str(), W_OK) != 0) {
+    return "the log " + log_path_ + " is read-only";
+  }
+  /* HDF5 locks a file it writes for as long as it has it open */
+  const int fd = ::open(log_path_.c_str(), O_RDONLY);
+  if(fd < 0) {
+    return "the log " + log_path_ + " cannot be opened";
+  }
+  const bool locked = ::flock(fd, LOCK_EX | LOCK_NB) != 0;
+  if(!locked) {
+    ::flock(fd, LOCK_UN);
+  }
+  ::close(fd);
+  if(locked) {
+    return "another program has the log " + log_path_ +
+           " open (a shift-cli still writing it?)";
+  }
+  return "";
+}
+
+bool shift::gui::Simulation::Resume(std::string& error) {
+  if(!is_resumable()) {
+    error = "the results are not those of an unfinished log with a "
+            "checkpoint";
+    return false;
+  }
+  error = ResumeRefusal();
+  if(!error.empty()) {
+    return false;
+  }
+  JoinWorker();
+  EndResume();
+  /* the core path of shift-cli --restart: the restart set, then the log's
+  logger started, which continues the log in place from the checkpoint */
+  try {
+    context_->set_restart(log_path_, std::nan(""));
+    Json::Value json = log_logger_;
+    auto logger = shift::core::Factory<shift::core::logger::Base>::get()->Create(
+      json["type"].asString());
+    if(!logger) {
+      throw shift::core::Exception("no logger of type " +
+                                   json["type"].asString());
+    }
+    logger->ReadJSON(json);
+    context_->StartLogger(*logger);
+    resume_logger_ = std::move(logger);
+  } catch(const std::exception& e) {
+    context_->set_restart("", std::nan(""));
+    resume_logger_.reset();
+    error = e.what();
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  computing_ = true;
+  stop_requested_ = false;
+  error_.clear();
+  replay_until_ = times_.empty() ? -HUGE_VAL : times_.back();
+  replay_differed_ = false;
+  run_start_time_ = context_->get_restart_time();
+  wall_start_ = WallTime();
+  real_time_factor_ = 0.0;
+  worker_ = std::thread(&Simulation::Work, this);
+  return true;
+}
+
+void shift::gui::Simulation::EndResume() {
+  if(!resume_logger_) {
+    return;
+  }
+  context_->StopLogger(*resume_logger_);
+  resume_logger_.reset();
+  context_->set_restart("", std::nan(""));
+  double time = std::nan("");
+  try {
+    int index = -1;
+    shift::core::checkpoint::FindLatest(log_path_, std::nan(""), time, index);
+  } catch(const shift::core::Exception&) {
+    time = std::nan("");
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  resume_time_ = time;
 }
 
 } // namespace gui

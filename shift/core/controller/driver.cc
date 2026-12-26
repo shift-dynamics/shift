@@ -9,6 +9,7 @@
 #include "ksl/vec3.h"
 #include "shift/core/assembly.h"
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -497,4 +498,17 @@ void shift::core::controller::Driver::UpdateOutputs(double, const double*) {
 
 void shift::core::controller::Driver::Service(const double*, double*) {
   Compute();
+}
+
+void shift::core::controller::Driver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("controller::Driver", 1);
+  archive.Value("steering", steering_);
+  archive.Value("throttle", throttle_);
+  archive.Value("brake", brake_);
+  archive.Value("gear", gear_);
+  archive.Value("target_speed", target_speed_);
+  archive.Value("measured_speed", measured_speed_);
+  archive.Value("station", station_);
+  archive.Value("lateral_error", lateral_error_);
 }

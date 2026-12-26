@@ -51,6 +51,12 @@ namespace terrain {
 class Base;
 }
 
+namespace force_module {
+namespace tire {
+class Base;
+}
+} // namespace force_module
+
 namespace gpu {
 class Device;
 }
@@ -213,6 +219,11 @@ public:
     /*! \brief of a force module, its index in active_force_modules_ (that
      * of applied_forces_) */
     size_t force_module_index = 0;
+    /*! \brief of the first of a group of tires (tire::Base::Concurrent)
+     * that no component between them sets or feeds: the group's index in
+     * tire_groups_, all of whose tires are evaluated there, at once, before
+     * the chain services each in its place; -1 otherwise */
+    int tire_group = -1;
     /*! \brief the fully qualified name of the component */
     std::string get_name() const;
   };
@@ -769,6 +780,12 @@ public:
   double get_force_time() const {
     return force_time_;
   }
+  /*! \brief incremented by each SetForces: the evaluation of the forces
+   * under way, so that the modules that share a model (the trials of a
+   * deformable terrain, terrain::Scm::BeginTrials) can tell a new one */
+  long get_force_evaluation() const {
+    return force_evaluation_;
+  }
 
   /*! \brief while set, SetForces lets the modules that need it record what
    * their AddTangents uses (the points of contact), and records the body
@@ -915,6 +932,94 @@ public:
    * the deformation of the terrain (terrain::Base::AcceptStep) and the
    * models of force modules (force_module::Base::AcceptStep) */
   void AcceptStep(const std::vector<double>& y);
+
+  /*! \name Checkpoints and restarts
+  An HDF5 logger with checkpoint set (logger::HDF5) saves the whole state of
+  the simulation at the first accepted step at or past each multiple of
+  1 / checkpoint_rate: the integrator's, the solver's partition and every
+  component's history (Base::Checkpoint). A simulation restarted from one
+  continues as the uninterrupted simulation would have. */
+  /*! @{ */
+
+  /*! \brief restart from a checkpoint of the HDF5 log \p filename: the
+   * latest checkpoint at or before \p time, or the last one if time is not
+   * a number. Set before LoadJSON, so that the loggers continue the log
+   * (logger::HDF5); throws if the file has no such checkpoint. The model
+   * loads as usual, and Simulate integrates from the checkpoint to the end
+   * of the time span. */
+  void set_restart(const std::string& filename, double time);
+  /*! \brief the threads that evaluate the tires of a model at once (the
+   * Iowa, Fiala, PAC2002 and ring tires, on rigid terrains): 1 one at a
+   * time; n > 1 up to n; 0 (the default) up to OpenMP's, where the tires'
+   * last evaluation took long enough for threads to save time. Each tire
+   * writes only its own state, and their loads are summed in the order of
+   * the signal chain, so that the results are the same, bit for bit, for
+   * any count. A setting of the run, for every Context of the program */
+  static void set_tire_threads(int threads) {
+    tire_threads_ = threads;
+  }
+  static int get_tire_threads() {
+    return tire_threads_;
+  }
+  /*! \brief the count of tires in each group the signal chain evaluates at
+   * once (see set_tire_threads) */
+  std::vector<size_t> GetTireGroupSizes() const {
+    std::vector<size_t> sizes;
+    for(const auto& group : tire_groups_) {
+      sizes.push_back(group.size());
+    }
+    return sizes;
+  }
+  bool is_restarting() const {
+    return !restart_filename_.empty();
+  }
+  const std::string& get_restart_filename() const {
+    return restart_filename_;
+  }
+  /*! \brief the time of the checkpoint the simulation restarts from, that
+   * of an accepted step */
+  double get_restart_time() const {
+    return restart_time_;
+  }
+  /*! \brief the path of the group of that checkpoint in the file,
+   * /checkpoints/\<index\> */
+  const std::string& get_restart_group() const {
+    return restart_group_;
+  }
+
+  /*! \brief called by the integrator after each accepted step at time t,
+   * where its own state is complete: each logger that takes checkpoints
+   * decides whether to take one (logger::Base::Checkpoint) */
+  void CheckpointStep(double t);
+
+  /*! \brief save (or load) the whole state of the simulation into the
+   * archive: the context's own, then that of the Jacobian, the integrators,
+   * the solvers and every active joint, body, force module, controller,
+   * sensor and terrain, each in a group of its own (Base::Checkpoint) */
+  void CheckpointAll(checkpoint::Archive& archive);
+
+  /*! \brief load the state of the restart checkpoint (set_restart); the
+   * integrator calls it once it and the solver are initialized, in place of
+   * starting from the initial state */
+  void Restore();
+
+  /*! \brief the contact pairs and the broad phase, the coordinates and the
+   * history of the context */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
+
+  /*! \brief start a logger the model file does not give, after LoadJSON, as
+   * LoadJSON starts those it gives: it is connected to the outputs it
+   * records and initialized, and records from the next Simulate on. With a
+   * restart set (set_restart), an HDF5 logger continues the log of the
+   * restart, as one of the model file would. For a viewer that loads the
+   * model of a log without its loggers and continues the log later
+   * (gui::Simulation). The caller keeps the logger, and stops it
+   * (StopLogger) before it is destroyed; throws, leaving it stopped, if it
+   * cannot start. */
+  void StartLogger(logger::Base& logger);
+  /*! \brief stop a logger started by StartLogger: it records no more */
+  void StopLogger(logger::Base& logger);
+  /*! @} */
 
   /*! \brief pairs of collision geometry found in contact by the most recent
    * call to DetectContacts; a contact force module records its data (see
@@ -1403,6 +1508,11 @@ private:
     bool was_in_contact = false; //!< before the most recent test
   };
   std::vector<ContactCandidate> contact_candidates_ = {};
+  /*! \brief the restart (set_restart): the file, the time and the group of
+   * the checkpoint */
+  std::string restart_filename_;
+  double restart_time_ = 0.0;
+  std::string restart_group_;
   bool contact_candidates_valid_ = false;
   /*! bounded geometry (planes excluded) in the order of the sweep along
    * sweep_axis_ */
@@ -1433,11 +1543,21 @@ private:
   std::vector<light::Base*> active_lights_ = {};
   std::vector<sensor::Base*> active_sensors_ = {};
   std::vector<SignalNode> signal_chain_ = {}; /*!< SortSignalChain */
+  /*! the tires of each group of the signal chain (SignalNode::tire_group) */
+  std::vector<std::vector<force_module::tire::Base*>> tire_groups_ = {};
+  /*! the last evaluation of each group of tires, in seconds of one thread,
+   * see EvaluateTireGroup */
+  std::vector<double> tire_group_seconds_ = {};
+  static int tire_threads_;
   /*! the active sensors, controllers and force modules the chain was sorted
    * from; the chain is sorted again when they change */
   std::vector<const void*> signal_chain_sources_ = {};
   /*! \brief sort the signal chain if the active components changed */
   void EnsureSignalChain();
+  /*! \brief evaluate the tires of tire_groups_[group] (tire::Base::Evaluate),
+   * on threads as set_tire_threads allows; the signal chain then applies
+   * each tire's load in its place */
+  void EvaluateTireGroup(int group, const double* y, double* dy);
   std::vector<terrain::Base*> active_terrain_ = {};
   std::shared_ptr<gpu::Device> gpu_device_;
 
@@ -1480,6 +1600,7 @@ private:
   double mobility_ = 0.0;
   double rms_constraint_error_ = 0;
   double force_time_ = 0; /*!< t of the last SetForces */
+  long force_evaluation_ = 0; /*!< SetForces calls */
   bool collecting_tangents_ = false; /*!< see set_collecting_tangents */
 
   /*! the body loads (load indices) and joint forces (generalized

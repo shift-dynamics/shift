@@ -2,11 +2,17 @@
 #define SHIFT_SPH_SPH_H_
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
+#include "shift/core/checkpoint.h"
+
 namespace shift {
 namespace core {
+namespace checkpoint {
+class Archive;
+}
 namespace sph {
 
 /*!
@@ -63,11 +69,21 @@ force and moment about the origin of the positions, sum to each body's
 
 Each substep: sort the particles and markers by the cell of a hashed grid
 (cells 2 h wide), then by id, so that every sum runs in the same order on
-every run; the markers' stresses; the density and stress rates and the
-return to the cone; the acceleration; then the velocity and position
-(symplectic Euler). The substep is cfl h / c, with c the speed of
-compression waves of the stiffest material, \f$\sqrt{(K + 4 G / 3) / \rho}\f$,
-or sound_speed if given.
+every run; the density and stress rates and the return to the cone; the
+markers' stresses, from the particles' new stresses (so that a marker pushes
+on a particle as hard leaving as coming in); the acceleration; then the
+velocity and position (symplectic Euler). The substep is cfl h / c, with c
+the speed of compression waves of the stiffest material,
+\f$\sqrt{(K + 4 G / 3) / \rho}\f$, or sound_speed if given, and no longer
+than the stable step of the particles of the last substep (get_stable_step,
+Monaghan 1994): cfl times the smaller of
+\f$h / (c_i + |\underline{v}_i|)\f$, with \f$c_i = c (\rho_i / \rho_0)^3\f$
+a liquid's speed of sound at its density (\f$c_i^2 = dp / d\rho\f$ of Tait's
+equation), and \f$\sqrt{h / |\underline{a}_i|}\f$, over the particles.
+Water squeezed between a body and a wall, or a body and the ground, is
+compressed and accelerated far past the rest of the liquid; at the fixed
+substep its pressure would grow faster than one substep resolves and throw
+it off at hundreds of m/s, while shorter substeps let it flow out of the gap.
 
 Positions are float32, relative to an origin chosen by the caller near the
 particles; the GPU (GpuSolver) and the CPU (CpuSolver, a reference for
@@ -199,6 +215,19 @@ top down, z down
 struct WallBox {
   float x0 = 0.0f, x1 = 0.0f, y0 = 0.0f, y1 = 0.0f;
   float top = 0.0f;
+};
+
+/*! \brief the way of a fixed marker travelling to its place (Travel): its
+ * id, where it started and its target (m), the time it started and the
+ * duration of the way (s); a duration of 0 for a marker placed at once,
+ * which travels no more. Both solvers keep their travelling markers as
+ * these in a checkpoint (Solver::Checkpoint) */
+struct MarkerWay {
+  uint32_t id = 0;
+  std::array<float, 3> start = {0.0f, 0.0f, 0.0f};
+  std::array<float, 3> target = {0.0f, 0.0f, 0.0f};
+  float t0 = 0.0f;
+  float duration = 0.0f;
 };
 
 /*! \brief keep a particle that was inside a box at start from crossing its
@@ -378,10 +407,25 @@ uint32_t HashTableSize(size_t count);
 std::vector<std::array<float, 8>> MaterialTable(
   const Settings& settings, const std::vector<Material>& materials);
 
+/*! \brief max((c_i + |v|) / h, sqrt(|a| / h)) (1/s) of a particle of
+ * material (a row of MaterialTable) at density with velocity v and
+ * acceleration a, as both solvers compute it (Solver::get_stable_step): a
+ * liquid's speed of sound at its density is \f$c_i = c (\rho /
+ * \rho_0)^3\f$, a soil's is c */
+float StableRate(const std::array<float, 8>& material, float density,
+                 const float v[3], const float a[3], float h);
+
 /*! \brief the cell of the grid a point is in, and its hash, as both solvers
  * compute them */
 std::array<int32_t, 3> Cell(const std::array<float, 4>& x, float cell);
 uint32_t CellHash(const std::array<int32_t, 3>& c, uint32_t mask);
+
+/*! \brief every array of the particles and markers of state, and the
+ * bodies' markers, as datasets of archive (see checkpoint::Archive): saving
+ * writes state, loading replaces it. A solver is made again from the state
+ * loaded, with the table count of its Checkpoint, to continue a run from a
+ * checkpoint (see Solver::Checkpoint) */
+void CheckpointState(shift::core::checkpoint::Archive& archive, State& state);
 
 /*!
 @brief the solver's interface: CpuSolver and GpuSolver
@@ -391,15 +435,31 @@ public:
   virtual ~Solver() {}
   /*! \brief advance by one substep of dt */
   virtual void Step(float dt) = 0;
-  /*! \brief advance by n substeps of dt */
+  /*! \brief advance by n substeps of dt; the stable rate is then the
+   * largest over them (get_stable_step) */
   virtual void Steps(float dt, long n) {
+    float most = 0.0f;
     for(long k = 0; k < n; k++) {
       Step(dt);
+      if(std::isnan(stable_rate_) ||
+         (!std::isnan(most) && stable_rate_ > most)) {
+        most = stable_rate_;
+      }
+    }
+    if(n > 0) {
+      stable_rate_ = most;
     }
   }
   /*! \brief advance by duration in equal substeps no longer than
-   * StableStep; returns the number of substeps */
+   * StableStep or get_stable_step; returns the number of substeps */
   long Advance(double duration);
+  /*! \brief the longest substep (s) that keeps the particles of the last
+   * substeps (the last call of Steps) stable: cfl times the smaller of h /
+   * (c_i + |v_i|) and sqrt(h / |a_i|) over them, with c_i a liquid's sound
+   * speed at its density (see the notes of the class); infinity before the
+   * first substep. Throws if a particle's acceleration or density is not
+   * finite */
+  double get_stable_step() const;
   /*! \brief the particles and markers now */
   virtual void GetState(State& state) = 0;
   /*! \brief the positions, ids and kinds of the particles and markers now;
@@ -481,11 +541,40 @@ public:
   const Settings& get_settings() const {
     return settings_;
   }
+  /*! \brief the number of particles and markers the hash table of the grid
+   * is sized for (HashTableSize): those the solver was first made with */
+  size_t get_table_count() const {
+    return table_count_;
+  }
+
+  /*!
+  \brief the state of the solver besides its particles and markers: the
+  time, the bodies' paths, the height grids and their levels at both ends
+  of the interval (MoveHeights), the walls, and the table count, which
+  loading checks
+
+  The particles and markers are saved with CheckpointState (of GetState).
+  To continue from a checkpoint, the owner of the solver loads them and
+  makes the solver again from them, with the table count saved here (the
+  constructors' table_count), so that the grid hashes the cells as before
+  and every sum runs in the same order however many particles were removed
+  since; then it calls Checkpoint. The order of the particles is kept, and
+  each substep starts from the particles and markers alone (the sort, the
+  markers' stresses and the rates are made again), so the run continues as
+  it would have, bit for bit. terrain::Sph::Checkpoint does so; another
+  owner of a solver follows it, and a solver with state that one substep
+  carries to the next (other than the particles' arrays) saves it in its
+  own Checkpoint, after this one's.
+  */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive);
 
 protected:
+  /*! \brief table_count: of the particles and markers the grid is sized
+   * for, see get_table_count */
   Solver(const Settings& settings, const std::vector<Material>& materials,
-         size_t bodies)
-    : settings_(settings), materials_(materials), bodies_(bodies) {}
+         size_t bodies, size_t table_count)
+    : settings_(settings), materials_(materials), bodies_(bodies),
+      table_count_(table_count) {}
 
   /*! \brief the poses of the bodies at time, on their paths */
   void PosesAt(double time, std::vector<BodyPose>& poses) const;
@@ -517,10 +606,66 @@ protected:
   /*! the nodes whose levels differ at the two ends of the interval */
   std::vector<uint32_t> height_moving_;
   double height_t0_ = 0.0, height_t1_ = 0.0;
+  size_t table_count_ = 0;
+  /*! the largest over the particles and the substeps of the last call of
+   * Steps (or the last Step) of max((c_i + |v_i|) / h, sqrt(|a_i| / h))
+   * (1/s), 0 before the first (get_stable_step) */
+  float stable_rate_ = 0.0f;
 };
 
 } // namespace sph
 } // namespace core
 } // namespace shift
+
+/* the ends of the bodies' paths (Solver::SetBodyPaths) are poses with no
+accelerations, which only the poses Interpolate makes on a path have: a and
+alpha are not part of a checkpoint */
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::BodyPose> {
+  using T = shift::core::sph::BodyPose;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("R", &T::R);
+    f.Add("t", &T::t);
+    f.Add("v", &T::v);
+    f.Add("w", &T::w);
+  }
+};
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::HeightGrid> {
+  using T = shift::core::sph::HeightGrid;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("x0", &T::x0);
+    f.Add("y0", &T::y0);
+    f.Add("spacing", &T::spacing);
+    f.Add("nx", &T::nx);
+    f.Add("ny", &T::ny);
+    f.Add("offset", &T::offset);
+  }
+};
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::WallBox> {
+  using T = shift::core::sph::WallBox;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("x0", &T::x0);
+    f.Add("x1", &T::x1);
+    f.Add("y0", &T::y0);
+    f.Add("y1", &T::y1);
+    f.Add("top", &T::top);
+  }
+};
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::MarkerWay> {
+  using T = shift::core::sph::MarkerWay;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("id", &T::id);
+    f.Add("start", &T::start);
+    f.Add("target", &T::target);
+    f.Add("t0", &T::t0);
+    f.Add("duration", &T::duration);
+  }
+};
 
 #endif

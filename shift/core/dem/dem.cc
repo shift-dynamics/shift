@@ -10,6 +10,7 @@
 #include <random>
 #include <sstream>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/collision_geometry/fitting.h"
 #include "shift/core/exception.h"
 #include "shift/core/geometry/mass_properties.h"
@@ -1018,6 +1019,74 @@ void shift::core::dem::Solver::SetBodyPaths(
   path_end_ = end;
   path_t0_ = t0;
   path_t1_ = t1;
+}
+
+void shift::core::dem::Solver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("dem::Solver", 1);
+  archive.Value("time", time_);
+  archive.Values("path_start", path_start_);
+  archive.Values("path_end", path_end_);
+  archive.Value("path_t0", path_t0_);
+  archive.Value("path_t1", path_t1_);
+  if(archive.is_loading() &&
+     ((!path_end_.empty() && path_end_.size() != bodies_.size()) ||
+      path_start_.size() != path_end_.size())) {
+    throw shift::core::Exception("DEM: the checkpoint " + archive.get_path() +
+                                 " has paths of another number of bodies");
+  }
+}
+
+/* the lists of CheckpointLists, of slots of T */
+template <typename T>
+static void CheckpointListsOf(shift::core::checkpoint::Archive& archive,
+                              const std::string& name,
+                              const std::vector<uint32_t>& start,
+                              const std::vector<uint32_t>& count,
+                              std::vector<T>& slots) {
+  std::vector<T> packed;
+  if(archive.is_saving()) {
+    for(size_t s = 0; s < count.size(); s++) {
+      packed.insert(packed.end(), slots.begin() + start[s],
+                    slots.begin() + start[s] + count[s]);
+    }
+  }
+  archive.Values(name, packed);
+  if(archive.is_saving()) {
+    return;
+  }
+  size_t total = 0;
+  bool fits = start.size() == count.size();
+  for(size_t s = 0; fits && s < count.size(); s++) {
+    fits = size_t(start[s]) + count[s] <= slots.size();
+    total += count[s];
+  }
+  if(!fits || total != packed.size()) {
+    throw shift::core::Exception("DEM: the lists " + name +
+                                 " of the checkpoint " + archive.get_path() +
+                                 " do not fit the solver");
+  }
+  std::fill(slots.begin(), slots.end(), T{});
+  size_t k = 0;
+  for(size_t s = 0; s < count.size(); s++) {
+    std::copy(packed.begin() + k, packed.begin() + k + count[s],
+              slots.begin() + start[s]);
+    k += count[s];
+  }
+}
+
+void shift::core::dem::Solver::CheckpointLists(
+  shift::core::checkpoint::Archive& archive, const std::string& name,
+  const std::vector<uint32_t>& start, const std::vector<uint32_t>& count,
+  std::vector<uint32_t>& slots) {
+  CheckpointListsOf(archive, name, start, count, slots);
+}
+
+void shift::core::dem::Solver::CheckpointLists(
+  shift::core::checkpoint::Archive& archive, const std::string& name,
+  const std::vector<uint32_t>& start, const std::vector<uint32_t>& count,
+  std::vector<std::array<float, 4>>& slots) {
+  CheckpointListsOf(archive, name, start, count, slots);
 }
 
 void shift::core::dem::Solver::AnchoredPosesAt(

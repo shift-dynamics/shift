@@ -347,7 +347,10 @@ Select a flexible body in the viewer to open its panel:
   attachment on one line, with its stations);
 - *Draw the stresses*: the stress on the surface drawn, the CAD solid's
   or the mesh's (the quantity, color map and range of *Edit > Settings >
-  Flexible Bodies*);
+  Flexible Bodies*). A bicubic layered ANCF shell, such as the carcass of an
+  ANCF tire, is colored on each face by the stress in the outermost layer
+  there, without the damping's stress and without the option of the greatest
+  stress over the run; the other ANCF bodies have no stress display;
 - *Modes...*: the mode window;
 - *Element size*, *Minimum size* and *Apply*: see `Regenerating the
   mesh`_.

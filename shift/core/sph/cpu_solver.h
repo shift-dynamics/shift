@@ -17,8 +17,10 @@ small problems (see sph.h); the same passes, sums in the same order, float32
 */
 class CpuSolver : public Solver {
 public:
+  /*! \brief table_count: the particles and markers the grid is sized for,
+   * 0 for those of state (see Solver::get_table_count) */
   CpuSolver(const Settings& settings, const std::vector<Material>& materials,
-            const State& state);
+            const State& state, size_t table_count = 0);
 
   void Step(float dt) override;
   void GetState(State& state) override;
@@ -33,6 +35,8 @@ public:
   }
   void ClearImpulses() override;
   void GetImpulses(std::vector<std::array<double, 6>>& impulses) override;
+  /*! \brief Solver's, and the fixed markers on their way (MarkerWay) */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 private:
   /* the neighbors' cells of a point: their hashes, each once, in the order

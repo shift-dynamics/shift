@@ -1,4 +1,5 @@
 #include "shift/core/gpu/device.h"
+#include "shift/core/context.h"
 #include "shift/gui/dlss.h"
 #include "shift/gui/hardware_ray_tracing.h"
 #include "shift/gui/simulation.h"
@@ -10,6 +11,7 @@
 #include <QPalette>
 #include <QStyleFactory>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -223,12 +225,13 @@ int main(int argc, char* argv[]) {
     {"view",
      "with --image or --video: camera azimuth about +z from +x towards +y, "
      "and "
-     "elevation above the x-y plane, in degrees",
+     "elevation above the x-y plane, in degrees; in place of the start of "
+     "the model's follow_camera",
      "AZIMUTH,ELEVATION"},
     {"frame",
      "with --image or --video: frame this sphere of the scene, not all of "
      "it, in the "
-     "inertial frame",
+     "inertial frame; in place of the start of the model's follow_camera",
      "X,Y,Z,RADIUS"},
     {"samples",
      "with --image: ray trace, averaging this many frames; with --video: "
@@ -294,7 +297,8 @@ int main(int argc, char* argv[]) {
      "X0,X1,Y0,Y1[,TRAIL]"},
     {"follow",
      "with --image or --video: set the view at the start, and follow this "
-     "body to --time",
+     "body to --time; in place of the body and mode of the model's "
+     "model_parameters follow_camera",
      "body"},
     {"exposure",
      "brightness of the image in stops (default 0): each stop doubles the "
@@ -380,6 +384,11 @@ int main(int argc, char* argv[]) {
      "first whose name contains this, e.g. llvmpipe (default: a discrete "
      "GPU, else an integrated one, else any)",
      "name"},
+    {"tire-threads",
+     "the threads that evaluate the tires (Iowa, Fiala, PAC2002, ring) at "
+     "once, on rigid terrains: 1 one at a time, 0 as many as save time "
+     "(default 0); the results are the same for any count",
+     "count"},
   });
   parser.process(app);
   shift::gui::HardwareRayTracing::set_enabled(
@@ -390,6 +399,10 @@ int main(int argc, char* argv[]) {
   shift::core::gpu::Device::set_validation(parser.isSet("vulkan-validation"));
   shift::core::gpu::Device::set_default_name(
     parser.value("gpu-device").toStdString());
+  if(parser.isSet("tire-threads")) {
+    shift::core::Context::set_tire_threads(
+      std::max(0, parser.value("tire-threads").toInt()));
+  }
   if(parser.isSet("liquid-leaks")) {
     const QStringList parts = parser.value("liquid-leaks").split(',');
     bool ok = parts.size() == 4 || parts.size() == 5;

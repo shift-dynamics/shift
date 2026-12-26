@@ -1,3 +1,4 @@
+#include "shift/core/checkpoint.h"
 #include <assert.h>
 
 #include <algorithm>
@@ -51,6 +52,43 @@ static bool VerificationClose(const int count, const double* computed,
   return true;
 }
 #endif
+
+void shift::core::solver::RNCA::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("solver::RNCA", 1);
+  if(archive.is_loading()) {
+    /* the operations of the partition (see SetupEquations) */
+    SetupRHS();
+    SetupMassMatrixAndRecordFills();
+    Memoize();
+  }
+  archive.Values("la", la_);
+  archive.Value("infinity_norm_failure", infinity_norm_failure_);
+  archive.Value("memoize_count", memoize_count_);
+  archive.Value("iteration_memoize_count", iteration_memoize_count_);
+  archive.Value("has_iteration_matrix", has_iteration_matrix_);
+  archive.Value("has_iteration_pattern", has_iteration_pattern_);
+  archive.Value("iteration_pattern_memoize_count",
+                iteration_pattern_memoize_count_);
+  archive.Values("iteration_row", iteration_row_);
+  archive.Values("iteration_column", iteration_column_);
+  archive.Values("iteration_value", iteration_value_);
+  archive.Set("iteration_pattern_entries", iteration_pattern_entries_);
+  archive.Map("iteration_slot", iteration_slot_);
+  archive.Values("iteration_neighbor_start", iteration_neighbor_start_);
+  archive.Values("iteration_neighbor", iteration_neighbor_);
+  archive.Values("iteration_lower_slot", iteration_lower_slot_);
+  archive.Values("iteration_upper_slot", iteration_upper_slot_);
+  archive.Values("iteration_mass_slot", iteration_mass_slot_);
+  archive.Values("iteration_mass_transpose_slot",
+                 iteration_mass_transpose_slot_);
+  archive.Values("iteration_operation", iteration_operation_);
+  archive.Values("iteration_operation_start", iteration_operation_start_);
+  archive.Values("iteration_operation_end", iteration_operation_end_);
+  archive.Values("iteration_factors", iteration_factors_);
+  archive.Value("iteration_slot_count", iteration_slot_count_);
+  archive.Value("iteration_b_count", iteration_b_count_);
+}
 
 bool shift::core::solver::RNCA::registered_ =
   shift::core::Factory<shift::core::solver::Base>::get()->RegisterModule(

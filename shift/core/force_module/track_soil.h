@@ -136,6 +136,10 @@ public:
   std::vector<std::string> OutputNames() const;
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the outputs of the last evaluation: the sinkage of each shoe and
+   * the totals */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   const SoilProperties& get_soil() const {
     return soil_properties_;
   }

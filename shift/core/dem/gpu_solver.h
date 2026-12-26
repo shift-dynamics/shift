@@ -70,6 +70,16 @@ public:
   Statistics GetStatistics() override;
   void ClearImpulses() override;
   void GetImpulses(std::vector<std::array<double, 6>>& impulses) override;
+  /*! \brief Solver's, then, read from the device when saving and written to
+   * it when loading: the particles, where the spheres and triangles were at
+   * the last search, the room of the neighbor lists and the lists of
+   * neighbors and triangles with the histories of their contacts and of
+   * the walls', the flags, the particles' gravity and its steps, the state
+   * of the non-smooth method; and the bodies' impulses last read and the
+   * statistics. A solver loaded makes the room the lists had, so that the
+   * lists, the contacts of the non-smooth method and their order are as
+   * they were */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 private:
   /* a step, reading the bodies' poses of substep of the submission */

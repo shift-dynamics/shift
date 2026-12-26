@@ -22,8 +22,11 @@ sort, by cell and then id, so a run gives the same results each time.
 */
 class GpuSolver : public Solver {
 public:
+  /*! \brief table_count: the particles and markers the grid is sized for,
+   * 0 for those of state (see Solver::get_table_count) */
   GpuSolver(gpu::Device& device, const Settings& settings,
-            const std::vector<Material>& materials, const State& state);
+            const std::vector<Material>& materials, const State& state,
+            size_t table_count = 0);
   ~GpuSolver() override;
 
   void Step(float dt) override;
@@ -53,6 +56,10 @@ public:
   }
   void ClearImpulses() override;
   void GetImpulses(std::vector<std::array<double, 6>>& impulses) override;
+  /*! \brief Solver's, and the fixed markers on their way (MarkerWay), read
+   * from the table of the fixed markers on the device and written back to
+   * it, the stamp of the last move and the end of the last way */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 protected:
   void UploadHeights(const std::vector<uint32_t>& nodes) override;
@@ -90,8 +97,16 @@ private:
   batch, the impulses of the markers and their sums per body */
   uint32_t first_body_marker_ = 0;
   uint32_t body_markers_ = 0;
+  /*! the bodies' markers in them and their offsets, as the state the
+   * solver was made from gave them, for GetState */
+  std::vector<std::array<float, 4>> body_local_host_;
+  std::vector<uint32_t> body_offsets_host_;
   bool placed_ = false; //!< whether the poses of the batch are uploaded
   std::unique_ptr<gpu::Buffer> body_local_, poses_, impulse_, sums_;
+  /*! the stable rate, the largest over the substeps of a call of Steps,
+   * the bits of a float, that sph_momentum.comp finds
+   * (Solver::get_stable_step) */
+  std::unique_ptr<gpu::Buffer> stable_;
   std::unique_ptr<gpu::SegmentSum> segment_sum_;
   std::unique_ptr<gpu::Commands> commands_;
   /* the moves of the fixed markers (MoveMarkers): the table of the ids

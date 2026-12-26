@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/exception.h"
 
 namespace shift {
@@ -133,6 +134,91 @@ void shift::core::sph::Solver::SetBodyPaths(const std::vector<BodyPose>& start,
   path_end_ = end;
   path_t0_ = t0;
   path_t1_ = t1;
+}
+
+void CheckpointState(shift::core::checkpoint::Archive& archive, State& state) {
+  archive.Values("position", state.position);
+  archive.Values("velocity", state.velocity);
+  archive.Values("density", state.density);
+  archive.Values("stress", state.stress);
+  archive.Values("id", state.id);
+  archive.Values("kind", state.kind);
+  archive.Values("body_local", state.body_local);
+  archive.Value("first_body_marker", state.first_body_marker);
+  archive.Values("body_offsets", state.body_offsets);
+  const size_t n = state.position.size();
+  if(archive.is_loading() &&
+     (state.velocity.size() != n || state.density.size() != n ||
+      state.stress.size() != n || state.id.size() != n ||
+      state.kind.size() != n)) {
+    throw shift::core::Exception("SPH: the particles of the checkpoint " +
+                                 archive.get_path() +
+                                 " have arrays of different lengths");
+  }
+}
+
+void shift::core::sph::Solver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  const int version = archive.Version("sph::Solver", 3);
+  uint64_t table_count = table_count_;
+  archive.Value("table_count", table_count);
+  if(archive.is_loading() && table_count != table_count_) {
+    throw shift::core::Exception(
+      "SPH: the solver was made for " + std::to_string(table_count_) +
+      " particles and markers, the checkpoint " + archive.get_path() +
+      " for " + std::to_string(table_count));
+  }
+  archive.Value("time", time_);
+  archive.Values("path_start", path_start_);
+  archive.Values("path_end", path_end_);
+  archive.Value("path_t0", path_t0_);
+  archive.Value("path_t1", path_t1_);
+  if(archive.is_loading() &&
+     ((!path_start_.empty() && path_start_.size() != bodies_) ||
+      path_end_.size() != path_start_.size())) {
+    throw shift::core::Exception("SPH: the checkpoint " + archive.get_path() +
+                                 " has paths of another number of bodies");
+  }
+  /* the height grids and the walls; version 1 had none */
+  if(version < 2) {
+    return;
+  }
+  std::vector<HeightGrid> grids = height_grids_;
+  std::vector<float> levels = height_levels_;
+  std::vector<WallBox> walls = walls_;
+  std::vector<uint32_t> moving = height_moving_;
+  double t0 = height_t0_, t1 = height_t1_;
+  archive.Values("height_grids", grids);
+  archive.Values("height_levels", levels);
+  archive.Values("walls", walls);
+  archive.Values("height_moving", moving);
+  archive.Value("height_t0", t0);
+  archive.Value("height_t1", t1);
+  if(archive.is_loading()) {
+    if(!grids.empty()) {
+      SetHeightGrids(grids, levels);
+    }
+    SetWalls(walls);
+    const size_t nodes = height_levels_.size() / 2;
+    for(uint32_t n : moving) {
+      if(n >= nodes) {
+        throw shift::core::Exception("SPH: the checkpoint " +
+                                     archive.get_path() +
+                                     " moves a node of no height grid");
+      }
+    }
+    height_moving_ = moving;
+    height_t0_ = t0;
+    height_t1_ = t1;
+  }
+  /* the stable rate of the last substep, which sets the next substeps;
+  version 2 had none, and its restart takes its first substeps as long as
+  the settings allow */
+  if(version < 3) {
+    stable_rate_ = 0.0f;
+    return;
+  }
+  archive.Value("stable_rate", stable_rate_);
 }
 
 void shift::core::sph::Solver::PosesAt(double time,
@@ -510,6 +596,20 @@ float StableStep(const Settings& settings,
   return settings.cfl * settings.smoothing_ratio * settings.spacing / c;
 }
 
+float StableRate(const std::array<float, 8>& material, float density,
+                 const float v[3], const float a[3], float h) {
+  float c = material[3];
+  if(material[7] > 0.0f) {
+    const float ratio = density / material[0];
+    c *= ratio * ratio * ratio;
+  }
+  const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  const float acceleration = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+  /* one that is not a number stays one */
+  const float acoustic = (c + speed) / h, force = std::sqrt(acceleration / h);
+  return acoustic < force || std::isnan(force) ? force : acoustic;
+}
+
 uint32_t HashTableSize(size_t count) {
   uint32_t size = 1024;
   while(size < 2 * count && size < (1u << 30)) {
@@ -518,11 +618,23 @@ uint32_t HashTableSize(size_t count) {
   return size;
 }
 
+double shift::core::sph::Solver::get_stable_step() const {
+  if(!std::isfinite(stable_rate_)) {
+    throw shift::core::Exception(
+      "SPH: a particle's acceleration or density is not finite");
+  }
+  if(!(stable_rate_ > 0.0f)) {
+    return std::numeric_limits<double>::infinity();
+  }
+  return double(settings_.cfl) / double(stable_rate_);
+}
+
 long shift::core::sph::Solver::Advance(double duration) {
   if(!(duration > 0.0)) {
     return 0;
   }
-  const double most = StableStep(settings_, materials_);
+  const double most =
+    std::min(double(StableStep(settings_, materials_)), get_stable_step());
   const long steps = static_cast<long>(std::ceil(duration / most - 1e-9));
   const float dt = static_cast<float>(duration / double(steps));
   Steps(dt, steps);
@@ -659,13 +771,27 @@ static float Cubic(const float c[4], float s) {
   return c[0] + s * (c[1] + s * (c[2] + s * c[3]));
 }
 
+/* how far under the surface a point at z_a or z_b may be and be taken as on
+it: 8 roundings of a float of the larger |z|, at least 1 m */
+static float SurfaceTolerance(float z_a, float z_b) {
+  return 8.0f * std::numeric_limits<float>::epsilon() *
+         std::max(1.0f, std::max(std::fabs(z_a), std::fabs(z_b)));
+}
+
 /* the first fraction tau of the way from p0 to p1, while the blend goes
 from alpha0 to alpha1, at which the point meets the surface of a grid: the
 gap g(tau) = z_surface - z (z down, the liquid where g >= 0) turns negative;
 -1 if it does not. In each cell the way crosses, g is a cubic in tau
 (bilinear along a line, blended linearly in time): fitted through four of
 its values, cut where it turns, and bisected in the first part whose ends
-change sign. The fraction returned is on the liquid's side of the root */
+change sign. The fraction returned is on the liquid's side of the root.
+A start under the surface, by the rounding of floats or under a surface
+that rose, is no crossing: the point meets the surface only where the gap
+turns from non-negative to below minus SurfaceTolerance, and Sweep's last
+test lifts a point still under it at the end.
+Taking such a start as a crossing, or the rounding of the gap along a short
+part, would hold a point that leaves the surface in place, substep after
+substep, whatever its velocity */
 static float FirstCrossing(const shift::core::sph::HeightGrid& grid,
                            const float* levels, const float p0[3],
                            const float p1[3], float alpha0, float alpha1) {
@@ -690,6 +816,7 @@ static float FirstCrossing(const shift::core::sph::HeightGrid& grid,
   }
   cuts[n++] = 1.0f;
   std::sort(cuts, cuts + n);
+  const float tolerance = SurfaceTolerance(p0[2], p1[2]);
   for(int piece = 0; piece + 1 < n; piece++) {
     const float ta = cuts[piece], tb = cuts[piece + 1];
     if(!(tb > ta)) {
@@ -707,10 +834,7 @@ static float FirstCrossing(const shift::core::sph::HeightGrid& grid,
       const float z = p0[2] + tau * (p1[2] - p0[2]);
       g[k] = CellLevel(grid, levels, i, j, u0 + tau * du, v0 + tau * dv,
                        alpha) -
-             z;
-    }
-    if(g[0] < 0.0f) {
-      return ta;
+             z + tolerance;
     }
     /* the cubic in s = (tau - ta) / (tb - ta), from its forward
     differences at s = 0, 1/3, 2/3, 1 */
@@ -819,10 +943,11 @@ bool shift::core::sph::Sweep(const HeightGrid& grid, const float* levels,
     a0 = alpha;
   }
   /* on or above the surface at the substep's end, carried by it where it
-  rose past */
+  rose past; one within the tolerance of it is on it, and moves no faster
+  into it than it */
   if(HeightAt(grid, levels, p1[0], p1[1], alpha1, z, z_x, z_y, z_a) &&
-     p1[2] > z) {
-    p1[2] = z;
+     p1[2] > z - SurfaceTolerance(p1[2], z)) {
+    p1[2] = std::min(p1[2], z);
     StopIntoSurface(z_x, z_y, z_a * rate, v);
     met = true;
   }

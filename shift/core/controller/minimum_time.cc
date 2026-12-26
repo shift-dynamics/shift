@@ -26,6 +26,21 @@ double shift::core::controller::MinimumTime::TorqueLimit(double omega) const {
   return (1.0 - w) * limits_[i] + w * limits_[i + 1];
 }
 
+double shift::core::controller::MinimumTime::GripAt(int sample,
+                                                   double e) const {
+  if(grips_.empty()) {
+    return 1.0;
+  }
+  /* a trial run that fails may carry no number: the middle's */
+  const double at = std::isfinite(e) ? e : 0.0;
+  const double f = (std::clamp(at, -kGripReach, kGripReach) + kGripReach) /
+                   (2.0 * kGripReach) * (kGripSamples - 1);
+  const int i = std::min(static_cast<int>(f), kGripSamples - 2);
+  const double w = f - static_cast<double>(i);
+  const double* g = &grips_[static_cast<size_t>(sample) * kGripSamples];
+  return g[i] == g[i + 1] ? g[i] : (1.0 - w) * g[i] + w * g[i + 1];
+}
+
 void shift::core::controller::MinimumTime::Rates(int sample, const double* x,
                                                  const double* u, double* dx,
                                                  double* dt,
@@ -44,7 +59,8 @@ void shift::core::controller::MinimumTime::Rates(int sample, const double* x,
   const double s[SlideEquilibrium::kPathStates] = {x[0], x[1], x[2],
                                                    x[6], x[3], x[4]};
   double ds[SlideEquilibrium::kPathStates];
-  car.PathDerivatives(s, x[5], 0.0, kappa, ds, nullptr, gravity);
+  car.PathDerivatives(s, x[5], 0.0, kappa, ds, nullptr, gravity,
+                      GripAt(sample, x[3]));
   const double v = std::hypot(x[0], x[1]);
   const double s_dot =
     std::max(v * std::cos(x[4]) / std::max(1.0 - kappa * x[3], 0.1), 0.1);
@@ -571,6 +587,19 @@ void shift::core::controller::MinimumTime::Prepare() {
     g[2] = car.gravity;
     if(slope) {
       slope(start + half * i, g);
+    }
+  }
+  /* the ground's friction across the road at each sample */
+  grips_.clear();
+  if(grip) {
+    grips_.resize(static_cast<size_t>(2 * m * n_ + 1) * kGripSamples);
+    for(int i = 0; i <= 2 * m * n_; ++i) {
+      for(int j = 0; j < kGripSamples; ++j) {
+        const double e =
+          -kGripReach + 2.0 * kGripReach * j / (kGripSamples - 1);
+        grips_[static_cast<size_t>(i) * kGripSamples + j] =
+          grip(start + half * i, e);
+      }
     }
   }
   limits_.clear();

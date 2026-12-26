@@ -162,6 +162,18 @@ public:
     return nullptr;
   }
 
+  /*! \brief the tires' friction coefficient on the terrain under point
+   * (inertial frame), of its surface materials (see
+   * terrain::MaterialMap::Friction): sum, by the weights of the materials
+   * that give one, and share, the sum of those weights; false, with both 0,
+   * if none gives one there: the tires' own */
+  virtual bool FrictionAt(const ksl_vec3_t& point, double* sum,
+                          double* share) const {
+    (void)point;
+    *sum = *share = 0.0;
+    return false;
+  }
+
   /*! \brief called by Context::AcceptStep after each accepted integration
    * step: a terrain whose shape or soil changes (see Scm) takes the changes
    * of the accepted state here, and only here, so that the evaluations of a
@@ -173,6 +185,12 @@ public:
    * the changes since the previous output time here (see
    * Scm::get_output_changes) */
   virtual void UpdateOutput() {}
+
+  /*! \brief the state of the regions, each in a group of its own named by
+   * its name, in the group regions; a terrain with state of its own
+   * calls it, Scm after its own values, since a region may start from the
+   * surface of the terrain that holds it */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 protected:
   virtual void DeclareParameters() override;

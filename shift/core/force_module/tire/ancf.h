@@ -15,6 +15,9 @@ namespace core {
 class Assembly;
 class Context;
 class Tangents;
+namespace checkpoint {
+class Archive;
+}
 namespace body {
 class Ancf;
 }
@@ -104,6 +107,9 @@ public:
    * them with the tire's reference frame and of the frame with itself. The
    * terrain is taken as its tangent plane under each point; true */
   bool AddTangents(Context* context, const double* y, Tangents& tangents);
+  /*! \brief the contact force and the number of nodes in contact of the
+   * last Apply, for a checkpoint (see tire::Base::Checkpoint) */
+  void Checkpoint(shift::core::checkpoint::Archive& archive);
 
   body::Ancf* get_body() const {
     return body_;

@@ -1,3 +1,4 @@
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -272,10 +273,16 @@ void shift::core::integrator::ODE113::Integrate() {
   Reset();
   next_progress_percent_ = 10;
   solver_->Initialize();
-  context_->WriteStates(x_, y_);
-
-  step_ = 0;
-  eps_ = fmax(relative_error_, absolute_error_);
+  /* a restart continues from the state of its checkpoint, which already
+  has its output */
+  const bool restart = context_->is_restarting();
+  if(restart) {
+    context_->Restore();
+  } else {
+    context_->WriteStates(x_, y_);
+    step_ = 0;
+    eps_ = fmax(relative_error_, absolute_error_);
+  }
 
   /* test for improper parameters */
   if(neqn_ < 1 || time_span_ <= 0.0 || relative_error_ < 0.0 ||
@@ -300,7 +307,7 @@ void shift::core::integrator::ODE113::Integrate() {
 
   /*  on start and restart, set work variables x and yy[], store the
       direction of integration and initialize the step size */
-  if(iflag_ == 1) {
+  if(iflag_ == 1 && !restart) {
     start_ = true;
     k_ = 0;
     kold_ = 0;
@@ -325,6 +332,12 @@ void shift::core::integrator::ODE113::Integrate() {
     if(newton_raphson_failure_) {
       SHIFT_ERROR("Newton-Raphson failure, integration stopped");
       return;
+    }
+
+    /* the step is accepted (unless it crashed), with all the states of the
+    integrator complete */
+    if(!crash_) {
+      context_->CheckpointStep(x_);
     }
 
     if(x_ >= time_span_) {
@@ -883,6 +896,48 @@ void shift::core::integrator::ODE113::Step() {
   }
   h_ = hnew;
   return;
+}
+
+void shift::core::integrator::ODE113::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::integrator::Base::Checkpoint(archive);
+  archive.Version("integrator::ODE113", 1);
+  archive.Value("neqn", neqn_);
+  archive.Values("y", y_);
+  archive.Values("dy", dy_);
+  archive.Values("yy", yy_);
+  archive.Values("wt", wt_);
+  archive.Values("p", p_);
+  archive.Values("yerr", yerr_);
+  archive.Values("phi", phi_.data(), size_t(17) * neqn_);
+  archive.Value("t", t_);
+  archive.Value("x", x_);
+  archive.Value("h", h_);
+  archive.Value("hold", hold_);
+  archive.Value("eps", eps_);
+  archive.Value("relative_error", relative_error_);
+  archive.Value("absolute_error", absolute_error_);
+  archive.Value("step_max", step_max_);
+  archive.Value("k", k_);
+  archive.Value("kold", kold_);
+  archive.Value("ns", ns_);
+  archive.Value("iflag", iflag_);
+  archive.Value("ifail", ifail_);
+  archive.Value("iconv", iconv_);
+  archive.Value("crash", crash_);
+  archive.Value("start", start_);
+  archive.Value("phase1", phase1_);
+  archive.Value("nornd", nornd_);
+  archive.Value("newton_raphson_failure", newton_raphson_failure_);
+  archive.Value("beta", beta_);
+  archive.Value("psi", psi_);
+  archive.Value("alpha", alpha_);
+  archive.Value("w", w_);
+  archive.Value("v", v_);
+  archive.Value("g", g_);
+  archive.Value("sig", sig_);
+  archive.Value("step", step_);
+  archive.Value("iteration_count", iteration_count_);
 }
 
 void shift::core::integrator::ODE113::get_current_time(double& time,

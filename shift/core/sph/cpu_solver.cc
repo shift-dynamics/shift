@@ -4,12 +4,16 @@
 #include <cmath>
 #include <numeric>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/exception.h"
 
 shift::core::sph::CpuSolver::CpuSolver(const Settings& settings,
                                        const std::vector<Material>& materials,
-                                       const State& state)
-  : Solver(settings, materials, state.body_count()), state_(state) {
+                                       const State& state,
+                                       size_t table_count)
+  : Solver(settings, materials, state.body_count(),
+           table_count > 0 ? table_count : state.size()),
+    state_(state) {
   CheckBodyMarkers(state);
   table_ = MaterialTable(settings, materials);
   impulse_.assign(6 * state.body_local.size(), 0.0f);
@@ -20,7 +24,7 @@ shift::core::sph::CpuSolver::CpuSolver(const Settings& settings,
   }
   h_ = settings.smoothing_ratio * settings.spacing;
   cell_ = 2.0f * h_;
-  mask_ = HashTableSize(state.size()) - 1;
+  mask_ = HashTableSize(table_count_) - 1;
   uint32_t lowest = UINT32_MAX, highest = 0;
   for(size_t k = 0; k < state.size(); k++) {
     if(state.kind[k] == State::kMarker) {
@@ -102,6 +106,43 @@ void shift::core::sph::CpuSolver::MoveMarkers(
                              positions[k][2],
                              t0,
                              static_cast<float>(duration)};
+  }
+}
+
+void shift::core::sph::CpuSolver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sph::Solver::Checkpoint(archive);
+  archive.Version("sph::CpuSolver", 1);
+  std::vector<MarkerWay> ways;
+  if(archive.is_saving()) {
+    for(size_t k = 0; k < travel_ids_.size(); k++) {
+      const std::array<float, 8>& t = travel_[k];
+      ways.push_back({travel_ids_[k],
+                      {t[0], t[1], t[2]},
+                      {t[3], t[4], t[5]},
+                      t[6],
+                      t[7]});
+    }
+  }
+  archive.Values("marker_ways", ways);
+  if(archive.is_loading()) {
+    travel_.clear();
+    travel_ids_.clear();
+    std::fill(travel_slot_.begin(), travel_slot_.end(), -1);
+    for(const MarkerWay& way : ways) {
+      if(way.id < first_fixed_ || way.id - first_fixed_ >= travel_slot_.size() ||
+         travel_slot_[way.id - first_fixed_] >= 0) {
+        throw shift::core::Exception(
+          "SPH: the checkpoint " + archive.get_path() +
+          " has a way of no fixed marker, or two of one");
+      }
+      travel_slot_[way.id - first_fixed_] =
+        static_cast<int32_t>(travel_.size());
+      travel_.push_back({way.start[0], way.start[1], way.start[2],
+                         way.target[0], way.target[1], way.target[2], way.t0,
+                         way.duration});
+      travel_ids_.push_back(way.id);
+    }
   }
 }
 
@@ -252,10 +293,13 @@ void shift::core::sph::CpuSolver::Sort() {
   }
 }
 
-/* the markers' stresses, from the particles around them (Adami et al.
-2012): sigma_w = (sum sigma_f W - I ((g - a_w) . sum rho_f (x_w - x_f) W)) /
-sum W, with the acceleration a_w of a body's marker, from its body's
-(Interpolate): a + alpha x r + w x (w x r) */
+/* the markers' stresses into state_, from the particles' new stresses and
+densities around them, after Rates (Adami et al. 2012): sigma_w = (sum
+sigma_f W - I ((g - a_w) . sum rho_f (x_w - x_f) W)) / sum W, with the
+acceleration a_w of a body's marker, from its body's (Interpolate): a +
+alpha x r + w x (w x r). From the stresses of the substep before, a marker
+pushed less on a particle coming at it than on one leaving it, and a drop
+left a wall 15 % faster than it came at 10 m/s */
 void shift::core::sph::CpuSolver::Markers() {
   const State& s = sorted_;
   const std::array<float, 3>& g = settings_.gravity;
@@ -311,9 +355,10 @@ void shift::core::sph::CpuSolver::Markers() {
         }
         weight += w;
         for(int k = 0; k < 6; k++) {
-          sigma[k] += s.stress[j][k] * w;
+          sigma[k] += state_.stress[j][k] * w;
         }
-        head += s.density[j] * (g_w[0] * dx + g_w[1] * dy + g_w[2] * dz) * w;
+        head += state_.density[j] *
+                (g_w[0] * dx + g_w[1] * dy + g_w[2] * dz) * w;
         const std::array<float, 8>& m = table_[s.kind[j]];
         if(m[7] > 0.0f) {
           /* a liquid: its apex is zero mean stress, no tension */
@@ -324,7 +369,7 @@ void shift::core::sph::CpuSolver::Markers() {
         }
       }
     }
-    std::array<float, 8>& out = sorted_.stress[i];
+    std::array<float, 8>& out = state_.stress[i];
     for(int k = 0; k < 8; k++) {
       out[k] = 0.0f;
     }
@@ -502,6 +547,9 @@ void shift::core::sph::CpuSolver::Momentum(float dt) {
   const std::array<float, 3>& g = settings_.gravity;
   const float viscosity = settings_.artificial_viscosity;
   uint32_t hashes[27];
+  /* the largest of c_i / h and sqrt(|a_i| / h) (Solver::get_stable_step);
+  a rate that is not a number stays one */
+  float most = 0.0f;
   for(size_t i = 0; i < n; i++) {
     state_.id[i] = s.id[i];
     state_.kind[i] = s.kind[i];
@@ -565,12 +613,18 @@ void shift::core::sph::CpuSolver::Momentum(float dt) {
     }
     /* slowed in the absorbing zone */
     const float kept = Absorbing(settings_, xi[0], xi[1], dt);
+    float v[3];
     for(int k = 0; k < 3; k++) {
-      const float v = kept * (vi[k] + dt * a[k]);
-      state_.velocity[i][k] = v;
-      state_.position[i][k] = xi[k] + dt * v;
+      v[k] = kept * (vi[k] + dt * a[k]);
+      state_.velocity[i][k] = v[k];
+      state_.position[i][k] = xi[k] + dt * v[k];
+    }
+    const float rate = StableRate(table_[s.kind[i]], rhoi, v, a, h_);
+    if(std::isnan(rate) || (!std::isnan(most) && rate > most)) {
+      most = rate;
     }
   }
+  stable_rate_ = most;
 }
 
 /* as sph_momentum.comp: the particles' accelerations from the marker, as
@@ -644,8 +698,8 @@ void shift::core::sph::CpuSolver::Step(float dt) {
   PlaceBodies();
   TravelMarkers(dt);
   Sort();
-  Markers();
   Rates(dt);
+  Markers();
   Momentum(dt);
   /* no particle crosses the terrains' surfaces: Momentum moved particle i
   of sorted_ to i of state_ */

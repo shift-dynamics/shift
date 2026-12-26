@@ -6,6 +6,7 @@
 #include "ksl/mat3x3.h"
 
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -225,6 +226,17 @@ void shift::core::force_module::SoilTool::Service(const double* y, double* dy) {
 void shift::core::force_module::SoilTool::UpdateOutputs(double,
                                                         const double* y) {
   Evaluate(y, nullptr, false);
+}
+
+void shift::core::force_module::SoilTool::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::SoilTool", 1);
+  archive.Value("pile", pile_);
+  archive.Value("depth", depth_);
+  archive.Value("rake", rake_);
+  archive.Value("failure_angle", failure_angle_);
+  archive.Value("draft", draft_);
+  archive.Value("lift", lift_);
 }
 
 } // namespace force_module

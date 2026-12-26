@@ -1,6 +1,7 @@
 #include "shift/core/controller/pid.h"
 
 #include "shift/core/assembly.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -174,4 +175,14 @@ bool shift::core::controller::PID::AddTangents(const double*,
     tangents.AddStateDamping(state, signal, -1.0);
   }
   return true;
+}
+
+void shift::core::controller::PID::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("controller::PID", 1);
+  archive.Value("error", error_);
+  archive.Value("effort", effort_);
+  if(archive.is_loading() && component_) {
+    component_->SetInput(input_name_, effort_);
+  }
 }

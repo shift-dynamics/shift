@@ -222,6 +222,45 @@ TEST(SurfaceMaterials, TerrainsMaterial) {
   EXPECT_NE(error.find("gravel"), std::string::npos) << error;
 }
 
+/* the keys of the look of a road (GroundVariation, GroundStones,
+GroundMarks, ThrownStones) load and are checked; without them, none */
+TEST(SurfaceMaterials, RoadLook) {
+  shift::core::Context context;
+  Load(context, "road_look", R"("surface_materials": [
+    {"name": "gravel", "hex_tiling": true,
+     "variation": {"scale": 40.0, "brightness": 0.15, "hue": 0.06,
+                   "fines": 0.3, "fines_scale": 5.0},
+     "stones_layer": {"coverage": 0.35, "size": 0.025, "relief": 0.006,
+                      "shade": 0.35},
+     "marks": {"darkening": 0.25, "smoothing": 0.6},
+     "thrown_stones": {"median": 0.008, "spread": 1.5, "smallest": 0.003,
+                       "largest": 0.03, "restitution": 0.3}},
+    {"name": "plain"}],)");
+  const auto materials = context.get_surface_materials();
+  ASSERT_EQ(materials.size(), 2u);
+  const auto& gravel = *materials[0];
+  EXPECT_TRUE(gravel.get_hex_tiling());
+  EXPECT_DOUBLE_EQ(gravel.get_variation().get_scale(), 40.0);
+  EXPECT_DOUBLE_EQ(gravel.get_variation().get_fines(), 0.3);
+  EXPECT_DOUBLE_EQ(gravel.get_stones_layer().get_size(), 0.025);
+  EXPECT_DOUBLE_EQ(gravel.get_marks().get_darkening(), 0.25);
+  EXPECT_DOUBLE_EQ(gravel.get_thrown_stones().get_median(), 0.008);
+  const auto& plain = *materials[1];
+  EXPECT_FALSE(plain.get_hex_tiling());
+  EXPECT_EQ(plain.get_variation().get_scale(), 0.0);
+  EXPECT_EQ(plain.get_stones_layer().get_coverage(), 0.0);
+  EXPECT_EQ(plain.get_marks().get_darkening(), 0.0);
+  EXPECT_EQ(plain.get_thrown_stones().get_median(), 0.0);
+  EXPECT_NE(Error(R"("surface_materials": [{"name": "a",
+                       "marks": {"darkening": 1.5}}],)")
+              .find("marks"),
+            std::string::npos);
+  EXPECT_NE(Error(R"("surface_materials": [{"name": "a",
+                       "thrown_stones": {"median": 0.01, "smallest": 0.05}}],)")
+              .find("thrown_stones"),
+            std::string::npos);
+}
+
 TEST(SurfaceMaterials, Checks) {
   EXPECT_FALSE(Error(R"("surface_materials": [{"name": "a"},
                                               {"name": "a"}],)")

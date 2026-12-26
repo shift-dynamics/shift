@@ -243,6 +243,209 @@ their changes, as the terrain's nodes are.
 
 .. shift-parameters:: shift/core/logger/hdf5.cc
 
+Checkpoints and restarts
+------------------------
+
+A long simulation that stops midway, for example when the computer is
+switched off, can be continued from where it stopped, with no loss of
+information, if its HDF5 logger saves *checkpoints*. A checkpoint is the
+whole state of the simulation at one instant: the coordinates, velocities
+and internal states, the history the integrator keeps of its last steps
+(for ``ode113``, the differences of the past derivatives, the step size and
+the order), the partition of the coordinates chosen by the solver, and
+every quantity a force module, controller, sensor or terrain carries from
+one step to the next, such as the tangential displacements of contacts, the
+relaxation states of tires, the sinkage of a deformable terrain, the
+particles of a DEM and the integrators of controllers. A simulation
+restarted from a checkpoint continues exactly as it would have without the
+interruption: its results agree with those of the uninterrupted run to the
+last digit.
+
+An ``sph_fluid`` liquid saves its particles and markers in the solver's
+order, the markers of its bodies in the bodies, the paths of the bodies over
+the step, the loads and impulses on them, and what follows an SCM terrain
+under it: the surface each column of markers lies under, the columns a body
+presses, the columns and the nodes of the height grids whose moves are still
+pending (with a ``soil_tracking_time``, those short of the surface), the
+levels of the height grids at both ends of the step, and the fixed markers
+still on their way to their places (``marker_ways``: the id, the start, the
+target, the time the way began and its duration). On the GPU, the ways are
+read from the table on the device and written back to it. When it loads, the
+liquid is bounded by its terrains again, as at the start of the run, which
+leaves out the same particles of the fill and lays the same columns of
+markers; a checkpoint whose columns have other numbers of markers than the
+model lays is refused. A ``wetness`` sensor saves the soak and drying time
+of each cell, the drying clock of each grid and the poses of the bodies at
+the last output time. The logs of both, ``/sph_fluid`` and ``/wetness``, are
+continued like those of the terrains: the rows and changes after the
+checkpoint are removed.
+
+Checkpoints are off by default and exist only in HDF5 logs. Two keys of the
+``hdf5`` logger control them:
+
+.. list-table::
+   :header-rows: 1
+
+   * - key
+     - meaning
+   * - ``checkpoint``
+     - ``true`` to save checkpoints; ``false`` by default
+   * - ``checkpoint_rate``
+     - checkpoints per second of simulated time; 1 by default
+
+.. code:: javascript
+
+   "loggers": [
+     {"type": "hdf5", "logfile": "excavator.h5",
+      "checkpoint": true, "checkpoint_rate": 0.5}
+   ]
+
+A checkpoint is taken at the first step the integrator accepts at or after
+each multiple of ``1 / checkpoint_rate``, and records the time of that step
+exactly. It is not taken at the multiple itself: landing a step there would
+change the steps the integrator chooses, and so the results. Each checkpoint
+is a group ``/checkpoints/<k>``, k = 0, 1, ..., with the attributes ``time``,
+``row`` (the number of rows of the log up to and including that time) and
+``complete``, which is written last, so that a checkpoint interrupted while
+it was written is never used. Programs that read the other datasets of the
+log, such as the viewer, ignore the group.
+
+To restart, give ``shift-cli`` the same model file and the log:
+
+.. code:: bash
+
+   build/shift/main/shift-cli --restart excavator.h5 examples/excavator/excavator.json
+
+``--restart`` continues from the last complete checkpoint of the log;
+``--restart-time <t>`` chooses the latest one at or before time ``t``. The
+model is loaded as usual, its state is then set from the checkpoint, and the
+simulation runs to the end of its ``time_span``. The log is continued: its
+rows and checkpoints after the time of the checkpoint are removed, and the
+continued run appends to it, so that the restarted log holds the same rows as
+that of a run never interrupted, and plays back without a seam. When the
+logger's ``logfile`` is the log restarted from, it is continued in place;
+otherwise (another name, or ``timestamp_logfile``) the log restarted from is
+copied to the logger's file, and the copy is continued, leaving the original
+as it was. The model must be the one the checkpoint was taken of: a
+checkpoint of another model, or one whose values do not match the model, is
+refused with a message. A CSV logger starts a new file at the time of the
+checkpoint.
+
+Resuming an interrupted run
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An interrupted run is resumed in the same way from the command line and in
+the viewer; both use the same restart of the simulation core, and both
+continue the log in place.
+
+From the command line, ``shift-cli --restart <log.h5>`` with the model file
+continues the run from the last complete checkpoint of the log, as described
+above.
+
+In the viewer, the log is opened like any other (``build/shift/main/shift
+log.h5``, or File > Open). The viewer builds the model from the copy of the
+model and of its files that the log holds, so the model file need not be at
+hand. The rows of the log play back as usual: they can be scrubbed, reviewed
+and plotted. When the log holds a complete checkpoint and its last row is
+before the end of the time span, the status bar notes that the run is
+unfinished, and a tick on the time slider marks the checkpoint it continues
+from. Playing up to the last row, or pressing Play there, continues the run:
+the rows and checkpoints of the log after the checkpoint are removed at that
+moment, never when the log is merely opened, the simulation is restored
+from the checkpoint and computes on, and its rows are appended to the log.
+The rows removed are computed again, identically, so that the drawn motion
+continues without a jump at the hand-over; until the run passes the last row
+that was read, the viewer shows the rows as they were read. Once the run
+continues, the viewer behaves as during any run it computes: pausing pauses
+the playback while the computation goes on, scrubbing back plays back the
+part already logged, and Stop ends the computation, after which Play at the
+end continues again from the last checkpoint. ``--image`` and ``--video``
+with a ``--time`` past the last row of an unfinished log continue it in the
+same way.
+
+The viewer does not continue a log that is read-only, or one that another
+program has open for writing, such as a ``shift-cli`` still running; the
+status bar gives the reason, and the log still plays back.
+
+A run of a model with flexible bodies integrated by an implicit integrator
+(``hht``, ``generalized_alpha``) is a known exception to an exact restart:
+the factors of the elastic blocks of its iteration matrix are not saved, and
+are computed again at the first step after the restart, so that the
+continued results agree with those of the uninterrupted run only to within
+the integrator's tolerances. A warning is printed when such a checkpoint is
+taken.
+
+The size of a checkpoint grows with the parts of the model that carry
+history. The values of a large terrain or of many particles are compressed,
+and a terrain stores only the nodes that differ from its undisturbed
+surface.
+
+The format of a checkpoint
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A checkpoint is written in a portable form that any HDF5 tool (``h5dump``,
+``h5ls``, h5py, HDFView) reads, and that does not depend on the computer or
+the build of Shift that wrote it:
+
+- ``/checkpoints`` carries the attributes ``format_version`` (an integer,
+  currently 1), ``shift_version`` and ``git_commit``, the release and the
+  commit of the Shift that wrote the first checkpoint.
+- Each checkpoint ``/checkpoints/<k>`` holds a group per part of the
+  simulation: ``context`` (the coordinates and the contact pairs),
+  ``jacobian``, and ``integrators``, ``solvers``, ``force_modules``,
+  ``controllers``, ``sensors`` and ``terrain``, with a group per object named
+  by its fully qualified name, or ``#<i> <name>`` where the name is empty or
+  repeated, ``i`` being its position among the active objects of its kind.
+- Each value is a dataset of its own name. Floating point numbers are
+  little-endian IEEE 754 numbers of 64 or 32 bits, integers are little-endian
+  integers of a fixed width, booleans are an HDF5 enumeration of one byte
+  with the values ``FALSE`` = 0 and ``TRUE`` = 1, and strings are UTF-8.
+  An enumeration of the code is stored by the names of its values.
+- A struct is stored as an HDF5 compound type whose members carry the names
+  of its fields: a KSL vector as ``x``, ``y``, ``z``; a rotation matrix as
+  its columns ``column0`` to ``column2``; a transform as ``R`` and ``t``; a
+  screw or coscrew as ``lin`` and ``ang``; a quaternion as ``x``, ``y``,
+  ``z``, ``w``. Nothing is stored as the bytes of a struct in memory.
+- An object refers to another by its position in a list that the model
+  fixes, such as the contact geometry of the model in the order it is
+  loaded, never by an address.
+
+Each object states the version of what it saves as an attribute
+``version:<class>`` of its group, for example ``version:integrator::ODE113``,
+one for each class of its hierarchy that saves values. A class increases its
+version whenever it changes what it saves: a value added, removed or
+renamed, or a change of units. When it loads, it reads the version the
+checkpoint holds and may read an older layout, in which case it fills what
+the older version lacks with a default stated in its code. Loading is by
+name, and strict: a value that is missing, of another type or of another
+size, and a value of the checkpoint that the class does not read, are
+errors whose message names the value and both versions, that of the
+checkpoint and that of the running Shift. A checkpoint of a newer version
+than the running Shift reads is refused.
+
+A checkpoint of an older version is brought up to date by a *migration*,
+which edits the file: it renames datasets, adds datasets with their default
+values, removes datasets or scales values for a change of units, and sets
+the versions it reaches. ``shift-cli`` applies every migration the running
+Shift knows:
+
+.. code:: bash
+
+   build/shift/main/shift-cli --migrate-checkpoint excavator.h5
+   build/shift/main/shift-cli --migrate-checkpoint excavator.h5 --migrate-output excavator-migrated.h5
+
+The first form edits the log in place; the second writes the migrated log to
+another file and leaves the original as it was. A migration is a step from
+one version of one class to the next, registered in the C++ code of Shift
+(``shift::core::checkpoint::Migration::Register``); since the checkpoint is
+an ordinary HDF5 file, the same edits can also be made with any HDF5 tool.
+
+A restart with a later release of Shift restores the state of the
+simulation exactly. The continued results match those of the release that
+wrote the checkpoint only if the physics of the model did not change between
+the two releases: a correction of a force law, for example, changes the
+results from the restart on, as it would change those of a new run.
+
 Reading the results
 -------------------
 

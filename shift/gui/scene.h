@@ -196,6 +196,11 @@ struct SceneMesh {
    * there is no basis: a mesh the CPU shapes as it deforms (an ANCF
    * cable's tube, whose sections turn with it) */
   bool flex_direct = false;
+  /*! with flex_direct: the stress of each vertex can be drawn, computed by
+   * the CPU as well: FlexUpdate::stress_coefficients is then the stress
+   * itself, sigma_xx, sigma_yy, sigma_zz, tau_xy, tau_yz, tau_zx of each
+   * vertex in turn, and there is no flex_stress_basis and no peak */
+  bool flex_direct_stress = false;
   /*! of a deformable mesh: the stress at each vertex in each of the
    * flex_columns shapes (body::Flex::get_surface_stresses), sigma_xx,
    * sigma_yy, sigma_zz, tau_xy, tau_yz, tau_zx at 6 (v flex_columns + j) +
@@ -331,6 +336,27 @@ struct SceneGroundMaterial {
   ksl_vec3f_t color = ksl_vec3f(1.f, 1.f, 1.f); /*!< linear factor of the texture */
   float roughness = 0.9f;         /*!< factor of the roughness map */
   std::string label;              /*!< what cameras label its pixels */
+  bool hex_tiling = false; /*!< textures hex-tiled (hex_tiling.glsl) */
+  /*! the variation of its look over the ground
+   * (core::environment::GroundVariation): size of its patches (m, 0 for
+   * none), brightness, hue and fines shares, size of the fines' patches */
+  float variation_scale = 0.f;
+  float variation_brightness = 0.f;
+  float variation_hue = 0.f;
+  float variation_fines = 0.f;
+  float variation_fines_scale = 5.f;
+  /*! the loose stones drawn over it (core::environment::GroundStones):
+   * coverage (0 for none), median size (m), relief (m) and shade */
+  float stones_coverage = 0.f;
+  float stones_size = 0.02f;
+  float stones_relief = 0.005f;
+  float stones_shade = 0.3f;
+  /*! the tires' marks (core::environment::GroundMarks): darkening (0 for
+   * none) and smoothing of the stones */
+  float marks_darkening = 0.f;
+  float marks_smoothing = 0.5f;
+  /*! share of its surface wet, darkened as wet ground (WetShare) */
+  float wet = 0.f;
 };
 
 /*! \brief the surface materials of a terrain by area
@@ -456,6 +482,27 @@ struct SceneLight {
   float intensity = 1.f; /*!< factor of diffuse and specular at the start;
                           * Poses::lights at the time shown */
   ksl_vec3f_t attenuation = ksl_vec3f(1.f, 0.f, 0.f); /*!< c, l, q */
+  /*! cd at intensity 1, the cast over SceneEnvironment::white_lux; 0: in
+   * the units of Kd (light::Base::get_luminous_intensity) */
+  float luminous_intensity = 0.f;
+  /*! cd/m^2 of the meshes that glow with it at intensity 1; 0: they glow
+   * with Kd times intensity (light::Base::get_glow_luminance) */
+  float glow_luminance = 0.f;
+  /*! \brief the factor of Kd of the light cast at the dimmer (its
+   * intensity at the time shown), white_lux shown as white: the dimmer, or
+   * in photometric units luminous_intensity times it over white_lux */
+  float Cast(float dimmer, float white_lux) const {
+    return luminous_intensity > 0.f ? dimmer * luminous_intensity / white_lux
+                                    : dimmer;
+  }
+  /*! \brief the factor of Kd of the glow of its meshes at the dimmer: the
+   * dimmer, or the lens's luminance over that of white, pi glow_luminance
+   * over white_lux, times it */
+  float Glow(float dimmer, float white_lux) const {
+    return glow_luminance > 0.f
+             ? dimmer * float(M_PI) * glow_luminance / white_lux
+             : dimmer;
+  }
   float cone_angle = 0.f;       /*!< spot: half angle (rad) */
   float inner_cone_angle = 0.f; /*!< spot: half angle of full light */
   int ies_profile = -1;         /*!< IES: index in Scene::ies_profiles */
@@ -544,6 +591,10 @@ struct Scene {
    * follow the bodies' in Poses::bodies, from body_count, and each is drawn
    * as an instance of the mesh of its shape */
   int dem_particle_count = 0;
+  /*! the stones the tires throw (Debris): their poses follow the
+   * particles', each drawn as an instance of the mesh of its shape and
+   * size */
+  int debris_count = 0;
   /*! texture images, all kTextureSize square, RGBA8888 */
   std::vector<QImage> texture_layers;
   /*! the texture images larger than kTextureSize, all kLargeTextureSize

@@ -1,6 +1,8 @@
 #ifndef SHIFT_FORCEMODULE_TIRE_FIALA_H_
 #define SHIFT_FORCEMODULE_TIRE_FIALA_H_
 
+#include <cmath>
+
 #include "shift/core/force_module/tire/model.h"
 #include "shift/core/parameter/list.h"
 
@@ -59,6 +61,8 @@ public:
   double u_min = 0.9;         //!< friction coefficient when fully sliding
   double x_relaxation_length = 0.05;
   double y_relaxation_length = 0.15;
+  int segments = 0;         //!< slices of the wheel (see Iowa); 0, a plane
+  int lateral_segments = 1; //!< lines of slices across the width
 
   unsigned int get_state_count() const override {
     return 2;
@@ -67,6 +71,20 @@ public:
   double get_unloaded_radius() const override {
     return unloaded_radius;
   }
+
+  int get_contact_segments() const override {
+    return segments;
+  }
+
+  int get_contact_lateral_segments() const override {
+    return lateral_segments;
+  }
+
+  double get_contact_width() const override {
+    return width;
+  }
+
+  void Prepare() override;
 
   void Evaluate(const Contact& contact, const double* states,
                 double* state_rates, ksl_coscrew_t* force_w) override;
@@ -78,6 +96,18 @@ public:
   }
   double get_slip_angle() const {
     return slip_angle_;
+  }
+
+  /*! \brief the slips of the last Evaluate */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
+  /*! \brief calpha, and u_max: the friction without sliding */
+  bool BrushParameters(double fz, double& cornering_stiffness,
+                       double& friction) const override {
+    (void)fz;
+    cornering_stiffness = std::fabs(calpha);
+    friction = u_max;
+    return true;
   }
 
 protected:

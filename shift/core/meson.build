@@ -1,9 +1,11 @@
 core_src = files(
   'assembly.cc',
   'base.cc',
+  'checkpoint.cc',
   'context.cc',
   'exception.cc',
   'factory.cc',
+  'follow_camera.cc',
   'frame.cc',
   'jacobian.cc',
   'linearization.cc',

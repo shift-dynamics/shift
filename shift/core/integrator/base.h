@@ -99,6 +99,12 @@ public:
   virtual void Initialize() = 0;
   virtual void Integrate() = 0;
 
+  /*! \brief the integral of the constraint error, the Baumgarte
+   * stabilization in use and the progress reports; an integrator adds its
+   * own states, so that a restart continues each step as the uninterrupted
+   * run would */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
+
 protected:
   virtual void DeclareParameters() override;
   void ReportProgress(const double time);

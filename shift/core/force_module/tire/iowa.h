@@ -243,7 +243,8 @@ public:
   /*! B, C, E of the Magic Formula of the loose ground's forces, D the
   friction; B 0: the exponential */
   std::vector<double> loose_shape = {0.0, 0.0, 0.0};
-  double width = 0.235;           //!< for the soft soil, m
+  double width = 0.235;           //!< for the soft soil and the lines, m
+  int lateral_segments = 1;       //!< lines of slices across the width
   SoilProperties soil;            //!< see ResolveSoil; used if is_soft()
 
   /*! \brief sets soil from the "soil" of the model's JSON, if one is given;
@@ -283,12 +284,42 @@ public:
     return segments;
   }
 
+  int get_contact_lateral_segments() const override {
+    return lateral_segments;
+  }
+
+  double get_contact_width() const override {
+    return width;
+  }
+
   void Evaluate(const Contact& contact, const double* states,
                 double* state_rates, ksl_coscrew_t* force_w) override;
+
+  /*! \brief the slip ratio and slip angle of the last Evaluate, outputs */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
+  /*! \brief cornering_stiffness, and the friction under the load (Friction) */
+  bool BrushParameters(double fz, double& cornering_stiffness,
+                       double& friction) const override {
+    cornering_stiffness = std::fabs(this->cornering_stiffness);
+    friction = Friction(fz);
+    return true;
+  }
 
   /*! \brief the friction coefficient under the load normal: \f$\mu\f$, or
    * \f$\mu (f_n / f_0)^{n_\mu}\f$ with a load_sensitivity */
   double Friction(double normal) const;
+  /*! \brief the friction coefficient under the load normal on ground of
+   * scale times friction_coefficient (as get_ground_scale), and the load
+   * sensitivity about it */
+  double Friction(double normal, double scale) const;
+
+  /*! \brief the ratio of the friction of the ground under the last
+   * contact (Contact::GroundFriction) to friction_coefficient, which
+   * Friction scales by; 1 off such ground */
+  double get_ground_scale() const {
+    return ground_scale_;
+  }
 
   /*! \brief the longitudinal friction coefficient at the slip \f$s \ge 0\f$,
    * for the friction_coefficient; loose: the exponential saturation */
@@ -317,6 +348,10 @@ public:
   void CombinedForces(double kappa, double alpha, double v_x, double v_y,
                       double normal, double* f_x, double* f_y,
                       bool loose = false) const;
+  /*! \brief CombinedForces on ground of scale times friction_coefficient */
+  void CombinedForces(double kappa, double alpha, double v_x, double v_y,
+                      double normal, double* f_x, double* f_y, bool loose,
+                      double scale) const;
 
   /*! \brief the Magic Formula's share of the friction at the slip s of
    * the loose ground's curve, loose_shape */
@@ -346,6 +381,12 @@ public:
   void TreadForces(double kappa, double alpha, double v_x, double v_y,
                    double normal, bool on_soil, double* f_x, double* f_y,
                    double* aligning) const;
+  /*! \brief TreadForces on ground of scale times friction_coefficient, as
+   * a model of the car (controller::SlideEquilibrium) takes them on the
+   * ground ahead, in place of the ground of the last contact */
+  void TreadForces(double kappa, double alpha, double v_x, double v_y,
+                   double normal, bool on_soil, double* f_x, double* f_y,
+                   double* aligning, double scale) const;
 
   /*! \brief the deflection under a steady load, and the force that resists
    * the rolling there: \f$f_n / k\f$ and \f$c_r f_n\f$, and on soft soil
@@ -367,6 +408,8 @@ protected:
 private:
   Soil soil_;
   bool soft_ = false;
+  /*! the ground's friction over friction_coefficient, set by Evaluate */
+  double ground_scale_ = 1.0;
   double slip_ = 0.0, slip_angle_ = 0.0;
 };
 

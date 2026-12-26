@@ -3,7 +3,7 @@
 
 layout(local_size_x = 128) in;
 
-// SPH pass 6: the density and stress rates (continuity, Jaumann rate of
+// SPH pass 5: the density and stress rates (continuity, Jaumann rate of
 // Hooke's law) and the return to the Drucker-Prager cone, into the A arrays;
 // for a liquid, the density with delta-SPH's diffusion, then Tait's pressure
 // and the viscous stress (sph.h, Material)

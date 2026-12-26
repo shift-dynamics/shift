@@ -8,6 +8,7 @@
 #include "ksl/mat3x3.h"
 
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -195,4 +196,11 @@ void shift::core::force_module::AppliedLoad::Service(const double*, double*) {
 void shift::core::force_module::AppliedLoad::UpdateOutputs(double t,
                                                            const double*) {
   output_scale_ = Scale(t);
+}
+
+void shift::core::force_module::AppliedLoad::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::force_module::Base::Checkpoint(archive);
+  archive.Version("force_module::AppliedLoad", 1);
+  archive.Value("output_scale", output_scale_);
 }

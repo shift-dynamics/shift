@@ -264,6 +264,43 @@ ksl_vec3f_t PreethamRadiance(const ksl_vec3f_t& d,
                    std::max(rgb.z, 0.f));
 }
 
+/* the horizontal illuminance (lux) of the clear sky with the sun 1.15
+degrees high, the lowest of the model of Preetham et al.: between those of
+the sun at 0 and 3 degrees (Koomen et al., 1952) */
+static constexpr double kSunsetLux = 665.0;
+
+float TwilightShare(const ksl_vec3f_t& sun) {
+  // the horizontal illuminance (lux) of the clear sky at the sun's
+  // elevation (degrees): Koomen et al. (1952), table III, the horizontal
+  // surface (P = 90 degrees), foot-candles times 10.764, and below 9
+  // degrees the same fall to the night sky
+  static const float elevations[] = {-18.f, -9.f, -6.f, -3.f, 0.f, 3.f, 5.f};
+  static const float lux[] = {0.002f, 0.2691f, 1.3455f, 43.06f,
+                              430.6f, 1345.5f, 2045.2f};
+  constexpr int count = sizeof(elevations) / sizeof(elevations[0]);
+  auto illuminance = [&](float degrees) {
+    if(degrees <= elevations[0]) {
+      return std::log10(lux[0]);
+    }
+    int i = 0;
+    while(i < count - 2 && degrees > elevations[i + 1]) {
+      i++;
+    }
+    const float u =
+      (degrees - elevations[i]) / (elevations[i + 1] - elevations[i]);
+    return std::log10(lux[i]) +
+           u * (std::log10(lux[i + 1]) - std::log10(lux[i]));
+  };
+  // the lowest sun of the model (SunZenithAngle)
+  const float clamp = 0.02f * 180.f / kPi;
+  const float degrees =
+    std::asin(std::clamp(-sun.z, -1.f, 1.f)) * 180.f / kPi;
+  if(degrees >= clamp) {
+    return 1.f;
+  }
+  return std::pow(10.f, illuminance(degrees) - illuminance(clamp));
+}
+
 float AngstromBeta(float turbidity) {
   return std::max(0.04608366f * turbidity - 0.04586026f, 0.f);
 }
@@ -389,6 +426,10 @@ shift::gui::SkyMap BuildSkyMap(const SceneEnvironment& e,
   map.height = EnvironmentTables::kRadianceHeight;
   map.texels.resize(static_cast<size_t>(map.width) * map.height);
   const bool physical = e.sky_type == SceneEnvironment::kPhysical;
+  // the physical sky darkens through the twilight as the sun sets
+  const float intensity =
+    physical ? e.sky_intensity * TwilightShare(e.sun_direction)
+             : e.sky_intensity;
   // the physical sky meets the ground color below the horizon, as the
   // gradient sky does
   for(int j = 0; j < map.height; j++) {
@@ -409,7 +450,55 @@ shift::gui::SkyMap BuildSkyMap(const SceneEnvironment& e,
           Mix(horizon, e.ground, std::clamp(d.z * 4.f, 0.f, 1.f));
       }
       map.texels[static_cast<size_t>(j) * map.width + i] =
-        Scaled(radiance, e.sky_intensity);
+        Scaled(radiance, intensity);
+    }
+  }
+  // once the sun is below the horizon the glow about it fades into the
+  // twilight's even light: each row of the physical sky mixes toward its
+  // mean, all of the way 6 degrees below (the end of the civil twilight)
+  const float below = -std::asin(std::clamp(-e.sun_direction.z, -1.f, 1.f));
+  const float even =
+    physical ? std::clamp(below / (6.f * kPi / 180.f), 0.f, 1.f) : 0.f;
+  if(even > 0.f) {
+    /* and its light on the ground comes to the measured illuminance of the
+    twilight (TwilightShare) by then: the illuminance the map gives a
+    horizontal surface, the cosine weighted sum of its radiance over the
+    sky in the units of the default white_lux, against that of the sky with
+    the sun
+    1.15 degrees high, 665 lux, which the model of Preetham et al. gives
+    about five times over (3,600 lux) */
+    double sum = 0.0;
+    for(int j = 0; j < map.height / 2; j++) {
+      const double polar = (j + 0.5) * M_PI / map.height;
+      const double weight = std::cos(polar) * std::sin(polar) *
+                            (2.0 * M_PI / map.width) * (M_PI / map.height);
+      for(int i = 0; i < map.width; i++) {
+        const ksl_vec3f_t& t =
+          map.texels[static_cast<size_t>(j) * map.width + i];
+        sum += weight * (0.2126 * t.x + 0.7152 * t.y + 0.0722 * t.z);
+      }
+    }
+    // a white, matte surface shows the illuminance over pi, white at
+    // kWhiteLux; the map without its intensity is the sky at 1.15 degrees
+    const double lux = sum / M_PI / intensity *
+                       shift::core::environment::Environment::kWhiteLux;
+    if(lux > 0.0) {
+      const float calibrated =
+        std::pow(float(kSunsetLux / lux), even);
+      for(auto& t : map.texels) {
+        t = Scaled(t, calibrated);
+      }
+    }
+    for(int j = 0; j < map.height; j++) {
+      ksl_vec3f_t* row = &map.texels[static_cast<size_t>(j) * map.width];
+      ksl_vec3f_t mean = ksl_vec3f(0.f, 0.f, 0.f);
+      for(int i = 0; i < map.width; i++) {
+        ksl_xpy_vvf(&row[i], &mean);
+      }
+      mean = Scaled(mean, 1.f / map.width);
+      for(int i = 0; i < map.width; i++) {
+        row[i] = Mix(row[i], mean, even);
+      }
     }
   }
   return map;

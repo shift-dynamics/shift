@@ -9,6 +9,9 @@
 
 namespace shift {
 namespace core {
+namespace checkpoint {
+class Archive;
+}
 /*!
 @brief Building blocks of the sound sensors (sensor::Sound): filters, noise
 and the synthesizers of an engine and of a tire, free of the model so that
@@ -32,6 +35,8 @@ public:
   double Signed() {
     return 2.0 * Uniform() - 1.0;
   }
+  /*! \brief save or load the state at a checkpoint */
+  void Checkpoint(shift::core::checkpoint::Archive& archive);
 
 private:
   uint64_t state_;
@@ -51,6 +56,8 @@ public:
   void Reset() {
     x1_ = x2_ = y1_ = y2_ = 0.0;
   }
+  /*! \brief save or load the coefficients and the state at a checkpoint */
+  void Checkpoint(shift::core::checkpoint::Archive& archive);
 
 private:
   void Set(double b0, double b1, double b2, double a0, double a1, double a2);
@@ -131,6 +138,11 @@ public:
    * to 1, the share of the cylinders that fire; all of them if null) */
   void Render(size_t n, const double* speed, const double* load, float* out,
               const double* ignition = nullptr);
+
+  /*! \brief the state carried from one Render to the next: the random
+   * numbers, the phases, the delay line, the filters, the boost and the
+   * bangs */
+  void Checkpoint(shift::core::checkpoint::Archive& archive);
 
   /*! \brief the bangs that began in the samples of the last Render */
   const std::vector<Bang>& get_bangs() const {
@@ -231,6 +243,10 @@ public:
               const double* slip, const double* acceleration, float* out,
               const double* stones = nullptr);
 
+  /*! \brief the state carried from one Render to the next: the random
+   * numbers, the phases, the filters and the hits */
+  void Checkpoint(shift::core::checkpoint::Archive& archive);
+
 private:
   TireVoice voice_;
   double sample_rate_ = 48000.0;
@@ -264,6 +280,16 @@ public:
   bool is_open() const {
     return file_ != nullptr;
   }
+  /*! \brief the number of samples written since Open */
+  uint32_t get_sample_count() const {
+    return samples_;
+  }
+  /*! \brief write the samples so far to the file */
+  void Flush();
+  /*! \brief go on writing filename, as written by Open and the first
+   * samples Write calls, after its first samples: the file is cut to them,
+   * or filled to them with silence where it holds fewer (or is missing) */
+  void Resume(const std::string& filename, int sample_rate, uint32_t samples);
 
 private:
   std::FILE* file_ = nullptr;

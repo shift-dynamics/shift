@@ -194,12 +194,19 @@ int shift::gui::FlexGpu::Add(const SceneMesh& mesh, QRhiBuffer* vertices,
                                  mesh.flex_basis.data(), batch));
   }
   flex->coefficients.reset(NewStorage(
-    QRhiBuffer::Static, 2 * size_t(mesh.flex_columns) * sizeof(float),
+    QRhiBuffer::Static,
+    size_t(mesh.flex_columns) * sizeof(float) +
+      (mesh.flex_direct_stress ? 6 * mesh.vertices.size()
+                               : size_t(mesh.flex_columns)) *
+        sizeof(float),
     nullptr, batch));
-  flex->has_stress = !mesh.flex_stress_basis.empty() &&
-                     mesh.flex_stress_basis.size() ==
-                       6 * size_t(mesh.flex_columns) * mesh.vertices.size();
-  if(flex->has_stress) {
+  const bool stress_basis =
+    !mesh.flex_stress_basis.empty() &&
+    mesh.flex_stress_basis.size() ==
+      6 * size_t(mesh.flex_columns) * mesh.vertices.size();
+  flex->has_stress =
+    stress_basis || (mesh.flex_direct && mesh.flex_direct_stress);
+  if(stress_basis) {
     flex->stress_basis.reset(
       NewStorage(QRhiBuffer::Immutable,
                  mesh.flex_stress_basis.size() * sizeof(float),
@@ -558,7 +565,8 @@ void shift::gui::FlexGpu::Update(int index, const SceneMesh& mesh,
   updated.stress_drawn = updated.has_stress &&
                          update.stress != FlexUpdate::Stress::kNone &&
                          update.stress_coefficients.size() ==
-                           update.coefficients.size();
+                           (updated.direct ? 6 * size_t(updated.vertex_count)
+                                           : update.coefficients.size());
   if(updated.stress_drawn) {
     batch->uploadStaticBuffer(
       updated.coefficients.get(),

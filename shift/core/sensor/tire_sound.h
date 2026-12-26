@@ -68,6 +68,9 @@ public:
   }
 
   void Connect() override;
+  /*! \brief the contact of the last output, the profile under the tire and
+   * the synthesizer */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 protected:
   void DeclareParameters() override;

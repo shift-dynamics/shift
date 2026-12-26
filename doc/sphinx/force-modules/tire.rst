@@ -10,7 +10,9 @@ the tire model chosen by ``tire_type``, and applies its force and moment to
 the wheel. Each tire model declares its own parameters, which are read from a block
 named after it: ``"fiala"``, ``"pac2002"``, ``"bekker_wong"`` or ``"iowa"``.
 ``"tire_type": "ancf"`` is a tire of another kind, a deformable body of
-its own inflated on the wheel (see `ANCF`_).
+its own inflated on the wheel (see `ANCF`_), and ``"tire_type": "ring"``
+a flexible ring of tread nodes that the module advances itself (see
+`Ring`_).
 
 The wheel spins about the y axis of the wheel body's origin frame. It rolls
 on the active terrains of the model (see :ref:`model-file`, Terrain),
@@ -185,6 +187,45 @@ so the force, its point of action and the normal follow bumps, steps and slopes 
 than the contact patch. Use an even number of ``segments``, so that a point is under the
 hub; ``"segments": 0`` is the plane tangent to the terrain, as for the other models.
 
+With ``lateral_segments`` :math:`n > 1` the slices lie on :math:`n` lines across the
+tread, each in the middle of an equal strip of the ``width`` :math:`w`, at
+:math:`y_k = w\bigl(\tfrac{2k+1}{2n} - \tfrac12\bigr)` along the axle from the hub,
+:math:`k = 0 \ldots n-1`. The areas of every line are summed: the point of action is the
+centroid of all of them, the normal their mean, and the deflection that of the mean area of
+a line, :math:`a_s = \frac{1}{n}\sum_k a_k`. A rut's edge or a stone under part of the
+tread moves the point of action toward it, so that the load makes a moment about the
+heading, and tilts the normal away from it, which pushes the tire sideways. Each line's
+area changes continuously as the wheel moves, so the contact has no switch as a line
+crosses an edge. With the default 1 the lines are the wheel's plane alone, as before. Each
+line costs about as much as the single line: on a bicubic map, for 20 segments, about
+2.0, 5.8, 9.6 and 13.3 microseconds per contact for 1, 3, 5 and 7 lines on one core of
+an Intel Core i9-14900K (release build, ``-march=native``).
+
+Fiala and PAC2002 take the same contact with the same keys, ``segments`` and
+``lateral_segments``, in their own objects (``"fiala"`` and ``"pac2002"``), across the
+Fiala ``width`` or the ``WIDTH`` of the PAC2002 property file. By default ``segments`` is 0
+for both, the plane tangent to the terrain under the wheel, as before the keys; the
+deflection :math:`\delta` of the slices takes the place of the depth of that plane in their
+normal force.
+
+*The ground's friction.* Where the surface material under the contact gives ``friction``
+(see :ref:`the surface materials <surface-materials>`), it takes the place of the tire's
+own ``friction_coefficient``: the load sensitivity scales it as it scales
+``friction_coefficient``, and the loose shape and the peak follow it, the shape of the
+force against the slip unchanged. Between the samples of a material map it is the bilinear
+blend of theirs, a material without ``friction`` taking the tire's own, so it has no step
+at the edge of a zone. The Fiala tire scales ``u_max`` and ``u_min`` by the ratio of the
+ground's friction to ``u_max``, and PAC2002 its ``LMUX`` and ``LMUY`` by the ratio to its
+lateral peak at the nominal load, :math:`|p_{Dy1}|\,\lambda_{\mu y}`.
+
+The rally driver and its minimum-time plan take the same friction. The plan's tires, at
+the station :math:`s` and the lateral position :math:`e` of each step, have their forces
+scaled by the ground's friction over the tire's own, :math:`\gamma(s, e) = \mu_g(s, e) / \mu`,
+sampled every 0.25 m across the road; the driver's bounds take :math:`\gamma \mu` under the
+car, among them the yaw rate on grip, :math:`|r_d| \le \gamma \mu g / v`, and its slides,
+of the tire's own friction, at :math:`\sqrt{\gamma}` times their speed and :math:`\gamma` times
+their drive torque, as on a circle the speed scales by the root of the friction.
+
 *The forces.* In SAE axes, with the hub's velocity :math:`(v_x, v_y, v_z)` in the contact
 frame and the spin :math:`\omega` about the hub's y axis (negative rolling forward), the
 load is a spring and a damper that do not pull, :math:`f_n = \max(k\delta + c\,v_z, 0)`.
@@ -358,6 +399,130 @@ points) in contact.
              "contact": {"stiffness": 2.0e6, "damping": 50.0,
                          "friction": 0.9, "slip_speed": 0.01}}}
 
+Ring
+----
+
+``"tire_type": "ring"`` is a flexible ring tire evaluated by the module
+itself: a rigid rim and a tread of point masses, ``nodes_around`` around it
+at ``nodes_across`` places across its width (default 32 and 3), carried by
+the sidewalls (springs and dampers to each node's rest point on the rim,
+radial, lateral and tangential), inflated by the ``pressure`` on the
+tread's panels, held together by the tread's membrane and bending
+stiffness, and each node in contact with the ground on its own. The tread
+wraps the terrain under it: a bump or a step deforms the tread where it
+touches, and the patch follows the ground, the slip and the load. The
+sidewalls are fitted to ``vertical_stiffness`` at ``reference_load``, with
+``structural_stiffness`` the part the structure carries at zero pressure
+(Rhyne's correlation of the vertical stiffness :cite:`gent2006`). At zero
+pressure the tread rests on the rim's cylinder
+(``contact.tread_rim_stiffness``) and the rim meets the ground
+(``contact.rim_stiffness``). Nodes that start under the terrain are placed
+on its surface, so that a run does not open with the ground flinging the
+tread at the rim.
+
+The pressure acts on each node's panel of the tread, of area vector
+:math:`\underline{a}_k = \underline{c}_k \times \underline{t}_k` (half the
+differences to the neighbours across, :math:`\underline{c}_k`, and along,
+:math:`\underline{t}_k`), less its part along the axle
+:math:`\underline{e}_y`:
+
+.. math::
+
+   \underline{f}_k = p \left(I - \underline{e}_y\,\underline{e}_y^T\right)
+   \underline{a}_k
+
+The air's push along the axle on a tilted panel belongs to the sidewalls
+and the rim, which close the volume; the ring has no sidewall membranes,
+and its tread is an open band. Taken on the band alone, that part is a
+follower load that does work no potential gives: a wheel spinning free in
+space with an undamped tread rocked its tread on the rim, gained energy and
+tumbled within 0.3 s, and on the Polo's crest jumps the front treads
+rocked in the air and the landing failed with ``damping_ratio`` below 0.03
+(test ``RingTire.AFreeSpinningWheelKeepsItsAxle``).
+
+The tread advances between the evaluations of the forces in substeps of
+the two-stage, L-stable singly diagonally implicit Runge-Kutta method of
+Alexander :cite:`alexander1977`, with
+:math:`\gamma = 1 - 1/\sqrt{2}`. Each stage solves
+
+.. math::
+
+   \left(\bar{M} + \sigma\,C + \sigma\,d\,K\right) \Delta\underline{v}
+   = \sigma\,\underline{f}, \qquad \sigma = \gamma h
+
+for the nodes' change of velocity :math:`\Delta\underline{v}`, with
+:math:`\bar{M}` the nodes' masses, :math:`\underline{f}` their forces and
+:math:`d` the stage's step of the places, and :math:`C` and :math:`K` the
+damping and stiffness taken implicitly: the sidewalls, the tread's springs,
+and the ground's, the stiffness :math:`k_n\,\underline{n}\,\underline{n}^T`
+along its normal :math:`\underline{n}`, the friction's damping
+:math:`(\mu f_n / v_s)(I - \underline{n}\,\underline{n}^T)` across it and the
+friction's change with the depth, :math:`\mu \tanh(|v_t|/v_s)\, k_n\,
+\underline{u}\,\underline{n}^T` (not symmetric). The system is cyclic block
+tridiagonal around the wheel and is solved exactly; the rest (bending,
+what is left of the springs) enters through a bound of each node's
+stiffness. A place around whose nodes touch the ground blends into a
+backward Euler step from the first stage's end as the largest contact force
+on its nodes grows to 20 N, so that the contact keeps backward Euler's
+stability while the free tread keeps its energy. By default (``"substep":
+0``) the substep is the longest at which those bounds are 3 % of a node's
+mass, at most 5e-4 s: for the tire of tire_ring.json, 4.75e-4 s at 32
+nodes around and 1.19e-4 s at 64.
+The tread's modes then keep their frequencies within 1 % up to 150 Hz, and
+the substeps add next to no damping of their own.
+
+**Damping.** ``damping_ratio`` (default 0.023) is the sidewalls' damping as a
+fraction of the critical damping of a node on them. Simon et al. measured
+the unloaded modes of a 225/55R17 tire :cite:`simon2021` (Table 3). At
+2.2 bar the ring's modes and their damping ratios are:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Mode
+     - Measured (Hz)
+     - Ring, 32 nodes (Hz)
+     - Measured :math:`\zeta`
+     - Ring :math:`\zeta`, ``damping_ratio`` 0.023
+   * - 1
+     - 78.7
+     - 83.7
+     - 0.039
+     - 0.023
+   * - 2
+     - 100.3
+     - 97.1
+     - 0.033
+     - 0.051
+   * - 3
+     - 121.4
+     - 108.5
+     - 0.024
+     - 0.035
+   * - 4
+     - 145.5
+     - 132.1
+     - 0.022
+     - 0.012
+
+The default, 0.023, is the single ratio that matches the measured damping
+best; the Polo's 10 s forest run, with its crest jumps, completes with it
+and with no sidewall damping at all. Open item: the ring's damping is
+proportional to each node's mass and stiffness, so it cannot give the
+measured damping of every mode; the n = 2 and 3 modes keep more damping
+than measured, the n = 1 and 4 modes less.
+
+Cost, the wall time per simulated second of one wheel rolled over a step
+(release build, ``-march=native``): 0.20 s at 32 nodes around and 0.88 to
+1.03 s at 64. The Polo's 10 s forest run on four ring tires at 32 nodes
+takes 8.2 to 8.5 s on four threads (``--tire-threads``, real-time factor
+1.2), with 21878 integrator steps against Iowa tires' 5910.
+
+Its outputs, ``<assembly>__<name>__<output>``: those of the Iowa tire
+(``deflection``, ``slip``, ``slip_angle``, ``normal_force``,
+``longitudinal_force``, ``lateral_force``, ``aligning_moment``,
+``contact_nodes``) and ``pressure``.
+
 Parameters
 ----------
 
@@ -389,6 +554,16 @@ its ``contact``:
 
 .. shift-parameters:: shift/core/force_module/tire/ancf.cc
    :function: AncfContact::DeclareParameters
+
+``ring``:
+
+.. shift-parameters:: shift/core/force_module/tire/ring.cc
+   :function: RingTire::DeclareParameters
+
+its ``contact``:
+
+.. shift-parameters:: shift/core/force_module/tire/ring.cc
+   :function: RingContact::DeclareParameters
 
 Examples
 --------
@@ -432,6 +607,9 @@ Examples
 * :source:`examples/ancf_tire/ancf_tire.json`: the HMMWV's tire as an
   ANCF carcass on its rim, rolling onto flat ground under a quarter of the
   vehicle (see :ref:`flexible-bodies`, ANCF tires).
+* :source:`examples/vehicle/tire_ring.json`: a single wheel on the ring
+  tire.
 * Tests: :source:`test/test_tire_pac2002.cc`,
+  :source:`test/test_tire_ring.cc`,
   :source:`test/test_ancf_tire.cc` and
   :source:`test/terramechanics/test_terramechanics.cc`.

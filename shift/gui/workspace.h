@@ -1,6 +1,7 @@
 #ifndef SHIFT_GUI_WORKSPACE_H_
 #define SHIFT_GUI_WORKSPACE_H_
 
+#include "shift/core/follow_camera.h"
 #include "shift/gui/settings.h"
 #include "shift/gui/simulation.h"
 #include "shift/gui/viewport.h"
@@ -202,8 +203,15 @@ public:
    * (Settings::get_motion_blur), see Viewport::set_motion_blur */
   void set_motion_blur(Viewport::MotionBlur blur);
   /*! \brief the shutter angle (degrees) for this session, over the
-   * settings (Settings::get_shutter_angle) */
+   * settings (Settings::get_shutter_angle) and the model's follow_camera
+   * shutter_angle (--shutter-angle) */
   void set_shutter_angle(float degrees);
+  /*! \brief the shutter angle (degrees) the viewer takes: \p given (the
+   * command line's, > 0) if given, else the model's follow_camera
+   * shutter_angle if \p follow gives it, else \p setting (the viewer's
+   * settings) */
+  static double ShutterAngle(const shift::core::FollowCamera* follow,
+                             double setting, double given);
   /*! \brief the output scale of the ray traced view for this session, over
    * the settings (Settings::get_output_scale); images and videos use it
    * with --dlss or --denoiser (Viewport::set_dlss_offscreen) */
@@ -286,6 +294,26 @@ private:
   QWidget* AddCameraBox();
   /*! \brief apply the camera box to the viewport */
   void UpdateFollow();
+  /*! \brief the camera panel's drone distances to the viewport */
+  void UpdateDroneDistances();
+  /*! \brief the viewport's drone distances (the model's) shown in the
+   * camera panel */
+  void ShowDroneDistances();
+  /*! \brief the model's follow_camera (model_parameters) in the camera
+   * panel and the viewport: the drone's distances, and the body and mode.
+   * With start, the camera is placed at its start and follows the body
+   * (a model just opened); returns false, with error, if the body is not
+   * one of the model's. */
+  bool ShowFollowCamera(bool start, QString* error = nullptr);
+  /*! \brief a change made in the camera panel, written to the model's
+   * model_parameters follow_camera at path (as model_json_ holds it, saved
+   * by File > Save): follow_camera is made, with the panel's body and
+   * mode, if the model has none */
+  void SetFollowCameraKey(const std::vector<std::string>& path,
+                          const Json::Value& value);
+  /*! \brief the camera's present pose relative to the body of the camera
+   * panel, as the start of follow_camera */
+  void SetFollowCameraStart();
   QWidget* AddSectionBox();
   QWidget* AddParticleBox();
   /*! \brief apply the particle box to the viewport
@@ -391,6 +419,14 @@ private:
   void LoadModelParameters();
 
   void RunSimulation();
+  /*! \brief continue the unfinished run of the log loaded from its last
+   * checkpoint (Simulation::Resume), playing on from the time shown;
+   * false, with the reason in the status bar, if it cannot */
+  bool ResumeSimulation();
+  /*! \brief whether the run of the log loaded can be continued now:
+   * unfinished, with a checkpoint, and not refused (read-only, or open in
+   * another program) */
+  bool CanResume();
   void StopSimulation();
   void ResetSimulation();
   void PlayPauseSimulation();
@@ -659,7 +695,32 @@ private:
     QCheckBox* follow = nullptr;
     QComboBox* body = nullptr; /*!< item i is body i of the simulation */
     QComboBox* mode = nullptr; /*!< item i is Viewport::FollowMode i */
+    /*! the drone's distances (Drone::Distances), shown in drone mode */
+    QWidget* drone = nullptr;
+    QDoubleSpinBox* nearest = nullptr;
+    QDoubleSpinBox* farthest = nullptr;
+    QDoubleSpinBox* pull_back = nullptr;
+    QDoubleSpinBox* pull_rise = nullptr;
+    QDoubleSpinBox* pull_periods[2] = {nullptr, nullptr};
+    /*! how near the ground, the trees and the bodies the drone comes; the
+     * first three, while not given (by the model or here), as near as
+     * nearest asks (core::FollowCameraDrone::Scaled) */
+    QDoubleSpinBox* ground_clearance = nullptr;
+    QDoubleSpinBox* least_height = nullptr;
+    QDoubleSpinBox* tree_clearance = nullptr;
+    QDoubleSpinBox* body_clearance = nullptr;
+    bool clearance_given[3] = {false, false, false};
+    /*! the camera's pose relative to the body taken as follow_camera's
+     * start (SetFollowCameraStart), and the start shown */
+    QPushButton* set_start = nullptr;
+    QLabel* start = nullptr;
+    /*! the shutter angle of the motion blur, the model's follow_camera
+     * shutter_angle (ShutterAngle) */
+    QDoubleSpinBox* shutter_angle = nullptr;
   } camera_panel_;
+  /*! degrees, the shutter angle of the command line (set_shutter_angle),
+   * over the model's; 0 if not given */
+  float shutter_angle_given_ = 0.f;
 
   /* a cross section of the models: a plane of the inertial frame, x-y, y-z
    * or z-x, rotated about the x, y or z axis and offset along its normal,

@@ -44,6 +44,7 @@ vec3 WaterSky(vec3 d) {
 
 #define LIGHTS_BINDING 8
 #define IES_BINDING 9
+#define LAMP_SHADOWS_BINDING 40
 #include "lights.glsl"
 
 const vec3 kFloorColor = vec3(0.42, 0.42, 0.40);
@@ -87,7 +88,8 @@ void main() {
   for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
     vec3 l;
     float distance;
-    float factor = LightAt(i, world_position, l, distance);
+    float factor = LightAt(i, world_position, l, distance) *
+                   LampShadow(i, world_position, n);
     color += albedo / 3.14159265 * lights.light[i].diffuse.rgb * factor *
              max(dot(n, l), 0.0);
   }

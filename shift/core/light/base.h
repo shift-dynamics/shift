@@ -104,6 +104,17 @@ public:
   const std::vector<std::string>& get_glow() const {
     return glow_;
   }
+  /*! \brief the peak luminous intensity (cd); with it, intensity is a
+   * dimmer from 0 to 1, and the light casts luminous_intensity times
+   * intensity over environment::Environment::get_white_lux; 0: not given */
+  double get_luminous_intensity() const {
+    return luminous_intensity_;
+  }
+  /*! \brief the luminance (cd/m^2) of the geometries that glow with the
+   * light at intensity 1; 0: not given, they glow with Kd times intensity */
+  double get_glow_luminance() const {
+    return glow_luminance_;
+  }
   /*! \brief \f$[c, l, q]\f$: the light falls off as
    * \f$1 / (c + l d + q d^2)\f$ */
   const ksl_vec3_t& get_attenuation() const {
@@ -120,6 +131,8 @@ protected:
   double intensity_ = 1.0;
   ksl_vec3_t attenuation_ = ksl_vec3(1.0, 0.0, 0.0);
   std::vector<std::string> glow_;
+  double luminous_intensity_ = 0.0;
+  double glow_luminance_ = 0.0;
 
   const body::Base* parent_body_ = nullptr;
   const Frame* frame_ = nullptr;

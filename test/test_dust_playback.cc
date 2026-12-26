@@ -185,5 +185,71 @@ TEST(DustPlayback, TheMaterialsKeysNotItsNameRaiseTheDust) {
   EXPECT_LE(with(0.08, 0.3), dusty);
 }
 
+/* the tires' marks and the stones they throw of a ground with them: the
+same in a recording played back as in the run, the marks packed alike and
+the stones' poses at a time the same, after a seek to it */
+TEST(DustPlayback, MarksAndStonesPlayedBack) {
+  DustPlayback::WriteTiff(testing::TempDir() + "/dust_elevation.tiff", 41, 0);
+  DustPlayback::WriteTiff(testing::TempDir() + "/dust_materials.tiff", 41, 0);
+  const std::string material =
+    R"({"name": "road", "silt": 0.083, "clay": 0.05, "bulk_density": 1700,
+        "loose_depth": 0.001, "stones": 1.0,
+        "marks": {"darkening": 0.25},
+        "thrown_stones": {"median": 0.008}})";
+  const std::string h5 = testing::TempDir() + "/marks_playback.h5";
+  const std::string path = testing::TempDir() + "/marks_playback.json";
+  {
+    std::ofstream file(path);
+    file << DustPlayback::Model(h5, true, material);
+  }
+  const auto take = [](shift::gui::Simulation& simulation,
+                       std::vector<uint32_t>& words,
+                       std::vector<ksl_SE3f_t>& stones) {
+    uint64_t version = ~uint64_t(0);
+    float grid[3];
+    int32_t info[4];
+    ASSERT_TRUE(simulation.TakeMarks(version, 0, words, grid, info));
+    ASSERT_GT(simulation.get_scene().debris_count, 0);
+    simulation.ShowTime(0.3);
+    shift::gui::Poses poses;
+    ASSERT_TRUE(simulation.TakePoses(poses));
+    const size_t count = size_t(simulation.get_scene().debris_count);
+    ASSERT_GE(poses.bodies.size(), count);
+    stones.assign(poses.bodies.end() - long(count), poses.bodies.end());
+  };
+  std::vector<uint32_t> run_words, log_words;
+  std::vector<ksl_SE3f_t> run_stones, log_stones;
+  {
+    shift::gui::Simulation simulation;
+    simulation.Load(path);
+    simulation.Run();
+    while(simulation.is_computing()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(simulation.get_error().empty()) << simulation.get_error();
+    take(simulation, run_words, run_stones);
+  }
+  std::remove(path.c_str());
+  {
+    shift::gui::Simulation log;
+    log.Load(h5);
+    ASSERT_TRUE(log.has_results());
+    take(log, log_words, log_stones);
+  }
+  std::remove(h5.c_str());
+  EXPECT_FALSE(run_words.empty());
+  EXPECT_EQ(run_words, log_words);
+  ASSERT_EQ(run_stones.size(), log_stones.size());
+  /* some in the air or on the ground over it, not all hidden under it */
+  int above = 0;
+  for(size_t k = 0; k < run_stones.size(); k++) {
+    for(int e = 0; e < 3; e++) {
+      EXPECT_NEAR(run_stones[k].t.at[e], log_stones[k].t.at[e], 1e-5f);
+    }
+    above += run_stones[k].t.z < 0.f;
+  }
+  EXPECT_GT(above, 10);
+}
+
 } // namespace test
 } // namespace shift

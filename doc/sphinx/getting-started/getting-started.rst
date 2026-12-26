@@ -219,6 +219,13 @@ edit to an entry that a merge key ``<<`` adds becomes an entry of its own. A
 YAML file keeps the comments at its top, but not the others, which the YAML
 library does not read.
 
+With an HDF5 log open, *File > Save* does not write the log: the edits go to
+the model file the log was written from, which the log names (its path, or,
+for an older log, a file of its name beside the log), and to the files it
+includes, as they would with that model file open. If that file is no longer
+there or cannot be written, the viewer says so and writes nothing; *File >
+Save and flatten* writes the model of the log, with the edits, to a new file.
+
 *File > Save and flatten* writes the model with its edits to one new file
 without includes, in YAML if its name ends in ``.yaml`` or ``.yml`` and
 otherwise in JSON, the included assemblies written in place as the
@@ -316,8 +323,9 @@ default 180 degrees and 30 frames per second the shutter is open for
   joins the copies the samples would leave of a fast body. The window
   shows *Fast*.
 
-``--motion-blur off|fast|shutter`` and ``--shutter-angle DEGREES`` set them
-for one render, and ``--fps`` gives an image's frame rate. The exposure
+A model's ``follow_camera`` ``shutter_angle`` sets the shutter angle for
+that model. ``--motion-blur off|fast|shutter`` and ``--shutter-angle
+DEGREES`` set them for one render, over the model's, and ``--fps`` gives an image's frame rate. The exposure
 reaches past the computed results only as far as their ends: an image at the
 last time computed is blurred over the first half of its exposure only.
 
@@ -328,11 +336,24 @@ last time computed is blurred over the first half of its exposure only.
      --video polo.mp4 --time 2 --size 1920x1080 --samples 16 \
      --follow chassis --follow-ground --motion-blur shutter
 
+.. _following-a-body:
+
 To keep a moving body in view, tick *follow* in the *Camera* box of the
 *Simulation* tab and pick the body. The camera then keeps its place relative to
 that body, moving and turning with it, and you can still orbit, pan and zoom.
 With ``--image``, ``--follow`` does the same: the view is set at the start and
 follows the body to ``--time``.
+
+A model can open following a body: ``follow_camera`` in its
+``model_parameters`` (see the model file's *Follow camera*) names the body,
+the mode below, where the camera starts relative to the body and the
+drone's distances. The *Camera* box shows them and changes them at once;
+*Start here* takes the camera's present place and direction relative to
+the body as the start, and *File > Save* writes the changes to the model
+file. Images and videos start the same way. On the command line,
+``--follow`` (with ``--follow-ground`` or ``--follow-drone``) takes the place
+of the model's body and mode, and ``--view`` or ``--frame`` the place of its
+start.
 
 In *body* mode the body looks still, because the camera moves with all of its
 motion. To see a vehicle bounce and tilt, choose *ground* mode
@@ -342,7 +363,12 @@ the body, and turns only with the body's heading.
 In *drone* mode (``--follow-drone``) the camera is that of a camera drone,
 which takes off from where the camera is and keeps that place relative to the
 body: its distance, its height and its bearing from the direction in which the
-body moves. Behind is therefore where the body has come from, whichever way the
+body moves. It starts no nearer the body than 15 m and no farther than 80 m,
+the ``nearest`` and ``farthest`` of the model's ``follow_camera`` ``drone``;
+a nearer ``nearest`` with ``--frame`` of a small radius, or zooming in,
+brings it close enough to show the wheels and the ground under them. The
+*Camera* box shows these distances and those of the pull back below in drone
+mode. Behind is therefore where the body has come from, whichever way the
 body faces; until the body has moved 1 m, its heading stands in for the
 direction of motion. That direction turns the place followed slowly, with a
 lag of 2 s and at most 0.5 rad/s, so that a hairpin does not swing the place
@@ -350,22 +376,39 @@ around the body faster than the drone can fly. The camera looks ahead of the
 body by 0.6 times the distance the drone is behind it, so that the road coming
 up is in view with the body. The drone flies as a quadcopter does, its
 acceleration and speed limited, so it falls behind in tight turns and catches
-up after them. It keeps clear of what is in its way:
+up after them. It keeps clear of what is in its way, by the distances below
+for a drone that starts 15 m or more from the body (the ``follow_camera``
+``drone`` ``ground_clearance``, ``least_height``, ``tree_clearance`` and
+``body_clearance``). For a nearer ``nearest`` those not given shrink in
+proportion, so that a drone asked to be 1 m from a vehicle flies at the
+height of its wheels:
 
-- the ground, from the height map of the terrain: it stays at least 3 m above
+- the ground, from the height map of the terrain and the level of the
+  still water of a liquid (it flies over the water, and over a body in the
+  water holds its height over the water): it stays at least 3 m above
   the ground under it, climbs over a hill between it and where it is going,
-  and never comes within 1.2 m of the ground;
+  and never comes within 1.2 m of the ground; its camera, under the drone,
+  never comes within 5 cm of it;
 - what the model fixes in place, the meshes of its fixed body other than
   the terrain and the scenery: as the ground, at least 3 m over their tops and 1 m out from
   their sides. It looks 3 s ahead along the way it is going, over a band
-  2 m wide, and climbs early enough to pass at least 2 m over what stands
+  2 m wide, and climbs early enough to pass at least 2 m (two thirds of the
+  height kept over the ground) over what stands
   there at its speed, however thin, braking as it climbs
   where it cannot climb in time; it stops at a wall rather than flying
   through it;
 - the trees and other upright scenery: it keeps 2.5 m from them, going round
-  them or over them, and never flies into one;
-- the line to the body: it climbs until the body is not hidden behind the
-  ground.
+  them or over them, and its camera never comes within 1 m (0.4 times as
+  far) of one. Its camera keeps out of lower scenery too, a bush or a rock
+  as tall as the camera can come down to;
+- the moving bodies, the one it follows among them: its camera never comes
+  within 0.3 m of the box of a body's meshes. Asked for a place inside the
+  box, it stays over the box or at its side, the nearer, never under the
+  body. The distances of the drone are from the body's origin: to follow a
+  vehicle 1 m behind, its start is 1 m behind the vehicle's back;
+- the line to the body: it climbs until the body is hidden neither behind the
+  ground nor behind a tree, the line passing at least 1 m (a third of the
+  height kept over the ground) over the top of each tree it crosses.
 
 On a mountain road the drone keeps to the side of the body that faces down
 the mountain, so that the hill does not stand between it and the body: the
@@ -378,7 +421,9 @@ The drone does not hold still where it is asked to be. It rises and sinks
 by 4.5 % of its distance from the body over 17 s, and now and then, at uneven
 times for a few seconds to some tens of seconds, it pulls back to up to two
 and a half times its distance from the body and climbs by up to 22 % of it,
-showing more of the road. The same moment of the run always puts it at the same place, so a
+showing more of the road (the ``pull_back``, ``pull_rise`` and
+``pull_periods`` of the model's ``follow_camera`` ``drone``, the periods of
+the two slow waves that time the pulls). The same moment of the run always puts it at the same place, so a
 replay or a rendered video repeats it.
 
 Orbiting, panning and zooming set where the drone flies. While the run is

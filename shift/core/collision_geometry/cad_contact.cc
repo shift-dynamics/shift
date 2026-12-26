@@ -11,6 +11,8 @@ collision_geometry::Cad */
 #include "ksl/SE3.h"
 #include "ksl/vec3.h"
 #include "shift/core/cad/evaluate.h"
+#include "shift/core/checkpoint.h"
+#include "shift/core/exception.h"
 #include "shift/core/collision_geometry/analytic_contact.h"
 #include "shift/core/collision_geometry/cad.h"
 #include "shift/core/collision_geometry/capsule.h"
@@ -5889,6 +5891,202 @@ void CopyCadCache(
     to = std::make_shared<CadPairCache>(*from);
   } else {
     *to = *from;
+  }
+}
+
+/* the values of a contact pair that are numbers, saved by name */
+struct CheckpointedPair {
+  bool collision, success, in_scope, depth_converged, point_laws;
+  double depth;
+  ksl_vec3_t normal, point_a, point_b, point_local_a, point_local_b, force,
+    accepted_normal, search_direction;
+  ksl_vec3_t extreme_vertex_local_a[4];
+  ksl_vec3_t extreme_vertex_local_b[4];
+  int simplex_point_count, hint_a, hint_b;
+};
+
+} // namespace collision_geometry
+
+namespace checkpoint {
+
+template <>
+struct Layout<shift::core::collision_geometry::CheckpointedPair> {
+  using T = shift::core::collision_geometry::CheckpointedPair;
+  static void Describe(Fields<T>& f) {
+    f.Add("collision", &T::collision);
+    f.Add("success", &T::success);
+    f.Add("in_scope", &T::in_scope);
+    f.Add("depth_converged", &T::depth_converged);
+    f.Add("point_laws", &T::point_laws);
+    f.Add("depth", &T::depth);
+    f.Add("normal", &T::normal);
+    f.Add("point_a", &T::point_a);
+    f.Add("point_b", &T::point_b);
+    f.Add("point_local_a", &T::point_local_a);
+    f.Add("point_local_b", &T::point_local_b);
+    f.Add("force", &T::force);
+    f.Add("accepted_normal", &T::accepted_normal);
+    f.Add("search_direction", &T::search_direction);
+    f.Add("extreme_vertex_local_a", &T::extreme_vertex_local_a);
+    f.Add("extreme_vertex_local_b", &T::extreme_vertex_local_b);
+    f.Add("simplex_point_count", &T::simplex_point_count);
+    f.Add("hint_a", &T::hint_a);
+    f.Add("hint_b", &T::hint_b);
+  }
+};
+
+template <>
+struct Layout<shift::core::collision_geometry::ContactPoint> {
+  using T = shift::core::collision_geometry::ContactPoint;
+  static void Describe(Fields<T>& f) {
+    f.Add("depth", &T::depth);
+    f.Add("point_a", &T::point_a);
+    f.Add("point_b", &T::point_b);
+    f.Add("weight", &T::weight);
+    f.Add("normal", &T::normal);
+    f.Add("curvature", &T::curvature);
+    f.Add("curvature_ratio", &T::curvature_ratio);
+    f.Add("length", &T::length);
+    f.Add("area", &T::area);
+    f.Add("patch_area", &T::patch_area);
+  }
+};
+
+template <>
+struct Layout<shift::core::collision_geometry::FaceSeed> {
+  using T = shift::core::collision_geometry::FaceSeed;
+  static void Describe(Fields<T>& f) {
+    f.Add("score", &T::score);
+    f.Add("x", &T::x);
+    f.Add("of_b", &T::of_b);
+    f.Add("settled", &T::settled);
+    f.Add("apart", &T::apart);
+    f.Add("apart_at", &T::apart_at);
+  }
+};
+
+} // namespace checkpoint
+
+namespace collision_geometry {
+
+/* a CAD cache, entry by entry; none when has is false */
+static void CheckpointCadCache(
+  shift::core::checkpoint::Archive& archive,
+  std::shared_ptr<shift::core::collision_geometry::CadPairCache>& cache) {
+  bool has = cache != nullptr;
+  archive.Value("has", has);
+  if(!has) {
+    cache.reset();
+    return;
+  }
+  if(!cache) {
+    cache = std::make_shared<shift::core::collision_geometry::CadPairCache>();
+  }
+  uint64_t count = cache->entries.size();
+  archive.Value("count", count);
+  cache->entries.resize(count);
+  for(uint64_t k = 0; k < count; k++) {
+    auto& entry = cache->entries[k];
+    shift::core::checkpoint::Archive e = archive.Group(std::to_string(k));
+    e.Value("fa", entry.fa);
+    e.Value("fb", entry.fb);
+    e.Value("max_depth", entry.max_depth);
+    e.Value("margin", entry.margin);
+    e.Value("d", entry.d);
+    e.Values("seeds", entry.seeds);
+    e.Value("conform", entry.conform);
+    e.Value("small_is_a", entry.small_is_a);
+    e.Value("conform_d", entry.conform_d);
+  }
+}
+
+void CheckpointContactPairs(
+  shift::core::checkpoint::Archive& archive,
+  const std::vector<shift::core::collision_geometry::ContactPair*>& pairs) {
+  std::vector<CheckpointedPair> values(pairs.size());
+  std::vector<std::vector<shift::core::collision_geometry::ContactPoint>>
+    manifolds(pairs.size());
+  std::vector<uint64_t> cad;
+  if(archive.is_saving()) {
+    for(size_t k = 0; k < pairs.size(); k++) {
+      const auto& p = *pairs[k];
+      CheckpointedPair& v = values[k];
+      v = CheckpointedPair{};
+      v.collision = p.collision;
+      v.success = p.success;
+      v.in_scope = p.in_scope;
+      v.depth_converged = p.depth_converged;
+      v.point_laws = p.point_laws;
+      v.depth = p.depth;
+      v.normal = p.normal;
+      v.point_a = p.point_a;
+      v.point_b = p.point_b;
+      v.point_local_a = p.point_local_a;
+      v.point_local_b = p.point_local_b;
+      v.force = p.force;
+      v.accepted_normal = p.accepted_normal;
+      v.search_direction = p.search_direction;
+      for(int i = 0; i < 4; i++) {
+        v.extreme_vertex_local_a[i] = p.extreme_vertex_local_a[i];
+        v.extreme_vertex_local_b[i] = p.extreme_vertex_local_b[i];
+      }
+      v.simplex_point_count = p.simplex_point_count;
+      v.hint_a = p.hint_a;
+      v.hint_b = p.hint_b;
+      manifolds[k] = p.manifold;
+      if(p.cad_cache || p.accepted_cad_cache) {
+        cad.push_back(k);
+      }
+    }
+  }
+  archive.Values("pairs", values);
+  archive.Values("manifolds", manifolds);
+  archive.Values("cad", cad);
+  if(archive.is_loading()) {
+    if(values.size() != pairs.size()) {
+      throw shift::core::Exception("checkpoint: " +
+                                   std::to_string(values.size()) +
+                                   " contact pairs, not " +
+                                   std::to_string(pairs.size()));
+    }
+    for(size_t k = 0; k < pairs.size(); k++) {
+      auto& p = *pairs[k];
+      const CheckpointedPair& v = values[k];
+      p.collision = v.collision;
+      p.success = v.success;
+      p.in_scope = v.in_scope;
+      p.depth_converged = v.depth_converged;
+      p.point_laws = v.point_laws;
+      p.depth = v.depth;
+      p.normal = v.normal;
+      p.point_a = v.point_a;
+      p.point_b = v.point_b;
+      p.point_local_a = v.point_local_a;
+      p.point_local_b = v.point_local_b;
+      p.force = v.force;
+      p.accepted_normal = v.accepted_normal;
+      p.search_direction = v.search_direction;
+      for(int i = 0; i < 4; i++) {
+        p.extreme_vertex_local_a[i] = v.extreme_vertex_local_a[i];
+        p.extreme_vertex_local_b[i] = v.extreme_vertex_local_b[i];
+      }
+      p.simplex_point_count = v.simplex_point_count;
+      p.hint_a = v.hint_a;
+      p.hint_b = v.hint_b;
+      p.manifold = manifolds[k];
+      p.cad_cache.reset();
+      p.accepted_cad_cache.reset();
+    }
+  }
+  /* the CAD caches of the pairs that have them */
+  for(const uint64_t k : cad) {
+    auto& p = *pairs[k];
+    shift::core::checkpoint::Archive group = archive.Group(std::to_string(k));
+    shift::core::checkpoint::Archive cache = group.Group("cad_cache");
+    CheckpointCadCache(cache, p.cad_cache);
+    shift::core::checkpoint::Archive accepted =
+      group.Group("accepted_cad_cache");
+    CheckpointCadCache(accepted, p.accepted_cad_cache);
   }
 }
 
