@@ -437,11 +437,14 @@ TEST(RingTire, ARestartFromACheckpointIsTheSameRun) {
   std::filesystem::remove(again);
 }
 
-/* the tread drawn as the run left it and as its log plays it back */
+/* the tread drawn as the run left it and as its log plays it back, at its
+end and halfway, where the run's last step is long past the knot shown and
+the wheel has turned since: the nodes drawn are those of the knot */
 TEST(RingTire, TheTreadIsDrawnTheSameFromTheLog) {
   const std::string h5 = testing::TempDir() + "/ring_drawn.h5";
   const std::string path = RingTireTest::ExampleModel(h5, 0.3);
-  std::vector<shift::gui::FlexUpdate> run, played;
+  const double times[2] = {0.15, 0.3};
+  std::vector<shift::gui::FlexUpdate> run[2], played[2];
   {
     shift::gui::Simulation simulation;
     simulation.Load(path);
@@ -451,25 +454,30 @@ TEST(RingTire, TheTreadIsDrawnTheSameFromTheLog) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     ASSERT_TRUE(simulation.get_error().empty()) << simulation.get_error();
-    simulation.ShowTime(0.3);
-    simulation.TakeFlexUpdates(run, true);
+    for(int s = 0; s < 2; s++) {
+      simulation.ShowTime(times[s]);
+      simulation.TakeFlexUpdates(run[s], true);
+    }
   }
   shift::gui::Simulation log;
   log.Load(h5);
   ASSERT_TRUE(log.has_results());
-  log.ShowTime(0.3);
-  log.TakeFlexUpdates(played, true);
-  ASSERT_EQ(run.size(), 1u);
-  ASSERT_EQ(played.size(), 1u);
-  ASSERT_EQ(run[0].coefficients.size(), played[0].coefficients.size());
-  double most = 0.0, apart = 0.0;
-  for(size_t c = 0; c < run[0].coefficients.size(); c++) {
-    most = std::max(most, double(std::fabs(run[0].coefficients[c])));
-    apart = std::max(apart, double(std::fabs(run[0].coefficients[c] -
-                                             played[0].coefficients[c])));
+  for(int s = 0; s < 2; s++) {
+    log.ShowTime(times[s]);
+    log.TakeFlexUpdates(played[s], true);
+    ASSERT_EQ(run[s].size(), 1u);
+    ASSERT_EQ(played[s].size(), 1u);
+    const auto& a = run[s][0].coefficients;
+    const auto& b = played[s][0].coefficients;
+    ASSERT_EQ(a.size(), b.size());
+    double most = 0.0, apart = 0.0;
+    for(size_t c = 0; c < a.size(); c++) {
+      most = std::max(most, double(std::fabs(a[c])));
+      apart = std::max(apart, double(std::fabs(a[c] - b[c])));
+    }
+    EXPECT_GT(most, 1e-4) << "t = " << times[s]; // the patch flattened
+    EXPECT_LT(apart, 1e-5) << "t = " << times[s];
   }
-  EXPECT_GT(most, 1e-4); // the patch flattened
-  EXPECT_LT(apart, 1e-5);
   std::filesystem::remove(h5);
   std::filesystem::remove(path);
 }

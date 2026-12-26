@@ -2224,6 +2224,27 @@ void shift::gui::Simulation::Observe(double time,
         overlay_values_.push_back(source.time ? time : *source.value);
       }
     }
+    /* the tires' outputs and a ring's nodes at this knot: the run's own
+    are of its last step, which runs ahead of the knot shown, and a wheel
+    turned since would carry the patch's shape around it */
+    const size_t knots = times_.size();
+    for(TireView& view : tire_views_) {
+      for(int c = 0; c < 4; c++) {
+        if(view.outputs[c]) {
+          view.recorded[c].resize(knots - 1, *view.outputs[c]);
+          view.recorded[c].push_back(*view.outputs[c]);
+        }
+      }
+      if(view.ring) {
+        const auto* ring = view.tire->get_ring();
+        const size_t values = size_t(3 * ring->get_node_count());
+        const auto& d = ring->get_displacements();
+        view.recorded_nodes.resize((knots - 1) * values, 0.f);
+        for(size_t c = 0; c < values; c++) {
+          view.recorded_nodes.push_back(c < d.size() ? float(d[c]) : 0.f);
+        }
+      }
+    }
   }
   // the particles, at the knot point just recorded (or the last one)
   for(SphView& view : sph_views_) {
@@ -2308,6 +2329,12 @@ void shift::gui::Simulation::ClearResults() {
   deltas_.clear();
   knot_deltas_.clear();
   particles_.clear();
+  for(TireView& view : tire_views_) {
+    for(auto& recorded : view.recorded) {
+      recorded.clear();
+    }
+    view.recorded_nodes.clear();
+  }
   flames_.Clear();
   if(context_) {
     dust_.Clear(float(ksl_vec3_l2norm(context_->get_model_parameters()
