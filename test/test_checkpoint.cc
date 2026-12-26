@@ -9,6 +9,7 @@ modules, controllers, sensors and terrains). */
 #include <gtest/gtest.h>
 
 #include <H5Cpp.h>
+#include <tiffio.h>
 
 #include <cmath>
 #include <cstring>
@@ -565,6 +566,69 @@ TEST(Checkpoint, SphFluidOnScmGpu) {
     testing::TempDir() + "/checkpoint_sph_scm_gpu", "gpu");
   shift::test::Checkpoints::ExpectSameRestart("sph_scm_gpu", path, 0.06,
                                               50.0, 0.035, true);
+}
+
+/* a box driven at 3 m/s through a stand of saplings (force_module::Vegetation)
+on a flat terrain, in directory: at the checkpoint some saplings are bent
+and swinging, some are settling */
+static std::string VegetationModel(const std::string& directory) {
+  std::filesystem::create_directories(directory);
+  const std::string tiff = directory + "/flat.tiff";
+  TIFF* file = TIFFOpen(tiff.c_str(), "w");
+  const int size = 21;
+  TIFFSetField(file, TIFFTAG_IMAGEWIDTH, size);
+  TIFFSetField(file, TIFFTAG_IMAGELENGTH, size);
+  TIFFSetField(file, TIFFTAG_SAMPLESPERPIXEL, 1);
+  TIFFSetField(file, TIFFTAG_BITSPERSAMPLE, 32);
+  TIFFSetField(file, TIFFTAG_SAMPLEFORMAT, SAMPLEFORMAT_IEEEFP);
+  TIFFSetField(file, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK);
+  TIFFSetField(file, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+  TIFFSetField(file, TIFFTAG_ROWSPERSTRIP, 1);
+  std::vector<float> row(size, 0.0f);
+  for(int r = 0; r < size; r++) {
+    TIFFWriteScanline(file, row.data(), r, 0);
+  }
+  TIFFClose(file);
+  const std::string path = directory + "/saplings.json";
+  std::ofstream(path) << R"({"model_parameters": {"version": "0.2",
+  "units": {"angle": "radians", "length": "meters", "mass": "kilograms",
+            "time": "seconds"},
+  "gravity": [0, 0, 9.81], "solvers": [{"type": "rnca"}],
+  "integrators": [{"type": "ode113", "time_span": 1.0, "time_step": 0.01,
+                   "hmax": 0.002}]},
+ "terrain": [{"type": "basic", "name": "ground", "filename": "flat.tiff",
+   "x_scale": 1.0, "y_scale": 1.0, "z_scale": 1.0,
+   "coordinate_type": "sae"}],
+ "scenery": [{"name": "saplings", "terrain": "ground",
+   "geometry": [{"type": "sphere"}], "density": 0.3, "spacing": 1.2,
+   "seed": 5}],
+ "assemblies": [{"name": "a",
+  "bodies": [{"name": "cart", "center_of_mass": [0, 0, 0],
+    "inertia": {"mass": 1000, "Ixx": 100, "Iyy": 100, "Izz": 100, "Ixy": 0,
+                "Iyz": 0, "Izx": 0},
+    "collision_geometry": [{"name": "box", "type": "box",
+      "half_extents": [0.5, 1.5, 0.3], "contact": false,
+      "pose": {"T": [0, 10, -1]}}]}],
+  "joints": [{"name": "drive", "type": "prismatic",
+    "parent": [["fixed"], "origin"], "child": [["cart"], "origin"],
+    "axis": [1, 0, 0], "initial_displacement": 2.0,
+    "initial_velocity": 3.0}],
+  "force_modules": [{"type": "vegetation", "name": "plants",
+    "bodies": [{"body": "cart", "geometry": ["box"]}],
+    "plants": [{"scenery": "saplings",
+      "variants": [{"members": [{"base": [0, 0, 0],
+        "direction": [0, 0, -1], "length": 1.5, "radius": 0.3,
+        "diameter": 0.02}]}]}]}]}]})";
+  return path;
+}
+
+/* the active members of the vegetation, their bends and rates, and the
+members settled since the last row of its log */
+TEST(Checkpoint, Vegetation) {
+  const std::string path =
+    VegetationModel(testing::TempDir() + "/checkpoint_vegetation");
+  shift::test::Checkpoints::ExpectSameRestart("vegetation", path, 1.0, 10.0,
+                                              0.45);
 }
 
 /* a component whose checkpoint gained a value in its version 2: the speed,

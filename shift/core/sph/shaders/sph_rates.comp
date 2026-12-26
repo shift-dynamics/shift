@@ -20,6 +20,9 @@ layout(std430, binding = 5) readonly buffer Start { uint start[]; };
 layout(std430, binding = 6) readonly buffer Materials { vec4 materials[]; };
 layout(std430, binding = 7) writeonly buffer DensityOut { float density_out[]; };
 layout(std430, binding = 8) writeonly buffer StressOut { vec4 stress_out[]; };
+// 1 if the particle is spray: its kernel sum over the particles and markers
+// around it, itself included, below spray.y (Settings::spray_kernel_sum)
+layout(std430, binding = 9) writeonly buffer Spray { uint spray_out[]; };
 
 void main() {
   const uint i = gl_GlobalInvocationID.x;
@@ -31,8 +34,10 @@ void main() {
     density_out[i] = density[i];
     stress_out[2 * i] = t0;
     stress_out[2 * i + 1] = t1;
+    spray_out[i] = 0u;
     return;
   }
+  float sum = position[i].w / density[i] * Kernel(0.0);
   const vec3 xi = position[i].xyz;
   const vec3 vi = velocity[i].xyz;
   float drho = 0.0, diffusion = 0.0;
@@ -59,6 +64,7 @@ void main() {
       const bool marker = (kind[j] & kMarker) != 0;
       const vec3 vj = velocity[j].xyz; // a wall's is 0, a body's its own
       const float mj = position[j].w;
+      sum += mj / density[j] * Kernel(r);
       const float dv[3] = float[3](vi.x - vj.x, vi.y - vj.y, vi.z - vj.z);
       drho += mj * (dv[0] * grad[0] + dv[1] * grad[1] + dv[2] * grad[2]);
       const float volume = mj / density[j];
@@ -79,6 +85,7 @@ void main() {
       }
     }
   }
+  spray_out[i] = fluid && sum < spray.y ? 1u : 0u;
   if(fluid) {
     // Tait's pressure of the new density, and the viscous stress of the
     // deviatoric strain rate

@@ -9,6 +9,8 @@ core_src += files(
   'cable_contact.cc',
   'contact.cc',
   'dem.cc',
+  'vegetation.cc',
+  'vegetation_shape.cc',
   'sph_fluid.cc',
   'electric_motor.cc',
   'gear_mesh.cc',

@@ -16,6 +16,7 @@
 #include "shift/core/force_module/dem.h"
 #include "shift/core/force_module/tire/base.h"
 #include "shift/core/force_module/sph_fluid.h"
+#include "shift/core/force_module/vegetation.h"
 #include "shift/core/logger/base.h"
 #include "shift/core/logger/hdf5.h"
 
@@ -248,12 +249,14 @@ void shift::core::logger::HDF5::WriteStates(const double t,
     CreateRingLogs();
     CreateSphFluidLogs();
     CreateWetnessLogs();
+    CreateVegetationLogs();
   }
   AppendTerrainLogs();
   AppendDemLogs();
   AppendRingLogs();
   AppendSphFluidLogs();
   AppendWetnessLogs();
+  AppendVegetationLogs();
   Append(time_, &t);
   for(size_t k = 0; k < states_.size(); k++) {
     Append(states_[k], y.data() + state_offsets_[k]);
@@ -590,6 +593,27 @@ void shift::core::logger::HDF5::ContinueLog() {
     wetness_logs_.push_back(std::move(log));
   }
 
+  /* the vegetation's bends of the rows kept */
+  vegetation_logs_.clear();
+  for(auto module : context_->get_active_force_modules()) {
+    auto vegetation =
+      dynamic_cast<shift::core::force_module::Vegetation*>(module);
+    if(!vegetation) {
+      continue;
+    }
+    const std::string path =
+      "/vegetation/" + vegetation->FullyQualifiedName(vegetation->get_name());
+    VegetationLog log;
+    log.vegetation = vegetation;
+    log.index = open(path + "/index");
+    log.bend_side = open(path + "/bend_side");
+    log.bend_other = open(path + "/bend_other");
+    log.row_start = open(path + "/row_start");
+    log.length = keep_changes(log.row_start,
+                              {&log.index, &log.bend_side, &log.bend_other});
+    vegetation_logs_.push_back(std::move(log));
+  }
+
   /* the checkpoints up to the one restarted from, which the continued run
   takes again after it */
   if(hdf5_file_.nameExists("/checkpoints")) {
@@ -787,6 +811,68 @@ void shift::core::logger::HDF5::CreateWetnessLogs() {
     log.clock = CreateSeries(node, "clock",
                              hsize_t(wetness->get_grids().size()));
     wetness_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::CreateVegetationLogs() {
+  vegetation_logs_.clear();
+  H5::Group group;
+  for(auto module : context_->get_active_force_modules()) {
+    auto vegetation =
+      dynamic_cast<shift::core::force_module::Vegetation*>(module);
+    if(!vegetation) {
+      continue;
+    }
+    if(vegetation_logs_.empty()) {
+      group = hdf5_file_.createGroup("/vegetation");
+    }
+    H5::Group node = group.createGroup(
+      vegetation->FullyQualifiedName(vegetation->get_name()));
+    /* the members: their scenery, item and index of their mesh's */
+    const auto& plants = vegetation->get_plants();
+    std::vector<int32_t> table;
+    for(const auto& plant : plants) {
+      table.push_back(plant.scenery);
+      table.push_back(plant.item);
+      table.push_back(plant.index);
+    }
+    const hsize_t dims[2] = {hsize_t(plants.size()), 3};
+    H5::DataSpace space(2, dims);
+    H5::DataSet members =
+      node.createDataSet("members", H5::PredType::NATIVE_INT32, space);
+    if(!table.empty()) {
+      members.write(table.data(), H5::PredType::NATIVE_INT32);
+    }
+    VegetationLog log;
+    log.vegetation = vegetation;
+    log.index = CreateList(node, "index", H5::PredType::NATIVE_INT32);
+    log.bend_side = CreateList(node, "bend_side", H5::PredType::NATIVE_FLOAT);
+    log.bend_other =
+      CreateList(node, "bend_other", H5::PredType::NATIVE_FLOAT);
+    log.row_start = CreateList(node, "row_start", H5::PredType::NATIVE_INT64);
+    vegetation_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::AppendVegetationLogs() {
+  for(auto& log : vegetation_logs_) {
+    log.vegetation->TakeLogRow(log.indices, log.bends);
+    log.sides.resize(log.indices.size());
+    log.others.resize(log.indices.size());
+    for(size_t k = 0; k < log.indices.size(); k++) {
+      log.sides[k] = log.bends[2 * k];
+      log.others[k] = log.bends[2 * k + 1];
+    }
+    const int64_t start = int64_t(log.length);
+    AppendList(log.row_start, rows_, 1, &start, H5::PredType::NATIVE_INT64);
+    const hsize_t count = log.indices.size();
+    AppendList(log.index, log.length, count, log.indices.data(),
+               H5::PredType::NATIVE_INT32);
+    AppendList(log.bend_side, log.length, count, log.sides.data(),
+               H5::PredType::NATIVE_FLOAT);
+    AppendList(log.bend_other, log.length, count, log.others.data(),
+               H5::PredType::NATIVE_FLOAT);
+    log.length += count;
   }
 }
 

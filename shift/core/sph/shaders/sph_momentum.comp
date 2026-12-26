@@ -4,7 +4,8 @@
 layout(local_size_x = 128) in;
 
 // SPH pass 7: the acceleration from the new stresses, with Monaghan's
-// artificial viscosity and gravity; then the velocity and position
+// artificial viscosity (and the spray's, Settings::spray_viscosity) and
+// gravity; then the velocity and position
 // (symplectic Euler), into the A arrays. A body's marker adds to its impulse
 // the opposite of the forces it puts on the particles around it, and its
 // moment about the origin
@@ -30,6 +31,8 @@ layout(std430, binding = 12) buffer Impulse { float impulse[]; };
 // of a float (those of non-negative floats, and of NaN above them, order as
 // their uints): sph::Solver::get_stable_step
 layout(std430, binding = 13) buffer Stable { uint stable_rate[]; };
+// 1 if the particle is spray (sph_rates.comp)
+layout(std430, binding = 14) readonly buffer Spray { uint spray_in[]; };
 
 shared float rates[128];
 
@@ -66,10 +69,13 @@ void BodyMarker(uint i) {
       const float cj = materials[2 * kind[j]].w;
       const float approach =
         (vj.x - vm.x) * dx + (vj.y - vm.y) * dy + (vj.z - vm.z) * dz;
+      const bool sprayed = spray_in[j] != 0u;
       float pi = 0.0;
-      if(approach < 0.0) {
+      if(approach < 0.0 || sprayed) {
         const float mu = h * approach / (r2 + 0.01 * h * h);
-        pi = -viscosity * 0.5 * (cj + cj) * mu / (0.5 * (rhoj + rhom));
+        const float alpha =
+          (approach < 0.0 ? viscosity : 0.0) + (sprayed ? spray.x : 0.0);
+        pi = -alpha * 0.5 * (cj + cj) * mu / (0.5 * (rhoj + rhom));
       }
       const float pj2 = 1.0 / (rhoj * rhoj), pm2 = 1.0 / (rhom * rhom);
       const float t[6] = float[6](tj0.x * pj2 + tm0.x * pm2 - pi,
@@ -142,10 +148,15 @@ float Update(uint i) {
       const float cj = marker ? ci : materials[2 * kind[j]].w;
       const float approach =
         (vi.x - vj.x) * dx + (vi.y - vj.y) * dy + (vi.z - vj.z) * dz;
+      // where the two approach; between a spray particle and any other,
+      // receding too (Monaghan 2005: a viscosity alpha h c / 10)
+      const bool sprayed = spray_in[i] != 0u || spray_in[j] != 0u;
       float pi = 0.0;
-      if(approach < 0.0) {
+      if(approach < 0.0 || sprayed) {
         const float mu = h * approach / (r2 + 0.01 * h * h);
-        pi = -viscosity * 0.5 * (ci + cj) * mu / (0.5 * (rhoi + rhoj));
+        const float alpha =
+          (approach < 0.0 ? viscosity : 0.0) + (sprayed ? spray.x : 0.0);
+        pi = -alpha * 0.5 * (ci + cj) * mu / (0.5 * (rhoi + rhoj));
       }
       const float pi2 = 1.0 / (rhoi * rhoi), pj2 = 1.0 / (rhoj * rhoj);
       const float t[6] = float[6](ti0.x * pi2 + tj0.x * pj2 - pi,
@@ -178,7 +189,11 @@ float Update(uint i) {
   const float speed = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
   const float acceleration = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
   const float acoustic = (c + speed) / h, force = sqrt(acceleration / h);
-  return acoustic < force || isnan(force) ? force : acoustic;
+  // a spray particle's viscosity, alpha c h / 10: 0.125 h^2 / nu
+  const float viscous =
+    spray_in[i] != 0u ? 0.8 * spray.z * spray.x * c / h : 0.0;
+  const float most = max(acoustic, viscous);
+  return most < force || isnan(force) ? force : most;
 }
 
 void main() {

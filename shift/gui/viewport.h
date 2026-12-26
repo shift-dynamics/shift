@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -61,6 +62,21 @@ struct RtDeformableTerrain {
   /*! the place of each triangle of the mesh after first_triangle, as the
    * BVH ordered them */
   std::vector<int32_t> position;
+};
+
+/*! the ray tracer's triangles of a bendable mesh (SceneMesh::bendable),
+ * written as its plant bends */
+struct RtBendMesh {
+  int mesh = 0; /*!< in Scene::meshes */
+  int first_triangle = 0;
+  int first_node = 0; /*!< its root */
+  int node_count = 0;
+  /*! the mesh's triangle at each place after first_triangle, as the BVH
+   * ordered them */
+  std::vector<int32_t> order;
+  /*! the first of its triangles' entries in the motion buffer (its
+   * triangles' faces are -2 - the entry) */
+  int motion_base = 0;
 };
 
 
@@ -801,6 +817,9 @@ private:
    * that changed, or all: on the GPU, its coefficients, for FlexGpu::Deform;
    * otherwise the vertices deformed on the CPU */
   void UploadFlexUpdates(QRhiResourceUpdateBatch* batch, bool all);
+  /*! \brief the vertices of the bendable meshes whose plants bent, and
+   * their ray tracer's triangles (Simulation::TakeBendUpdates) */
+  void UploadBendUpdates(QRhiResourceUpdateBatch* batch, bool all);
 
   /*! \brief upload the rectangles of the deformable terrains that changed
    * (Simulation::TakeTerrainUpdates) */
@@ -1358,6 +1377,9 @@ private:
   std::vector<LiquidSurface> liquid_surfaces_;
   bool gpu_particles_reset_ = false; /*!< all to upload, see UploadScene */
   std::vector<FlexUpdate> flex_updates_; /*!< reused each frame */
+  std::vector<BendUpdate> bend_updates_; /*!< reused each frame */
+  std::vector<float> bend_motion_;       /*!< reused each frame */
+  std::set<int> bend_moved_; /*!< bendable meshes moved in the last frame */
   std::vector<Vertex> flex_vertices_; /*!< deformed on the CPU, reused */
   std::unique_ptr<QRhiGraphicsPipeline> particle_pipeline_;
   // their surface (set_particle_surface): the depth of the spheres in
@@ -1510,6 +1532,7 @@ private:
    * ray tracer moves with their control points (in pick_triangles_ and
    * pick_nodes_, the CPU copies of its arrays) */
   std::vector<RtDeformableTerrain> rt_terrains_;
+  std::vector<RtBendMesh> rt_bend_meshes_;
 
   // picking: the point of the scene meshes under the cursor, found on the
   // CPU with one BVH per mesh (those of ray tracing when it is supported,

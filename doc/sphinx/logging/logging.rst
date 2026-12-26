@@ -118,6 +118,13 @@ HDF5
        last wet, 1e30 while it is) list the changes, ``row_start`` the
        first of each row, and ``clock`` (rows x bodies) the drying clock of
        each body (see :ref:`sensors`)
+   * - ``/vegetation/<assembly>__<module>``
+     - for each ``vegetation`` module, the bends of its members: ``members``
+       (members x 3: scenery, item and index among the members of its
+       mesh), and, as ``/wetness`` lists its cells, ``index``, ``bend_side``
+       and ``bend_other`` (rad) of the members bent at each output step and
+       of those that came to rest since the step before (with bend 0), and
+       ``row_start`` the first of each row (see :doc:`../force-modules/vegetation`)
 
 The datasets grow as the simulation runs, and the file is flushed after
 every row, so it can be read while the simulation is still running.

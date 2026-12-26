@@ -4726,7 +4726,8 @@ static void BuildMeshBvhs(
   std::vector<shift::gui::SceneMeshBvh>* prebuilt = nullptr,
   std::vector<std::vector<int>>* lod_roots = nullptr,
   std::vector<shift::gui::RtFlexMesh>* flex_meshes = nullptr,
-  const std::vector<int>* cad_flex = nullptr) {
+  const std::vector<int>* cad_flex = nullptr,
+  std::vector<shift::gui::RtBendMesh>* bend_meshes = nullptr) {
   int last_node_count = 0;
   auto append = [&](std::vector<shift::gui::RtTriangle>& triangles,
                     std::vector<int32_t>& faces,
@@ -4759,6 +4760,9 @@ static void BuildMeshBvhs(
   if(flex_meshes) {
     flex_meshes->clear();
   }
+  if(bend_meshes) {
+    bend_meshes->clear();
+  }
   auto next_motion = [&]() {
     return flex_meshes->empty()
              ? 0
@@ -4773,17 +4777,18 @@ static void BuildMeshBvhs(
       scene.terrains[mesh.terrain].deformable;
     const bool flex =
       flex_meshes && mesh.deformable && !mesh.indices.empty();
+    const bool bend = bend_meshes && mesh.bendable && !mesh.indices.empty();
     // built while the model loaded (Simulation::TakeMeshBvhs), a
     // deformable terrain's and a flexible body's tagged, the terrain's as
     // it was then: ShapeRtTerrain fits it to the terrain as shown
     shift::gui::SceneMeshBvh bvh;
     if(prebuilt && m < prebuilt->size() &&
        (*prebuilt)[m].triangles.size() == mesh.indices.size() / 3 &&
-       (!(deformable || flex) || (*prebuilt)[m].faces.empty() ||
+       (!(deformable || flex || bend) || (*prebuilt)[m].faces.empty() ||
         (*prebuilt)[m].faces[0] >= 0)) {
       bvh = std::move((*prebuilt)[m]);
     } else {
-      bvh = shift::gui::BuildSceneMeshBvh(mesh, deformable || flex);
+      bvh = shift::gui::BuildSceneMeshBvh(mesh, deformable || flex || bend);
     }
     std::vector<shift::gui::RtTriangle>& triangles = bvh.triangles;
     std::vector<int32_t>& faces = bvh.faces;
@@ -4802,6 +4807,18 @@ static void BuildMeshBvhs(
         all_faces[size_t(first_triangle) + k] = -1;
       }
       deformables->push_back(std::move(d));
+    }
+    if(bend) {
+      shift::gui::RtBendMesh b;
+      b.mesh = static_cast<int>(m);
+      b.first_triangle = first_triangle;
+      b.first_node = roots.back();
+      b.node_count = last_node_count;
+      b.order.assign(faces.begin(), faces.end());
+      for(size_t k = 0; k < faces.size(); k++) {
+        all_faces[size_t(first_triangle) + k] = -1;
+      }
+      bend_meshes->push_back(std::move(b));
     }
     if(flex) {
       shift::gui::RtFlexMesh f;
@@ -4856,6 +4873,19 @@ static void BuildMeshBvhs(
           global_faces[size_t(faces[k])];
       }
       flex_meshes->push_back(std::move(f));
+    }
+  }
+  // the bendable meshes' triangles' entries in the motion buffer, after
+  // the flexible bodies'
+  if(bend_meshes) {
+    int motion = flex_meshes ? next_motion() : 0;
+    for(auto& b : *bend_meshes) {
+      b.motion_base = motion;
+      for(size_t k = 0; k < b.order.size(); k++) {
+        all_faces[size_t(b.first_triangle) + k] =
+          -2 - (motion + static_cast<int32_t>(k));
+      }
+      motion += static_cast<int>(b.order.size());
     }
   }
   // the levels of detail of each mesh (SceneMesh::lods), after all the
@@ -5199,6 +5229,99 @@ void shift::gui::Viewport::UploadFlexUpdates(QRhiResourceUpdateBatch* batch,
   }
 }
 
+void shift::gui::Viewport::UploadBendUpdates(QRhiResourceUpdateBatch* batch,
+                                             bool all) {
+  simulation_->TakeBendUpdates(bend_updates_, all);
+  const Scene& scene = simulation_->get_scene();
+  // the meshes that moved in the frame before and not in this one: no
+  // motion now
+  std::set<int> moved_before;
+  moved_before.swap(bend_moved_);
+  for(const auto& update : bend_updates_) {
+    moved_before.erase(update.mesh);
+  }
+  if(rt_triangle_motion_buffer_) {
+    for(const auto& bend : rt_bend_meshes_) {
+      if(!moved_before.count(bend.mesh)) {
+        continue;
+      }
+      bend_motion_.assign(12 * bend.order.size(), 0.f);
+      batch->uploadStaticBuffer(
+        rt_triangle_motion_buffer_.get(),
+        quint32(size_t(bend.motion_base) * 12 * sizeof(float)),
+        quint32(bend_motion_.size() * sizeof(float)), bend_motion_.data());
+      rt_frame_ = 0;
+    }
+  }
+  for(const auto& update : bend_updates_) {
+    if(update.mesh < 0 || size_t(update.mesh) >= gpu_meshes_.size() ||
+       size_t(update.mesh) >= scene.meshes.size()) {
+      continue;
+    }
+    GpuMesh& gpu = gpu_meshes_[size_t(update.mesh)];
+    const quint32 bytes = quint32(update.vertices.size() * sizeof(Vertex));
+    if(gpu.vertices && bytes == gpu.vertices->size()) {
+      batch->uploadStaticBuffer(gpu.vertices.get(), 0, bytes,
+                                update.vertices.data());
+    }
+    if(!ray_tracing_supported_ || !rt_triangle_buffer_ || !rt_node_buffer_) {
+      continue;
+    }
+    const SceneMesh& mesh = scene.meshes[size_t(update.mesh)];
+    for(const auto& bend : rt_bend_meshes_) {
+      if(bend.mesh != update.mesh ||
+         size_t(bend.first_triangle) + bend.order.size() >
+           pick_triangles_.size()) {
+        continue;
+      }
+      // its triangles bent, positions and normals (the texture coordinates
+      // stay in the spare components), and the motion of their vertices
+      // since they were last written, for the denoiser's reprojection
+      bend_motion_.assign(12 * bend.order.size(), 0.f);
+      for(size_t k = 0; k < bend.order.size(); k++) {
+        RtTriangle& triangle =
+          pick_triangles_[size_t(bend.first_triangle) + k];
+        float* positions[3] = {triangle.v0, triangle.v1, triangle.v2};
+        float* normals[3] = {triangle.n0, triangle.n1, triangle.n2};
+        for(int j = 0; j < 3; j++) {
+          const Vertex& v =
+            update.vertices[mesh.indices[3 * size_t(bend.order[k]) +
+                                         size_t(j)]];
+          for(int c = 0; c < 3; c++) {
+            bend_motion_[12 * k + 4 * size_t(j) + size_t(c)] =
+              v.position[c] - positions[j][c];
+          }
+          std::copy(v.position, v.position + 3, positions[j]);
+          std::copy(v.normal, v.normal + 3, normals[j]);
+        }
+      }
+      if(rt_triangle_motion_buffer_) {
+        batch->uploadStaticBuffer(
+          rt_triangle_motion_buffer_.get(),
+          quint32(size_t(bend.motion_base) * 12 * sizeof(float)),
+          quint32(bend_motion_.size() * sizeof(float)), bend_motion_.data());
+        bend_moved_.insert(bend.mesh);
+      }
+      RefitBvh(pick_triangles_, pick_nodes_, bend.first_node, bend.node_count);
+      batch->uploadStaticBuffer(
+        rt_triangle_buffer_.get(),
+        quint32(size_t(bend.first_triangle) * sizeof(RtTriangle)),
+        quint32(bend.order.size() * sizeof(RtTriangle)),
+        pick_triangles_.data() + bend.first_triangle);
+      batch->uploadStaticBuffer(
+        rt_node_buffer_.get(),
+        quint32(size_t(bend.first_node) * sizeof(BvhNode)),
+        quint32(size_t(bend.node_count) * sizeof(BvhNode)),
+        pick_nodes_.data() + bend.first_node);
+      if(hardware_scene_) {
+        hardware_->RebuildMesh(pick_triangles_, pick_nodes_, bend.first_node);
+      }
+      rt_boxes_changed_ = true; // the instance's box
+      rt_frame_ = 0;
+    }
+  }
+}
+
 void shift::gui::Viewport::UploadTerrainUpdates(
   QRhiResourceUpdateBatch* batch) {
   simulation_->TakeTerrainUpdates(terrain_updates_);
@@ -5436,6 +5559,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
   }
   hardware_scene_ = false;
   rt_terrains_.clear();
+  rt_bend_meshes_.clear();
   flex_gpu_.reset();
   gpu_meshes_.clear();
   rt_triangles_.clear();
@@ -5474,7 +5598,8 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
       index_usage |= QRhiBuffer::StorageBuffer;
     }
     gpu.vertices.reset(rhi_->newBuffer(
-      mesh.deformable ? QRhiBuffer::Static : QRhiBuffer::Immutable,
+      mesh.deformable || mesh.bendable ? QRhiBuffer::Static
+                                       : QRhiBuffer::Immutable,
       vertex_usage, vertex_bytes));
     gpu.vertices->create();
     gpu.indices.reset(
@@ -5781,7 +5906,7 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
     BuildMeshBvhs(scene, cad_triangles_, cad_triangle_faces_, trims,
                   rt_triangles_, rt_triangle_faces_, rt_nodes_, rt_roots_,
                   &rt_terrains_, &prebuilt, &rt_lod_roots_, &rt_flex,
-                  &cad_flex);
+                  &cad_flex, &rt_bend_meshes_);
     // the deformable terrains as shown, not as the meshes were made
     rt_terrain_smooth_ = smooth_terrain_;
     for(const auto& terrain : rt_terrains_) {
@@ -5828,6 +5953,9 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
     size_t motion_triangles = 0;
     for(const auto& flex : rt_flex) {
       motion_triangles += flex.order.size();
+    }
+    for(const auto& bend : rt_bend_meshes_) {
+      motion_triangles += bend.order.size();
     }
     rt_triangle_motion_buffer_.reset(rhi_->newBuffer(
       QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
@@ -6030,6 +6158,7 @@ void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
     // all of them after the scene was uploaded again
     UploadParticleUpdates(batch, gpu_particles_reset_);
     UploadFlexUpdates(batch, gpu_particles_reset_);
+    UploadBendUpdates(batch, gpu_particles_reset_);
     gpu_particles_reset_ = false;
     if(flex_gpu_) {
       batch = flex_gpu_->Deform(
@@ -7560,6 +7689,19 @@ void shift::gui::Viewport::PoseInstance(int i, const ksl_SE3f_t& pose,
     }
     ksl_vec3f_scale(&bounds_min, scale);
     ksl_vec3f_scale(&bounds_max, scale);
+    for(const auto& bend : rt_bend_meshes_) {
+      // a bendable mesh's box is that of its refitted BVH, scaled
+      if(bend.mesh == instance.mesh_index &&
+         bend.first_node < static_cast<int>(pick_nodes_.size())) {
+        const BvhNode& root = pick_nodes_[bend.first_node];
+        bounds_min =
+          ksl_vec3f(root.box_min[0], root.box_min[1], root.box_min[2]);
+        bounds_max =
+          ksl_vec3f(root.box_max[0], root.box_max[1], root.box_max[2]);
+        ksl_vec3f_scale(&bounds_min, scale);
+        ksl_vec3f_scale(&bounds_max, scale);
+      }
+    }
     for(const auto& terrain : rt_terrains_) {
       // a deformable terrain's box is that of its refitted BVH
       if(terrain.mesh == instance.mesh_index &&

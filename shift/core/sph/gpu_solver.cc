@@ -82,6 +82,7 @@ struct SphConstants {
   uint32_t bodies[4]; // first body marker, body markers, bodies, substep
   float absorbing_box[4]; // x0, x1, y0, y1
   float absorbing[4];     // width, greatest rate
+  float spray[4]; // spray_viscosity, spray_kernel_sum, cfl
 };
 
 /* the push constants of sph_marker_targets.comp, sph_move_markers.comp and
@@ -165,6 +166,7 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
   /* the grid: a count per cell and one more, 0, so that the scan gives the
   end of the last cell */
   hashes_ = std::make_unique<gpu::Buffer>(device, n * 4);
+  spray_ = std::make_unique<gpu::Buffer>(device, n * 4);
   counts_ = std::make_unique<gpu::Buffer>(device, (size_t(table_size_) + 1) * 4);
   start_ = std::make_unique<gpu::Buffer>(device, (size_t(table_size_) + 1) * 4);
   cursor_ = std::make_unique<gpu::Buffer>(device, size_t(table_size_) * 4);
@@ -182,9 +184,9 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
   markers_ = std::make_unique<gpu::Kernel>(device, kMarkers, sizeof(kMarkers),
                                            7, constants);
   rates_ =
-    std::make_unique<gpu::Kernel>(device, kRates, sizeof(kRates), 9, constants);
+    std::make_unique<gpu::Kernel>(device, kRates, sizeof(kRates), 10, constants);
   momentum_ = std::make_unique<gpu::Kernel>(device, kMomentum,
-                                            sizeof(kMomentum), 14, constants);
+                                            sizeof(kMomentum), 15, constants);
   stable_ = std::make_unique<gpu::Buffer>(device, 4);
   bodies_kernel_ = std::make_unique<gpu::Kernel>(device, kBodies,
                                                  sizeof(kBodies), 6, constants);
@@ -268,6 +270,9 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep,
   }
   c.absorbing[0] = settings_.absorbing_width;
   c.absorbing[1] = settings_.absorbing_rate;
+  c.spray[0] = settings_.spray_viscosity;
+  c.spray[1] = settings_.spray_kernel_sum;
+  c.spray[2] = settings_.cfl;
   const void* p = &c;
   const size_t size = sizeof(c);
   gpu::Commands& commands = *commands_;
@@ -319,7 +324,7 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep,
                     {b_.position.get(), b_.velocity.get(), b_.density.get(),
                      b_.stress.get(), b_.kind.get(), start_.get(),
                      materials_buffer_.get(), a_.density.get(),
-                     a_.stress.get()},
+                     a_.stress.get(), spray_.get()},
                     p, size, Groups(count_));
   commands.Dispatch(*markers_,
                     {b_.position.get(), a_.density.get(), a_.stress.get(),
@@ -331,7 +336,7 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep,
                      b_.id.get(), start_.get(), materials_buffer_.get(),
                      a_.density.get(), a_.stress.get(), a_.position.get(),
                      a_.velocity.get(), a_.id.get(), a_.kind.get(),
-                     impulse_.get(), stable_.get()},
+                     impulse_.get(), stable_.get(), spray_.get()},
                     p, size, Groups(count_));
   /* no particle crosses the terrains' surfaces: momentum moved particle i
   of B to i of A */

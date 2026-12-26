@@ -69,6 +69,37 @@ times its own: it damps sloshing and raises its frequency (by 1.4 % at
 :math:`\alpha = 0.01` in the test below). The default is 0, the
 delta-SPH diffusion alone keeping the pressure smooth.
 
+A drop of one particle thrown off the water, as a wheel or a hull throws
+spray, would bounce off the surface and skip along it: the liquid's
+pressure has no tension, so the surface only pushes, and the drop's
+compression as it meets the surface is given back as it leaves. A drop of
+a particle's size merges into the water by flow finer than the particles,
+which they do not resolve; its surface tension does nothing at that size
+(a 6.5 cm drop at 5 m/s has a Weber number :math:`\rho v^2 d / \sigma`
+of about 20 000). ``spray_viscosity`` stands for that flow: Monaghan's
+viscosity of its :math:`\alpha` between a spray particle and any other,
+approaching or receding, a viscosity :math:`\nu = \alpha h c / 10`
+:cite:`monaghan2005`, which takes up the drop's speed into the surface and
+along it as it meets it. A particle is spray when its kernel sum
+
+.. math::
+
+   \lambda_i = \sum_j \frac{m_j}{\rho_j} W(r_{ij}, h)
+
+over the particles and markers around it, itself included, is below
+``spray_kernel_sum``: :math:`\lambda_i` is 0.19 for a particle alone, two
+or three together sum to 0.26 to 0.33, a level free surface to about 0.5,
+and the inside of the liquid or a wall's side to 1, so that a value of 0.3
+takes in drops of one or two particles and leaves the free surface, the
+sloshing and the waves as they are (the slosh test gives the same frequency
+with ``spray_viscosity`` 5). A spray particle's substep is also no longer
+than :math:`0.125 h^2 / \nu` :cite:`morris1997`, which at ``cfl`` 0.25 and
+:math:`\alpha = 5` is the sound's. Both default to 0, no spray; give them
+together. In the test below a drop fired at 5 m/s onto a pool rises no
+more than 3 cm above it with ``spray_viscosity`` 5, where it bounced 0.17
+m without, and keeps a tenth of its speed along the surface, where it kept
+nine tenths.
+
 Each of ``fill`` places particles on a lattice of ``spacing``, at the centres
 of the cells of a box, at rest and at the hydrostatic pressure of the liquid
 above them, from half a spacing above the top particles.
@@ -312,10 +343,13 @@ The output ``particles_below_terrain`` counts the particles below a
 terrain's surface, beyond the rounding of floats, each time the particles
 are read: 0, a check of the sweep.
 
-The liquid's domain is the box of the terrains' fixed markers, a spacing
-beyond them, with no bound above. A particle out of it, one that went over
-the top of a wall or off an open side of a box without walls, is lost to
-the liquid:
+The liquid's domain is the terrains' boxes (``x`` by ``y``) and the box of
+their fixed markers, a spacing beyond them, with no bound above. Over the
+ground of a box that stands above ``top``, with no markers under it, a
+particle stays in the domain, held above the ground by its surface: water a
+vehicle carries out of a ford up a track is not lost until it leaves the
+box. A particle out of the domain, one that went over the top of a wall or
+off an open side of a box without walls, is lost to the liquid:
 ``get_lost_particles`` counts them each time the particles are read, as
 at each output, with a warning the first time. They stay in the solver and
 in the log, which keeps its number of particles; they are left out of the
@@ -548,13 +582,17 @@ Examples and tests
 * :source:`test/fluid/test_sph_fluid_terrain.cc`: the markers under a cliff
   reach under its foot; the fill under a slope is left out; water in a pool
   of a basic terrain, filled from a box over all of it, stays in the pool at
-  rest.
+  rest; the liquid's domain is the terrain's box over its rim, ground with
+  no markers under it.
 * :source:`test/fluid/test_sph_fluid.cc`: water at rest in a tank carries its
   weight onto the tank (within 0.3 %); the GPU solver does the CPU's
   arithmetic in a tank that accelerates; water in a tank 20 cm long and 10 cm
   deep, nudged, sloshes at 1.882 Hz, the frequency of the first mode of linear
   theory being 1.892 Hz, :math:`\omega^2 = g k \tanh(k d)`, :math:`k = \pi /
-  L` :cite:`ibrahim2005`.
+  L` :cite:`ibrahim2005`; a drop thrown at a wall at 5 and 10 m/s leaves it
+  no more than 4 % faster than it came; a drop fired at 5 m/s onto a pool,
+  straight down and at a slant, merges into it with ``spray_viscosity`` 5,
+  on the CPU and the GPU alike.
 
 Water at rest keeps a little motion near its free surface, as its particles
 settle from their lattice (a root mean square speed of about 3 % of

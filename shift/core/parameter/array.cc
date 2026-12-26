@@ -6,6 +6,7 @@
 #include "shift/core/environment/surface_material.h"
 #include "shift/core/force_module/contact.h"
 #include "shift/core/force_module/dem.h"
+#include "shift/core/force_module/vegetation.h"
 #include "shift/core/force_module/powertrain.h"
 #include "shift/core/force_module/sph_fluid.h"
 #include "shift/core/force_module/track.h"
@@ -51,6 +52,14 @@ template class shift::core::parameter::Array<
   shift::core::force_module::DemParticle>;
 template class shift::core::parameter::Array<
   shift::core::force_module::DemFill>;
+template class shift::core::parameter::Array<
+  shift::core::force_module::VegetationBody>;
+template class shift::core::parameter::Array<
+  shift::core::force_module::VegetationMember>;
+template class shift::core::parameter::Array<
+  shift::core::force_module::VegetationVariant>;
+template class shift::core::parameter::Array<
+  shift::core::force_module::VegetationPlants>;
 template class shift::core::parameter::Array<
   shift::core::force_module::DemFrozen>;
 template class shift::core::parameter::Array<

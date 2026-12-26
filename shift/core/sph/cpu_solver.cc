@@ -399,6 +399,7 @@ void shift::core::sph::CpuSolver::Rates(float dt) {
   const State& s = sorted_;
   const size_t n = s.size();
   state_.resize(n);
+  spray_.assign(n, 0);
   uint32_t hashes[27];
   for(size_t i = 0; i < n; i++) {
     state_.density[i] = s.density[i];
@@ -406,6 +407,7 @@ void shift::core::sph::CpuSolver::Rates(float dt) {
     if(s.kind[i] & State::kMarker) {
       continue;
     }
+    float sum = s.position[i][3] / s.density[i] * Kernel(0.0f, h_);
     const std::array<float, 4>& xi = s.position[i];
     const std::array<float, 4>& vi = s.velocity[i];
     float drho = 0.0f, diffusion = 0.0f;
@@ -431,6 +433,7 @@ void shift::core::sph::CpuSolver::Rates(float dt) {
         const float vj[3] = {s.velocity[j][0], s.velocity[j][1],
                              s.velocity[j][2]};
         const float mj = s.position[j][3];
+        sum += mj / s.density[j] * Kernel(r, h_);
         const float dv[3] = {vi[0] - vj[0], vi[1] - vj[1], vi[2] - vj[2]};
         drho += mj * (dv[0] * grad[0] + dv[1] * grad[1] + dv[2] * grad[2]);
         const float volume = mj / s.density[j];
@@ -454,6 +457,9 @@ void shift::core::sph::CpuSolver::Rates(float dt) {
         }
       }
     }
+    /* spray: its kernel sum over the particles and markers around it,
+    itself included, below spray_kernel_sum (Settings) */
+    spray_[i] = fluid && sum < settings_.spray_kernel_sum;
     if(fluid) {
       /* Tait's pressure of the new density, and the viscous stress of the
       deviatoric strain rate */
@@ -546,6 +552,7 @@ void shift::core::sph::CpuSolver::Momentum(float dt) {
   const size_t n = s.size();
   const std::array<float, 3>& g = settings_.gravity;
   const float viscosity = settings_.artificial_viscosity;
+  const float spray = settings_.spray_viscosity;
   uint32_t hashes[27];
   /* the largest of c_i / h and sqrt(|a_i| / h) (Solver::get_stable_step);
   a rate that is not a number stays one */
@@ -594,10 +601,15 @@ void shift::core::sph::CpuSolver::Momentum(float dt) {
         /* Monaghan's artificial viscosity, where the two approach */
         const float approach = (vi[0] - vj[0]) * dx + (vi[1] - vj[1]) * dy +
                                (vi[2] - vj[2]) * dz;
+        /* where the two approach; between a spray particle and any other,
+        receding too (Monaghan 2005: a viscosity alpha h c / 10) */
+        const bool sprayed = spray_[i] || spray_[j];
         float pi = 0.0f;
-        if(approach < 0.0f) {
+        if(approach < 0.0f || sprayed) {
           const float mu = h_ * approach / (r2 + 0.01f * h_ * h_);
-          pi = -viscosity * 0.5f * (ci + cj) * mu / (0.5f * (rhoi + rhoj));
+          const float alpha =
+            (approach < 0.0f ? viscosity : 0.0f) + (sprayed ? spray : 0.0f);
+          pi = -alpha * 0.5f * (ci + cj) * mu / (0.5f * (rhoi + rhoj));
         }
         const float pi2 = 1.0f / (rhoi * rhoi), pj2 = 1.0f / (rhoj * rhoj);
         const float t[6] = {ti[0] * pi2 + tj[0] * pj2 - pi,
@@ -619,7 +631,8 @@ void shift::core::sph::CpuSolver::Momentum(float dt) {
       state_.velocity[i][k] = v[k];
       state_.position[i][k] = xi[k] + dt * v[k];
     }
-    const float rate = StableRate(table_[s.kind[i]], rhoi, v, a, h_);
+    const float rate = StableRate(table_[s.kind[i]], rhoi, v, a, h_,
+                                  spray_[i] ? spray : 0.0f, settings_.cfl);
     if(std::isnan(rate) || (!std::isnan(most) && rate > most)) {
       most = rate;
     }
@@ -632,6 +645,7 @@ Momentum computes them, the opposite times their masses */
 void shift::core::sph::CpuSolver::BodyMarker(size_t i, float dt) {
   const State& s = sorted_;
   const float viscosity = settings_.artificial_viscosity;
+  const float spray = settings_.spray_viscosity;
   const std::array<float, 4>& xm = s.position[i];
   const std::array<float, 4>& vm = s.velocity[i];
   const std::array<float, 8>& tm = state_.stress[i];
@@ -663,9 +677,11 @@ void shift::core::sph::CpuSolver::BodyMarker(size_t i, float dt) {
       const float approach =
         (vj[0] - vm[0]) * dx + (vj[1] - vm[1]) * dy + (vj[2] - vm[2]) * dz;
       float pi = 0.0f;
-      if(approach < 0.0f) {
+      if(approach < 0.0f || spray_[j]) {
         const float mu = h_ * approach / (r2 + 0.01f * h_ * h_);
-        pi = -viscosity * 0.5f * (cj + cj) * mu / (0.5f * (rhoj + rhom));
+        const float alpha = (approach < 0.0f ? viscosity : 0.0f) +
+                            (spray_[j] ? spray : 0.0f);
+        pi = -alpha * 0.5f * (cj + cj) * mu / (0.5f * (rhoj + rhom));
       }
       const float pj2 = 1.0f / (rhoj * rhoj), pm2 = 1.0f / (rhom * rhom);
       const float t[6] = {tj[0] * pj2 + tm[0] * pm2 - pi,
