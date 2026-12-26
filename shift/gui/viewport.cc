@@ -2160,7 +2160,19 @@ void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
       FollowFrame(body, drone ? FollowMode::kGround : mode);
     ksl_product_dinvdf(&frame, &camera_.get_follow(), &follow_offset_);
     if(drone && !was_flying) {
-      drone_.Reset(position);
+      // a run opened with an establishing shot starts pulled back, where
+      // the shot is asked for, not at the camera's place
+      ksl_vec3f_t start = position;
+      if(drone_distances_.establishing_shot > 0.f) {
+        const ksl_SE3f_t ground = FollowFrame(body, FollowMode::kGround);
+        ksl_vec3f_t eye_local, target_local, wandered;
+        ksl_product_dinvvf(&ground, &position, &eye_local);
+        ksl_product_dinvvf(&ground, &poses_.bodies[body].t, &target_local);
+        wandered = Drone::Wander(eye_local, target_local, poses_.time,
+                                 drone_distances_);
+        ksl_product_dvf(&ground, &wandered, &start);
+      }
+      drone_.Reset(start);
       drone_goal_ = position;
       drone_goal_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
       drone_goal_acceleration_ = ksl_vec3f(0.f, 0.f, 0.f);
