@@ -320,7 +320,7 @@ at the start, in place of the periodic pulls of ``pull_periods``: the drone
 opens the run pulled back all the way (``pull_back`` times its distance,
 raised by ``pull_rise`` times it), holds there for ``establishing_shot``
 seconds to show the land about the body, flies in to its distance over the
-next 4 s and stays there for the rest of the run, as close as ``nearest``
+next 10 s and stays there for the rest of the run, as close as ``nearest``
 for a view of the wheels and the ground. ``ground_clearance``,
 ``least_height`` and ``tree_clearance`` set how near the ground and the
 trees the drone comes; not given, they are 3 m, 1.2 m and 2.5 m times ``nearest`` / 15 m for a
@@ -334,6 +334,22 @@ did before the keys: its camera is not kept from the bodies, and of the
 scenery it keeps clear of only what stands as high as a tree, 1.5 m, not the
 lower bushes. The distances are from the body's origin, which may be deep in a
 vehicle: a start 1 m behind its back follows it that close.
+
+The drone climbs to keep the body in sight over the ground and the trees
+between them; under trees whose crowns hang over a track, that takes it far
+over the body. ``greatest_height`` limits the climb: the drone rises no more
+than ``greatest_height`` over the point it looks at on the body (and no
+higher than where it is asked to be, which may be higher, as in the
+establishing shot) and looks through the crowns from there. It still climbs
+over the ground and the trees on its way. Not given, the climb is not
+limited. The drone takes each tree as a cylinder as wide as its crown from
+the ground up; ``"tree_profile": true`` takes it as wide as its mesh is at
+each height instead, its crown up there and its trunk under it, so that the
+drone flies under crowns that hang over a track rather than round or over
+them. ``least_distance`` is the least the drone comes to the body, level:
+flying after a body that slows, as a vehicle entering water, or flying in
+from the establishing shot, it brakes and stops short of that distance. Not
+given, it comes as near as its flight takes it.
 
 .. shift-parameters:: shift/core/follow_camera.cc
    :function: FollowCameraDrone::DeclareParameters

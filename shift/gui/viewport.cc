@@ -1848,11 +1848,24 @@ void shift::gui::Viewport::UpdateDrone() {
   ksl_SE3f_t frame = FollowFrame(follow_body_, FollowMode::kGround);
   {
     // a body in water: the frame on the water, so that the drone holds its
-    // height over the water as over the ground
-    float water;
+    // height over the water as over the ground. The water's free surface
+    // under the body, which the body stirs, rises and falls by tenths of a
+    // metre from frame to frame: the frame raised by it smoothly, over
+    // kWaterLag, so that the camera and the point it looks at do not bob
+    constexpr double kWaterLag = 1.0; // s
+    float water, raise = 0.f;
     if(WaterZ(frame.t.x, frame.t.y, water) && water < frame.t.z) {
-      frame.t.z = water;
+      raise = frame.t.z - water;
     }
+    const double since = poses_.time - drone_time_;
+    if(since > 0.0 && since < Drone::kLongestFlight && drone_water_set_) {
+      drone_water_raise_ +=
+        float(1.0 - std::exp(-since / kWaterLag)) * (raise - drone_water_raise_);
+    } else if(since != 0.0 || !drone_water_set_) {
+      drone_water_raise_ = raise;
+      drone_water_set_ = true;
+    }
+    frame.t.z -= drone_water_raise_;
   }
   {
     const ksl_vec3f_t& at = poses_.bodies[follow_body_].t;
@@ -1890,11 +1903,13 @@ void shift::gui::Viewport::UpdateDrone() {
   }
   drone_.set_distances(drone_distances_);
   if(!drone_obstacles_built_ ||
-     drone_obstacle_height_ != drone_.get_obstacle_height()) {
+     drone_obstacle_height_ != drone_.get_obstacle_height() ||
+     drone_obstacle_profile_ != drone_distances_.tree_profile) {
     // what stands as high as the drone's camera may come down to
     drone_obstacle_height_ = drone_.get_obstacle_height();
+    drone_obstacle_profile_ = drone_distances_.tree_profile;
     drone_obstacles_.Build(simulation_->get_scene(), poses_.bodies,
-                           drone_obstacle_height_);
+                           drone_obstacle_height_, drone_obstacle_profile_);
   }
   if(!drone_obstacles_built_) {
     drone_structures_.Build(simulation_->get_scene(), poses_.bodies);
@@ -2180,6 +2195,7 @@ void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
       drone_side_ = 0.f; // the side the camera is on
       drone_side_time_ = poses_.time;
       drone_heading_set_ = false; // the heading taken at once
+      drone_water_set_ = false;   // the water under it taken at once
       drone_track_set_ = false;   // the motion taken from here on
       drone_moving_ = false;
     }

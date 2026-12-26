@@ -11,7 +11,33 @@ namespace gui {
 
 void shift::gui::Drone::Obstacles::Build(const Scene& scene,
                                          const std::vector<ksl_SE3f_t>& poses,
-                                         float least_height) {
+                                         float least_height, bool profile) {
+  // the profile of each mesh in its coordinates: the most its vertices are
+  // from the middle of its box, level, in each band from its top down
+  std::unordered_map<int, std::array<float, kProfileBands>> profiles;
+  const auto mesh_profile = [&](int index) {
+    const auto found = profiles.find(index);
+    if(found != profiles.end()) {
+      return found->second;
+    }
+    const SceneMesh& mesh = scene.meshes[size_t(index)];
+    std::array<float, kProfileBands> widths;
+    widths.fill(0.f);
+    const float cx = 0.5f * (mesh.bounds_min.x + mesh.bounds_max.x);
+    const float cy = 0.5f * (mesh.bounds_min.y + mesh.bounds_max.y);
+    const float span = mesh.bounds_max.z - mesh.bounds_min.z;
+    for(const Vertex& vertex : mesh.vertices) {
+      const float depth = vertex.position[2] - mesh.bounds_min.z;
+      const int band = std::clamp(
+        int(float(kProfileBands) * depth / std::max(span, 1e-6f)), 0,
+        kProfileBands - 1);
+      widths[size_t(band)] =
+        std::max(widths[size_t(band)], std::hypot(vertex.position[0] - cx,
+                                                  vertex.position[1] - cy));
+    }
+    profiles.emplace(index, widths);
+    return widths;
+  };
   cylinders_.clear();
   cells_.clear();
   largest_ = 0.f;
@@ -43,7 +69,15 @@ void shift::gui::Drone::Obstacles::Build(const Scene& scene,
       0.5f * instance.scale *
       std::max(mesh.bounds_max.x - mesh.bounds_min.x,
                mesh.bounds_max.y - mesh.bounds_min.y);
-    cylinders_.push_back({top.x, top.y, radius, top.z, height});
+    Cylinder cylinder = {top.x, top.y, radius, top.z, height, {}, false};
+    if(profile && !mesh.vertices.empty()) {
+      cylinder.profile = mesh_profile(instance.mesh_index);
+      for(float& width : cylinder.profile) {
+        width *= instance.scale;
+      }
+      cylinder.shaped = true;
+    }
+    cylinders_.push_back(cylinder);
     largest_ = std::max(largest_, radius);
   }
   std::vector<std::pair<int64_t, int>> keyed(cylinders_.size());
@@ -66,7 +100,7 @@ void shift::gui::Drone::Obstacles::Build(const Scene& scene,
 void shift::gui::Drone::Obstacles::Visit(
   float x, float y, float reach,
   const std::function<void(float, float, float, float)>& visit,
-  float least) const {
+  float least, float highest, float lowest) const {
   if(cylinders_.empty()) {
     return;
   }
@@ -88,7 +122,21 @@ void shift::gui::Drone::Obstacles::Visit(
       for(int k = it->second; k < last; k++) {
         const Cylinder& c = cylinders_[size_t(k)];
         if(c.height >= least && std::hypot(c.x - x, c.y - y) <= reach + c.radius) {
-          visit(c.x, c.y, c.radius, c.top);
+          float radius = c.radius;
+          if(c.shaped && lowest >= highest) {
+            // the bands from highest down to lowest, those under the
+            // cylinder's foot taken as its lowest
+            const float band = c.height / float(kProfileBands);
+            const int highest_band = std::clamp(
+              int(std::floor((highest - c.top) / band)), 0, kProfileBands - 1);
+            const int lowest_band = std::clamp(
+              int(std::floor((lowest - c.top) / band)), 0, kProfileBands - 1);
+            radius = 0.f;
+            for(int b = highest_band; b <= lowest_band; b++) {
+              radius = std::max(radius, c.profile[size_t(b)]);
+            }
+          }
+          visit(c.x, c.y, radius, c.top);
         }
       }
     }
@@ -247,11 +295,16 @@ ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
                                       const Distances& distances) {
   const double two_pi = 2.0 * M_PI;
   float t = 0.f;
+  float pull = 0.f;
   if(distances.establishing_shot > 0.f) {
-    // pulled back once: all the way at the start, eased in after
+    // pulled back once: all the way at the start, eased in after, with no
+    // jerk where the flight in starts and ends (a smootherstep: the goal's
+    // acceleration eases in and out too, so that the drone does not fly on
+    // past it when it stops)
     t = std::clamp(1.f - float(time - double(distances.establishing_shot)) /
                            kEstablishingEase,
                    0.f, 1.f);
+    pull = t * t * t * (t * (6.f * t - 15.f) + 10.f);
   } else {
     // the two waves, each 0 to 1, high together now and then
     const float wave = float(
@@ -261,8 +314,8 @@ ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
                        1.0)));
     // pulled back above the middle of the waves' range, smoothly
     t = std::clamp((wave - 0.55f) / 0.35f, 0.f, 1.f);
+    pull = t * t * (3.f - 2.f * t);
   }
-  const float pull = t * t * (3.f - 2.f * t);
   const float bob = float(std::sin(two_pi * time / kBobPeriod + 2.0));
   ksl_vec3f_t away;
   ksl_subtract_vvf(&eye, &target, &away);
@@ -398,6 +451,7 @@ void shift::gui::Drone::Reset(const ksl_vec3f_t& position,
                               const ksl_vec3f_t& velocity) {
   position_ = position;
   velocity_ = velocity;
+  look_at_set_ = false;
 }
 
 ksl_vec3f_t shift::gui::Drone::Clear(const ksl_vec3f_t& goal,
@@ -430,7 +484,7 @@ ksl_vec3f_t shift::gui::Drone::Clear(const ksl_vec3f_t& goal,
           clear.y += dy / d * side;
         }
       },
-      tree_height_);
+      tree_height_, clear.z - tree_margin_, clear.z + tree_margin_);
     // and out of the bodies, its camera clear of them
     ksl_vec3f_t camera = ksl_vec3f(clear.x, clear.y, clear.z + kGimbal);
     if(OutOfBodies(camera)) {
@@ -543,7 +597,11 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   // road, at the body's height, it is under the road), and the line tested
   // over the first kSightShare of the way: nearer the point the clearance
   // asked of the drone grows as 1 / (1 - f), and a little ground there
-  // would throw it up far over the body
+  // would throw it up far over the body. The most the line of sight raises
+  // it: to greatest_height over the point
+  // looked at, or to the goal where that is higher; the ground and the trees
+  // on its way above still raise it as far as they ask
+  const float before_sight = target.z;
   ksl_vec3f_t seen = look_at;
   if(ground(look_at.x, look_at.y, z)) {
     seen.z = std::min(seen.z, z - sight_clearance_);
@@ -585,7 +643,15 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
           (top - sight_clearance_ * (1.f - f) - f * seen.z) / (1.f - f);
         target.z = std::min(target.z, limit);
       },
-      tree_height_);
+      // with profiles, as wide as the tree is between the heights of the
+      // drone and the point (a line under a crown passes its trunk)
+      tree_height_, std::min(p.z, seen.z) - sight_clearance_,
+      std::max(p.z, seen.z));
+  }
+  if(distances_.greatest_height > 0.f) {
+    const float ceiling = std::min(
+      before_sight, std::min(goal.z, look_at.z - distances_.greatest_height));
+    target.z = std::max(target.z, ceiling);
   }
   // the spring toward the target, the goal's velocity and acceleration fed
   // forward
@@ -642,7 +708,39 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
                       a.y += kTreePush * s * dy / d;
                       a.z -= kTreeClimb * s;
                     },
-                    tree_height_);
+                    tree_height_, qz - tree_margin_, qz + tree_margin_);
+  }
+  // no nearer the point looked at than least_distance, level: its speed
+  // toward the point, relative to the point's (not the goal's, which flies
+  // in toward it after the establishing shot), held to what it can shed at
+  // kKeepBraking before it gets there, whatever else asks it in (the
+  // acceleration out from the point no less than that takes), so that the
+  // drone, flying after a body that slows, stops short of it rather than
+  // carrying on into it; and pushed back out by a stiff spring where it is
+  // nearer still
+  if(distances_.least_distance > 0.f) {
+    constexpr float kKeepBraking = 5.f;   // m/s^2
+    constexpr float kKeepGain = 20.f;     // 1/s
+    constexpr float kKeepFrequency = 3.f; // rad/s
+    const float dx = p.x - look_at.x, dy = p.y - look_at.y;
+    const float d = std::hypot(dx, dy);
+    if(d > 1e-3f) {
+      const float ux = dx / d, uy = dy / d;
+      const float gap = d - distances_.least_distance;
+      const float outward = (v.x - look_at_velocity_.x) * ux +
+                            (v.y - look_at_velocity_.y) * uy;
+      const float allowed =
+        gap > 0.f ? std::sqrt(2.f * kKeepBraking * gap) : 0.f;
+      float least = kKeepGain * (-allowed - outward);
+      if(gap < 0.f) {
+        least -= kKeepFrequency * kKeepFrequency * gap;
+      }
+      const float along = a.x * ux + a.y * uy;
+      if(along < least) {
+        a.x += (least - along) * ux;
+        a.y += (least - along) * uy;
+      }
+    }
   }
   // the climb first: what the way ahead asks for, the rest of the
   // acceleration across; where it cannot climb in time, it also brakes, to
@@ -674,6 +772,19 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
   if(time <= 0.f) {
     return;
   }
+  if(look_at_set_) {
+    const float blend = 1.f - std::exp(-time / kLookAtLag);
+    for(int k = 0; k < 3; k++) {
+      look_at_velocity_.at[k] +=
+        blend * ((look_at.at[k] - look_at_.at[k]) / time -
+                 look_at_velocity_.at[k]);
+    }
+  } else {
+    // not known yet: taken as still, the safer for least_distance
+    look_at_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+    look_at_set_ = true;
+  }
+  look_at_ = look_at;
   const int steps = std::max(int(std::ceil(time / kStep)), 1);
   const float h = time / float(steps);
   for(int n = 1; n <= steps; n++) {
@@ -737,7 +848,9 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
             velocity_.y -= in * ny;
           }
         }
-      });
+      },
+      0.f, position_.z + kGimbal - tree_camera_margin_,
+      position_.z + kGimbal + tree_camera_margin_);
     // nor its camera into a moving body: out of its box, the velocity into
     // it, relative to the goal's (that of the body followed, which it moves
     // with), taken away

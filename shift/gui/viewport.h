@@ -1020,6 +1020,11 @@ private:
   Drone::Structures drone_structures_;
   bool drone_obstacles_built_ = false;
   float drone_obstacle_height_ = 0.f; //!< drone_obstacles_ built for it
+  bool drone_obstacle_profile_ = false; //!< drone_obstacles_ built for it
+  /*! m, how far the frame followed is raised to the water's surface,
+   * smoothed (UpdateDrone) */
+  float drone_water_raise_ = 0.f;
+  bool drone_water_set_ = false;
   /*! the box of each moving body's meshes in its coordinates, with its
    * index, that the drone's camera keeps out of (Drone::BodyBox) */
   std::vector<std::pair<int, Drone::BodyBox>> drone_body_boxes_;

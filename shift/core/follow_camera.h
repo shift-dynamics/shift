@@ -57,7 +57,7 @@ waves of periods pull_periods (s) are high together, which come unevenly and
 last a few seconds to some tens of seconds. pull_back 1 holds it at its
 distance. With establishing_shot (s) given, it pulls back once instead: it
 opens the run pulled back all the way, holds there for establishing_shot
-seconds, flies in to its distance over the next 4 s and stays there. The
+seconds, flies in to its distance over the next 10 s and stays there. The
 defaults (15 m, 80 m, 2.5, 0.22, 29 s and 47 s, no establishing shot) suit
 a car on a road through hills; a nearer drone shows a body's wheels and the
 ground under them.
@@ -73,6 +73,22 @@ body_clearance is 0.3 m below 15 m. At nearest 15 m or more, with none of
 them given, the drone flies as before the keys: its camera is not kept from
 the bodies, and of the scenery it keeps from only what stands as high as a
 tree (least_height 1.5 m), not the lower bushes it could come down to.
+
+The drone climbs to keep the body in sight over the ground and the trees
+between them. greatest_height (m), given, is the most it climbs for that:
+no higher than greatest_height over the point it looks at on the body, nor
+than where it is asked to be (which may be higher, as in the establishing
+shot), the line of sight then through the crowns; over the ground and the
+trees on its way it still climbs as high as it must. Not given, it climbs as
+high as the line of sight asks, as before the key. tree_profile true takes
+each tree as wide as its mesh is at each height, its crown up there and its
+trunk under it, so that the drone flies under the crowns over a track; not
+given (false), each tree is a cylinder as wide as its crown from the ground
+up, as before the key. least_distance (m), given, is the least the drone
+comes to the body, level: flying after a body that slows, it brakes and
+stops short of that distance, and is pushed back out to it where it is
+nearer; not given, it may come as near as its flight takes it, as before
+the key.
 
 JSON:
 \code
@@ -108,6 +124,21 @@ public:
   double get_establishing_shot() const {
     return establishing_shot_;
   }
+  /*! \brief m, the most the drone climbs over the point it looks at to
+   * keep it in sight; 0 (not given) for no limit */
+  double get_greatest_height() const {
+    return greatest_height_;
+  }
+  /*! \brief whether the trees are as wide as their meshes at each height,
+   * not cylinders as wide as their crowns */
+  bool get_tree_profile() const {
+    return tree_profile_;
+  }
+  /*! \brief m, the least the drone comes to the body, level; 0 (not
+   * given) for no limit */
+  double get_least_distance() const {
+    return least_distance_;
+  }
   /*! \brief the clearances, as given or else as near as nearest asks
    * (Scaled) */
   double get_ground_clearance() const;
@@ -140,6 +171,9 @@ private:
   double pull_rise_ = 0.22;
   std::vector<double> pull_periods_ = {29.0, 47.0};
   double establishing_shot_ = 0.0;
+  double greatest_height_ = 0.0;
+  bool tree_profile_ = false;
+  double least_distance_ = 0.0;
 };
 
 /*!

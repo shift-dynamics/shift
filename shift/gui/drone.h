@@ -1,6 +1,7 @@
 #ifndef SHIFT_GUI_DRONE_H_
 #define SHIFT_GUI_DRONE_H_
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <unordered_map>
@@ -32,6 +33,15 @@ struct DroneDistances {
    * it flies in (over Drone::kEstablishingEase) and stays at its distance,
    * without the pulls of pull_periods; 0 for those */
   float establishing_shot = 0.f;
+  /*! m, the most the drone climbs over the point it looks at to keep it in
+   * sight (Command), no higher than its goal either; 0 for no limit */
+  float greatest_height = 0.f;
+  /*! the trees as wide as their meshes are at each height (Obstacles::Build
+   * with profile), not as wide as their crowns from the ground up */
+  bool tree_profile = false;
+  /*! m, the least the drone comes to the point it looks at, level
+   * (Command: braked before it, pushed out where nearer); 0 for no limit */
+  float least_distance = 0.f;
   /*! m, how near the ground and what stands on it the drone comes: the
    * height it keeps over the ground (Drone::kClearance by default), the
    * least it comes down to (Drone::kFloor), how far it keeps from the trees
@@ -116,24 +126,36 @@ public:
    * vertical cylinders, found by a grid of kCell m squares */
   class Obstacles {
   public:
+    /*! the bands of a profile (Build), from the top down */
+    static constexpr int kProfileBands = 16;
+
     /*! the scenery of the scene, its placed instances standing at least
      * least_height high, as cylinders about their meshes' boxes; poses the
-     * bodies' (those of the fixed bodies the scenery is placed on) */
+     * bodies' (those of the fixed bodies the scenery is placed on). With
+     * profile, each also as wide as its mesh is at each height, in
+     * kProfileBands bands from its top down: a tree as wide as its crown up
+     * there and as its trunk under it */
     void Build(const Scene& scene, const std::vector<ksl_SE3f_t>& poses,
-               float least_height = kLeastHeight);
+               float least_height = kLeastHeight, bool profile = false);
     bool empty() const {
       return cylinders_.empty();
     }
     /*! \brief calls visit(x, y, radius, top) for each cylinder at least
      * least high whose axis is within reach of x, y (top: the z of its top,
-     * up being -z) */
+     * up being -z); radius the cylinder's, or, built with profile and
+     * given lowest >= highest (z, down), the most it is wide from highest
+     * down to lowest */
     void Visit(float x, float y, float reach,
                const std::function<void(float, float, float, float)>& visit,
-               float least = 0.f) const;
+               float least = 0.f, float highest = 0.f,
+               float lowest = -1.f) const;
 
   private:
     struct Cylinder {
       float x, y, radius, top, height;
+      /*! the radius in each band from the top down (Build with profile) */
+      std::array<float, kProfileBands> profile;
+      bool shaped = false;
     };
     static int64_t Key(int i, int j) {
       return (int64_t(i) << 32) ^ int64_t(uint32_t(j));
@@ -295,7 +317,7 @@ public:
   static constexpr float kBobHeight = 0.045f;
   /*! s, how long the drone takes to fly in from the establishing shot
    * (Distances::establishing_shot) */
-  static constexpr float kEstablishingEase = 4.f;
+  static constexpr float kEstablishingEase = 10.f;
 
   /*! \brief the place eye asked for, looking at target, moved as a camera
    * operator would over the time of the run: up and down a little, and now
@@ -380,6 +402,13 @@ private:
 
   ksl_vec3f_t position_ = ksl_vec3f(0.f, 0.f, 0.f);
   ksl_vec3f_t velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! the point looked at in the last Fly, and its velocity from one Fly to
+   * the next, smoothed over kLookAtLag (least_distance keeps the drone's
+   * speed toward the point relative to it) */
+  static constexpr float kLookAtLag = 0.3f; /*!< s */
+  ksl_vec3f_t look_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  ksl_vec3f_t look_at_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+  bool look_at_set_ = false;
   Distances distances_;
   /*! from distances_ (set_distances): over the ground, the least over it
    * (no less than the camera's kCameraFloor), on the way ahead, of the line

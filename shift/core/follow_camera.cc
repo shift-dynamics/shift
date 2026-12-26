@@ -65,6 +65,25 @@ void shift::core::FollowCameraDrone::DeclareParameters() {
                    "defaults to 0: no opening shot, the pulls back of "
                    "pull_periods",
                    false);
+  DeclareParameter("greatest_height", &greatest_height_,
+                   "the most (m) the drone climbs over the point it looks at "
+                   "on the body to keep it in sight over the ground and the "
+                   "trees, no higher than where it is asked to be either, "
+                   "looking through the crowns from there; it still climbs "
+                   "over the ground and the trees on its way; defaults to "
+                   "none: as high as the line of sight asks",
+                   false);
+  DeclareParameter("least_distance", &least_distance_,
+                   "the least (m) the drone comes to the point it looks at "
+                   "on the body, level: closing in, as on a body that slows, "
+                   "it brakes and stops short of it; defaults to none",
+                   false);
+  DeclareParameter("tree_profile", &tree_profile_,
+                   "true: the drone takes each tree as wide as its mesh is "
+                   "at each height, its crown up there and its trunk under "
+                   "it, and flies under the crowns; defaults to false: each "
+                   "tree a cylinder as wide as its crown from the ground up",
+                   false);
   DeclareParameter("ground_clearance", &ground_clearance_,
                    "the height (m) the drone keeps over the ground and what "
                    "is built on it, on its way and under the line to the "
@@ -131,6 +150,12 @@ void shift::core::FollowCameraDrone::Check() const {
     throw shift::core::Exception("model_parameters: follow_camera: drone: "
                                  "nearest must be positive and farthest no "
                                  "less than it");
+  }
+  if((is_given("greatest_height") && !(greatest_height_ > 0.0)) ||
+     (is_given("least_distance") && !(least_distance_ > 0.0))) {
+    throw shift::core::Exception("model_parameters: follow_camera: drone: "
+                                 "greatest_height and least_distance must "
+                                 "be positive");
   }
   if(!(pull_back_ >= 1.0) || !(pull_rise_ >= 0.0) ||
      !(establishing_shot_ >= 0.0)) {

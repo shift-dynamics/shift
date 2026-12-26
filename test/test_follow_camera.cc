@@ -81,6 +81,9 @@ TEST(FollowCamera, Defaults) {
   EXPECT_EQ(drone.get_pull_rise(), 0.22);
   EXPECT_EQ(drone.get_pull_periods(), (std::vector<double>{29.0, 47.0}));
   EXPECT_EQ(drone.get_establishing_shot(), 0.0);
+  EXPECT_EQ(drone.get_greatest_height(), 0.0);
+  EXPECT_FALSE(drone.get_tree_profile());
+  EXPECT_EQ(drone.get_least_distance(), 0.0);
 }
 
 TEST(FollowCamera, Values) {
@@ -90,7 +93,9 @@ TEST(FollowCamera, Values) {
     "start": {"T": [-9.0, 1.0, -4.0],
               "R": [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]},
     "drone": {"nearest": 8.0, "pull_back": 2.0,
-              "pull_periods": [20.0, 33.0], "establishing_shot": 4.5}},)");
+              "pull_periods": [20.0, 33.0], "establishing_shot": 4.5,
+              "greatest_height": 3.0, "tree_profile": true,
+              "least_distance": 5.0}},)");
   const auto* follow = context.get_model_parameters().get_follow_camera();
   ASSERT_NE(follow, nullptr);
   EXPECT_EQ(follow->get_mode(), "drone");
@@ -111,6 +116,9 @@ TEST(FollowCamera, Values) {
   EXPECT_EQ(drone.get_pull_back(), 2.0);
   EXPECT_EQ(drone.get_pull_periods(), (std::vector<double>{20.0, 33.0}));
   EXPECT_EQ(drone.get_establishing_shot(), 4.5);
+  EXPECT_EQ(drone.get_greatest_height(), 3.0);
+  EXPECT_TRUE(drone.get_tree_profile());
+  EXPECT_EQ(drone.get_least_distance(), 5.0);
 
   // a start without R looks at the body
   shift::core::Context position_only;
@@ -145,6 +153,14 @@ TEST(FollowCamera, Checks) {
   EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
                              "drone": {"establishing_shot": -1.0}},)")
               .find("establishing_shot"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"greatest_height": 0.0}},)")
+              .find("greatest_height"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"least_distance": -1.0}},)")
+              .find("least_distance"),
             std::string::npos);
 }
 
