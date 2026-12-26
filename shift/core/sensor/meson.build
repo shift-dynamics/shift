@@ -6,4 +6,5 @@ core_src += files(
   'marker.cc',
   'sound.cc',
   'tire_sound.cc',
+  'wetness.cc',
 )

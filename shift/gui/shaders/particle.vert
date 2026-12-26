@@ -7,7 +7,10 @@
 layout(location = 0) in vec3 in_position;
 layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec2 in_uv;
-// per instance: the centre of the particle in the world, w unused
+// per instance: the centre of the particle in the world; w 0, or the bits
+// of a tint and a size (Simulation::PackTint): red, green and blue in the
+// low three bytes, the factor of the sphere's radius times 32 in the high
+// byte
 layout(location = 3) in vec4 in_center;
 
 layout(location = 0) out vec3 world_position;
@@ -44,10 +47,16 @@ layout(std140, binding = 1) uniform Material {
 } mesh;
 
 void main() {
-  vec3 world = in_center.xyz + in_position;
+  const uint bits = floatBitsToUint(in_center.w);
+  float scale = 1.0;
+  tint = vec4(0.0);
+  if(bits != 0u) {
+    scale = float(bits >> 24) / 32.0;
+    tint = vec4(vec3(uvec3(bits, bits >> 8, bits >> 16) & 255u) / 255.0, 1.0);
+  }
+  vec3 world = in_center.xyz + scale * in_position;
   world_position = world;
   body_rotation = mat3(1.0);
-  tint = vec4(0.0);
   world_normal = in_normal;
   body_position = in_position;
   body_normal = in_normal;

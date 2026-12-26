@@ -47,61 +47,6 @@ static void Tangents(const ksl_vec3f_t& n, ksl_vec3f_t& a, ksl_vec3f_t& b) {
   ksl_cross_vvf(&n, &a, &b);
 }
 
-bool DustGround::Find(const std::string& name, DustGround& ground) {
-  std::string lower = name;
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](unsigned char c) { return char(std::tolower(c)); });
-  struct Known {
-    const char* word;
-    float silt;
-    ksl_vec3f_t reflectance;
-    float density;
-    float loose;
-  };
-  /* the first word found counts. The silt of gravel and of loam and dirt is
-  the mean of the EPA's samples of quarries' haul roads and of construction
-  sites (AP-42, table 13.2.2-1); the others are estimates. The reflectance is
-  that of the dry ground, linear RGB, used where it has no texture. The loose
-  depth, a millimetre of gravel or sand and less of firmer soil, is an
-  estimate */
-  static const Known known[] = {
-    {"wet", 0.f, {}, 1900.f, 0.f},
-    {"mud", 0.f, {}, 1900.f, 0.f},
-    {"asphalt", 0.f, {}, 2300.f, 0.f},
-    {"concrete", 0.f, {}, 2300.f, 0.f},
-    {"pave", 0.f, {}, 2300.f, 0.f},
-    {"grass", 0.f, {}, 1500.f, 0.f},
-    {"water", 0.f, {}, 1000.f, 0.f},
-    {"rock", 0.f, {}, 2600.f, 0.f},
-    {"snow", 6.f, {{0.90f, 0.92f, 0.95f}}, 300.f, 1e-3f},
-    {"gravel", Dust::kGravelSilt, {{0.29f, 0.22f, 0.15f}}, 1700.f, 1e-3f},
-    {"lunar", 20.f, {{0.12f, 0.115f, 0.11f}}, 1500.f, 0.5e-3f},
-    {"sand", 2.5f, {{0.45f, 0.36f, 0.24f}}, 1600.f, 1e-3f},
-    {"loam", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f},
-    {"clay", 12.f, {{0.33f, 0.20f, 0.12f}}, 1500.f, 0.3e-3f},
-    {"dirt", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f},
-    {"soil", 8.5f, {{0.25f, 0.18f, 0.12f}}, 1500.f, 0.3e-3f},
-    {"ground", 4.f, {{0.25f, 0.18f, 0.12f}}, 1400.f, 0.3e-3f},
-    {"forest", 4.f, {{0.25f, 0.18f, 0.12f}}, 1400.f, 0.3e-3f},
-  };
-  /* "sandy_loam" is a loam */
-  const bool loam = lower.find("loam") != std::string::npos;
-  for(const Known& k : known) {
-    if(loam && std::string(k.word) == "sand") {
-      continue;
-    }
-    if(lower.find(k.word) != std::string::npos) {
-      ground.silt = k.silt;
-      ground.reflectance = k.reflectance;
-      ground.color = Albedo(k.reflectance);
-      ground.density = k.density;
-      ground.loose = k.loose;
-      return true;
-    }
-  }
-  return false;
-}
-
 ksl_vec3f_t DustGround::Albedo(const ksl_vec3f_t& r, float absorption) {
   ksl_vec3f_t w;
   for(int k = 0; k < 3; k++) {
@@ -187,18 +132,147 @@ static float Area(float d) {
   return 3.f / (kParticleDensity * d);
 }
 
-float Dust::WheelRate(const DustWheel& wheel) {
+float Dust::LooseRate(const DustWheel& wheel) {
   if(!wheel.contact || !(wheel.ground.silt > 0.f)) {
     return 0.f;
   }
   const float speed = Length(wheel.velocity);
-  const float mph = speed / 0.44704f;
-  /* 1 lb per vehicle mile is 281.9 g per vehicle km; a wheel's quarter */
-  const float per_metre = 6.0f * (wheel.ground.silt / 12.f) *
-                          std::pow(mph / 30.f, 0.3f) * 281.9e-6f / 4.f;
-  const float friction = 0.6f * wheel.load * Length(wheel.slip);
+  /* 1 lb per vehicle mile is 281.9 g per vehicle km; a wheel's quarter. The
+  silt of the soil loosened is AP-42's factor at its speeds, 10 mph or more,
+  and as much per metre below */
+  const float fitted = std::max(speed / 0.44704f, kSlowestFitted);
+  const float per_metre = 6.0f * (100.f / 12.f) *
+                          std::pow(fitted / 30.f, 0.3f) * 281.9e-6f / 4.f;
+  /* the work of the slip beyond that of traffic, as a share of the tread's
+  speed over the ground: none at kTrafficSlip of the wheel's speed or less,
+  all of it where the wheel spins in place or slides locked */
+  const float tread = Length(wheel.slip);
+  const float slip = tread / std::max(std::max(speed, tread), 1e-3f);
+  const float excess =
+    std::max(slip - kTrafficSlip, 0.f) / (1.f - kTrafficSlip);
+  /* the power of the tire's force against the slip, or without it that of
+  a friction of 0.6 of the load */
+  const float power =
+    wheel.forced ? std::fabs(wheel.friction_force.x * wheel.slip.x +
+                             wheel.friction_force.y * wheel.slip.y +
+                             wheel.friction_force.z * wheel.slip.z)
+                 : 0.6f * wheel.load * tread;
   return per_metre * speed +
-         kEfficiency * (wheel.ground.silt / kGravelSilt) * friction;
+         kEfficiency * (100.f / kGravelSilt) * power * excess;
+}
+
+float Dust::WakeFriction(float speed) {
+  if(!(speed > 0.f)) {
+    return 0.f;
+  }
+  const float viscosity = 1.5e-5f; /* of air, kinematic, m^2/s */
+  const float reynolds = speed * kWakeLength / viscosity;
+  const float skin = 0.074f * std::pow(reynolds, -0.2f);
+  return speed * std::sqrt(0.5f * skin);
+}
+
+float Dust::ThresholdFriction(const DustGround& ground) {
+  /* Shao and Lu (2000), for the erodible particles of the ground */
+  const float air = 1.2f;   /* kg/m^3 */
+  const float an = 0.0123f;
+  const float gamma = 3e-4f; /* N/m */
+  const float d = ground.diameter;
+  const float dry = std::sqrt(
+    an * ((kParticleDensity - air) / air * 9.81f * d + gamma / (air * d)));
+  /* Fecan et al. (1999): the water beyond that the clay holds */
+  const float excess = ground.moisture - ground.HeldWater();
+  return excess > 0.f
+           ? dry * std::sqrt(1.f + 1.21f * std::pow(excess, 0.68f))
+           : dry;
+}
+
+float Dust::Binding(const DustGround& ground) {
+  DustGround dry = ground;
+  dry.moisture = 0.f;
+  const float ratio = ThresholdFriction(dry) / ThresholdFriction(ground);
+  return ratio * ratio;
+}
+
+float Dust::Entrained(float u, float threshold) {
+  if(!(u > threshold)) {
+    return 0.f;
+  }
+  const float r = threshold / u;
+  return 1.f - r * r;
+}
+
+float Dust::ImpactSpeed(float along, float up, float settling,
+                        float gravity) {
+  if(!(up > 0.f) || !(settling > 0.f) || !(gravity > 0.f)) {
+    return std::sqrt(along * along + up * up);
+  }
+  /* the height over the ground, falling at most at the settling speed:
+  z(t) = -v_s t + tau (u + v_s)(1 - exp(-t / tau)), tau = v_s / g, zero again
+  once, at the landing; bracketed and bisected */
+  const float tau = settling / gravity;
+  auto height = [&](float t) {
+    return -settling * t + tau * (up + settling) * (1.f - std::exp(-t / tau));
+  };
+  float low = 0.f;
+  float high = std::max(2.f * up / gravity, tau);
+  for(int k = 0; k < 60 && height(high) > 0.f; k++) {
+    low = high;
+    high *= 2.f;
+  }
+  for(int k = 0; k < 40; k++) {
+    const float middle = 0.5f * (low + high);
+    if(height(middle) > 0.f) {
+      low = middle;
+    } else {
+      high = middle;
+    }
+  }
+  const float decay = std::exp(-high / tau);
+  const float x = along * decay;
+  const float z = -settling + (up + settling) * decay;
+  return std::sqrt(x * x + z * z);
+}
+
+float Dust::WheelRate(const DustWheel& wheel) {
+  const float loose = LooseRate(wheel);
+  if(!(loose > 0.f)) {
+    return 0.f;
+  }
+  const float speed = Length(wheel.velocity);
+  const float tread = Length(wheel.slip);
+  const float silt = 0.01f * wheel.ground.silt;
+  /* lofted by the air the vehicle and the tread drag over the ground, at
+  the larger of the hub's speed and the tread's surface speed, omega r */
+  const float release = ReleaseSpeed(wheel);
+  const float lofted =
+    silt * loose *
+    Entrained(WakeFriction(std::max(speed, release)),
+              ThresholdFriction(wheel.ground));
+  /* knocked loose by what the tread throws as it lands, thrown at the speeds
+  AddWheel throws it at, on average */
+  const float thrown = kThrownShare * silt * loose;
+  const float grit = (speed + tread) * wheel.width * wheel.ground.loose *
+                     wheel.ground.density;
+  const float thrown_speed = ImpactSpeed(
+    0.25f * speed + 0.55f * tread,
+    release * 0.5f * (kThrownRelease[0] + kThrownRelease[1]),
+    SettlingSpeed(kThrown, 9.81f), 9.81f);
+  const float grit_speed = ImpactSpeed(
+    0.25f * speed + 0.75f * tread,
+    release * 0.5f * (kGritRelease[0] + kGritRelease[1]),
+    SettlingSpeed(kGrit, 9.81f), 9.81f);
+  const float energy = 0.5f * (thrown * thrown_speed * thrown_speed +
+                               grit * grit_speed * grit_speed);
+  return lofted + kEfficiency * (wheel.ground.silt / kGravelSilt) *
+                    Binding(wheel.ground) * energy;
+}
+
+float Dust::ReleaseSpeed(const DustWheel& wheel) {
+  return Length(Sum(wheel.velocity, -1.f, wheel.slip));
+}
+
+float Dust::Dryness(float distance) {
+  return std::clamp((distance - kWetDistance) / kDryingDistance, 0.f, 1.f);
 }
 
 void Dust::Emit(const Emission& emission) {
@@ -234,12 +308,29 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
   state.time = t;
   state.known = true;
   const float dt = float(t - t0);
+  /* the way since the wheel was last in a liquid */
+  if(wheel.wet || (known && last.wet)) {
+    state.dry_distance = 0.0;
+  } else if(known && dt > 0.f) {
+    state.dry_distance +=
+      0.5 * double(dt) * double(Length(last.velocity) + Length(wheel.velocity));
+  }
   if(!known || !(dt > 0.f) || dt > 0.5f || !(last.contact || wheel.contact)) {
     return;
   }
   const DustWheel& ground = wheel.contact ? wheel : last;
-  const float mass = 0.5f * dt * (WheelRate(last) + WheelRate(wheel));
-  if(!(mass > 0.f)) {
+  const float dryness =
+    wheel.tread_water >= 0.f && !wheel.wet
+      ? std::clamp(1.f - wheel.tread_water, 0.f, 1.f)
+      : Dryness(float(state.dry_distance));
+  /* the fine dust lofted, and the soil loosened, of which the tread throws
+  the silt's kThrownShare (see Dust) */
+  const float mass =
+    0.5f * dt * (WheelRate(last) + WheelRate(wheel)) * dryness;
+  const float loose =
+    0.5f * dt * (LooseRate(last) + LooseRate(wheel)) * dryness;
+  const float thrown_mass = kThrownShare * 0.01f * ground.ground.silt * loose;
+  if(!(mass > 0.f) && !(thrown_mass > 0.f)) {
     return;
   }
   mass_ += mass;
@@ -256,6 +347,7 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
     return; /* too little to see: within a parcel spacing */
   }
   const float each = mass / float(std::max(due, 1e-6));
+  const float each_thrown = thrown_mass / float(std::max(due, 1e-6));
   for(int k = 0; k < count; k++) {
     const float s = std::clamp(
       float((double(k + 1) - before) / std::max(due, 1e-6)), 0.f, 1.f);
@@ -272,7 +364,12 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
     const ksl_vec3f_t velocity = mix(last.velocity, wheel.velocity);
     const ksl_vec3f_t tread = mix(last.slip, wheel.slip);
     const float across = (Random() - 0.5f) * ground.width;
-    const float violence = speed + slip;
+    /* the tread lets go of the soil at the speed of its surface over the
+    ground, omega r with the slip (ReleaseSpeed) */
+    DustWheel between = ground;
+    between.velocity = velocity;
+    between.slip = tread;
+    const float release = ReleaseSpeed(between);
 
     Emission fine{};
     fine.time = t0 + double(s) * dt;
@@ -287,7 +384,9 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
       Sum(Sum(Sum(ksl_vec3f(0.f, 0.f, 0.f),
                   kWakeShare * (0.6f + 0.8f * Random()), velocity),
               0.15f, tread),
-          violence * (0.04f + 0.10f * Random()), ground.normal);
+          speed * (kWakeLift[0] +
+                   (kWakeLift[1] - kWakeLift[0]) * Random()),
+          ground.normal);
     /* spread to the sides by the air the tire presses out of its way */
     fine.velocity = Sum(fine.velocity, speed * 0.12f * (Random() - 0.5f),
                         ground.axle);
@@ -296,7 +395,9 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
     fine.settling = SettlingSpeed(kFine, gravity_);
     fine.response = 0.f;
     fine.thinning = 0.3f;
-    Emit(fine);
+    if(each > 0.f) {
+      Emit(fine);
+    }
 
     Emission thrown = fine;
     thrown.sigma = 0.06f + 0.05f * Random();
@@ -306,24 +407,28 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
       Sum(Sum(Sum(ksl_vec3f(0.f, 0.f, 0.f), 0.15f + 0.2f * Random(),
                   velocity),
               0.35f + 0.4f * Random(), tread),
-          0.5f + violence * (0.05f + 0.16f * Random()), ground.normal);
+          release * (kThrownRelease[0] +
+                     (kThrownRelease[1] - kThrownRelease[0]) * Random()),
+          ground.normal);
     thrown.velocity = Sum(thrown.velocity, speed * 0.12f * (Random() - 0.5f),
                           ground.axle);
     thrown.color = DustGround::Albedo(ground.ground.reflectance, 1.f);
-    thrown.mass = kThrownShare * each;
+    thrown.mass = each_thrown;
     thrown.area = Area(kThrown);
     thrown.settling = SettlingSpeed(kThrown, gravity_);
     thrown.response = thrown.settling / gravity_;
     thrown.thinning = 1e30f;
-    Emit(thrown);
+    if(each_thrown > 0.f) {
+      Emit(thrown);
+    }
 
     /* the loose stones and soil of the tread's path over the ground, flung
     from it as it leaves the ground: up and, where it spins, back, falling
     within a few metres */
     const float path = kParcelSpacing * (speed + slip) /
                        std::max(speed + 0.3f * slip, 1e-3f);
-    const float grit_mass =
-      path * ground.width * ground.ground.loose * ground.ground.density;
+    const float grit_mass = path * ground.width * ground.ground.loose *
+                            ground.ground.density * dryness;
     if(grit_mass > 0.f) {
       Emission grit = fine;
       grit.color = DustGround::Albedo(ground.ground.reflectance, 1.f);
@@ -333,7 +438,9 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
         Sum(Sum(Sum(ksl_vec3f(0.f, 0.f, 0.f), 0.1f + 0.3f * Random(),
                     velocity),
                 0.5f + 0.5f * Random(), tread),
-            1.f + violence * (0.08f + 0.17f * Random()), ground.normal);
+            release * (kGritRelease[0] +
+                       (kGritRelease[1] - kGritRelease[0]) * Random()),
+            ground.normal);
       grit.velocity = Sum(grit.velocity, speed * 0.15f * (Random() - 0.5f),
                           ground.axle);
       grit.mass = grit_mass;
@@ -507,9 +614,14 @@ void Dust::AddImpact(double t0, double t1, const DustImpact& impact) {
     return Sum(Sum(ksl_vec3f(0.f, 0.f, 0.f), std::cos(angle), e1),
                std::sin(angle), e2);
   };
-  /* the dust */
-  const float mass = kEfficiency * (impact.ground.silt / kGravelSilt) *
-                     std::max(impact.work, 0.f);
+  /* the dust: the soil the work loosens, of which the air lofts the share
+  Entrained at the friction velocity of the body's speed where it meets the
+  soil (none under a rolling wheel, whose tread is at rest on the ground) */
+  const float mass =
+    kEfficiency * (impact.ground.silt / kGravelSilt) *
+    Binding(impact.ground) * std::max(impact.work, 0.f) *
+    Entrained(WakeFriction(Length(impact.velocity)),
+              ThresholdFriction(impact.ground));
   const float crater = CraterRadius(a, impact.speed, gravity_);
   mass_ += mass;
   /* as many as show: a milligram each at least */

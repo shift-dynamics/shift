@@ -1,0 +1,36 @@
+#version 450
+
+layout(local_size_x = 128) in;
+
+// The targets of the fixed markers to move (GpuSolver::MoveMarkers): each
+// entry of the list, xyz the bits of the position and w the index of the
+// marker's id from the first fixed marker's, is written to the table of the
+// fixed markers with this move's stamp, which sph_move_markers.comp looks
+// for, with the time of the move and its duration. The words are moved as
+// integers: a small integer read as a float would be subnormal, and flushed
+// to zero
+
+layout(std430, binding = 0) readonly buffer List { uvec4 list[]; };
+layout(std430, binding = 1) writeonly buffer Targets { uvec4 targets[]; };
+
+layout(push_constant) uniform Constants {
+  uint count; // entries of the list
+  uint first; // as sph_move_markers.comp's
+  uint range;
+  uint stamp;
+  float t0;       // the time of the move
+  float duration; // of the way, 0 for at once
+  float t_begin;  // unused here
+  float t_end;
+};
+
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  if(i >= count) {
+    return;
+  }
+  const uvec4 entry = list[i];
+  targets[3 * entry.w] = uvec4(entry.xyz, stamp);
+  targets[3 * entry.w + 2] =
+    uvec4(floatBitsToUint(t0), floatBitsToUint(duration), 0u, 0u);
+}

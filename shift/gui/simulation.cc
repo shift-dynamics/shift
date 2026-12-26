@@ -1,4 +1,6 @@
 #include "shift/gui/simulation.h"
+
+#include "shift/core/sensor/wetness.h"
 #include "shift/gui/terrain_tree.h"
 
 #include "shift/core/body/ancf.h"
@@ -13,6 +15,7 @@
 #include "shift/core/force_module/dem.h"
 #include "shift/core/controller/schedule.h"
 #include "shift/core/force_module/soil_contact.h"
+#include "shift/core/force_module/sph_fluid.h"
 #include "shift/core/force_module/tire/base.h"
 #include "shift/core/geometry/cad.h"
 #include "shift/core/geometry/mesh.h"
@@ -1046,6 +1049,13 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
         {float(x[0]), float(y[0]), float(x[1]), float(y[1])});
     }
   }
+  /* the box set_liquid_leaks draws the liquid's particles over, the
+  markers under the soil and the grid of an SCM terrain in, open */
+  if(shift::gui::Simulation::has_liquid_leaks()) {
+    const std::array<float, 4>& box =
+      shift::gui::Simulation::get_liquid_leak_box();
+    mesh.holes.push_back({box[0], box[2], box[1], box[3]});
+  }
   /* twice the resolution of the control points, and at least
   kMinimumMeshSamples a side so that the curvature of a small map is drawn
   smoothly, at most kMaximumMeshSamples a side */
@@ -1384,16 +1394,18 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
   return static_cast<int>(scene.terrains.size()) - 1;
 }
 
-/* the particles of an SPH soil: a sphere of the particles' volume, s^3,
-of the color of earth, darker than the terrain's so that the particles show */
-static int AddParticles(const shift::core::terrain::Sph& sph,
-                        shift::gui::Scene& scene) {
+/* the particles of an SPH soil or liquid of spacing s: a sphere of the
+particles' volume, s^3; of a soil, of the color of earth, darker than the
+terrain's so that the particles show; of a liquid, water's (SceneParticles'
+defaults), pale blue where it is drawn opaque */
+static int AddParticles(double spacing, bool liquid, shift::gui::Scene& scene) {
   shift::gui::SceneParticles particles;
-  particles.radius =
-    float(sph.get_settings().spacing * std::cbrt(3.0 / (4.0 * M_PI)));
+  particles.radius = float(spacing * std::cbrt(3.0 / (4.0 * M_PI)));
+  particles.liquid = liquid;
   shift::gui::SceneMesh mesh;
-  mesh.albedo = ksl_vec3f(0.36f, 0.31f, 0.25f);
-  mesh.roughness = 0.95f;
+  mesh.albedo = liquid ? ksl_vec3f(0.55f, 0.7f, 0.85f)
+                       : ksl_vec3f(0.36f, 0.31f, 0.25f);
+  mesh.roughness = liquid ? 0.05f : 0.95f;
   /* an icosphere, subdivided twice: 320 triangles */
   const float g = (1.f + std::sqrt(5.f)) / 2.f;
   std::vector<ksl_vec3f_t> points = {
@@ -1596,12 +1608,14 @@ void shift::gui::Simulation::Unload() {
   JoinWorker();
   EndResume();
   log_path_.clear();
+  log_model_file_.clear();
   log_logger_ = Json::Value();
   resume_time_ = std::nan("");
   resume_problem_.clear();
   log_results_ = false;
   scm_views_.clear();
   sph_views_.clear();
+  wet_views_.clear();
   terrain_indices_.clear();
   particles_indices_.clear();
   dem_views_.clear();
@@ -1697,6 +1711,8 @@ void shift::gui::Simulation::LoadModel(
   std::vector<std::vector<int>> mesh_bodies;
   std::map<const shift::core::geometry::Base*, std::vector<int>>
     geometry_meshes; // for the lights that geometries glow with
+  /* the body and the mesh of each mesh drawn on a flexible body */
+  std::vector<std::pair<int, int>> flex_visuals;
   for(size_t i = 0; i < bodies_.size(); i++) {
     ReportLoad("Preparing the meshes for drawing", int(i), int(bodies_.size()));
     for(auto& geometry : bodies_[i]->get_geometry()) {
@@ -1709,6 +1725,24 @@ void shift::gui::Simulation::LoadModel(
       auto flex = dynamic_cast<const shift::core::body::Flex*>(bodies_[i]);
       if(flex && flex->builds_model() &&
          flex->get_fe_geometry() == mesh->get_name()) {
+        continue;
+      }
+      /* any other mesh of a flexible body built from a mesh is its own,
+      deformed with the body (AddFlexVisuals), not shared */
+      if(flex && flex->builds_model() && !flex->get_mesh_boundary().empty()) {
+        textures.AddEmbedded(mesh->get_asset()->embedded_textures);
+        std::vector<int> own;
+        for(const auto& data : mesh->get_mesh_data()) {
+          if(data.faces.empty()) {
+            continue;
+          }
+          own.push_back(static_cast<int>(scene_.meshes.size()));
+          flex_visuals.emplace_back(static_cast<int>(i), own.back());
+          scene_.meshes.push_back(
+            MakeSceneMesh(data, mesh->get_material_data(), textures));
+          mesh_bodies.push_back({static_cast<int>(i)});
+        }
+        geometry_meshes[geometry.get()] = own;
         continue;
       }
       auto [it, inserted] = asset_meshes.try_emplace(mesh->get_asset());
@@ -1827,6 +1861,7 @@ void shift::gui::Simulation::LoadModel(
   }
   ReportLoad("Preparing the flexible bodies for drawing");
   AddFlexViews();
+  AddFlexVisuals(flex_visuals);
   AddCableViews();
   /* CAD geometry: one SceneCad per file read (geometry::Cad::get_asset),
   scale, color and opacity, drawn once per body */
@@ -1907,9 +1942,10 @@ void shift::gui::Simulation::LoadModel(
     if(auto sph = dynamic_cast<shift::core::terrain::Sph*>(terrain)) {
       SphView view;
       view.sph = sph;
-      view.particles = AddParticles(*sph, scene_);
+      view.particles =
+        AddParticles(sph->get_settings().spacing, false, scene_);
       particles_indices_[terrain] = view.particles;
-      Snapshot(*sph, view.initial);
+      Snapshot(view, view.initial);
       sph_views_.push_back(std::move(view));
       continue;
     }
@@ -1926,6 +1962,51 @@ void shift::gui::Simulation::LoadModel(
       AddScmView(*scm, index);
     }
   }
+  /* the SPH liquids */
+  for(auto module : context_->get_active_force_modules()) {
+    if(auto fluid = dynamic_cast<shift::core::force_module::SphFluid*>(module)) {
+      SphView view;
+      view.fluid = fluid;
+      view.particles =
+        AddParticles(fluid->get_settings().spacing, true, scene_);
+      /* the first liquid's absorption, if it is not pure water's */
+      const std::vector<double>& absorption = fluid->get_absorption().front();
+      if(absorption.size() == 3 && view.particles >= 0) {
+        scene_.particles[size_t(view.particles)].absorption =
+          ksl_vec3f(float(absorption[0]), float(absorption[1]),
+                    float(absorption[2]));
+      }
+      /* the domain, out of which particles are lost */
+      std::array<float, 5> domain;
+      if(view.particles >= 0 && fluid->get_domain(domain)) {
+        SceneParticles& particles = scene_.particles[size_t(view.particles)];
+        particles.bounded = true;
+        for(int k = 0; k < 5; k++) {
+          particles.domain[k] = domain[size_t(k)];
+        }
+      }
+      /* the still water around it */
+      const auto* still = fluid->get_still_water();
+      std::array<double, 4> box;
+      double blend = 0.0;
+      if(still && view.particles >= 0 && fluid->get_terrain_box(box, blend)) {
+        SceneParticles& particles = scene_.particles[size_t(view.particles)];
+        particles.still = true;
+        particles.still_level = float(still->level);
+        const double extent[4] = {still->x[0], still->x[1], still->y[0],
+                                  still->y[1]};
+        for(int k = 0; k < 4; k++) {
+          particles.still_extent[k] = float(extent[k]);
+          particles.still_box[k] = float(box[size_t(k)]);
+        }
+        particles.still_blend = float(blend);
+      }
+      Snapshot(view, view.initial, view.initial_boundary);
+      sph_views_.push_back(std::move(view));
+    }
+  }
+  /* the grids of the wetness sensors */
+  AddWetViews();
   /* lights, on the bodies of their frames */
   for(auto light : context_->get_active_lights()) {
     AddLight(*light, bodies_, scene_, light_sources_);
@@ -2125,7 +2206,10 @@ void shift::gui::Simulation::Observe(double time,
     if(view.knots.size() < times_.size()) {
       view.knots.emplace_back();
     }
-    Snapshot(*view.sph, view.knots.back());
+    if(view.knot_boundaries.size() < view.knots.size()) {
+      view.knot_boundaries.emplace_back();
+    }
+    Snapshot(view, view.knots.back(), view.knot_boundaries.back());
   }
   // the levels changed, with the knot point just recorded (or the last one,
   // at a repeated time)
@@ -2139,6 +2223,7 @@ void shift::gui::Simulation::Observe(double time,
       }
     }
   }
+  RecordWetness(knot);
   if(knot) {
     const size_t k = times_.size() - 1;
     RaiseDust(times_[k > 0 ? k - 1 : 0], time, y.data(), knot_deltas_[k]);
@@ -2171,8 +2256,12 @@ void shift::gui::Simulation::Reset() {
   RestartTerrains(true);
   RestartParticles(true);
   for(SphView& view : sph_views_) {
-    view.sph->Restart();
-    Snapshot(*view.sph, view.initial);
+    if(view.sph) {
+      view.sph->Restart();
+    } else {
+      view.fluid->Restart();
+    }
+    Snapshot(view, view.initial, view.initial_boundary);
   }
   ClearResults();
   std::memcpy(context_->get_q().data(), initial_state_.data(),
@@ -2206,8 +2295,26 @@ void shift::gui::Simulation::ClearResults() {
   for(auto& view : scm_views_) {
     view.base = view.worker = view.shown;
   }
+  /* the wetness from dry */
+  wet_deltas_.clear();
+  knot_wet_deltas_.clear();
+  wet_clocks_.clear();
+  wet_base_ = 0;
+  for(size_t c = 0; c < wet_shown_.size(); c += 2) {
+    wet_shown_[c] = 0.f;
+    wet_shown_[c + 1] = -shift::core::sensor::Wetness::kWetNow;
+  }
+  std::fill(wet_clocks_shown_.begin(), wet_clocks_shown_.end(), 0.f);
+  for(auto& view : wet_views_) {
+    for(size_t c = 0; c < view.worker.size(); c += 2) {
+      view.worker[c] = 0.f;
+      view.worker[c + 1] = -shift::core::sensor::Wetness::kWetNow;
+    }
+  }
+  wet_changed_ = true;
   for(auto& view : sph_views_) {
     view.knots.clear();
+    view.knot_boundaries.clear();
     view.shown = -1;
     view.changed = true;
   }
@@ -2334,6 +2441,10 @@ void shift::gui::Simulation::ShowTime(double t) {
         ShowLevels(knot_end(i1), 0, 0, 0.0);
       }
     }
+    // the wetness: the cells of the knot at or before t
+    if(!wet_views_.empty()) {
+      ShowWetness(p >= 1.0 ? i1 : i0, i0, i1, p);
+    }
     InterpolateParticles(i0, i1, p);
   }
   shown_time_ = t;
@@ -2402,8 +2513,35 @@ void shift::gui::Simulation::StartDust() {
   for(auto module : context_->get_active_force_modules()) {
     auto tire = dynamic_cast<shift::core::force_module::tire::Base*>(module);
     if(tire && tire->get_model() && tire->get_wheel_body()) {
-      dust_tires_.push_back(
-        {tire, context_->GetBodyLoadIndex(tire->get_wheel_body()), 0.0});
+      DustTire dust_tire;
+      dust_tire.tire = tire;
+      dust_tire.load_index = context_->GetBodyLoadIndex(tire->get_wheel_body());
+      const char* names[3] = {"normal_force", "longitudinal_force",
+                              "lateral_force"};
+      if(tire->has_output(names[0]) && tire->has_output(names[1]) &&
+         tire->has_output(names[2])) {
+        for(int c = 0; c < 3; c++) {
+          dust_tire.forces[c] = tire->GetOutputAddress(names[c]);
+        }
+      }
+      /* the water on its tread, if a wetness sensor tracks its wheel */
+      for(auto sensor : context_->get_active_sensors()) {
+        auto wetness = dynamic_cast<shift::core::sensor::Wetness*>(sensor);
+        if(!wetness) {
+          continue;
+        }
+        for(const auto& grid : wetness->get_grids()) {
+          const std::string output = grid.name + "_tread_wetness";
+          if(grid.body == tire->get_wheel_body() && grid.wheel &&
+             wetness->has_output(output)) {
+            dust_tire.tread_water = wetness->GetOutputAddress(output);
+            dust_tire.tread_water_path =
+              "/sensors/" + wetness->FullyQualifiedName(wetness->get_name()) +
+              "/" + output;
+          }
+        }
+      }
+      dust_tires_.push_back(dust_tire);
       dust_bodies_.push_back({tire->get_wheel_body(),
                               context_->GetBodyLoadIndex(
                                 tire->get_wheel_body())});
@@ -2556,6 +2694,10 @@ void shift::gui::Simulation::SetReflectance(const std::string& texture,
                                             const ksl_vec3_t& color,
                                             DustGround& ground) const {
   if(texture.empty()) {
+    for(int k = 0; k < 3; k++) {
+      ground.reflectance.at[k] = float(color.at[k]);
+    }
+    ground.color = DustGround::Albedo(ground.reflectance);
     return;
   }
   std::optional<ksl_vec3f_t> mean;
@@ -2601,38 +2743,79 @@ void shift::gui::Simulation::SetReflectance(const std::string& texture,
   ground.color = DustGround::Albedo(ground.reflectance);
 }
 
+bool shift::gui::Simulation::InLiquid(const ksl_vec3_t& point) const {
+  for(const SphView& view : sph_views_) {
+    if(!view.fluid || view.particles < 0 ||
+       size_t(view.particles) >= scene_.particles.size()) {
+      continue;
+    }
+    const SceneParticles& liquid = scene_.particles[size_t(view.particles)];
+    const double spacing = view.fluid->get_settings().spacing;
+    /* under the still water's level (the liquid moving over the box of the
+    particles has about the same level) */
+    if(liquid.still && point.x >= liquid.still_extent[0] &&
+       point.x <= liquid.still_extent[1] &&
+       point.y >= liquid.still_extent[2] &&
+       point.y <= liquid.still_extent[3] &&
+       point.z > double(liquid.still_level)) {
+      return true;
+    }
+    /* near a particle: those under it lie a spacing or so above the ground,
+    and half precision rounds them by up to 2 cm at 30 m */
+    const std::vector<qfloat16>& positions =
+      view.knots.empty() || view.knots.back().empty() ? view.initial
+                                                      : view.knots.back();
+    const double reach = 2.0 * spacing + 0.02;
+    const float reach2 = float(reach * reach);
+    const float px = float(point.x), py = float(point.y), pz = float(point.z);
+    for(size_t k = 0; k + 2 < positions.size(); k += 3) {
+      const float dx = float(positions[k]) - px;
+      if(dx * dx > reach2) {
+        continue;
+      }
+      const float dy = float(positions[k + 1]) - py;
+      const float dz = float(positions[k + 2]) - pz;
+      if(dx * dx + dy * dy + dz * dz < reach2) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 shift::gui::DustGround
 shift::gui::Simulation::GroundAt(const ksl_vec3_t& point) const {
-  DustGround ground;
+  /* the surface material's keys, set explicitly; ground without a material
+  raises no dust */
   for(auto* top : context_->get_active_terrain()) {
     auto terrain = dynamic_cast<const shift::core::terrain::Basic*>(top);
-    if(!terrain || !terrain->SurfaceMaterialAt(point)) {
-      if(terrain && (DustGround::Find(terrain->SoilNameAt(point), ground) ||
-                     DustGround::Find(std::filesystem::path(
-                                        terrain->get_texture_path())
-                                        .filename()
-                                        .string(),
-                                      ground))) {
-        SetReflectance(terrain->get_texture_path(), ksl_vec3(1.0, 1.0, 1.0),
-                       ground);
-        return ground;
-      }
+    if(!terrain) {
       continue;
     }
     const auto* material = terrain->SurfaceMaterialAt(point);
-    if(DustGround::Find(material->get_name(), ground) ||
-       DustGround::Find(material->get_label(), ground)) {
-      SetReflectance(material->get_texture_path(), material->get_color(),
-                     ground);
-      return ground;
+    if(!material) {
+      continue;
     }
-    return DustGround();
+    DustGround ground;
+    ground.silt = float(100.0 * material->get_silt());
+    ground.clay = float(100.0 * material->get_clay());
+    ground.moisture = float(100.0 * material->get_moisture());
+    ground.density = float(material->get_bulk_density());
+    ground.loose = float(material->get_loose_depth());
+    ground.diameter = float(material->get_particle_diameter());
+    /* the color of the dust: the material's texture, or without one the
+    terrain's, times the material's color */
+    SetReflectance(material->get_texture_path().empty()
+                     ? terrain->get_texture_path()
+                     : material->get_texture_path(),
+                   material->get_color(), ground);
+    return ground;
   }
-  return ground;
+  return DustGround();
 }
 
 void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
-                                       size_t first) {
+                                       size_t first, long row) {
   const auto to_float = [](const ksl_vec3_t& v) {
     return ksl_vec3f(float(v.x), float(v.y), float(v.z));
   };
@@ -2679,8 +2862,46 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       const double half = tire.tire->get_model()->get_half_width();
       wheel.width = half > 0.0 ? float(2.0 * half) : 0.2f;
       wheel.load = float(tire.load);
+      /* the tire's own forces: those of the run, or the recorded ones in a
+      recording; a recording without them keeps the share of the weight */
+      double force[3];
+      bool known = false;
+      if(row >= 0) {
+        known = !tire.recorded[0].empty();
+        for(int c = 0; known && c < 3; c++) {
+          force[c] = tire.recorded[c][size_t(row)];
+        }
+      } else if(tire.forces[0]) {
+        known = true;
+        for(int c = 0; c < 3; c++) {
+          force[c] = *tire.forces[c];
+        }
+      }
+      if(known && wheel.contact) {
+        /* the w frame of the tire: x the heading, axle x down, y = down x x */
+        ksl_vec3_t heading, side;
+        ksl_cross_vv(&hub.R.v1, &down, &heading);
+        if(ksl_vec3_l2norm(&heading) > 0.01) {
+          ksl_vec3_normalize(&heading);
+          ksl_cross_vv(&down, &heading, &side);
+          ksl_vec3_t tangential = {{0.0, 0.0, 0.0}};
+          ksl_axpy_vv(force[1], &heading, &tangential);
+          ksl_axpy_vv(force[2], &side, &tangential);
+          wheel.load = float(std::max(force[0], 0.0));
+          wheel.friction_force = to_float(tangential);
+          wheel.forced = true;
+        }
+      }
       if(wheel.contact) {
         wheel.ground = GroundAt(contact);
+        wheel.wet = InLiquid(contact);
+      }
+      if(row >= 0) {
+        if(size_t(row) < tire.recorded_tread_water.size()) {
+          wheel.tread_water = float(tire.recorded_tread_water[size_t(row)]);
+        }
+      } else if(tire.tread_water) {
+        wheel.tread_water = float(*tire.tread_water);
       }
     }
     dust_.AddWheel(int(i), t, wheel);
@@ -2791,6 +3012,11 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       impact.work = float(share * work);
       impact.velocity = to_float(striking);
       impact.ground = GroundAt(point);
+      /* soil pressed down under the water raises none; moist soil the
+      less, the moister (Dust::Binding, Dust::ThresholdFriction) */
+      if(InLiquid(point)) {
+        continue;
+      }
       dust_.AddImpact(t0, t, impact);
     }
   }
@@ -3235,6 +3461,43 @@ static ksl_vec3_t RingOffset(const shift::core::body::Ancf& cable, double c,
   ksl_product_av(a * u, &n1, &out);
   ksl_axpy_vv(b * v, &n2, &out);
   return out;
+}
+
+void shift::gui::Simulation::AddFlexVisuals(
+  const std::vector<std::pair<int, int>>& visuals) {
+  for(const auto& [body, m] : visuals) {
+    FlexView* view = nullptr;
+    for(auto& v : flex_views_) {
+      if(v.body == body) {
+        view = &v;
+      }
+    }
+    SceneMesh& mesh = scene_.meshes[size_t(m)];
+    if(!view || mesh.vertices.empty()) {
+      continue; // drawn rigid
+    }
+    ReportLoad("Flexible body '" + view->flex->get_name() +
+               "': fitting its drawn meshes to its deformation");
+    /* the shapes at each vertex: those of the closest point of the mesh's
+    surface, as at a sample of its CAD */
+    SceneCad points;
+    points.sample_points.reserve(4 * mesh.vertices.size());
+    for(const Vertex& vertex : mesh.vertices) {
+      points.sample_points.insert(points.sample_points.end(),
+                                  {vertex.position[0], vertex.position[1],
+                                   vertex.position[2], 0.f});
+    }
+    FlexSampleBasis(*view->flex, {}, points);
+    const SceneMesh& surface = scene_.meshes[size_t(view->mesh)];
+    mesh.deformable = true;
+    mesh.flex_visual_body = body;
+    mesh.flex_columns = surface.flex_columns;
+    mesh.flex_centroid = surface.flex_centroid;
+    mesh.flex_basis = std::move(points.sample_basis);
+    /* the levels of detail would be drawn undeformed */
+    mesh.lods.clear();
+    view->visual_meshes.push_back(m);
+  }
 }
 
 void shift::gui::Simulation::AddCableViews() {
@@ -3957,6 +4220,15 @@ void shift::gui::Simulation::TakeFlexUpdates(std::vector<FlexUpdate>& updates,
       view.peak_sent = 0;
     }
     FlexPeakSamples(view, update);
+    /* the meshes drawn on the body: the same deformation, no stress */
+    for(int m : view.visual_meshes) {
+      FlexUpdate visual;
+      visual.mesh = m;
+      visual.coefficients = update.coefficients;
+      visual.translation = update.translation;
+      visual.rotation = update.rotation;
+      updates.push_back(std::move(visual));
+    }
     updates.push_back(std::move(update));
   }
 }
@@ -4011,6 +4283,34 @@ void shift::gui::Simulation::Snapshot(const shift::core::terrain::Sph& sph,
   }
 }
 
+void shift::gui::Simulation::Snapshot(SphView& view,
+                                      std::vector<qfloat16>& positions) {
+  std::vector<qfloat16> boundary;
+  Snapshot(view, positions, boundary);
+}
+
+void shift::gui::Simulation::Snapshot(SphView& view,
+                                      std::vector<qfloat16>& positions,
+                                      std::vector<qfloat16>& boundary) {
+  boundary.clear();
+  if(view.sph) {
+    Snapshot(*view.sph, positions);
+    return;
+  }
+  shift::core::sph::State state;
+  view.fluid->GetParticles(state);
+  positions.clear();
+  positions.reserve(3 * view.fluid->get_particle_count());
+  for(size_t k = 0; k < state.size(); k++) {
+    std::vector<qfloat16>& to =
+      (state.kind[k] & shift::core::sph::State::kMarker) ? boundary
+                                                          : positions;
+    for(int c = 0; c < 3; c++) {
+      to.push_back(qfloat16(state.position[k][c]));
+    }
+  }
+}
+
 void shift::gui::Simulation::ShowParticles(long knot) {
   // GUI thread, mutex_ held
   for(SphView& view : sph_views_) {
@@ -4033,9 +4333,20 @@ void shift::gui::Simulation::TakeParticleUpdates(
     view.changed = false;
     const std::vector<qfloat16>& positions =
       view.shown >= 0 ? view.knots[size_t(view.shown)] : view.initial;
-    const ksl_SE3f_t frame = ToPose(view.sph->get_particle_frame());
+    const std::vector<qfloat16>& boundary =
+      view.shown >= 0 && size_t(view.shown) < view.knot_boundaries.size()
+        ? view.knot_boundaries[size_t(view.shown)]
+        : view.initial_boundary;
+    const ksl_SE3f_t frame =
+      view.sph ? ToPose(view.sph->get_particle_frame()) : Identity();
     ParticleUpdate update;
     update.particles = view.particles;
+    if(leaks_ && view.fluid && !view.marker_xy.empty() &&
+       !view.marker_row_start.empty()) {
+      LeakInstances(view, update.centers);
+      updates.push_back(std::move(update));
+      continue;
+    }
     update.centers.resize(positions.size() / 3 * 4);
     for(size_t k = 0; 3 * k < positions.size(); k++) {
       const ksl_vec3f_t local =
@@ -4048,7 +4359,282 @@ void shift::gui::Simulation::TakeParticleUpdates(
       }
       update.centers[4 * k + 3] = 0.f;
     }
+    update.boundary.resize(boundary.size() / 3 * 4);
+    for(size_t k = 0; 3 * k < boundary.size(); k++) {
+      for(int c = 0; c < 3; c++) {
+        update.boundary[4 * k + size_t(c)] = float(boundary[3 * k + size_t(c)]);
+      }
+      update.boundary[4 * k + 3] = 0.f;
+    }
     updates.push_back(std::move(update));
+  }
+}
+
+bool shift::gui::Simulation::leaks_ = false;
+std::array<float, 4> shift::gui::Simulation::leak_box_ = {0.f, 0.f, 0.f, 0.f};
+float shift::gui::Simulation::leak_trail_ = 0.5f;
+
+void shift::gui::Simulation::set_liquid_leaks(const std::array<float, 4>& box,
+                                              float trail) {
+  leaks_ = true;
+  leak_box_ = box;
+  leak_trail_ = trail;
+}
+
+float shift::gui::Simulation::PackTint(int red, int green, int blue,
+                                       float scale) {
+  /* 1 to 126 in the high byte: neither a subnormal nor a NaN */
+  const uint32_t size = uint32_t(std::clamp(int(scale * 32.f + 0.5f), 1, 126));
+  const uint32_t bits = uint32_t(std::clamp(red, 0, 255)) |
+                        uint32_t(std::clamp(green, 0, 255)) << 8 |
+                        uint32_t(std::clamp(blue, 0, 255)) << 16 | size << 24;
+  float value;
+  std::memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+void shift::gui::Simulation::MarkersAtRow(const SphView& view, long row,
+                                          std::vector<float>& z, long& at) {
+  const size_t markers = view.marker_xy.size() / 2;
+  if(z.size() != markers || row < at) {
+    z.assign(markers, NAN);
+    at = -1;
+  }
+  const long rows = long(view.marker_row_start.size());
+  for(long r = at + 1; r <= row && r < rows; r++) {
+    const int64_t end = r + 1 < rows ? view.marker_row_start[size_t(r + 1)]
+                                     : int64_t(view.marker_index.size());
+    for(int64_t k = view.marker_row_start[size_t(r)]; k < end; k++) {
+      const int32_t m = view.marker_index[size_t(k)];
+      if(m >= 0 && size_t(m) < markers) {
+        z[size_t(m)] = view.marker_z[size_t(k)];
+      }
+    }
+  }
+  at = std::max(at, std::min(row, rows - 1));
+}
+
+int32_t shift::gui::Simulation::ColumnAt(const SphView& view, float spacing,
+                                         float x, float y) {
+  const int64_t i = std::lround((x - view.origin[0]) / spacing);
+  const int64_t j = std::lround((y - view.origin[1]) / spacing);
+  const auto found = view.column_of_cell.find(i * 1000003 + j);
+  return found == view.column_of_cell.end() ? -1 : found->second;
+}
+
+void shift::gui::Simulation::ColumnBounds(const SphView& view,
+                                          const std::vector<float>& z,
+                                          std::vector<float>& top,
+                                          std::vector<float>& deep) {
+  top.assign(view.columns, 1e30f);
+  deep.assign(view.columns, -1e30f);
+  for(size_t m = 0; m < view.marker_column.size(); m++) {
+    const int32_t c = view.marker_column[m];
+    if(c < 0 || !(z[m] == z[m])) {
+      continue;
+    }
+    top[size_t(c)] = std::min(top[size_t(c)], z[m]);
+    deep[size_t(c)] = std::max(deep[size_t(c)], z[m]);
+  }
+}
+
+void shift::gui::Simulation::LeakInstances(SphView& view,
+                                           std::vector<float>& centers) {
+  // mutex_ held
+  centers.clear();
+  const float s = float(view.fluid->get_settings().spacing);
+  const std::array<float, 4>& box = leak_box_;
+  const auto inside = [&](float x, float y, float margin) {
+    return x >= box[0] - margin && x <= box[1] + margin &&
+           y >= box[2] - margin && y <= box[3] + margin;
+  };
+  const auto add = [&](float x, float y, float z, float tint) {
+    centers.insert(centers.end(), {x, y, z, tint});
+  };
+  /* the columns of the markers in the box, once */
+  const size_t markers = view.marker_xy.size() / 2;
+  if(view.marker_column.size() != markers) {
+    view.origin[0] = view.marker_xy[0];
+    view.origin[1] = view.marker_xy[1];
+    view.marker_column.assign(markers, -1);
+    view.column_of_cell.clear();
+    for(size_t m = 0; m < markers; m++) {
+      const float x = view.marker_xy[2 * m], y = view.marker_xy[2 * m + 1];
+      if(!inside(x, y, s)) {
+        continue;
+      }
+      const int64_t i = std::lround((x - view.origin[0]) / s);
+      const int64_t j = std::lround((y - view.origin[1]) / s);
+      const auto [found, added] = view.column_of_cell.try_emplace(
+        i * 1000003 + j, int32_t(view.column_of_cell.size()));
+      view.marker_column[m] = found->second;
+    }
+    view.columns = view.column_of_cell.size();
+    view.escapes.assign(view.fluid->get_particle_count(), 0);
+    view.scanned = 0;
+    view.scan_row = -1;
+  }
+  /* the particles that go under the deepest marker of their column, over
+  the knots loaded since */
+  std::vector<float> top, deep;
+  for(; view.scanned < view.knots.size() &&
+        view.scanned < view.knot_rows.size();
+      view.scanned++) {
+    MarkersAtRow(view, long(view.knot_rows[view.scanned]), view.scan_z,
+                 view.scan_row);
+    ColumnBounds(view, view.scan_z, top, deep);
+    const std::vector<qfloat16>& p = view.knots[view.scanned];
+    for(size_t k = 0; 3 * k < p.size() && k < view.escapes.size(); k++) {
+      const float x = float(p[3 * k]), y = float(p[3 * k + 1]);
+      if(view.escapes[k] || !inside(x, y, 0.f)) {
+        continue;
+      }
+      const int32_t c = ColumnAt(view, s, x, y);
+      if(c >= 0 && deep[size_t(c)] > -1e29f &&
+         float(p[3 * k + 2]) > deep[size_t(c)] + 0.5f * s) {
+        view.escapes[k] = 1;
+      }
+    }
+  }
+  if(view.shown < 0 || size_t(view.shown) >= view.knot_rows.size()) {
+    return;
+  }
+  const size_t knot = size_t(view.shown);
+  MarkersAtRow(view, long(view.knot_rows[knot]), view.shown_z,
+               view.shown_row);
+  ColumnBounds(view, view.shown_z, top, deep);
+  /* the SCM terrain in the box: its surface, bilinear between its nodes */
+  const ScmView* scm = nullptr;
+  for(const ScmView& v : scm_views_) {
+    const double x0 = v.scm->NodeX(0), y0 = v.scm->NodeY(0);
+    const double x1 = v.scm->NodeX(v.nx - 1), y1 = v.scm->NodeY(v.ny - 1);
+    if(x0 <= box[1] && x1 >= box[0] && y0 <= box[3] && y1 >= box[2]) {
+      scm = &v;
+      break;
+    }
+  }
+  const ksl_SE3f_t pose = scm ? ToPose(scm->scm->get_pose()) : Identity();
+  const auto node_z = [&](long i, long j) {
+    return scm->undisturbed[size_t(j * scm->nx + i)] +
+           scm->shown[size_t(j * scm->nx + i)];
+  };
+  const auto world = [&](float x, float y, float z) {
+    const ksl_vec3f_t local = ksl_vec3f(x, y, z);
+    ksl_vec3f_t w;
+    ksl_product_dvf(&pose, &local, &w);
+    return w;
+  };
+  const auto surface = [&](float x, float y, float& z) {
+    if(!scm) {
+      return false;
+    }
+    const float h = float(scm->scm->get_spacing());
+    const float u = (x - float(scm->scm->NodeX(0))) / h;
+    const float v = (y - float(scm->scm->NodeY(0))) / h;
+    const long i = long(std::floor(u)), j = long(std::floor(v));
+    if(i < 0 || j < 0 || i + 1 >= scm->nx || j + 1 >= scm->ny) {
+      return false;
+    }
+    const float a = u - float(i), b = v - float(j);
+    z = (1.f - a) * (1.f - b) * node_z(i, j) + a * (1.f - b) * node_z(i + 1, j) +
+        (1.f - a) * b * node_z(i, j + 1) + a * b * node_z(i + 1, j + 1);
+    return true;
+  };
+  /* the fixed markers in the box; the top one of a pressed column, at the
+  surface, cyan */
+  for(size_t m = 0; m < markers; m++) {
+    const int32_t c = view.marker_column[m];
+    const float z = view.shown_z[m];
+    if(c < 0 || !(z == z)) {
+      continue;
+    }
+    const float x = view.marker_xy[2 * m], y = view.marker_xy[2 * m + 1];
+    float ground = 0.f;
+    const bool pressed = z == top[size_t(c)] && surface(x, y, ground) &&
+                         z - ground < 0.25f * s;
+    add(x, y, z,
+        pressed ? PackTint(0, 200, 220, 0.5f) : PackTint(125, 125, 125, 0.32f));
+    /* the column's centre on the surface: one sample of it per column */
+    if(z == top[size_t(c)] && surface(x, y, ground)) {
+      const ksl_vec3f_t w = world(x, y, ground);
+      add(w.x, w.y, w.z - 0.002f, PackTint(240, 215, 0, 0.22f));
+    }
+  }
+  /* the grid of the SCM terrain in the box, dotted */
+  if(scm) {
+    const float h = float(scm->scm->get_spacing());
+    const long i0 = std::max(0L, long(std::floor((box[0] - float(scm->scm->NodeX(0))) / h)));
+    const long i1 = std::min(scm->nx - 1, long(std::ceil((box[1] - float(scm->scm->NodeX(0))) / h)));
+    const long j0 = std::max(0L, long(std::floor((box[2] - float(scm->scm->NodeY(0))) / h)));
+    const long j1 = std::min(scm->ny - 1, long(std::ceil((box[3] - float(scm->scm->NodeY(0))) / h)));
+    const int dots = 6;
+    const float wire = PackTint(30, 30, 30, 0.07f);
+    for(long j = j0; j <= j1; j++) {
+      for(long i = i0; i <= i1; i++) {
+        const float x = float(scm->scm->NodeX(i)), y = float(scm->scm->NodeY(j));
+        for(int d = 0; d < dots; d++) {
+          const float f = float(d) / float(dots);
+          if(i < i1) {
+            const float z = (1.f - f) * node_z(i, j) + f * node_z(i + 1, j);
+            const ksl_vec3f_t w = world(x + f * h, y, z);
+            add(w.x, w.y, w.z - 0.001f, wire);
+          }
+          if(j < j1) {
+            const float z = (1.f - f) * node_z(i, j) + f * node_z(i, j + 1);
+            const ksl_vec3f_t w = world(x, y + f * h, z);
+            add(w.x, w.y, w.z - 0.001f, wire);
+          }
+        }
+      }
+    }
+  }
+  /* the particles in the box by where they are; those that go under,
+  large and red, with their trails */
+  const std::vector<qfloat16>& p = view.knots[knot];
+  const float free_tint = PackTint(165, 200, 240, 0.4f);
+  const float layer_tint = PackTint(255, 145, 20, 0.75f);
+  const float under_tint = PackTint(225, 20, 20, 1.15f);
+  for(size_t k = 0; 3 * k < p.size(); k++) {
+    const float x = float(p[3 * k]), y = float(p[3 * k + 1]);
+    const float z = float(p[3 * k + 2]);
+    if(!inside(x, y, 0.f)) {
+      continue;
+    }
+    const bool escapes = k < view.escapes.size() && view.escapes[k];
+    int32_t c = ColumnAt(view, s, x, y);
+    if(c >= 0 && !(deep[size_t(c)] > -1e29f)) {
+      c = -1; // no markers logged yet
+    }
+    float tint = free_tint;
+    if(escapes) {
+      tint = under_tint;
+    } else if(c >= 0 && z > deep[size_t(c)] + 0.5f * s) {
+      tint = under_tint;
+    } else if(c >= 0 && z > top[size_t(c)]) {
+      tint = layer_tint;
+    }
+    add(x, y, z, tint);
+  }
+  /* the trails, older fainter and smaller */
+  const double now = times_[knot];
+  for(size_t back = knot; back-- > 0;) {
+    const double age = now - times_[back];
+    if(!(age <= double(leak_trail_)) || leak_trail_ <= 0.f) {
+      break;
+    }
+    const float f = float(age / double(leak_trail_));
+    const float tint =
+      PackTint(225, int(20 + 180 * f), int(20 + 180 * f), 0.6f - 0.4f * f);
+    const std::vector<qfloat16>& q = view.knots[back];
+    for(size_t k = 0; k < view.escapes.size() && 3 * k < q.size(); k++) {
+      if(!view.escapes[k]) {
+        continue;
+      }
+      const float x = float(q[3 * k]), y = float(q[3 * k + 1]);
+      if(inside(x, y, 0.f)) {
+        add(x, y, float(q[3 * k + 2]), tint);
+      }
+    }
   }
 }
 
@@ -4098,6 +4684,132 @@ void shift::gui::Simulation::ShowLevel(ScmView& view, int32_t index,
     view.y_min = std::min(view.y_min, j + 1);
     view.y_max = std::max(view.y_max, j + 1);
   }
+}
+
+void shift::gui::Simulation::AddWetViews() {
+  wet_views_.clear();
+  scene_.wet_grids.clear();
+  scene_.wet_slots.clear();
+  scene_.wet_cell_count = 0;
+  for(auto sensor : context_->get_active_sensors()) {
+    auto wetness = dynamic_cast<shift::core::sensor::Wetness*>(sensor);
+    if(!wetness) {
+      continue;
+    }
+    WetView view;
+    view.sensor = wetness;
+    view.first = scene_.wet_cell_count;
+    view.first_grid = int(scene_.wet_grids.size());
+    const int64_t slot_offset = int64_t(scene_.wet_slots.size());
+    for(const auto& slot : wetness->get_slots()) {
+      scene_.wet_slots.push_back(slot < 0 ? -1 : slot + view.first);
+    }
+    for(const auto& grid : wetness->get_grids()) {
+      SceneWetGrid scene_grid;
+      const auto found = std::find(bodies_.begin(), bodies_.end(), grid.body);
+      scene_grid.body =
+        found == bodies_.end() ? -1 : int(found - bodies_.begin());
+      for(int c = 0; c < 3; c++) {
+        scene_grid.origin[c] = float(grid.origin.at[c]);
+        scene_grid.dims[c] = grid.dims[size_t(c)];
+      }
+      scene_grid.first_slot = slot_offset + grid.first_slot;
+      scene_grid.cell_size = float(wetness->get_cell_size());
+      scene_grid.runoff_time = float(wetness->get_runoff_time());
+      scene_grid.evaporation_time = float(wetness->get_evaporation_time());
+      scene_.wet_grids.push_back(scene_grid);
+    }
+    scene_.wet_cell_count += wetness->get_cell_count();
+    view.worker.resize(2 * size_t(wetness->get_cell_count()));
+    for(size_t c = 0; c < view.worker.size(); c += 2) {
+      view.worker[c] = 0.f;
+      view.worker[c + 1] = -shift::core::sensor::Wetness::kWetNow;
+    }
+    wet_views_.push_back(std::move(view));
+  }
+  wet_shown_.assign(2 * size_t(scene_.wet_cell_count), 0.f);
+  for(size_t c = 0; c < wet_shown_.size(); c += 2) {
+    wet_shown_[c + 1] = -shift::core::sensor::Wetness::kWetNow;
+  }
+  wet_clocks_shown_.assign(scene_.wet_grids.size(), 0.f);
+  wet_base_ = 0;
+  wet_changed_ = true;
+}
+
+void shift::gui::Simulation::RecordWetness(bool knot) {
+  // worker thread, under the lock
+  if(wet_views_.empty()) {
+    return;
+  }
+  if(knot) {
+    knot_wet_deltas_.push_back(wet_deltas_.size());
+    wet_clocks_.resize(wet_clocks_.size() + scene_.wet_grids.size(), 0.f);
+  }
+  if(wet_clocks_.empty()) {
+    return;
+  }
+  float* clocks =
+    wet_clocks_.data() + wet_clocks_.size() - scene_.wet_grids.size();
+  for(auto& view : wet_views_) {
+    const auto& sensor_clocks = view.sensor->get_clocks();
+    for(size_t g = 0; g < sensor_clocks.size(); g++) {
+      clocks[size_t(view.first_grid) + g] = float(sensor_clocks[g]);
+    }
+    for(const auto& change : view.sensor->get_output_changes()) {
+      float* state = view.worker.data() + 2 * size_t(change.cell);
+      if(state[0] == change.soak && state[1] == change.wet_time) {
+        continue;
+      }
+      wet_deltas_.push_back({view.first + change.cell,
+                             {state[0], state[1]},
+                             {change.soak, change.wet_time}});
+      state[0] = change.soak;
+      state[1] = change.wet_time;
+    }
+  }
+}
+
+void shift::gui::Simulation::ShowWetness(size_t k, size_t i0, size_t i1,
+                                         double p) {
+  if(knot_wet_deltas_.empty()) {
+    return;
+  }
+  k = std::min(k, knot_wet_deltas_.size() - 1);
+  const size_t base = k + 1 < knot_wet_deltas_.size()
+                        ? knot_wet_deltas_[k + 1]
+                        : wet_deltas_.size();
+  for(; wet_base_ < base; wet_base_++) {
+    const WetDelta& d = wet_deltas_[wet_base_];
+    wet_shown_[2 * size_t(d.cell)] = d.after[0];
+    wet_shown_[2 * size_t(d.cell) + 1] = d.after[1];
+    wet_changed_ = true;
+  }
+  for(; wet_base_ > base; wet_base_--) {
+    const WetDelta& d = wet_deltas_[wet_base_ - 1];
+    wet_shown_[2 * size_t(d.cell)] = d.before[0];
+    wet_shown_[2 * size_t(d.cell) + 1] = d.before[1];
+    wet_changed_ = true;
+  }
+  const size_t n = scene_.wet_grids.size();
+  if(wet_clocks_.size() >= (std::max(i0, i1) + 1) * n) {
+    for(size_t g = 0; g < n; g++) {
+      const float a = wet_clocks_[i0 * n + g];
+      const float b = wet_clocks_[i1 * n + g];
+      wet_clocks_shown_[g] = a + float(p) * (b - a);
+    }
+  }
+}
+
+bool shift::gui::Simulation::TakeWetnessUpdate(std::vector<float>& cells,
+                                               std::vector<float>& clocks,
+                                               bool all) {
+  clocks = wet_clocks_shown_;
+  if(!wet_changed_ && !all) {
+    return false;
+  }
+  cells = wet_shown_;
+  wet_changed_ = false;
+  return true;
 }
 
 void shift::gui::Simulation::ShowLevels(size_t base, size_t partial_begin,
@@ -4655,6 +5367,24 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     if(model.isMember("model_parameters")) {
       model["model_parameters"].removeMember("loggers");
     }
+    /* the model file the log was written from, if it is still there: by
+    its path, or by its name beside the log (a log older than the path) */
+    {
+      std::error_code ignored;
+      std::filesystem::path source;
+      if(json_dataset.attrExists("path")) {
+        source = ReadStringAttribute(json_dataset, "path");
+      }
+      if(source.empty() || !std::filesystem::is_regular_file(source, ignored)) {
+        source =
+          std::filesystem::absolute(filename).parent_path() /
+          std::filesystem::path(ReadStringAttribute(json_dataset, "filename"))
+            .filename();
+      }
+      log_model_file_ = std::filesystem::is_regular_file(source, ignored)
+                          ? source.lexically_normal().string()
+                          : std::string();
+    }
     std::filesystem::path model_file =
       model_directory /
       std::filesystem::path(ReadStringAttribute(json_dataset, "filename"))
@@ -4760,6 +5490,62 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       if(!t.indices.empty()) {
         indices.read(t.indices.data(), H5::PredType::NATIVE_INT32);
         levels.read(t.levels.data(), H5::PredType::NATIVE_FLOAT);
+      }
+    }
+
+    /* the changes of the wetness sensors' cells, row by row; a log without
+    them shows the bodies dry */
+    struct WetRows {
+      std::vector<int64_t> starts;
+      std::vector<int32_t> indices;
+      std::vector<float> soaks;
+      std::vector<float> wet_times;
+      std::vector<double> clocks; /*!< rows x grids */
+    };
+    std::vector<WetRows> wet_rows(wet_views_.size());
+    for(size_t v = 0; v < wet_views_.size(); v++) {
+      const WetView& view = wet_views_[v];
+      const std::string path =
+        "/wetness/" + view.sensor->FullyQualifiedName(view.sensor->get_name());
+      if(!file.nameExists("/wetness") || !file.nameExists(path)) {
+        SHIFT_WARNING("Log " + filename + ": it has no " + path +
+                      "; the bodies are shown dry");
+        continue;
+      }
+      H5::Group group = file.openGroup(path);
+      int64_t cells = 0;
+      group.openAttribute("cell_count")
+        .read(H5::PredType::NATIVE_INT64, &cells);
+      if(cells != view.sensor->get_cell_count()) {
+        throw shift::core::Exception(error_prefix + path +
+                                     " does not match the cells of the "
+                                     "model");
+      }
+      WetRows& w = wet_rows[v];
+      H5::DataSet starts = group.openDataSet("row_start");
+      H5::DataSet indices = group.openDataSet("index");
+      H5::DataSet soaks = group.openDataSet("soak");
+      H5::DataSet wet_times = group.openDataSet("wet_time");
+      H5::DataSet clocks = group.openDataSet("clock");
+      w.starts.resize(Rows(starts));
+      w.indices.resize(Rows(indices));
+      w.soaks.resize(Rows(soaks));
+      w.wet_times.resize(Rows(wet_times));
+      const size_t grids = view.sensor->get_grids().size();
+      w.clocks.resize(Rows(clocks) * grids);
+      if(w.starts.size() < rows || w.soaks.size() != w.indices.size() ||
+         w.wet_times.size() != w.indices.size() ||
+         w.clocks.size() < rows * grids) {
+        throw shift::core::Exception(error_prefix + path + " is incomplete");
+      }
+      starts.read(w.starts.data(), H5::PredType::NATIVE_INT64);
+      if(!w.indices.empty()) {
+        indices.read(w.indices.data(), H5::PredType::NATIVE_INT32);
+        soaks.read(w.soaks.data(), H5::PredType::NATIVE_FLOAT);
+        wet_times.read(w.wet_times.data(), H5::PredType::NATIVE_FLOAT);
+      }
+      if(!w.clocks.empty()) {
+        clocks.read(w.clocks.data(), H5::PredType::NATIVE_DOUBLE);
       }
     }
 
@@ -4877,7 +5663,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     /* row r of a dataset of rows x n x columns into values */
     const auto read_row = [](H5::DataSet& dataset, size_t r, size_t n,
                              hsize_t columns, void* values,
-                             const H5::PredType& type) {
+                             const H5::DataType& type) {
       if(n == 0) {
         return;
       }
@@ -4888,9 +5674,135 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       dataset.read(values, type, memory_space, file_space);
     };
 
+    /* the particles of the SPH liquids, row by row; a log without them
+    leaves the liquid as the fill placed it */
+    std::vector<H5::DataSet> sph_rows(sph_views_.size());
+    std::vector<H5::DataSet> sph_marker_rows(sph_views_.size());
+    std::vector<size_t> sph_markers(sph_views_.size(), 0);
+    std::vector<bool> sph_logged(sph_views_.size(), false);
+    /* the fixed markers of each liquid, of its walls and terrains, which
+    with the markers on its bodies of a row bound it as the ray tracer draws
+    it (SphView::knot_boundaries) */
+    std::vector<std::vector<qfloat16>> sph_fixed(sph_views_.size());
+    std::vector<float> sph_positions;
+    for(size_t v = 0; v < sph_views_.size(); v++) {
+      const SphView& view = sph_views_[v];
+      if(!view.fluid) {
+        continue;
+      }
+      const std::string path =
+        "/sph_fluid/" + view.fluid->FullyQualifiedName(view.fluid->get_name());
+      if(!file.nameExists("/sph_fluid") || !file.nameExists(path)) {
+        SHIFT_WARNING("Log " + filename + ": it holds no particles of the "
+                      "liquid " + view.fluid->get_name() + " (" + path +
+                      "); it is shown as the fill placed it");
+        continue;
+      }
+      H5::Group group = file.openGroup(path);
+      int64_t count = 0;
+      group.openAttribute("particle_count")
+        .read(H5::PredType::NATIVE_INT64, &count);
+      if(count != int64_t(view.fluid->get_particle_count())) {
+        throw shift::core::Exception(error_prefix + path +
+                                     " does not match the particles of the "
+                                     "model");
+      }
+      sph_rows[v] = group.openDataSet("position");
+      if(Rows(sph_rows[v]) < rows) {
+        throw shift::core::Exception(error_prefix + path + " is incomplete");
+      }
+      if(group.attrExists("body_marker_count")) {
+        int64_t markers = 0;
+        group.openAttribute("body_marker_count")
+          .read(H5::PredType::NATIVE_INT64, &markers);
+        sph_markers[v] = size_t(markers);
+        sph_marker_rows[v] = group.openDataSet("body_marker_position");
+        if(Rows(sph_marker_rows[v]) < rows) {
+          throw shift::core::Exception(error_prefix + path +
+                                       " is incomplete");
+        }
+      }
+      const shift::core::sph::State& initial =
+        view.fluid->get_initial_particles();
+      for(size_t k = 0; k < initial.size(); k++) {
+        if(initial.kind[k] == shift::core::sph::State::kMarker) {
+          for(int c = 0; c < 3; c++) {
+            sph_fixed[v].push_back(qfloat16(initial.position[k][c]));
+          }
+        }
+      }
+      for(const auto& p : view.fluid->get_terrain_markers()) {
+        for(int c = 0; c < 3; c++) {
+          sph_fixed[v].push_back(qfloat16(p[c]));
+        }
+      }
+      sph_logged[v] = true;
+      /* the fixed markers' changes, for set_liquid_leaks */
+      SphView& changes = sph_views_[v];
+      changes.marker_xy.clear();
+      changes.marker_index.clear();
+      changes.marker_z.clear();
+      changes.marker_row_start.clear();
+      changes.knot_rows.clear();
+      if(leaks_ && group.nameExists("marker_xy")) {
+        const auto read_all = [&](const char* name, auto& values,
+                                  const H5::PredType& type) {
+          H5::DataSet dataset = group.openDataSet(name);
+          values.resize(size_t(dataset.getSpace().getSimpleExtentNpoints()));
+          if(!values.empty()) {
+            dataset.read(values.data(), type);
+          }
+        };
+        read_all("marker_xy", changes.marker_xy, H5::PredType::NATIVE_FLOAT);
+        read_all("marker_index", changes.marker_index,
+                 H5::PredType::NATIVE_INT32);
+        read_all("marker_z", changes.marker_z, H5::PredType::NATIVE_FLOAT);
+        read_all("marker_row_start", changes.marker_row_start,
+                 H5::PredType::NATIVE_INT64);
+      }
+    }
+
     RecordLogSounds(file, times, states);
     if(logged_particles) {
       ReportLoad("Reading the particles");
+    }
+    /* the tires' forces the recording holds, for the dust */
+    for(DustTire& tire : dust_tires_) {
+      const char* names[3] = {"normal_force", "longitudinal_force",
+                              "lateral_force"};
+      const std::string group =
+        "/force_modules/" + tire.tire->FullyQualifiedName(tire.tire->get_name());
+      for(int c = 0; c < 3; c++) {
+        tire.recorded[c].clear();
+      }
+      bool all = file.nameExists("/force_modules") && file.nameExists(group);
+      for(int c = 0; all && c < 3; c++) {
+        const std::string path = group + "/" + names[c];
+        if(!(all = file.nameExists(path))) {
+          break;
+        }
+        H5::DataSet dataset = file.openDataSet(path);
+        tire.recorded[c].resize(Rows(dataset));
+        dataset.read(tire.recorded[c].data(), H5::PredType::NATIVE_DOUBLE);
+        all = tire.recorded[c].size() >= rows;
+      }
+      if(!all) {
+        for(int c = 0; c < 3; c++) {
+          tire.recorded[c].clear();
+        }
+      }
+      tire.recorded_tread_water.clear();
+      const std::string& wet_path = tire.tread_water_path;
+      if(!wet_path.empty()) {
+        const std::string wet_group = wet_path.substr(0, wet_path.rfind('/'));
+        if(file.nameExists("/sensors") && file.nameExists(wet_group) &&
+           file.nameExists(wet_path)) {
+          H5::DataSet dataset = file.openDataSet(wet_path);
+          tire.recorded_tread_water.resize(Rows(dataset));
+          dataset.read(tire.recorded_tread_water.data(),
+                       H5::PredType::NATIVE_DOUBLE);
+        }
+      }
     }
     std::lock_guard<std::mutex> lock(mutex_);
     for(size_t r = 0; r < rows; r++) {
@@ -4924,6 +5836,30 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
             }
           }
         }
+      }
+      for(size_t v = 0; v < sph_views_.size(); v++) {
+        if(!sph_logged[v]) {
+          continue;
+        }
+        SphView& view = sph_views_[v];
+        const size_t n = view.fluid->get_particle_count();
+        sph_positions.resize(3 * n);
+        read_row(sph_rows[v], r, n, 3, sph_positions.data(),
+                 H5::PredType::NATIVE_FLOAT);
+        view.knots.emplace_back(sph_positions.begin(), sph_positions.end());
+        view.knot_rows.push_back(r);
+        std::vector<qfloat16> boundary = sph_fixed[v];
+        const size_t m = sph_markers[v];
+        if(m > 0) {
+          sph_positions.resize(3 * m);
+          read_row(sph_marker_rows[v], r, m, 3, sph_positions.data(),
+                   H5::PredType::NATIVE_FLOAT);
+          for(float v : sph_positions) {
+            boundary.push_back(qfloat16(v));
+          }
+        }
+        view.knot_boundaries.resize(view.knots.size() - 1);
+        view.knot_boundaries.push_back(std::move(boundary));
       }
       times_.push_back(times[r]);
       states_.insert(states_.end(), states.begin() + r * state_size_,
@@ -4960,9 +5896,47 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
           }
         }
       }
+      if(!wet_views_.empty()) {
+        knot_wet_deltas_.push_back(wet_deltas_.size());
+        wet_clocks_.resize(wet_clocks_.size() + scene_.wet_grids.size(), 0.f);
+        float* clocks =
+          wet_clocks_.data() + wet_clocks_.size() - scene_.wet_grids.size();
+        for(size_t v = 0; v < wet_views_.size(); v++) {
+          WetView& view = wet_views_[v];
+          const WetRows& w = wet_rows[v];
+          if(w.starts.empty()) {
+            continue;
+          }
+          const size_t grids = view.sensor->get_grids().size();
+          for(size_t g = 0; g < grids; g++) {
+            clocks[size_t(view.first_grid) + g] = float(w.clocks[r * grids + g]);
+          }
+          const int64_t end = r + 1 < w.starts.size()
+                                ? w.starts[r + 1]
+                                : int64_t(w.indices.size());
+          for(int64_t c = w.starts[r]; c < end; c++) {
+            const int32_t cell = w.indices[size_t(c)];
+            if(cell < 0 || cell >= view.sensor->get_cell_count()) {
+              throw shift::core::Exception(error_prefix +
+                                           "a cell of /wetness is beyond "
+                                           "the grids");
+            }
+            float* state = view.worker.data() + 2 * size_t(cell);
+            const float soak = w.soaks[size_t(c)];
+            const float wet_time = w.wet_times[size_t(c)];
+            if(state[0] != soak || state[1] != wet_time) {
+              wet_deltas_.push_back({view.first + cell,
+                                     {state[0], state[1]},
+                                     {soak, wet_time}});
+              state[0] = soak;
+              state[1] = wet_time;
+            }
+          }
+        }
+      }
       const size_t k = times_.size() - 1;
       RaiseDust(times_[k > 0 ? k - 1 : 0], times_[k],
-                states_.data() + k * state_size_, knot_deltas_[k]);
+                states_.data() + k * state_size_, knot_deltas_[k], long(r));
     }
   } catch(H5::Exception& e) {
     throw shift::core::Exception(error_prefix + e.getDetailMsg());

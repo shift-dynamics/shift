@@ -130,10 +130,24 @@ def main():
             "sun": {"azimuth": 130.0, "elevation": 28.0},
         },
         "frames": [{"name": "terrain", "T": [0.0, 0.0, 0.0]}],
+        # the ground the dust takes: sand of 2.5 % silt, an estimate at the
+        # low end of the silt of unpaved roads (1.8 to 35 %, AP-42 13.2.2,
+        # table 13.2.2-2), a fifth of it loose stones
+        "surface_materials": [
+            {
+                "name": "sand",
+                "silt": 0.025,
+                "clay": 0.03,
+                "bulk_density": 1600,
+                "loose_depth": 0.001,
+                "stones": 0.2,
+            }
+        ],
         "terrain": [
             {
                 "type": "scm",
                 "name": "sand",
+                "surface_material": "sand",
                 "parent": [["fixed"], "terrain"],
                 "x": [-10.0, 22.0],
                 "y": [-6.0, 6.0],

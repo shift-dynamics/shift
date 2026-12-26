@@ -57,6 +57,45 @@ void shift::core::environment::SurfaceMaterial::DeclareParameters() {
                    "for the models that act on soil; optional, else the "
                    "terrain's",
                    false);
+  DeclareParameter("silt", &silt_,
+                   "silt content of the surface layer: the mass fraction "
+                   "finer than 75 micrometres (0 to 1), the s of the U.S. "
+                   "EPA's unpaved road dust (AP-42, 13.2.2), of which the "
+                   "viewer's dust is made; defaults to 0, no dust",
+                   false);
+  DeclareParameter("clay", &clay_,
+                   "clay content of the surface layer, mass fraction (0 to "
+                   "1): the water its clay holds before the threshold of "
+                   "the wind that lifts dust rises (Fecan et al. 1999); "
+                   "defaults to 0",
+                   false);
+  DeclareParameter("bulk_density", &bulk_density_,
+                   "density of the loose surface layer as it lies (kg/m^3), "
+                   "of the soil and stones a tread throws; defaults to 1600",
+                   false);
+  DeclareParameter("loose_depth", &loose_depth_,
+                   "depth of the loose layer on top that a tread throws (m); "
+                   "defaults to 0, none",
+                   false);
+  DeclareParameter("particle_diameter", &particle_diameter_,
+                   "median diameter of the erodible particles of the "
+                   "surface layer (m), for the threshold friction velocity "
+                   "of the wind that lifts them (Shao and Lu 2000); "
+                   "defaults to 150e-6",
+                   false);
+  DeclareParameter("stones", &stones_,
+                   "share of the surface covered by loose stones (0 to 1), "
+                   "whose crunch the sound of the tires plays in place of "
+                   "their rolling noise and squeal (sensor::TireSound); "
+                   "defaults to 0",
+                   false);
+  DeclareParameter("moisture", &moisture_,
+                   "water content of the ground by mass, kg of water per kg "
+                   "of dry soil (gravimetric, 0 to 1): above what its clay "
+                   "holds it binds the fine dust, which the air no longer "
+                   "lifts, and wets the treads that roll over it; defaults "
+                   "to 0, dry",
+                   false);
 }
 
 void shift::core::environment::SurfaceMaterial::Check() const {
@@ -70,6 +109,23 @@ void shift::core::environment::SurfaceMaterial::Check() const {
   }
   if(!(roughness_ >= 0.0 && roughness_ <= 1.0)) {
     throw shift::core::Exception(prefix + "roughness must be from 0 to 1");
+  }
+  if(!(moisture_ >= 0.0 && moisture_ <= 1.0)) {
+    throw shift::core::Exception(prefix + "moisture must be from 0 to 1");
+  }
+  if(!(silt_ >= 0.0 && silt_ <= 1.0) || !(clay_ >= 0.0 && clay_ <= 1.0)) {
+    throw shift::core::Exception(prefix + "silt and clay must be from 0 to 1");
+  }
+  if(!(bulk_density_ > 0.0) || !(particle_diameter_ > 0.0)) {
+    throw shift::core::Exception(prefix + "bulk_density and "
+                                 "particle_diameter must be positive");
+  }
+  if(!(stones_ >= 0.0 && stones_ <= 1.0)) {
+    throw shift::core::Exception(prefix + "stones must be from 0 to 1");
+  }
+  if(!(loose_depth_ >= 0.0)) {
+    throw shift::core::Exception(prefix + "loose_depth must not be "
+                                 "negative");
   }
   if(!(color_.x >= 0.0 && color_.y >= 0.0 && color_.z >= 0.0)) {
     throw shift::core::Exception(prefix + "color must not be negative");

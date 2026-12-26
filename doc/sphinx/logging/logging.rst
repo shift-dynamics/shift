@@ -111,6 +111,13 @@ HDF5
    * - ``/dem/<assembly>__<module>``
      - for each ``dem`` force module, its particles at each output step (see
        below)
+   * - ``/wetness/<assembly>__<sensor>``
+     - for each ``wetness`` sensor, the surface cells whose state changed at
+       each output step, as ``/terrain/<name>`` holds its nodes: ``index``,
+       ``soak`` and ``wet_time`` (the drying time at which the cell was
+       last wet, 1e30 while it is) list the changes, ``row_start`` the
+       first of each row, and ``clock`` (rows x bodies) the drying clock of
+       each body (see :ref:`sensors`)
 
 The datasets grow as the simulation runs, and the file is flushed after
 every row, so it can be read while the simulation is still running.
@@ -198,6 +205,33 @@ of any row can be written as one to start another model from:
        r = -1  # the last row
        position, orientation = g["position"][r], g["orientation"][r]
 
+The particles of an ``sph_fluid`` force module are logged whole at every row
+in ``/sph_fluid/<assembly>__<name>``, in the order of their ids, so that the
+``k``-th of a row is the same particle in every row; the fixed markers under
+its terrains, which move where a body deforms an SCM terrain, are logged as
+their changes, as the terrain's nodes are.
+
+.. list-table::
+   :header-rows: 1
+
+   * - entry
+     - contents
+   * - attribute ``particle_count``
+     - the number of particles ``n``
+   * - ``position``
+     - rows x ``n`` x 3 (float32): the centre of each particle (m)
+   * - attribute ``body_marker_count``, ``body_marker_position``
+     - rows x the markers on the bodies x 3 (float32), from the first row
+       that has them
+   * - ``marker_xy``
+     - the fixed markers ``m`` x 2 (float32): their x and y (m), which do not
+       change, written on the first row the liquid has them
+   * - ``marker_index``, ``marker_z``
+     - (int32, float32) the index of each fixed marker that moved since the
+       last row and its z (m); all of them on the first row that has them
+   * - ``marker_row_start``
+     - one per row (int64): the first change of the row in ``marker_index``
+
 .. shift-parameters:: shift/core/logger/hdf5.cc
 
 Checkpoints and restarts
@@ -217,6 +251,25 @@ particles of a DEM and the integrators of controllers. A simulation
 restarted from a checkpoint continues exactly as it would have without the
 interruption: its results agree with those of the uninterrupted run to the
 last digit.
+
+An ``sph_fluid`` liquid saves its particles and markers in the solver's
+order, the markers of its bodies in the bodies, the paths of the bodies over
+the step, the loads and impulses on them, and what follows an SCM terrain
+under it: the surface each column of markers lies under, the columns a body
+presses, the columns and the nodes of the height grids whose moves are still
+pending (with a ``soil_tracking_time``, those short of the surface), the
+levels of the height grids at both ends of the step, and the fixed markers
+still on their way to their places (``marker_ways``: the id, the start, the
+target, the time the way began and its duration). On the GPU, the ways are
+read from the table on the device and written back to it. When it loads, the
+liquid is bounded by its terrains again, as at the start of the run, which
+leaves out the same particles of the fill and lays the same columns of
+markers; a checkpoint whose columns have other numbers of markers than the
+model lays is refused. A ``wetness`` sensor saves the soak and drying time
+of each cell, the drying clock of each grid and the poses of the bodies at
+the last output time. The logs of both, ``/sph_fluid`` and ``/wetness``, are
+continued like those of the terrains: the rows and changes after the
+checkpoint are removed.
 
 Checkpoints are off by default and exist only in HDF5 logs. Two keys of the
 ``hdf5`` logger control them:

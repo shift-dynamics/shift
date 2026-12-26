@@ -441,6 +441,24 @@ bool shift::core::terrain::Scm::Deposit(double x, double y, double volume) {
   return true;
 }
 
+void shift::core::terrain::Scm::ChangedNodes(
+  std::vector<std::array<long, 2>>& nodes) const {
+  nodes.clear();
+  nodes.reserve(dirty_.size());
+  for(long long key : dirty_) {
+    nodes.push_back({KeyI(key), KeyJ(key)});
+  }
+}
+
+void shift::core::terrain::Scm::ContactNodes(
+  std::vector<std::array<long, 2>>& nodes) const {
+  nodes.clear();
+  nodes.reserve(contacts_.size());
+  for(long long key : contacts_) {
+    nodes.push_back({KeyI(key), KeyJ(key)});
+  }
+}
+
 void shift::core::terrain::Scm::UpdateOutput() {
   output_changes_.clear();
   output_changes_.reserve(dirty_.size());

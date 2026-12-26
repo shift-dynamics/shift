@@ -71,8 +71,24 @@ public:
   void Evaluate(const Contact& contact, const double* states,
                 double* state_rates, ksl_coscrew_t* force_w) override;
 
+  /*! \brief the longitudinal slip ratio and the slip angle (rad) of the
+   * last evaluation, the relaxed ones where they are states */
+  double get_slip() const {
+    return slip_;
+  }
+  double get_slip_angle() const {
+    return slip_angle_;
+  }
+
+  /*! \brief the slips of the last Evaluate */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
 protected:
   virtual void DeclareParameters() override;
+
+private:
+  double slip_ = 0.0;
+  double slip_angle_ = 0.0;
 };
 
 } // namespace tire

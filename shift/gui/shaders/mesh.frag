@@ -10,6 +10,15 @@ layout(location = 0) in vec2 screen_uv;
 layout(binding = 10) uniform sampler2D fluid_depth;
 #define FLUID_BINDING 11
 #include "fluid_common.glsl"
+#ifdef LIQUID
+// compiled as liquid.frag: the surface is that of a clear liquid, which
+// shows the opaque scene behind it (liquid_copy.frag) refracted and
+// absorbed by its thickness (liquid_thickness.frag), and reflects the sky
+// and the lights
+layout(binding = 12) uniform sampler2D liquid_color;
+layout(binding = 13) uniform sampler2D liquid_distance;
+layout(binding = 14) uniform sampler2D liquid_thickness;
+#endif
 vec3 world_position;
 vec3 world_normal;
 vec3 body_position;
@@ -149,6 +158,7 @@ const int kLargeLayer = 65536;
 
 #define LIGHTS_BINDING 8
 #define IES_BINDING 9
+#define LAMP_SHADOWS_BINDING 40
 #include "lights.glsl"
 #include "surfaces.glsl"
 #define GROUND_BINDING 17
@@ -393,18 +403,126 @@ bool FluidDifference(ivec2 p, ivec2 step, vec2 size, vec3 x, out vec3 dx) {
 
 #define DUST_BINDING 24
 #include "dust.glsl"
+#if !defined(CAD) && !defined(FLUID)
+#define WET_GRIDS_BINDING 27
+#define WET_CELLS_BINDING 28
+#include "wet.glsl"
+#endif
+
+#ifdef LIQUID
+// the reflectance of the surface of a medium of refractive index eta (to
+// the medium the light comes from) to unpolarized light at an angle of
+// incidence of cosine cos_i, from the Fresnel equations for the s and p
+// polarizations (M. Born and E. Wolf, Principles of Optics, 7th ed.,
+// section 1.5.2); cos_t returns the cosine of the angle of refraction
+// (Snell's law: sin_t = sin_i / eta)
+float LiquidFresnel(float cos_i, float eta, out float cos_t) {
+  float sin2_t = (1.0 - cos_i * cos_i) / (eta * eta);
+  if(sin2_t >= 1.0) {
+    cos_t = 0.0;
+    return 1.0; // total internal reflection
+  }
+  cos_t = sqrt(1.0 - sin2_t);
+  float rs = (cos_i - eta * cos_t) / (cos_i + eta * cos_t);
+  float rp = (eta * cos_i - cos_t) / (eta * cos_i + cos_t);
+  return 0.5 * (rs * rs + rp * rp);
+}
+
+// the light of a source of radiance light from direction l reflected toward
+// v by the liquid's surface of normal n and roughness: the microfacet model
+// of DirectLight (GGX, Smith-Schlick) with the exact Fresnel reflectance of
+// each channel at the angle between the half vector and v
+vec3 LiquidSpecular(vec3 n, vec3 v, vec3 l, float roughness, vec3 light) {
+  float n_dot_l = dot(n, l);
+  if(n_dot_l <= 0.0) {
+    return vec3(0.0);
+  }
+  vec3 h = normalize(v + l);
+  float n_dot_v = max(dot(n, v), 1e-4);
+  float h_dot_v = clamp(dot(h, v), 0.0, 1.0);
+  vec3 f;
+  float cos_t;
+  for(int k = 0; k < 3; k++) {
+    f[k] = LiquidFresnel(h_dot_v, fluid.indices[k], cos_t);
+  }
+  return DistributionGgx(max(dot(n, h), 0.0), roughness) *
+         GeometrySmith(n_dot_v, n_dot_l, roughness) * f /
+         (4.0 * n_dot_v * n_dot_l + 1e-4) * light * n_dot_l;
+}
+
+// the linear radiance of the opaque scene as drawn (liquid_copy.frag) at
+// the point q of the target (pixels): the drawing's gamma and tone map
+// undone (tonemap.glsl)
+vec3 LiquidBackground(vec2 q, vec2 size) {
+  vec3 c = textureLod(liquid_color, q / size, 0.0).rgb;
+  return InverseToneMap(pow(c, vec3(2.2)), frame.sky_horizon.w) /
+         exp2(frame.sky_zenith.w);
+}
+#endif
+
+#ifdef LIQUID
+// the still water around the liquid seen at pixel p: where the line of sight
+// crosses its level within its extent and outside the liquid's box, in
+// front of the opaque scene (the scene under the level there is the bed
+// under the water); the point, and the distance from it to the scene
+bool StillPoint(ivec2 p, vec2 size, out vec3 point, out float inside) {
+  point = vec3(0.0);
+  inside = 0.0;
+  if(fluid.still.y <= 0.0) {
+    return false;
+  }
+  vec3 camera = fluid.camera_position.xyz;
+  vec3 ray = normalize(FluidPosition(vec2(p) + 0.5, size, 1.0) - camera);
+  if(ray.z <= 1e-6 || camera.z >= fluid.still.x) {
+    return false;
+  }
+  float t = (fluid.still.x - camera.z) / ray.z;
+  point = camera + ray * t;
+  vec2 q = point.xy;
+  if(q.x < fluid.still_extent.x || q.x > fluid.still_extent.y ||
+     q.y < fluid.still_extent.z || q.y > fluid.still_extent.w ||
+     (q.x >= fluid.still_box.x && q.x <= fluid.still_box.y &&
+      q.y >= fluid.still_box.z && q.y <= fluid.still_box.w)) {
+    return false;
+  }
+  float behind = texelFetch(liquid_distance, p, 0).r;
+  inside = behind - t;
+  return inside > 0.0;
+}
+#endif
 
 void main() {
 #ifdef FLUID
+#ifdef LIQUID
+  bool still = false;
+  float still_inside = 0.0;
+#endif
   {
     vec2 size = vec2(textureSize(fluid_depth, 0));
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 x;
-    if(!FluidPoint(p, size, x)) {
+    bool surface = FluidPoint(p, size, x);
+#ifdef LIQUID
+    // the still water, if it is nearer than the liquid's surface
+    vec3 level;
+    if(StillPoint(p, size, level, still_inside) &&
+       (!surface || distance(fluid.camera_position.xyz, level) <
+                      distance(fluid.camera_position.xyz, x))) {
+      still = true;
+      x = level;
+      surface = true;
+    }
+#endif
+    if(!surface) {
       discard;
     }
     vec3 dx, dy;
     vec3 n = -fluid.camera_forward.xyz;
+#ifdef LIQUID
+    if(still) {
+      n = vec3(0.0, 0.0, -1.0);
+    } else
+#endif
     if(FluidDifference(p, ivec2(1, 0), size, x, dx) &&
        FluidDifference(p, ivec2(0, 1), size, x, dy)) {
       vec3 c = cross(dx, dy);
@@ -419,12 +537,124 @@ void main() {
     uv = vec2(0.0);
     body_rotation = mat3(1.0);
     gl_FragDepth = FluidFragDepth(x);
+    // the depth pass left out what the section cuts away, and where the
+    // section cuts the particles the surface is on its plane (the cut
+    // face), but for what the blur moves it, within a fraction of a radius
+    float beyond = dot(frame.section.xyz, x) - frame.section.w;
+    if(beyond > 0.25 * fluid.particles.x) {
+      discard;
+    }
+    if(FluidSectioned() && beyond > -0.25 * fluid.particles.x) {
+      world_normal = frame.section.xyz; // turned to the camera below
+    }
   }
-#endif
+#else
   // the half cut away by the section
   if(dot(frame.section.xyz, world_position) > frame.section.w) {
     discard;
   }
+#endif
+#ifdef LIQUID
+  {
+    vec3 camera = frame.camera_position.xyz;
+    vec3 v = normalize(camera - world_position);
+    vec3 ray = -v;
+    vec3 n = normalize(world_normal);
+    n = dot(n, v) < 0.0 ? -n : n;
+    float cos_i = clamp(dot(n, v), 1e-4, 1.0);
+    vec2 size = vec2(textureSize(fluid_depth, 0));
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    // the length of the line of sight in the liquid, and the distance to
+    // the opaque scene behind it
+    float inside = still ? still_inside
+                         : textureLod(liquid_thickness,
+                                      (vec2(p) + 0.5) / size, 0.0).r;
+    float behind = texelFetch(liquid_distance, p, 0).r;
+    float front = distance(camera, world_position);
+    // the light leaves the liquid through its far surface before it
+    // reaches the scene (a particle's radius between them), or comes from
+    // the scene in the liquid
+    bool leaves = behind > front + inside + fluid.particles.x;
+    vec3 background = camera + ray * min(behind, 1e6);
+    vec3 transmitted;
+    vec3 reflectance;
+    for(int k = 0; k < 3; k++) {
+      // each channel refracted with its own index (dispersion): the
+      // liquid taken as a slab, its far surface parallel to the near one
+      // at the depth inside * cos_i along the normal; the refracted ray
+      // crosses it at path = inside cos_i / cos_t (Snell's law), displaced
+      // from where the line of sight does by shift, and from there runs
+      // parallel to the line of sight (out of a slab a ray leaves in the
+      // direction it came in), so that the scene behind is seen displaced
+      // by shift; the scene in the liquid is seen where the refracted ray
+      // meets it, at about the same depth
+      float eta = fluid.indices[k];
+      float cos_t;
+      float f = LiquidFresnel(cos_i, eta, cos_t);
+      vec3 t = refract(ray, n, 1.0 / eta);
+      float path = inside * cos_i / max(cos_t, 1e-4);
+      vec3 shift = t * path - ray * inside;
+      vec4 clip = fluid.view_projection * vec4(background + shift, 1.0);
+      vec2 q = vec2(p) + 0.5;
+      if(clip.w > 0.0) {
+        // the copy of the scene holds nothing beyond the frame's edges:
+        // toward them the displacement is scaled down to at most half the
+        // room left between the pixel and the edge it goes toward, so that
+        // the point read stays in the frame and moves smoothly with the
+        // pixel (taking the displaced point as it is, or clamped to the
+        // frame, repeats or folds the copy's rows into stripes)
+        vec2 d = (clip.xy / clip.w * 0.5 + 0.5) * size - q;
+        vec2 room = mix(size - q, q, lessThan(d, vec2(0.0)));
+        vec2 limit = 0.5 * room / max(abs(d), vec2(1e-3));
+        vec2 at = q + d * min(1.0, min(limit.x, limit.y));
+        ivec2 a = clamp(ivec2(at), ivec2(0), ivec2(size) - 1);
+        // what is nearer than the liquid is not seen through it
+        if(texelFetch(liquid_distance, a, 0).r > front) {
+          q = at;
+        }
+      }
+      // through the near surface, and the far one if the light crosses
+      // it, which reflects as much at the angle of refraction (Stokes'
+      // relations), then absorbed along the path in the liquid
+      // (Beer-Lambert law: exp(-a path))
+      float through = (1.0 - f) * (leaves ? 1.0 - f : 1.0);
+      transmitted[k] = through * exp(-fluid.absorption[k] * path) *
+                       LiquidBackground(q, size)[k];
+      reflectance[k] = f;
+    }
+    // reflected: the sky in the mirror direction, the sun and the lights
+    float roughness = fluid.liquid.y;
+    vec3 reflected = reflectance * WaterSky(reflect(ray, n));
+    vec3 sun = frame.sun_color.rgb * frame.sun_direction.w *
+               DustSunlight(world_position);
+    reflected += LiquidSpecular(n, v, frame.sun_direction.xyz, roughness, sun);
+    vec3 face_normal = normalize(cross(dFdx(world_position),
+                                       dFdy(world_position)));
+    for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
+      vec3 l;
+      float distance;
+      float factor = LightAt(i, world_position, l, distance);
+      if(factor > 0.0) {
+        factor *= LampShadow(i, world_position, face_normal);
+      }
+      if(factor > 0.0) {
+        reflected += factor * LiquidSpecular(n, v, l, roughness,
+                                             lights.light[i].specular.rgb);
+      }
+    }
+    // the air between the camera and the surface: over the reflected
+    // light; the scene behind was drawn through it already
+    reflected = Aerial(camera, world_position, reflected, frame.fog_params,
+                       frame.fog_color,
+                       WaterSky(HorizonDirection(world_position - camera)));
+    vec4 dusty = DustBetween(world_position);
+    reflected = reflected * dusty.a + dusty.rgb;
+    vec3 color = ToneMap(reflected + transmitted, frame.sky_zenith.w,
+                         frame.sky_horizon.w);
+    out_color = vec4(pow(max(color, vec3(0.0)), vec3(1.0 / 2.2)), 1.0);
+    return;
+  }
+#endif
 #ifndef FLUID
   // a terrain's holes, where regions of it draw their own surfaces
   for(int k = 0; k < mesh.layers.w; k++) {
@@ -715,6 +945,14 @@ void main() {
   if(tint.w > 0.0) {
     albedo = SrgbToLinear(tint.rgb);
   }
+#if !defined(CAD) && !defined(FLUID)
+  // wet where a liquid was, untinted instances carrying their body's grid
+  // (+ 1) in x of the tint
+  if(tint.w == 0.0 && tint.x > 0.5) {
+    WetLook(int(tint.x + 0.5), world_position, frame.sun_direction.xyz,
+            albedo, roughness, metallic, n);
+  }
+#endif
   roughness = clamp(roughness, 0.05, 1.0);
   metallic = clamp(metallic, 0.0, 1.0);
   float n_dot_v = max(dot(n, v), 1e-4);
@@ -724,10 +962,16 @@ void main() {
              DustSunlight(world_position);
   vec3 color = DirectLight(n, v, frame.sun_direction.xyz, albedo, metallic,
                            roughness, sun, sun);
+  // the face's own normal, for the shadows of the lamps
+  vec3 face_normal = normalize(cross(dFdx(world_position),
+                                     dFdy(world_position)));
   for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
     vec3 l;
     float distance;
     float factor = LightAt(i, world_position, l, distance);
+    if(factor > 0.0) {
+      factor *= LampShadow(i, world_position, face_normal);
+    }
     if(factor > 0.0) {
       color += factor * DirectLight(n, v, l, albedo, metallic, roughness,
                                     lights.light[i].diffuse.rgb,
@@ -767,6 +1011,7 @@ void main() {
 #ifdef TERRAIN
         factor *= TerrainLightPassed(world_position, l, distance);
 #endif
+        factor *= LampShadow(i, world_position, face_normal);
         returned += factor * lobe * lights.light[i].diffuse.rgb;
       }
     }

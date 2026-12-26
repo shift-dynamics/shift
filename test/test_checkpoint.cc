@@ -13,8 +13,10 @@ modules, controllers, sensors and terrains). */
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,7 @@ modules, controllers, sensors and terrains). */
 #include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
+#include "shift/core/gpu/device.h"
 #include "shift/core/parameter/include.h"
 
 namespace shift {
@@ -417,6 +420,151 @@ TEST(Checkpoint, SphSoilCpu) {
     [](Json::Value& model) {
       model["terrain"][0]["regions"][0]["device"] = "cpu";
     });
+}
+
+/* the water of a tank shaken along x, on the CPU at a coarse spacing:
+the particles, the markers of the tank on its path, and the loads on it */
+TEST(Checkpoint, SphFluidTankCpu) {
+  shift::test::Checkpoints::ExpectSameRestart(
+    "sph_tank_cpu", "fluid/tank_slosh.json", 0.05, 50.0, 0.03, false,
+    [](Json::Value& model) {
+      Json::Value& water = model["assemblies"][0]["force_modules"][0];
+      water["device"] = "cpu";
+      water["spacing"] = 0.01;
+    });
+}
+
+/* the same on the GPU, at the example's spacing */
+TEST(Checkpoint, SphFluidTankGpu) {
+  if(!shift::core::gpu::Device::is_built()) {
+    GTEST_SKIP() << "built without the GPU";
+  }
+  shift::test::Checkpoints::ExpectSameRestart(
+    "sph_tank_gpu", "fluid/tank_slosh.json", 0.05, 50.0, 0.03);
+}
+
+/* a wheel, its height held, rolling at 1 m/s through an SCM bed under
+0.3 m of water in a box with walls, the markers under the soil following
+its surface with a tracking time, so that some columns are on their way at
+the checkpoint, and a cube on the wheel's hanger, half in the water, that a
+wetness sensor reads; the model is written to directory, with the cube's
+mesh */
+static std::string SphFluidOnScmModel(const std::string& directory,
+                                      const std::string& device) {
+  std::filesystem::create_directories(directory);
+  {
+    std::ofstream mesh(directory + "/cube.obj");
+    mesh << "o cube\n"
+            "v 0.04 -0.04 -0.04\nv 0.04 -0.04 0.04\nv -0.04 -0.04 0.04\n"
+            "v -0.04 -0.04 -0.04\nv 0.04 0.04 -0.04\nv 0.04 0.04 0.04\n"
+            "v -0.04 0.04 0.04\nv -0.04 0.04 -0.04\n"
+            "f 1 2 3 4\nf 5 8 7 6\nf 1 5 6 2\nf 2 6 7 3\nf 3 7 8 4\n"
+            "f 5 1 4 8\n";
+  }
+  const std::string inertia =
+    R"("Ixx": 1, "Iyy": 1, "Izz": 1, "Ixy": 0, "Iyz": 0, "Izx": 0)";
+  std::ostringstream m;
+  m << R"({
+  "model_parameters": {
+    "version": "0.2",
+    "units": {"angle": "radians", "length": "meters",
+              "mass": "kilograms", "time": "seconds"},
+    "gravity": [0.0, 0.0, 9.81],
+    "solvers": [{"type": "rnca"}],
+    "integrators": [{"type": "ode113", "time_span": 0.1, "time_step": 0.005,
+                     "hmax": 0.002}]
+  },
+  "terrain": [{"type": "scm", "name": "soil", "x": [0, 1.6],
+               "y": [-0.3, 0.3], "spacing": 0.02, "damping": 0.1,
+               "soil": {"name": "clayey_soil_wet"},
+               "bulldozing": {"enable": true}}],
+  "assemblies": [{"name": "a",
+    "bodies": [
+      {"name": "carriage", "center_of_mass": [0, 0, 0],
+       "inertia": {"mass": 100.0, )"
+    << inertia << R"(}},
+      {"name": "hanger", "center_of_mass": [0, 0, 0],
+       "geometry": [{"name": "cube", "type": "mesh",
+                     "filename": ["cube.obj"],
+                     "pose": {"T": [0.3, 0, 0.25]}}],
+       "inertia": {"mass": 50.0, )"
+    << inertia << R"(}},
+      {"name": "wheel", "center_of_mass": [0, 0, 0],
+       "inertia": {"mass": 10.0, "Ixx": 0.2, "Iyy": 0.3, "Izz": 0.2,
+                   "Ixy": 0, "Iyz": 0, "Izx": 0},
+       "collision_geometry": [{"name": "tire", "type": "cylinder",
+         "radius": 0.25, "half_length": 0.1, "contact": false,
+         "pose": {"R": [[1, 0, 0], [0, 0, 1], [0, -1, 0]]}}]}],
+    "joints": [
+      {"name": "slide", "type": "prismatic",
+       "parent": [["fixed"], "origin"], "child": [["carriage"], "origin"],
+       "axis": [1, 0, 0], "initial_displacement": 0.35,
+       "initial_velocity": 1.0},
+      {"name": "sink", "type": "prismatic",
+       "parent": [["carriage"], "origin"], "child": [["hanger"], "origin"],
+       "axis": [0, 0, 1], "initial_displacement": -0.25,
+       "initial_velocity": 0.0},
+      {"name": "spin", "type": "revolute",
+       "parent": [["hanger"], "origin"], "child": [["wheel"], "origin"],
+       "axis": [0, 1, 0], "initial_velocity": -4.0}],
+    "sensors": [
+      {"type": "joint", "name": "carriage_speed", "joint": "slide",
+       "quantity": "velocity"},
+      {"type": "joint", "name": "wheel_speed", "joint": "spin",
+       "quantity": "velocity"},
+      {"type": "joint", "name": "sinkage", "joint": "sink",
+       "quantity": "position"},
+      {"type": "wetness", "name": "wet", "liquid": "water",
+       "bodies": ["hanger"], "cell_size": 0.02, "runoff_time": 0.02,
+       "evaporation_time": 0.05}],
+    "controllers": [
+      {"type": "pid", "name": "carriage_drive", "kp": 20000.0, "ki": 0.0,
+       "kd": 0.0, "target": 1.0, "sensor": "carriage_speed",
+       "joint": "slide"},
+      {"type": "pid", "name": "wheel_drive", "kp": 500.0, "ki": 0.0,
+       "kd": 0.0, "target": -4.0, "sensor": "wheel_speed", "joint": "spin"},
+      {"type": "pid", "name": "hold", "kp": 2.0e6, "ki": 0.0, "kd": 2.0e4,
+       "target": -0.25, "sensor": "sinkage", "joint": "sink"}],
+    "force_modules": [
+      {"type": "soil_contact", "name": "soil", "bodies": ["wheel"]},
+      {"type": "sph_fluid", "name": "water", "device": ")"
+    << device << R"(",
+       "spacing": 0.03, "sound_speed": 15,
+       "materials": [{"name": "water", "density": 1000,
+                      "viscosity": 0.001}],
+       "fill": [{"material": "water", "min": [0, -0.3, -0.3],
+                 "max": [1.6, 0.3, 0]}],
+       "bodies": [{"body": "wheel", "geometry": ["tire"]}],
+       "terrain": [{"terrain": "soil", "x": [0, 1.6], "y": [-0.3, 0.3],
+                    "top": -1.0, "walls": true,
+                    "soil_tracking_time": 0.01}]}]
+  }]
+})";
+  const std::string path = directory + "/wheel_in_water.json";
+  std::ofstream(path) << m.str();
+  return path;
+}
+
+/* the liquid over the soil, on the CPU: the columns under the soil, the
+pending moves, the markers on their way, the height grid of the sweep and
+its levels at both ends of the step, the wetness of the cube and its log */
+TEST(Checkpoint, SphFluidOnScmCpu) {
+  const std::string path = SphFluidOnScmModel(
+    testing::TempDir() + "/checkpoint_sph_scm_cpu", "cpu");
+  shift::test::Checkpoints::ExpectSameRestart("sph_scm_cpu", path, 0.06,
+                                              50.0, 0.035);
+}
+
+/* the same on the GPU: the table of the markers on their way on the
+device, the stamp of the last move and the height grid's levels there */
+TEST(Checkpoint, SphFluidOnScmGpu) {
+  if(!shift::core::gpu::Device::is_built()) {
+    GTEST_SKIP() << "built without the GPU";
+  }
+  const std::string path = SphFluidOnScmModel(
+    testing::TempDir() + "/checkpoint_sph_scm_gpu", "gpu");
+  shift::test::Checkpoints::ExpectSameRestart("sph_scm_gpu", path, 0.06,
+                                              50.0, 0.035, true);
 }
 
 /* a component whose checkpoint gained a value in its version 2: the speed,

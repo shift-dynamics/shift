@@ -14,8 +14,11 @@
 #include "shift/core/factory.h"
 #include "shift/core/force_module/base.h"
 #include "shift/core/force_module/dem.h"
+#include "shift/core/force_module/sph_fluid.h"
 #include "shift/core/logger/base.h"
 #include "shift/core/logger/hdf5.h"
+
+#include "shift/core/sensor/wetness.h"
 #include "shift/core/terrain/scm.h"
 #include "shift/core/utility.h"
 
@@ -241,9 +244,13 @@ void shift::core::logger::HDF5::WriteStates(const double t,
   if(rows_ == 0) {
     CreateTerrainLogs();
     CreateDemLogs();
+    CreateSphFluidLogs();
+    CreateWetnessLogs();
   }
   AppendTerrainLogs();
   AppendDemLogs();
+  AppendSphFluidLogs();
+  AppendWetnessLogs();
   Append(time_, &t);
   for(size_t k = 0; k < states_.size(); k++) {
     Append(states_[k], y.data() + state_offsets_[k]);
@@ -449,6 +456,121 @@ void shift::core::logger::HDF5::ContinueLog() {
     dem_logs_.push_back(std::move(log));
   }
 
+  /* the length of a list of changes with the first change of each row at
+  row_start (int64): that of the rows kept, the list shortened to it */
+  auto keep_changes = [&](H5::DataSet& row_start,
+                          std::vector<H5::DataSet*> lists) {
+    const hsize_t rows = row_start.getSpace().getSimpleExtentNpoints();
+    hsize_t length = lists[0]->getSpace().getSimpleExtentNpoints();
+    if(rows_ < rows) {
+      int64_t start = 0;
+      H5::DataSpace file_space = row_start.getSpace();
+      const hsize_t offset[1] = {rows_};
+      const hsize_t one[1] = {1};
+      file_space.selectHyperslab(H5S_SELECT_SET, one, offset);
+      H5::DataSpace memory_space(1, one);
+      row_start.read(&start, H5::PredType::NATIVE_INT64, memory_space,
+                     file_space);
+      length = hsize_t(start);
+    }
+    ShrinkRows(row_start, rows_);
+    for(H5::DataSet* list : lists) {
+      ShrinkRows(*list, length);
+    }
+    return length;
+  };
+
+  /* the SPH liquids' particles of the rows kept, and the fixed markers'
+  places as of the last of them */
+  sph_fluid_logs_.clear();
+  for(auto module : context_->get_active_force_modules()) {
+    auto fluid = dynamic_cast<shift::core::force_module::SphFluid*>(module);
+    if(!fluid) {
+      continue;
+    }
+    const std::string path =
+      "/sph_fluid/" + fluid->FullyQualifiedName(fluid->get_name());
+    if(!hdf5_file_.nameExists(path)) {
+      throw shift::core::Exception(description + " has no " + path +
+                                   "; it is not a log of this model's "
+                                   "logger");
+    }
+    SphFluidLog log;
+    log.fluid = fluid;
+    log.node = hdf5_file_.openGroup(path);
+    log.particles = fluid->get_particle_count();
+    log.position = open(path + "/position");
+    ShrinkRows(log.position, rows_);
+    if(hdf5_file_.nameExists(path + "/body_marker_position")) {
+      log.body_marker_position = open(path + "/body_marker_position");
+      hsize_t dims[3] = {0, 0, 0};
+      log.body_marker_position.getSpace().getSimpleExtentDims(dims);
+      log.body_markers = dims[1];
+      log.has_body_markers = true;
+      ShrinkRows(log.body_marker_position, rows_);
+    }
+    log.marker_index = open(path + "/marker_index");
+    log.marker_z = open(path + "/marker_z");
+    log.marker_row_start = open(path + "/marker_row_start");
+    log.marker_length = keep_changes(log.marker_row_start,
+                                     {&log.marker_index, &log.marker_z});
+    /* the fixed markers' ids follow the particles'; their z as of the last
+    row kept, from the changes */
+    if(hdf5_file_.nameExists(path + "/marker_xy")) {
+      hsize_t dims[2] = {0, 0};
+      open(path + "/marker_xy").getSpace().getSimpleExtentDims(dims);
+      log.first_marker = static_cast<uint32_t>(log.particles);
+      log.marker_zs.assign(dims[0], NAN);
+      std::vector<int32_t> indices(log.marker_length);
+      std::vector<float> zs(log.marker_length);
+      if(log.marker_length > 0) {
+        const hsize_t count[1] = {log.marker_length};
+        const hsize_t offset[1] = {0};
+        H5::DataSpace memory_space(1, count);
+        H5::DataSpace index_space = log.marker_index.getSpace();
+        index_space.selectHyperslab(H5S_SELECT_SET, count, offset);
+        log.marker_index.read(indices.data(), H5::PredType::NATIVE_INT32,
+                              memory_space, index_space);
+        H5::DataSpace z_space = log.marker_z.getSpace();
+        z_space.selectHyperslab(H5S_SELECT_SET, count, offset);
+        log.marker_z.read(zs.data(), H5::PredType::NATIVE_FLOAT,
+                          memory_space, z_space);
+      }
+      for(size_t k = 0; k < indices.size(); k++) {
+        if(indices[k] < 0 || size_t(indices[k]) >= log.marker_zs.size()) {
+          throw shift::core::Exception(description + ": " + path +
+                                       "/marker_index holds a marker of "
+                                       "none");
+        }
+        log.marker_zs[size_t(indices[k])] = zs[k];
+      }
+    }
+    sph_fluid_logs_.push_back(std::move(log));
+  }
+
+  /* the wetness sensors' changes of the rows kept */
+  wetness_logs_.clear();
+  for(auto sensor : context_->get_active_sensors()) {
+    auto wetness = dynamic_cast<const shift::core::sensor::Wetness*>(sensor);
+    if(!wetness) {
+      continue;
+    }
+    const std::string path =
+      "/wetness/" + wetness->FullyQualifiedName(wetness->get_name());
+    WetnessLog log;
+    log.sensor = wetness;
+    log.index = open(path + "/index");
+    log.soak = open(path + "/soak");
+    log.wet_time = open(path + "/wet_time");
+    log.row_start = open(path + "/row_start");
+    log.length =
+      keep_changes(log.row_start, {&log.index, &log.soak, &log.wet_time});
+    log.clock.dataset = open(path + "/clock");
+    log.clock.columns = hsize_t(wetness->get_grids().size());
+    ShrinkRows(log.clock.dataset, rows_);
+    wetness_logs_.push_back(std::move(log));
+  }
+
   /* the checkpoints up to the one restarted from, which the continued run
   takes again after it */
   if(hdf5_file_.nameExists("/checkpoints")) {
@@ -610,13 +732,92 @@ void shift::core::logger::HDF5::AppendTerrainLogs() {
   }
 }
 
+void shift::core::logger::HDF5::CreateWetnessLogs() {
+  wetness_logs_.clear();
+  H5::Group group;
+  for(auto sensor : context_->get_active_sensors()) {
+    auto wetness = dynamic_cast<const shift::core::sensor::Wetness*>(sensor);
+    if(!wetness) {
+      continue;
+    }
+    if(wetness_logs_.empty()) {
+      group = hdf5_file_.createGroup("/wetness");
+    }
+    H5::Group node =
+      group.createGroup(wetness->FullyQualifiedName(wetness->get_name()));
+    const int64_t cells = wetness->get_cell_count();
+    H5::Attribute a = node.createAttribute(
+      "cell_count", H5::PredType::NATIVE_INT64, H5::DataSpace(H5S_SCALAR));
+    a.write(H5::PredType::NATIVE_INT64, &cells);
+    const std::pair<const char*, double> scalars[] = {
+      {"cell_size", wetness->get_cell_size()},
+      {"runoff_time", wetness->get_runoff_time()},
+      {"evaporation_time", wetness->get_evaporation_time()},
+      {"film_thickness", wetness->get_film_thickness()}};
+    for(const auto& [name, value] : scalars) {
+      H5::Attribute b = node.createAttribute(
+        name, H5::PredType::NATIVE_DOUBLE, H5::DataSpace(H5S_SCALAR));
+      b.write(H5::PredType::NATIVE_DOUBLE, &value);
+    }
+    WetnessLog log;
+    log.sensor = wetness;
+    log.index = CreateList(node, "index", H5::PredType::NATIVE_INT32);
+    log.soak = CreateList(node, "soak", H5::PredType::NATIVE_FLOAT);
+    log.wet_time = CreateList(node, "wet_time", H5::PredType::NATIVE_FLOAT);
+    log.row_start = CreateList(node, "row_start", H5::PredType::NATIVE_INT64);
+    log.clock = CreateSeries(node, "clock",
+                             hsize_t(wetness->get_grids().size()));
+    wetness_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::AppendWetnessLogs() {
+  for(auto& log : wetness_logs_) {
+    log.indices.clear();
+    log.soaks.clear();
+    log.wet_times.clear();
+    if(rows_ == 0) {
+      /* every cell that is not dry */
+      const auto& soak = log.sensor->get_soak();
+      const auto& wet_time = log.sensor->get_wet_time();
+      for(size_t k = 0; k < soak.size(); k++) {
+        if(soak[k] != 0.0f ||
+           wet_time[k] != -shift::core::sensor::Wetness::kWetNow) {
+          log.indices.push_back(int32_t(k));
+          log.soaks.push_back(soak[k]);
+          log.wet_times.push_back(wet_time[k]);
+        }
+      }
+    } else {
+      for(const auto& change : log.sensor->get_output_changes()) {
+        log.indices.push_back(change.cell);
+        log.soaks.push_back(change.soak);
+        log.wet_times.push_back(change.wet_time);
+      }
+    }
+    const int64_t start = int64_t(log.length);
+    AppendList(log.row_start, rows_, 1, &start, H5::PredType::NATIVE_INT64);
+    const hsize_t count = log.indices.size();
+    AppendList(log.index, log.length, count, log.indices.data(),
+               H5::PredType::NATIVE_INT32);
+    AppendList(log.soak, log.length, count, log.soaks.data(),
+               H5::PredType::NATIVE_FLOAT);
+    AppendList(log.wet_time, log.length, count, log.wet_times.data(),
+               H5::PredType::NATIVE_FLOAT);
+    log.length += count;
+    if(log.clock.columns > 0) {
+      Append(log.clock, log.sensor->get_clocks().data());
+    }
+  }
+}
+
 /* a dataset of rows x particles x columns values of type, a row a chunk,
 growing by rows */
 static H5::DataSet CreateParticleSeries(const H5::Group& group,
                                         const std::string& name,
                                         hsize_t particles,
                                         hsize_t columns,
-                                        const H5::PredType& type) {
+                                        const H5::DataType& type) {
   const hsize_t dims[3] = {0, particles, columns};
   const hsize_t max_dims[3] = {H5S_UNLIMITED, particles, columns};
   const hsize_t chunk[3] = {1, std::max<hsize_t>(particles, 1), columns};
@@ -639,6 +840,186 @@ static void AppendParticleRow(H5::DataSet& dataset, hsize_t row,
   file_space.selectHyperslab(H5S_SELECT_SET, count, start);
   H5::DataSpace memory_space(3, count);
   dataset.write(values, type, memory_space, file_space);
+}
+
+bool shift::core::logger::HDF5::IsBodyMarker(uint32_t kind) {
+  return (kind & shift::core::sph::State::kMarker) &&
+         kind != shift::core::sph::State::kMarker;
+}
+
+void shift::core::logger::HDF5::CreateSphFluidLogs() {
+  sph_fluid_logs_.clear();
+  H5::Group group;
+  for(auto module : context_->get_active_force_modules()) {
+    auto fluid = dynamic_cast<shift::core::force_module::SphFluid*>(module);
+    if(!fluid) {
+      continue;
+    }
+    if(sph_fluid_logs_.empty()) {
+      group = hdf5_file_.createGroup("/sph_fluid");
+    }
+    H5::Group node =
+      group.createGroup(fluid->FullyQualifiedName(fluid->get_name()));
+    SphFluidLog log;
+    log.fluid = fluid;
+    log.particles = fluid->get_particle_count();
+    const int64_t count = int64_t(log.particles);
+    H5::Attribute a = node.createAttribute(
+      "particle_count", H5::PredType::NATIVE_INT64, H5::DataSpace(H5S_SCALAR));
+    a.write(H5::PredType::NATIVE_INT64, &count);
+    log.position = CreateParticleSeries(node, "position", log.particles, 3,
+                                        H5::PredType::NATIVE_FLOAT);
+    log.marker_index =
+      CreateList(node, "marker_index", H5::PredType::NATIVE_INT32);
+    log.marker_z = CreateList(node, "marker_z", H5::PredType::NATIVE_FLOAT);
+    log.marker_row_start =
+      CreateList(node, "marker_row_start", H5::PredType::NATIVE_INT64);
+    log.node = node;
+    sph_fluid_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::AppendSphFluidLogs() {
+  for(auto& log : sph_fluid_logs_) {
+    const shift::core::sph::State& s = log.fluid->get_positions();
+    /* the particles in the order of their ids, the same particle in each
+    row; the solver holds them in the order of its last sort */
+    log.positions.assign(3 * log.particles, NAN);
+    log.body_marker_positions.clear();
+    log.body_marker_positions.reserve(3 * log.body_markers);
+    size_t particles = 0;
+    uint32_t first_marker = UINT32_MAX, last_marker = 0;
+    for(size_t k = 0; k < s.size(); k++) {
+      if(IsBodyMarker(s.kind[k])) {
+        for(int c = 0; c < 3; c++) {
+          log.body_marker_positions.push_back(s.position[k][c]);
+        }
+      } else if(s.kind[k] & shift::core::sph::State::kMarker) {
+        first_marker = std::min(first_marker, s.id[k]);
+        last_marker = std::max(last_marker, s.id[k]);
+      } else {
+        if(s.id[k] >= log.particles) {
+          throw shift::core::Exception(
+            "HDF5 logger: SPH liquid " + log.fluid->get_name() +
+            ": a particle's id is not under the number of particles");
+        }
+        for(int c = 0; c < 3; c++) {
+          log.positions[3 * size_t(s.id[k]) + c] = s.position[k][c];
+        }
+        particles++;
+      }
+    }
+    if(particles != log.particles) {
+      throw shift::core::Exception("HDF5 logger: SPH liquid " +
+                                   log.fluid->get_name() +
+                                   " changed its number of particles");
+    }
+    /* the fixed markers that moved, all of them on the first row */
+    log.marker_indices.clear();
+    log.marker_changes.clear();
+    if(first_marker != UINT32_MAX) {
+      const size_t markers = size_t(last_marker - first_marker) + 1;
+      if(rows_ == 0 || log.marker_zs.empty()) {
+        log.first_marker = first_marker;
+        log.marker_zs.assign(markers, NAN);
+        std::vector<float> xy(2 * markers, NAN);
+        for(size_t k = 0; k < s.size(); k++) {
+          if(s.kind[k] == shift::core::sph::State::kMarker) {
+            const size_t m = s.id[k] - first_marker;
+            xy[2 * m] = s.position[k][0];
+            xy[2 * m + 1] = s.position[k][1];
+          }
+        }
+        const hsize_t dims[2] = {markers, 2};
+        H5::DSetCreatPropList properties;
+        const hsize_t chunk[2] = {std::min<hsize_t>(markers, 65536), 2};
+        properties.setChunk(2, chunk);
+        properties.setDeflate(1);
+        H5::DataSet dataset =
+          log.node.createDataSet("marker_xy", H5::PredType::NATIVE_FLOAT,
+                                 H5::DataSpace(2, dims), properties);
+        dataset.write(xy.data(), H5::PredType::NATIVE_FLOAT);
+      }
+      if(first_marker != log.first_marker ||
+         markers != log.marker_zs.size()) {
+        throw shift::core::Exception("HDF5 logger: SPH liquid " +
+                                     log.fluid->get_name() +
+                                     " changed its fixed markers");
+      }
+      for(size_t k = 0; k < s.size(); k++) {
+        if(s.kind[k] == shift::core::sph::State::kMarker) {
+          const size_t m = s.id[k] - first_marker;
+          const float z = s.position[k][2];
+          if(!(z == log.marker_zs[m])) {
+            log.marker_zs[m] = z;
+            log.marker_indices.push_back(int32_t(m));
+            log.marker_changes.push_back(z);
+          }
+        }
+      }
+      /* in the order of the index, as a row of the terrain's */
+      std::vector<size_t> order(log.marker_indices.size());
+      for(size_t k = 0; k < order.size(); k++) {
+        order[k] = k;
+      }
+      std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return log.marker_indices[a] < log.marker_indices[b];
+      });
+      std::vector<int32_t> indices(order.size());
+      std::vector<float> zs(order.size());
+      for(size_t k = 0; k < order.size(); k++) {
+        indices[k] = log.marker_indices[order[k]];
+        zs[k] = log.marker_changes[order[k]];
+      }
+      log.marker_indices.swap(indices);
+      log.marker_changes.swap(zs);
+    }
+    {
+      const int64_t start = int64_t(log.marker_length);
+      AppendList(log.marker_row_start, rows_, 1, &start,
+                 H5::PredType::NATIVE_INT64);
+      const hsize_t count = log.marker_indices.size();
+      AppendList(log.marker_index, log.marker_length, count,
+                 log.marker_indices.data(), H5::PredType::NATIVE_INT32);
+      AppendList(log.marker_z, log.marker_length, count,
+                 log.marker_changes.data(), H5::PredType::NATIVE_FLOAT);
+      log.marker_length += count;
+    }
+    /* the markers on the bodies are placed when the liquid starts, which
+    may be after the first row: their dataset is made on the first row that
+    has them, its earlier rows as that row */
+    const hsize_t markers = log.body_marker_positions.size() / 3;
+    if(!log.has_body_markers && markers > 0) {
+      log.body_markers = markers;
+      const int64_t count = int64_t(markers);
+      H5::Attribute b = log.node.createAttribute(
+        "body_marker_count", H5::PredType::NATIVE_INT64,
+        H5::DataSpace(H5S_SCALAR));
+      b.write(H5::PredType::NATIVE_INT64, &count);
+      log.body_marker_position =
+        CreateParticleSeries(log.node, "body_marker_position", markers, 3,
+                             H5::PredType::NATIVE_FLOAT);
+      for(hsize_t r = 0; r < rows_; r++) {
+        AppendParticleRow(log.body_marker_position, r, markers, 3,
+                          log.body_marker_positions.data(),
+                          H5::PredType::NATIVE_FLOAT);
+      }
+      log.has_body_markers = true;
+    }
+    if(log.has_body_markers && markers != log.body_markers) {
+      throw shift::core::Exception("HDF5 logger: SPH liquid " +
+                                   log.fluid->get_name() +
+                                   " changed its number of markers on "
+                                   "bodies");
+    }
+    AppendParticleRow(log.position, rows_, log.particles, 3,
+                      log.positions.data(), H5::PredType::NATIVE_FLOAT);
+    if(log.has_body_markers) {
+      AppendParticleRow(log.body_marker_position, rows_, log.body_markers, 3,
+                        log.body_marker_positions.data(),
+                        H5::PredType::NATIVE_FLOAT);
+    }
+  }
 }
 
 void shift::core::logger::HDF5::CreateDemLogs() {
@@ -748,6 +1129,9 @@ void shift::core::logger::HDF5::WriteModel() {
       model.createDataSet("json", type, H5::DataSpace(H5S_SCALAR));
     json.write(text.c_str(), type);
     write_string(json, "filename", model_file.filename().string());
+    /* the model file itself, where the viewer saves edits made to the model
+    of the log */
+    write_string(json, "path", model_file.string());
     /* where the parts of the model that come from included files come
     from, which the model, its includes expanded, does not hold */
     if(!context_->get_origins().empty()) {

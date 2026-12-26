@@ -208,6 +208,10 @@ struct SceneMesh {
   std::vector<float> flex_stress_basis;
   /*! of a deformable mesh: the point FlexUpdate::rotation turns about */
   ksl_vec3f_t flex_centroid = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! of a mesh drawn on a flexible body (not its meshed solid), deformed
+   * with the body's surface: the body, by index into the poses; it is not
+   * drawn while the body's stresses are. -1 for other meshes */
+  int flex_visual_body = -1;
 };
 
 /*! \brief an elevation map terrain for the tessellation shaders: its
@@ -272,6 +276,39 @@ struct SceneTerrain {
 struct SceneParticles {
   int mesh_index = -1; /*!< the sphere, about the origin, in world units */
   float radius = 0.f;
+  /*! a liquid (shift::core::force_module::SphFluid), drawn as a clear volume
+   * that refracts, disperses and absorbs light, in place of the opaque
+   * surface of a soil */
+  bool liquid = false;
+  /*! of a liquid: the refractive index at the d line, 587.6 nm (at the
+   * sodium D lines, 589.3 nm, it is the same to 1e-4) */
+  float refractive_index = 1.333f;
+  /*! of a liquid: the Abbe number, (n_d - 1) / (n_F - n_C), of its
+   * dispersion */
+  float abbe_number = 55.7f;
+  /*! of a liquid: its absorption coefficients (1/m) of red, green and blue
+   * light, at the wavelengths of the channels (LiquidOptics); here those of
+   * pure water at 611.3, 549.1 and 464.3 nm, interpolated in the table of
+   * R. M. Pope and E. S. Fry, Absorption spectrum (380-700 nm) of pure
+   * water. II. Integrating cavity measurements, Applied Optics 36(33),
+   * 8710-8723 (1997) */
+  ksl_vec3f_t absorption = ksl_vec3f(0.2655f, 0.0555f, 0.01009f);
+  /*! of a liquid: still water around it (SphFluid's still_water), level at
+   * still_level (z, down) within still_extent (x0, x1, y0, y1) and outside
+   * still_box (x0, x1, y0, y1, the box of the liquid's first terrain), the
+   * liquid's surface faded to the level across still_blend (m) inside the
+   * box's sides */
+  bool still = false;
+  /*! of a liquid: its domain (SphFluid::get_domain: x0, x1, y0, y1 and the
+   * deepest z), if bounded; the particles out of it, lost to the liquid,
+   * are left out of the field of the liquid drawn, so that a few of them
+   * falling under the terrain do not stretch it and coarsen its voxels */
+  bool bounded = false;
+  float domain[5] = {0.f, 0.f, 0.f, 0.f, 0.f};
+  float still_level = 0.f;
+  float still_extent[4] = {0.f, 0.f, 0.f, 0.f};
+  float still_box[4] = {0.f, 0.f, 0.f, 0.f};
+  float still_blend = 0.f;
 };
 
 /*! \brief a material of the ground (shift::core::environment::
@@ -469,6 +506,21 @@ struct OverlayText {
   }
 };
 
+/*! \brief the grid of cells over a body's surfaces of a wetness sensor
+ * (shift::core::sensor::Wetness::Grid): cell (i, j, k) spans origin + [i,
+ * i + 1) cell_size along x, and so on, in the body's coordinates; its
+ * surface cell is Scene::wet_slots[first_slot + i + dims[0] (j + dims[1] k)]
+ * (-1 none), an index of the cells' states (Simulation::TakeWetnessUpdate) */
+struct SceneWetGrid {
+  int body = 0;
+  float origin[3] = {0.f, 0.f, 0.f};
+  int dims[3] = {0, 0, 0};
+  int64_t first_slot = 0;
+  float cell_size = 0.03f;
+  float runoff_time = 20.f;
+  float evaporation_time = 900.f;
+};
+
 struct Scene {
   static constexpr int kTextureSize = 1024;
   /*! the side of the images larger than kTextureSize (large_texture_layers),
@@ -498,6 +550,11 @@ struct Scene {
   static constexpr int kMaxGroundMaterials = 64;
 
   std::vector<SceneParticles> particles;
+  /*! the grids of the wetness sensors, and the surface cell of each of
+   * their cells (SceneWetGrid) */
+  std::vector<SceneWetGrid> wet_grids;
+  std::vector<int32_t> wet_slots;
+  int wet_cell_count = 0;
   /*! CAD geometry, tessellated from its exact surfaces where the device
    * can; not drawn otherwise, nor ray traced */
   std::vector<SceneCad> cads;
@@ -633,6 +690,11 @@ struct TerrainUpdate {
 struct ParticleUpdate {
   int particles = 0;         /*!< in Scene::particles */
   std::vector<float> centers; /*!< x, y, z in the world, then 0, each */
+  /*! of a liquid: the markers on the bodies that bound it, x, y, z in the
+   * world, then 0, each: the ray tracer adds those the liquid wets to its
+   * field (liquid_field.glsl), so that the field does not thin out along
+   * the walls */
+  std::vector<float> boundary;
 };
 
 /*! \brief the deformation of a deformable mesh (SceneMesh::deformable)

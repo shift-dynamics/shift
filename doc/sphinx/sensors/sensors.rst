@@ -15,7 +15,8 @@ module it puts nothing back into the model. Sensors are listed in the
   may also provide the time derivative of its signal, which the derivative
   term of a PID controller uses. Its outputs are the signal, ``value``, and
   the derivative, ``rate``, if it has one.
-* Logging sensors (``body_load``, ``marker``) report several values at each
+* Logging sensors (``body_load``, ``marker``, ``wetness``) report several
+  values at each
   output time, as their outputs. Their bodies are found by name anywhere in
   the model, so they can sit in an assembly of their own: a body of the
   sensor's own assembly first, then the body of that fully qualified name,
@@ -225,6 +226,79 @@ reflectors of a center line comes from the profile alone.
     "tire": "right_front_tire", "reference_load": 3600}
 
 .. shift-parameters:: shift/core/sensor/tire_sound.cc
+
+Wetness
+-------
+
+``"type": "wetness"`` tracks where the particles of an SPH liquid
+(``liquid``, a force module of type ``sph_fluid``; see
+:doc:`../force-modules/sph-fluid`) wet the surfaces of the ``bodies``, and
+how the surfaces dry off. The surfaces are a body's meshes (its geometry of
+type ``mesh``). Each body carries a grid of cubic cells of side
+``cell_size`` in its own coordinates, and the sensor tracks the cells that
+the surfaces pass through. At each output time a cell within one particle
+spacing of a particle of the liquid is soaked, and one within two spacings
+is wetted in part, so that a body under the liquid is soaked and the spray
+that leaves it wets what it reaches. The still water around the liquid
+(its ``still_water``) soaks the cells below its level.
+
+Each body has a drying clock, which runs faster than the simulation as the
+body moves through the air: by :math:`1 + v / v_a` at the speed :math:`v`
+of its origin, with :math:`v_a = 5` m/s. With :math:`s` the soak of a cell
+(1 under the liquid) and :math:`a` its age, the time on the drying clock
+since it was last wet, the water dries in two stages. The film runs off,
+
+.. math::
+   :label: wetness-film
+
+   f = s \exp\left(-\frac{a}{t_r}\right), \qquad
+   t_r = t_{runoff}\,(0.3 + 0.7\,u),
+
+with :math:`u` the share of the surface's normal that faces up, so that a
+vertical face drains in 0.3 of the time of a level top. The damp layer left
+behind evaporates: it is gone once :math:`a / t_e` passes a threshold
+:math:`\theta` between 0.55 and 1.45 that varies over the surface, so that
+a surface dries in patches,
+
+.. math::
+   :label: wetness-damp
+
+   w_d = s \left(1 - \operatorname{smoothstep}\left(\theta - 0.12,\,
+   \theta + 0.12,\, \frac{a}{t_e}\right)\right), \qquad
+   t_e = t_{evaporation}\,(1 + d),
+
+with :math:`d` the share of the normal that faces down, so that undersides
+dry last. The water on the cell is :math:`w = \max(f, w_d)`.
+
+For each body ``<body>`` it reports:
+
+* ``<body>_wet_area``: the share of the body's surface cells whose water
+  :math:`w` is over 1/2;
+* ``<body>_film``: the mean thickness of the film over the body's surface,
+  ``film_thickness`` times the mean of :math:`f` (m);
+* ``<body>_tread_wetness``, for a body that is the wheel of a tire: the
+  mean water :math:`w` on its tread, the outermost cells about the axis the
+  wheel spins about. The dust the tire raises (``--dust``) is the share
+  :math:`1 - w` of the dust of a dry tread.
+
+The HDF5 logger records the changes of the cells at each output time (see
+:ref:`logging`), so that the viewer shows the wetness at any time of a
+recorded run, played forward or back. The viewer shades a wet surface after
+:cite:`jensen1999wet` and :cite:`lagarde2013wet`: water fills the pores of
+an absorbent material (rubber, canvas, matte plastic) and darkens it, while
+gloss paint and metal hardly darken; the film makes either smoother, with
+streaks along the slope while it runs off; faces toward the sun dry up to
+twice as fast. The porosity follows from the material's roughness and
+metalness, so that no material needs a key of its own.
+
+.. code:: javascript
+
+   {"type": "wetness", "name": "wetness", "liquid": "water",
+    "bodies": ["chassis", "front_left_wheel"],
+    "cell_size": 0.03, "film_thickness": 0.001,
+    "runoff_time": 20.0, "evaporation_time": 900.0}
+
+.. shift-parameters:: shift/core/sensor/wetness.cc
 
 Examples
 --------

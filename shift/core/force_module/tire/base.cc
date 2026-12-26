@@ -497,7 +497,8 @@ shift::core::force_module::tire::Base::OutputNames() const {
     return {"contact_force_x", "contact_force_y", "contact_force_z",
             "contact_nodes"};
   }
-  if(tire_type_ == "iowa") {
+  if(tire_type_ == "iowa" || tire_type_ == "fiala" ||
+     tire_type_ == "pac2002") {
     return {"deflection",         "slip",          "slip_angle",
             "normal_force",       "longitudinal_force", "lateral_force",
             "aligning_moment"};
@@ -521,15 +522,28 @@ void shift::core::force_module::tire::Base::UpdateOutputs(double,
     return;
   }
   const bool touching = contact_.in_contact;
-  if(const auto* iowa = dynamic_cast<const Iowa*>(model_)) {
+  /* the Iowa, Fiala and PAC2002 tires: the same outputs, the forces in the
+  contact (w) frame */
+  const auto wheel_outputs = [&](double slip, double slip_angle) {
     assert(outputs_.size() == 7);
     outputs_[0] = touching ? contact_.depth : 0.0;
-    outputs_[1] = iowa->get_slip();
-    outputs_[2] = iowa->get_slip_angle();
+    outputs_[1] = slip;
+    outputs_[2] = slip_angle;
     outputs_[3] = touching ? -force_w_.lin.z : 0.0;
     outputs_[4] = touching ? force_w_.lin.x : 0.0;
     outputs_[5] = touching ? force_w_.lin.y : 0.0;
     outputs_[6] = touching ? force_w_.ang.z : 0.0;
+  };
+  if(const auto* iowa = dynamic_cast<const Iowa*>(model_)) {
+    wheel_outputs(iowa->get_slip(), iowa->get_slip_angle());
+    return;
+  }
+  if(const auto* fiala = dynamic_cast<const Fiala*>(model_)) {
+    wheel_outputs(fiala->get_slip(), fiala->get_slip_angle());
+    return;
+  }
+  if(const auto* pac = dynamic_cast<const Pac2002*>(model_)) {
+    wheel_outputs(pac->get_slip(), pac->get_slip_angle());
     return;
   }
   const auto* wheel = dynamic_cast<const BekkerWong*>(model_);

@@ -1,9 +1,7 @@
 #include "shift/core/sensor/tire_sound.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
-#include <filesystem>
 
 #include "shift/core/assembly.h"
 #include "shift/core/checkpoint.h"
@@ -142,24 +140,6 @@ void shift::core::sensor::TireSound::Locate(ksl_vec3_t* position,
   *velocity = state.velocity;
 }
 
-/* the share of loose stones in a ground by the words of its name; -1 for a
-name that tells nothing */
-static double StonesOf(std::string name) {
-  std::transform(name.begin(), name.end(), name.begin(),
-                 [](unsigned char c) { return char(std::tolower(c)); });
-  static const std::pair<const char*, double> known[] = {
-    {"asphalt", 0.0}, {"concrete", 0.0}, {"pave", 0.0},  {"gravel", 1.0},
-    {"loam", 0.35},   {"sand", 0.2},     {"dirt", 0.5},  {"soil", 0.35},
-    {"clay", 0.25},   {"ground", 0.35},  {"forest", 0.35}, {"grass", 0.2},
-    {"mud", 0.1},     {"snow", 0.1}};
-  for(const auto& [word, stones] : known) {
-    if(name.find(word) != std::string::npos) {
-      return stones;
-    }
-  }
-  return -1.0;
-}
-
 double
 shift::core::sensor::TireSound::StonesAt(const ksl_vec3_t& point) const {
   for(auto* top : context_->get_active_terrain()) {
@@ -168,19 +148,7 @@ shift::core::sensor::TireSound::StonesAt(const ksl_vec3_t& point) const {
       continue;
     }
     if(const auto* material = terrain->SurfaceMaterialAt(point)) {
-      const double stones = StonesOf(material->get_name());
-      return std::max(stones >= 0.0 ? stones : StonesOf(material->get_label()),
-                      0.0);
-    }
-    for(const std::string& name :
-        {terrain->SoilNameAt(point),
-         std::filesystem::path(terrain->get_texture_path())
-           .filename()
-           .string()}) {
-      const double stones = StonesOf(name);
-      if(stones >= 0.0) {
-        return stones;
-      }
+      return material->get_stones();
     }
   }
   return 0.0;

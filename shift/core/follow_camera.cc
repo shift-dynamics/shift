@@ -1,0 +1,192 @@
+#include "shift/core/follow_camera.h"
+
+#include "shift/core/exception.h"
+
+#include <algorithm>
+
+/* whether the key was read from the model file */
+static bool Given(const shift::core::parameter::List& list, const char* key) {
+  const shift::core::parameter::Value* value =
+    const_cast<shift::core::parameter::List&>(list).Find(key);
+  return value && value->is_loaded_from_file();
+}
+
+shift::core::FollowCameraStart::FollowCameraStart() {
+  ksl_SE3_setIdentity(&pose_);
+  DeclareParameters();
+}
+
+bool shift::core::FollowCameraStart::has_orientation() const {
+  return Given(*this, "R");
+}
+
+void shift::core::FollowCameraStart::DeclareParameters() {
+  DeclareParameter("T", &pose_.t,
+                   "the camera's position in the frame of the body it "
+                   "follows (m, z down); defaults to [0, 0, 0]",
+                   false);
+  DeclareParameter("R", &pose_.R,
+                   "the camera's orientation relative to the body, a 3x3 "
+                   "rotation matrix in row-major order: its x the direction "
+                   "the camera looks, y its right, z down; the camera has no "
+                   "roll. Without it the camera looks at the body's origin",
+                   false);
+}
+
+void shift::core::FollowCameraDrone::DeclareParameters() {
+  DeclareParameter("nearest", &nearest_,
+                   "the nearest the camera drone starts from the body it "
+                   "follows (m), defaults to 15",
+                   false);
+  DeclareParameter("farthest", &farthest_,
+                   "the farthest the camera drone starts from the body (m), "
+                   "defaults to 80",
+                   false);
+  DeclareParameter("pull_back", &pull_back_,
+                   "how far the drone pulls back now and then, to show the "
+                   "land about the body: up to this many times its "
+                   "distance; 1 for never, defaults to 2.5",
+                   false);
+  DeclareParameter("pull_rise", &pull_rise_,
+                   "how much the drone climbs as it pulls back, times its "
+                   "distance from the body, defaults to 0.22",
+                   false);
+  DeclareParameter("pull_periods", &pull_periods_,
+                   "the periods (s) of the two slow waves that time the "
+                   "pulls back, which come when both are high, defaults to "
+                   "[29, 47]",
+                   false)
+    .set_row_dim(2);
+  DeclareParameter("ground_clearance", &ground_clearance_,
+                   "the height (m) the drone keeps over the ground and what "
+                   "is built on it, on its way and under the line to the "
+                   "body in proportion; defaults to 3, times nearest / 15 "
+                   "for nearest under 15",
+                   false);
+  DeclareParameter("least_height", &least_height_,
+                   "the least height (m) the drone comes down to over the "
+                   "ground, its camera never less than 0.05 m over it; "
+                   "defaults to 1.2, times nearest / 15 for nearest under 15",
+                   false);
+  DeclareParameter("tree_clearance", &tree_clearance_,
+                   "how far (m) the drone keeps from the trees and other "
+                   "upright scenery, its camera 0.4 times as far; defaults "
+                   "to 2.5, times nearest / 15 for nearest under 15",
+                   false);
+  DeclareParameter("body_clearance", &body_clearance_,
+                   "how far (m) the drone's camera keeps from the box of "
+                   "each moving body, the body it follows among them; "
+                   "defaults to 0.3 for nearest under 15, and for nearest "
+                   "15 or more to none: the camera is not kept from the "
+                   "bodies, as the drone flew before the key",
+                   false);
+}
+
+double shift::core::FollowCameraDrone::Scaled(double value, double nearest) {
+  return value * std::min(1.0, nearest / 15.0);
+}
+
+bool shift::core::FollowCameraDrone::is_given(const char* key) const {
+  return Given(*this, key);
+}
+
+double shift::core::FollowCameraDrone::get_ground_clearance() const {
+  return is_given("ground_clearance") ? ground_clearance_
+                                      : Scaled(kGroundClearance, nearest_);
+}
+
+double shift::core::FollowCameraDrone::get_least_height() const {
+  return is_given("least_height") ? least_height_
+                                  : Scaled(kLeastHeight, nearest_);
+}
+
+double shift::core::FollowCameraDrone::get_tree_clearance() const {
+  return is_given("tree_clearance") ? tree_clearance_
+                                    : Scaled(kTreeClearance, nearest_);
+}
+
+double shift::core::FollowCameraDrone::get_body_clearance() const {
+  return is_given("body_clearance") ? body_clearance_
+         : nearest_ < 15.0          ? body_clearance_
+                                    : -1.0;
+}
+
+void shift::core::FollowCameraDrone::Check() const {
+  if(!(get_ground_clearance() > 0.0) || !(get_least_height() > 0.0) ||
+     !(get_tree_clearance() >= 0.0) || !(body_clearance_ >= 0.0)) {
+    throw shift::core::Exception(
+      "model_parameters: follow_camera: drone: ground_clearance and "
+      "least_height must be positive, tree_clearance and body_clearance not "
+      "negative");
+  }
+  if(!(nearest_ > 0.0) || !(farthest_ >= nearest_)) {
+    throw shift::core::Exception("model_parameters: follow_camera: drone: "
+                                 "nearest must be positive and farthest no "
+                                 "less than it");
+  }
+  if(!(pull_back_ >= 1.0) || !(pull_rise_ >= 0.0)) {
+    throw shift::core::Exception("model_parameters: follow_camera: drone: "
+                                 "pull_back must be at least 1 and pull_rise "
+                                 "not negative");
+  }
+  if(pull_periods_.size() != 2 || !(pull_periods_[0] > 0.0) ||
+     !(pull_periods_[1] > 0.0)) {
+    throw shift::core::Exception("model_parameters: follow_camera: drone: "
+                                 "pull_periods must be two positive periods");
+  }
+}
+
+void shift::core::FollowCamera::DeclareParameters() {
+  DeclareParameter("body", &body_,
+                   "the name of the body the camera follows, as the "
+                   "viewer's camera panel lists it",
+                   false);
+  DeclareParameter("mode", &mode_,
+                   "\"body\" (default): the camera moves and turns with the "
+                   "body; \"ground\": it stays level, at the height of the "
+                   "ground under the body, turning with its heading; "
+                   "\"drone\": a camera drone flies after the body",
+                   false);
+  DeclareParameter("start", &start_,
+                   "where the camera starts relative to the body (see "
+                   "FollowCameraStart); optional, else it starts from the "
+                   "view that frames the model",
+                   false);
+  DeclareParameter("drone", &drone_,
+                   "how the camera drone keeps its distance from the body "
+                   "(see FollowCameraDrone); optional",
+                   false);
+  DeclareParameter("shutter_angle", &shutter_angle_,
+                   "the share of each frame's time, of 360 degrees, that the "
+                   "camera's shutter is open in the shutter's motion blur, "
+                   "1 to 360; defaults to the viewer's setting, 180 unless "
+                   "changed; the viewer's --shutter-angle overrides it",
+                   false);
+}
+
+bool shift::core::FollowCamera::is_given(const char* key) const {
+  return Given(*this, key);
+}
+
+const shift::core::FollowCameraStart*
+shift::core::FollowCamera::get_start() const {
+  return Given(*this, "start") ? &start_ : nullptr;
+}
+
+void shift::core::FollowCamera::Check() const {
+  if(body_.empty()) {
+    throw shift::core::Exception(
+      "model_parameters: follow_camera: \"body\" is missing: the name of the "
+      "body to follow, as the viewer's camera panel lists it");
+  }
+  if(mode_ != "body" && mode_ != "ground" && mode_ != "drone") {
+    throw shift::core::Exception("model_parameters: follow_camera: mode \"" +
+                                 mode_ +
+                                 "\" is not \"body\", \"ground\" or \"drone\"");
+  }
+  if(!(shutter_angle_ >= 1.0 && shutter_angle_ <= 360.0)) {
+    throw shift::core::Exception("model_parameters: follow_camera: "
+                                 "shutter_angle must be 1 to 360 degrees");
+  }
+  drone_.Check();
+}

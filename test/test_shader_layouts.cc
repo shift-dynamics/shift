@@ -178,3 +178,31 @@ TEST(ShaderLayouts, TerrainBlocksMatch) {
   EXPECT_EQ(tiles("terrain_common.glsl"), expected);
   EXPECT_EQ(tiles("terrain.vert"), expected);
 }
+
+/* the uniforms of the surface over SPH particles (FluidUniforms in
+viewport.cc) as fluid_common.glsl declares them for the passes of the soil
+and the liquid: the same fields in the same order, a mat4 for each float[16]
+and a vec4 for each float[4] */
+TEST(ShaderLayouts, FluidMatchesTheViewport) {
+  std::ifstream in(std::string(SHIFT_ROOT_DIR) + "/shift/gui/viewport.cc");
+  std::stringstream text;
+  text << in.rdbuf();
+  const std::string source =
+    std::regex_replace(text.str(), std::regex("//[^\n]*"), "");
+  const size_t start = source.find("struct FluidUniforms {");
+  ASSERT_NE(start, std::string::npos);
+  const std::string body =
+    source.substr(start, source.find("};", start) - start);
+  std::vector<std::string> fields;
+  const std::regex field("float\\s+(\\w+)\\[(\\d+)\\]\\s*;");
+  for(std::sregex_iterator it(body.begin(), body.end(), field), last;
+      it != last; ++it) {
+    fields.push_back(((*it)[2].str() == "16" ? "mat4 " : "vec4 ") +
+                     (*it)[1].str());
+  }
+  const auto block = Block("fluid_common.glsl", "Fluid");
+  /* mat4 x 2, vec4 x 11: 304 bytes */
+  ASSERT_EQ(block.size(), 13u);
+  EXPECT_EQ(block.back(), "vec4 still_box");
+  EXPECT_EQ(fields, block);
+}

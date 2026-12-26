@@ -16,6 +16,7 @@ test_sources = [
   'contact/test_contact_force.cc',
   'contact/test_environment_contact.cc',
   'test_environment.cc',
+  'test_follow_camera.cc',
   'test_stars.cc',
   'test_free_body.cc',
   'test_mass_properties.cc',
@@ -109,6 +110,9 @@ test_sources = [
   'test_powertrain.cc',
   'gpu/test_gpu.cc',
   'terramechanics/test_sph.cc',
+  'fluid/test_sph_fluid.cc',
+  'fluid/test_sph_fluid_terrain.cc', 'fluid/test_sph_fluid_scm.cc',
+  'fluid/test_sph_fluid_load_filter.cc', 'fluid/test_sph_fluid_walls.cc',
   'terramechanics/test_sph_terrain.cc',
   'dem/test_dem.cc',
   'dem/test_dem_model.cc',
@@ -131,7 +135,7 @@ test_deps = [shift_core_dep, gtest_dep, argagg_dep]
 # tests of the viewer library, when it is built (option gui)
 if not is_disabler(shift_gui_dep)
   test_sources += ['test_instance_bvh.cc', 'test_video_encoder.cc',
-                   'test_embedded_texture.cc', 'test_camera.cc', 'test_drone.cc', 'test_dust.cc', 'test_flames.cc',
+                   'test_embedded_texture.cc', 'test_camera.cc', 'test_liquid_optics.cc', 'test_drone.cc', 'test_log_model_save.cc', 'test_lamp_shadow.cc', 'test_dust.cc', 'test_dust_playback.cc', 'test_flames.cc',
                    'test_cad_scene.cc', 'test_video_trimmer.cc',
                    'terramechanics/test_scm_playback.cc', 'test_shader_layouts.cc',
                    'dem/test_dem_playback.cc',
@@ -142,6 +146,8 @@ if not is_disabler(shift_gui_dep)
                    'test_ocean_waves.cc', 'test_flex_playback.cc',
                    'test_sparse_terrain_scene.cc', 'test_terrain_tree.cc',
                    'test_flex_gpu.cc', 'test_sound_tracks.cc',
+                   'test_liquid_field.cc', 'test_wetness.cc',
+                   'fluid/test_sph_fluid_playback.cc',
                    'test_resume_playback.cc']
   test_deps += [shift_gui_dep]
 endif
@@ -285,10 +291,12 @@ if gpu_found
   endif
 endif
 
-# the viewer's compute shaders of flexible bodies on Mesa's software OpenGL
-# (llvmpipe), so that they run without a GPU; skipped without OpenGL 4.3
+# the viewer's compute shaders of flexible bodies and of the ray traced
+# liquid's field on Mesa's software OpenGL (llvmpipe), so that they run
+# without a GPU; skipped without OpenGL 4.3
 if not is_disabler(shift_gui_dep)
-  test('flex-gpu-llvmpipe', shift_test, args: ['--gtest_filter=FlexGpu.*'],
+  test('flex-gpu-llvmpipe', shift_test,
+       args: ['--gtest_filter=FlexGpu.*:LiquidField.*'],
        env: ['LIBGL_ALWAYS_SOFTWARE=1', '__GLX_VENDOR_LIBRARY_NAME=mesa'],
        timeout: 300)
 endif

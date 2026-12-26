@@ -1,6 +1,7 @@
 #include "shift/core/gpu/device.h"
 #include "shift/gui/dlss.h"
 #include "shift/gui/hardware_ray_tracing.h"
+#include "shift/gui/simulation.h"
 #include "shift/gui/workspace.h"
 #include "shift/core/gpu/device.h"
 
@@ -9,6 +10,7 @@
 #include <QPalette>
 #include <QStyleFactory>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -221,12 +223,13 @@ int main(int argc, char* argv[]) {
     {"view",
      "with --image or --video: camera azimuth about +z from +x towards +y, "
      "and "
-     "elevation above the x-y plane, in degrees",
+     "elevation above the x-y plane, in degrees; in place of the start of "
+     "the model's follow_camera",
      "AZIMUTH,ELEVATION"},
     {"frame",
      "with --image or --video: frame this sphere of the scene, not all of "
      "it, in the "
-     "inertial frame",
+     "inertial frame; in place of the start of the model's follow_camera",
      "X,Y,Z,RADIUS"},
     {"samples",
      "with --image: ray trace, averaging this many frames; with --video: "
@@ -278,12 +281,22 @@ int main(int argc, char* argv[]) {
     {"no-smooth-terrain",
      "with --image: draw deformable terrain bilinearly between its nodes, as "
      "the soil models see it"},
+    // temporary, until the scene has liquids: to be removed then
     {"particle-spheres",
      "with --image: draw SPH soil as its particles, not as a surface over "
      "them"},
+    {"liquid-leaks",
+     "with an HDF5 log of an SPH liquid and --particle-spheres: draw its "
+     "particles over the box X0..X1, Y0..Y1 colored by where each is against "
+     "the markers under the soil (pale free, orange among the markers, red "
+     "under them), those that go under the soil large and red with a trail "
+     "of the TRAIL seconds before (default 0.5), the markers as grey points "
+     "and an SCM terrain's grid dotted",
+     "X0,X1,Y0,Y1[,TRAIL]"},
     {"follow",
      "with --image or --video: set the view at the start, and follow this "
-     "body to --time",
+     "body to --time; in place of the body and mode of the model's "
+     "model_parameters follow_camera",
      "body"},
     {"exposure",
      "brightness of the image in stops (default 0): each stop doubles the "
@@ -341,6 +354,12 @@ int main(int argc, char* argv[]) {
      "FULL (model length units per second) on; at rest, and slower than "
      "REST (default 0), seen through with OPACITY (default 0.05)",
      "FULL[,OPACITY[,REST]]"},
+    {"liquid-smoothing",
+     "widen the kernel of the simulation by FACTOR for the surface of a "
+     "liquid that the ray tracer draws: wider smooths the jitter of the "
+     "particles at the surface and rounds its smallest features "
+     "(default 1.5)",
+     "FACTOR"},
     {"follow-ground",
      "with --follow: follow the ground under the body, level, so that the "
      "body is seen to bounce and tilt"},
@@ -373,6 +392,26 @@ int main(int argc, char* argv[]) {
   shift::core::gpu::Device::set_validation(parser.isSet("vulkan-validation"));
   shift::core::gpu::Device::set_default_name(
     parser.value("gpu-device").toStdString());
+  if(parser.isSet("liquid-leaks")) {
+    const QStringList parts = parser.value("liquid-leaks").split(',');
+    bool ok = parts.size() == 4 || parts.size() == 5;
+    std::array<float, 4> box = {0.f, 0.f, 0.f, 0.f};
+    float trail = 0.5f;
+    for(int k = 0; ok && k < parts.size(); k++) {
+      const float value = parts[k].toFloat(&ok);
+      if(k < 4) {
+        box[size_t(k)] = value;
+      } else {
+        trail = value;
+      }
+    }
+    if(!ok || !(box[0] < box[1]) || !(box[2] < box[3]) || !(trail >= 0.f)) {
+      std::fprintf(stderr, "shift: --liquid-leaks needs X0,X1,Y0,Y1[,TRAIL] "
+                           "with X0 < X1, Y0 < Y1 and TRAIL not negative\n");
+      return 1;
+    }
+    shift::gui::Simulation::set_liquid_leaks(box, trail);
+  }
 
   shift::gui::Workspace::ImageRequest request;
   const bool image = parser.isSet("image") || parser.isSet("video");
@@ -521,6 +560,16 @@ int main(int argc, char* argv[]) {
       return 1;
     }
     window.set_section(plane, side, offset, axis, angle);
+  }
+  if(parser.isSet("liquid-smoothing")) {
+    bool ok = false;
+    const double factor = parser.value("liquid-smoothing").toDouble(&ok);
+    if(!ok || !(factor >= 1.0 && factor <= 4.0)) {
+      std::fprintf(stderr, "shift: --liquid-smoothing takes a factor from "
+                           "1 to 4, e.g. 1.5\n");
+      return 1;
+    }
+    window.set_liquid_smoothing(factor);
   }
   if(parser.isSet("particle-speed")) {
     const QStringList values = parser.value("particle-speed").split(',');

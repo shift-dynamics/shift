@@ -1,0 +1,23 @@
+#version 450
+
+layout(local_size_x = 128) in;
+
+// The changed nodes of the height grids (Solver::MoveHeights): per entry,
+// the node and its levels at the interval's start and end
+
+layout(std430, binding = 0) buffer Levels { float levels[]; };
+layout(std430, binding = 1) readonly buffer Changes { uvec4 changes[]; };
+
+layout(push_constant) uniform Constants {
+  uint count;
+};
+
+void main() {
+  const uint k = gl_GlobalInvocationID.x;
+  if(k >= count) {
+    return;
+  }
+  const uvec4 c = changes[k];
+  levels[2u * c.x] = uintBitsToFloat(c.y);
+  levels[2u * c.x + 1u] = uintBitsToFloat(c.z);
+}

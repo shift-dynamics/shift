@@ -1,0 +1,5 @@
+newmtl acrylic
+Kd 1 1 1
+Ks 0.3 0.3 0.3
+Ns 100
+map_Kd grid.png

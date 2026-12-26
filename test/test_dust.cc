@@ -1,7 +1,9 @@
 /* the dust raised by wheels and impacts (shift::gui::Dust): its amount, the
 ejection speeds of impacts, and its motion */
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -11,6 +13,31 @@ ejection speeds of impacts, and its motion */
 namespace shift {
 namespace test {
 
+/* grounds with the values of the dust's former table of words: the silt of
+gravel and loam the mean of the EPA's samples of quarries' haul roads and
+construction sites (AP-42, table 13.2.2-1), the rest estimates */
+static shift::gui::DustGround Ground(float silt, float density, float loose,
+                                     float clay,
+                                     const ksl_vec3f_t& reflectance) {
+  shift::gui::DustGround ground;
+  ground.silt = silt;
+  ground.density = density;
+  ground.loose = loose;
+  ground.clay = clay;
+  ground.reflectance = reflectance;
+  ground.color = shift::gui::DustGround::Albedo(reflectance);
+  return ground;
+}
+static shift::gui::DustGround Gravel() {
+  return Ground(8.3f, 1700.f, 1e-3f, 5.f, ksl_vec3f(0.29f, 0.22f, 0.15f));
+}
+static shift::gui::DustGround Loam() {
+  return Ground(8.5f, 1500.f, 0.3e-3f, 12.f, ksl_vec3f(0.25f, 0.18f, 0.12f));
+}
+static shift::gui::DustGround DrySand() {
+  return Ground(2.5f, 1600.f, 1e-3f, 3.f, ksl_vec3f(0.45f, 0.36f, 0.24f));
+}
+
 static shift::gui::DustWheel RollingWheel(float speed, float slip) {
   shift::gui::DustWheel wheel;
   wheel.contact = true;
@@ -19,7 +46,7 @@ static shift::gui::DustWheel RollingWheel(float speed, float slip) {
   wheel.velocity = ksl_vec3f(speed, 0.f, 0.f);
   wheel.slip = ksl_vec3f(-slip, 0.f, 0.f);
   wheel.load = 3000.f;
-  EXPECT_TRUE(shift::gui::DustGround::Find("gravel", wheel.ground));
+  wheel.ground = Gravel();
   return wheel;
 }
 
@@ -33,36 +60,278 @@ static double Extinction(const std::vector<shift::gui::DustParcel>& parcels) {
   return total;
 }
 
-TEST(Dust, Grounds) {
-  shift::gui::DustGround ground;
-  EXPECT_TRUE(shift::gui::DustGround::Find("Wet_Gravel", ground));
-  EXPECT_EQ(ground.silt, 0.f);
-  EXPECT_TRUE(shift::gui::DustGround::Find("asphalt.jpg", ground));
-  EXPECT_EQ(ground.silt, 0.f);
-  EXPECT_TRUE(shift::gui::DustGround::Find("dry_sand", ground));
-  const float sand = ground.silt;
-  EXPECT_TRUE(shift::gui::DustGround::Find("sandy_loam", ground));
-  EXPECT_GT(ground.silt, sand);
-  EXPECT_FALSE(shift::gui::DustGround::Find("checkerboard", ground));
+/* a ground that sets nothing raises no dust, rolling or sliding */
+TEST(Dust, DefaultGroundRaisesNone) {
+  auto wheel = RollingWheel(25.f, 5.f);
+  wheel.ground = shift::gui::DustGround();
+  EXPECT_EQ(shift::gui::Dust::WheelRate(wheel), 0.f);
+  EXPECT_EQ(shift::gui::Dust::LooseRate(wheel), 0.f);
+}
+
+/* the fine dust a wheel raises goes as the silt of the ground: the share
+the air lofts in proportion, and that the thrown soil knocks loose a little
+faster, its soil and its efficiency each going as the silt */
+TEST(Dust, FineDustGoesAsTheSilt) {
+  for(float speed : {2.f, 10.f, 25.f}) {
+    auto wheel = RollingWheel(speed, 0.2f * speed);
+    wheel.ground = Loam();
+    const float rate = shift::gui::Dust::WheelRate(wheel);
+    wheel.ground.silt *= 2.f;
+    const float doubled = shift::gui::Dust::WheelRate(wheel);
+    EXPECT_GE(doubled, 2.f * rate * (1.f - 1e-6f)) << speed;
+    EXPECT_LT(doubled, 4.f * rate) << speed;
+  }
+}
+
+/* the ford's saturated grounds, the wet band of dirt of 15 percent clay at 55
+percent moisture and the river's gravel bed at 43 percent, raise little:
+under a fifteenth of the dust of the same ground dry, from a walking pace
+to 10 m/s, by the threshold and the binding their water raises alone */
+TEST(Dust, SaturatedGroundRaisesLittle) {
+  for(float speed : {0.5f, 2.f, 5.f, 10.f}) {
+    auto wheel = RollingWheel(speed, 0.2f * speed);
+    for(auto [ground, moisture] :
+        {std::pair{Ground(8.5f, 1500.f, 0.3e-3f, 15.f,
+                          ksl_vec3f(0.25f, 0.18f, 0.12f)),
+                   55.f},
+         std::pair{Gravel(), 43.f}}) {
+      wheel.ground = ground;
+      const float dry = shift::gui::Dust::WheelRate(wheel);
+      ASSERT_GT(dry, 0.f);
+      wheel.ground.moisture = moisture;
+      EXPECT_LT(shift::gui::Dust::WheelRate(wheel), dry / 15.f) << speed;
+    }
+  }
+}
+/* moist ground raises less dust than dry, falling as the moisture rises
+past what the clay holds (Fecan et al.'s w'), without a step: as much as dry
+up to w', then non-increasing, and just past w' the closer to dry the closer
+the moisture is to w', at a walking pace and a run */
+TEST(Dust, MoistGroundRaisesLessWithoutAStep) {
+  for(float speed : {1.5f, 25.f}) {
+    auto wheel = RollingWheel(speed, 0.2f * speed);
+    wheel.ground = Loam();
+    const float held = wheel.ground.HeldWater();
+    ASSERT_GT(held, 0.f);
+    const float dry = shift::gui::Dust::WheelRate(wheel);
+    ASSERT_GT(dry, 0.f) << speed;
+    float last = dry;
+    const float step = 0.01f;
+    for(float w = step; w <= 60.f; w += step) {
+      wheel.ground.moisture = w;
+      const float rate = shift::gui::Dust::WheelRate(wheel);
+      if(w <= held) {
+        EXPECT_EQ(rate, dry) << speed << " " << w;
+      } else {
+        EXPECT_LE(rate, last * (1.f + 1e-6f)) << speed << " " << w;
+      }
+      last = rate;
+    }
+    EXPECT_LT(last, 0.2f * dry) << speed;
+    float drop = 1.f;
+    for(float past : {1e-1f, 1e-2f, 1e-3f, 1e-4f}) {
+      wheel.ground.moisture = held + past;
+      const float now = 1.f - shift::gui::Dust::WheelRate(wheel) / dry;
+      EXPECT_GE(now, 0.f) << speed << " " << past;
+      EXPECT_LT(now, drop) << speed << " " << past;
+      drop = now;
+    }
+    EXPECT_LT(drop, 5e-3f) << speed;
+  }
 }
 
 /* AP-42, 13.2.2, equation 1b at 30 mph and 12 percent silt: 6 lb per
-vehicle mile, 1691 g per km, of which a wheel raises a quarter */
+vehicle mile, 1691 g per km, of which a wheel loosens a quarter as silt */
 TEST(Dust, RateOfARollingWheel) {
   auto wheel = RollingWheel(30.f * 0.44704f, 0.f);
   wheel.ground.silt = 12.f;
-  EXPECT_NEAR(shift::gui::Dust::WheelRate(wheel) / wheel.velocity.x,
+  EXPECT_NEAR(0.12f * shift::gui::Dust::LooseRate(wheel) / wheel.velocity.x,
               6.0 * 281.9e-6 / 4.0, 1e-6);
-  /* sliding raises more, off the ground nothing */
+  /* lofted, a share of it */
   const float rolling = shift::gui::Dust::WheelRate(wheel);
+  EXPECT_GT(rolling, 0.f);
+  /* sliding raises more, off the ground nothing */
   wheel.slip = ksl_vec3f(0.f, 6.f, 0.f);
   EXPECT_GT(shift::gui::Dust::WheelRate(wheel), 2.f * rolling);
   wheel.contact = false;
   EXPECT_EQ(shift::gui::Dust::WheelRate(wheel), 0.f);
+  EXPECT_EQ(shift::gui::Dust::LooseRate(wheel), 0.f);
+}
+
+/* the threshold of Shao and Lu (2000) for the loosened soil, raised by the
+water beyond that the clay holds (Fecan et al., 1999); the friction velocity
+of the wake rises with the speed */
+TEST(Dust, ThresholdAndWake) {
+  shift::gui::DustGround ground = Loam();
+  const float dry = shift::gui::Dust::ThresholdFriction(ground);
+  EXPECT_GT(dry, 0.f);
+  ground.moisture = 10.f;
+  const float damp = shift::gui::Dust::ThresholdFriction(ground);
+  EXPECT_GT(damp, dry);
+  ground.moisture = 25.f;
+  EXPECT_GT(shift::gui::Dust::ThresholdFriction(ground), damp);
+  /* the clay holds the first water */
+  ground.moisture = 0.5f;
+  EXPECT_EQ(shift::gui::Dust::ThresholdFriction(ground), dry);
+
+  EXPECT_EQ(shift::gui::Dust::WakeFriction(0.f), 0.f);
+  float last = 0.f;
+  for(float u = 1.f; u < 40.f; u *= 1.5f) {
+    const float w = shift::gui::Dust::WakeFriction(u);
+    EXPECT_GT(w, last);
+    EXPECT_LT(w, u);
+    last = w;
+  }
+  EXPECT_EQ(shift::gui::Dust::Entrained(0.1f, 0.2f), 0.f);
+  EXPECT_GT(shift::gui::Dust::Entrained(0.4f, 0.2f),
+            shift::gui::Dust::Entrained(0.3f, 0.2f));
+  EXPECT_LT(shift::gui::Dust::Entrained(10.f, 0.2f), 1.f);
+
+  /* a particle thrown up lands slower than it left, slowed by the air, and
+  thrown faster lands faster */
+  const float settling = shift::gui::Dust::SettlingSpeed(150e-6f, 9.81f);
+  const float slow = shift::gui::Dust::ImpactSpeed(1.f, 1.f, settling, 9.81f);
+  const float fast = shift::gui::Dust::ImpactSpeed(8.f, 8.f, settling, 9.81f);
+  EXPECT_LT(slow, std::sqrt(2.f));
+  EXPECT_GT(fast, slow);
+  EXPECT_LT(fast, std::sqrt(128.f));
+}
+
+/* a wheel slipping slowly through dry loam raises far less dust per metre
+than the same wheel at rally speed, rising with the speed, and less on
+wetter soil */
+TEST(Dust, SlowWheelsRaiseLittle) {
+  const auto wheel_on = [](float speed, float slip, float moisture) {
+    auto wheel = RollingWheel(speed, slip);
+    wheel.ground = Loam();
+    wheel.ground.moisture = moisture;
+    wheel.load = 8000.f;
+    return wheel;
+  };
+  const auto per_metre = [](const shift::gui::DustWheel& wheel) {
+    return shift::gui::Dust::WheelRate(wheel) / wheel.velocity.x;
+  };
+  const float crawl = per_metre(wheel_on(1.4f, 0.3f, 0.f));
+  const float rally = per_metre(wheel_on(25.f, 0.3f * 25.f / 1.4f, 0.f));
+  EXPECT_LT(crawl, 0.01f * rally);
+  float last = 0.f;
+  for(float speed = 2.f; speed < 30.f; speed *= 1.4f) {
+    const float rate = per_metre(wheel_on(speed, 0.2f * speed, 0.f));
+    EXPECT_GT(rate, last);
+    last = rate;
+  }
+  EXPECT_LT(per_metre(wheel_on(15.f, 3.f, 20.f)),
+            per_metre(wheel_on(15.f, 3.f, 0.f)));
+  /* the soil it loosens it still throws, low */
+  const auto slow = wheel_on(1.4f, 0.3f, 0.f);
+  EXPECT_GT(shift::gui::Dust::LooseRate(slow), 0.f);
+}
+
+/* a wheel at 2 m/s through water for 2 s, then out of it on gravel: no
+dust in the water nor for the first kWetDistance after it, then rising over
+kDryingDistance to the dust of a wheel that was never wet */
+TEST(Dust, NoneFromAWetTire) {
+  const float speed = 2.f;
+  const double dt = 0.05;
+  shift::gui::Dust wet;
+  shift::gui::Dust dry;
+  double t = 0.0;
+  auto roll = [&](double until, bool in_water) {
+    for(; t < until - 1e-9;) {
+      t += dt;
+      auto wheel = RollingWheel(speed, 0.1f);
+      wheel.position = ksl_vec3f(float(speed * t), 0.f, 0.f);
+      dry.AddWheel(0, t, wheel);
+      wheel.wet = in_water;
+      wet.AddWheel(0, t, wheel);
+    }
+  };
+  roll(2.0, true);
+  EXPECT_EQ(wet.get_mass(), 0.0);
+  EXPECT_GT(dry.get_mass(), 0.0);
+  /* 10 m at 2 m/s */
+  roll(2.0 + shift::gui::Dust::kWetDistance / speed - dt, false);
+  EXPECT_EQ(wet.get_mass(), 0.0);
+  /* dry again after the next 10 m, at the full rate */
+  roll(2.0 + (shift::gui::Dust::kWetDistance +
+              shift::gui::Dust::kDryingDistance) / speed + 0.5,
+       false);
+  const double wet_before = wet.get_mass();
+  const double dry_before = dry.get_mass();
+  EXPECT_GT(wet_before, 0.0);
+  roll(t + 1.0, false);
+  EXPECT_NEAR(wet.get_mass() - wet_before, dry.get_mass() - dry_before,
+              1e-6 * dry.get_mass());
+  EXPECT_FLOAT_EQ(shift::gui::Dust::Dryness(15.f), 0.5f);
+}
+
+/* below AP-42's 10 mph the soil loosened per metre is that at 10 mph; the
+slip of traffic (kTrafficSlip) adds none, a spinning wheel much */
+TEST(Dust, LooseningBySpeedAndSlip) {
+  const float mph = 0.44704f;
+  const auto per_metre = [](const shift::gui::DustWheel& wheel) {
+    return shift::gui::Dust::LooseRate(wheel) / wheel.velocity.x;
+  };
+  const float at_10 = per_metre(RollingWheel(10.f * mph, 0.f));
+  EXPECT_NEAR(per_metre(RollingWheel(5.f * mph, 0.f)), at_10, 1e-3f * at_10);
+  EXPECT_NEAR(per_metre(RollingWheel(20.f * mph, 0.f)),
+              at_10 * std::pow(2.f, 0.3f), 1e-3f * at_10);
+  EXPECT_EQ(shift::gui::Dust::LooseRate(RollingWheel(0.f, 0.f)), 0.f);
+
+  /* a heavy wheel crawling up a grade, slipping 3 percent: only what it
+  loosens rolling, and no fine dust lofted */
+  auto crawl = RollingWheel(1.8f, 0.03f * 1.8f);
+  crawl.load = 25000.f;
+  EXPECT_EQ(shift::gui::Dust::LooseRate(crawl),
+            shift::gui::Dust::LooseRate(RollingWheel(1.8f, 0.f)));
+
+  /* spinning in place, the tread 3 m/s over the ground */
+  auto spinning = RollingWheel(0.f, 3.f);
+  EXPECT_GT(shift::gui::Dust::LooseRate(spinning),
+            shift::gui::Dust::LooseRate(RollingWheel(30.f * mph, 0.f)));
 }
 
 /* the same dust however the run is cut into output times, shown in any
 order, and no dust before it is raised */
+/* the tread lets go of the soil at the speed of its surface over the
+ground, omega r with the slip (Dust::ReleaseSpeed), and the wake lifts the
+fine dust with the hub's speed: a wheel's dust rises higher the faster it
+goes and the more its tread slips, with no bound */
+static float Highest(shift::gui::DustWheel wheel, float speed) {
+  shift::gui::Dust dust;
+  dust.Clear();
+  std::vector<shift::gui::DustParcel> parcels;
+  float top = 0.f;
+  for(int k = 0; k <= 40; k++) {
+    const double t = 0.025 * k;
+    wheel.position = ksl_vec3f(float(speed * t), 0.f, 0.f);
+    dust.AddWheel(0, t, wheel);
+    if(k > 0) {
+      dust.At(t, parcels);
+      for(const auto& p : parcels) {
+        top = std::max(top, -p.position[2]); /* z down */
+      }
+    }
+  }
+  return top;
+}
+
+TEST(Dust, ThrowsHigherFasterAndSlipping) {
+  /* rolling, the tread's surface goes at the hub's speed; spinning, faster
+  by the slip */
+  EXPECT_FLOAT_EQ(shift::gui::Dust::ReleaseSpeed(RollingWheel(5.f, 0.f)),
+                  5.f);
+  EXPECT_FLOAT_EQ(shift::gui::Dust::ReleaseSpeed(RollingWheel(1.4f, 1.5f)),
+                  2.9f);
+  const float walking = Highest(RollingWheel(1.4f, 1.5f), 1.4f);
+  const float fast = Highest(RollingWheel(20.f, 1.f), 20.f);
+  EXPECT_GT(walking, 0.f);
+  EXPECT_GT(fast, 2.f * walking);
+  /* the same speed, slipping more */
+  EXPECT_GT(Highest(RollingWheel(8.f, 6.f), 8.f),
+            Highest(RollingWheel(8.f, 0.5f), 8.f));
+}
+
 TEST(Dust, ShownInAnyOrder) {
   shift::gui::Dust coarse, fine;
   coarse.Clear();
@@ -89,8 +358,9 @@ TEST(Dust, ShownInAnyOrder) {
     EXPECT_EQ(a[k].position[0], b[k].position[0]);
     EXPECT_EQ(a[k].extinction, b[k].extinction);
     EXPECT_TRUE(std::isfinite(a[k].extinction) && a[k].sigma > 0.f);
-    /* up is -z */
-    EXPECT_LT(a[k].position[2], 2.f * a[k].sigma);
+    /* up is -z; a thrown parcel back on the ground fades out within 0.15 m
+    and its spread below it (Dust::Parcel) */
+    EXPECT_LT(a[k].position[2], 0.15f + 2.f * a[k].sigma);
   }
   /* parcels left out as the dust spreads leave its amount the same */
   const double at_stop = Extinction(a);
@@ -119,7 +389,7 @@ TEST(Dust, EjectaOfAnImpact) {
   impact.radius = 0.2f;
   impact.volume = 0.01f;
   impact.work = 2000.f;
-  EXPECT_TRUE(shift::gui::DustGround::Find("dry_sand", impact.ground));
+  impact.ground = DrySand();
   auto highest = [&](float speed, double t) {
     Dust dust;
     dust.Clear();
@@ -148,7 +418,7 @@ TEST(Dust, ObliqueImpactThrowsAhead) {
   impact.volume = 0.03f;
   impact.work = 2000.f;
   impact.speed = 10.f;
-  EXPECT_TRUE(shift::gui::DustGround::Find("dry_sand", impact.ground));
+  impact.ground = DrySand();
   struct Sides {
     double ahead = 0.0, behind = 0.0;
   };
@@ -181,7 +451,7 @@ TEST(Dust, ManyParcelsKeepTheAmount) {
   impact.volume = 0.1f;
   impact.work = 2000.f;
   impact.speed = 8.f;
-  EXPECT_TRUE(shift::gui::DustGround::Find("dry_sand", impact.ground));
+  impact.ground = DrySand();
   auto amount = [&impact](int impacts, size_t& count) {
     shift::gui::Dust dust;
     dust.Clear();

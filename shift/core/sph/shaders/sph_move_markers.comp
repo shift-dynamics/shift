@@ -1,0 +1,52 @@
+#version 450
+
+layout(local_size_x = 128) in;
+
+// The fixed markers moved (GpuSolver::MoveMarkers): a fixed marker whose
+// entry in the table of the fixed markers, by its id, has this move's stamp
+// takes the entry's position, at rest, if the move is at once; else its
+// position now is the start of its way (sph_travel_markers.comp). The
+// particles are in the order of the last sort, so each looks up its own id
+
+layout(std430, binding = 0) buffer Position { vec4 position[]; };
+layout(std430, binding = 1) buffer Velocity { vec4 velocity[]; };
+layout(std430, binding = 2) readonly buffer Id { uint id[]; };
+layout(std430, binding = 3) readonly buffer Kind { uint kind[]; };
+// three entries per fixed marker: the target and the move's stamp; the
+// start and 1 while travelling; t0 and the duration
+layout(std430, binding = 4) buffer Targets { uvec4 targets[]; };
+
+layout(push_constant) uniform Constants {
+  uint count; // particles and markers
+  uint first; // the id of the table's first entry
+  uint range; // entries of the table
+  uint stamp;
+  float t0;       // the time of the move
+  float duration; // of the way, 0 for at once
+  float t_begin;  // unused here
+  float t_end;
+};
+
+const uint kMarker = 0x80000000u;
+
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  if(i >= count || kind[i] != kMarker) {
+    return;
+  }
+  const uint k = id[i] - first;
+  if(k >= range) {
+    return;
+  }
+  const uvec4 target = targets[3 * k];
+  if(target.w != stamp) {
+    return;
+  }
+  if(duration > 0.0) {
+    targets[3 * k + 1] = uvec4(floatBitsToUint(position[i].xyz), 1u);
+    return;
+  }
+  targets[3 * k + 1].w = 0u;
+  position[i].xyz = uintBitsToFloat(target.xyz);
+  velocity[i].xyz = vec3(0.0);
+}

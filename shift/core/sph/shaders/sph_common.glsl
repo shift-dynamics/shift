@@ -10,13 +10,30 @@ layout(push_constant) uniform Constants {
   uint count;      // particles and markers
   uint mask;       // hash table size - 1
   float viscosity; // Monaghan's alpha
-  uint unused0;
+  uint placed;     // 1 if the bodies' poses of the batch are placed
   uint unused1;
   vec4 gravity;
   // the bodies: the id of their first marker, the number of their markers,
   // the number of bodies, and the substep of the batch (sph_bodies)
   uvec4 bodies;
+  // the absorbing zone (shift::core::sph::Absorbing): the box x0, x1, y0,
+  // y1 whose sides it lines, and its width and greatest rate (0: none)
+  vec4 absorbing_box;
+  vec4 absorbing;
 };
+
+// the share of a particle's velocity left after the substep at x, y in the
+// absorbing zone, as shift::core::sph::Absorbing
+float Absorbing(float x, float y) {
+  const float w = absorbing.x;
+  if(!(w > 0.0) || !(absorbing.y > 0.0)) {
+    return 1.0;
+  }
+  const float inward = min(min(x - absorbing_box.x, absorbing_box.y - x),
+                           min(y - absorbing_box.z, absorbing_box.w - y));
+  const float depth = clamp(1.0 - inward / w, 0.0, 1.0);
+  return exp(-absorbing.y * depth * depth * dt);
+}
 
 // the body of a marker: 0 for a wall, 1 + the index of the body
 uint MarkerBody(uint k) {

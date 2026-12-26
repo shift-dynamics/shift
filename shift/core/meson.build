@@ -5,6 +5,7 @@ core_src = files(
   'context.cc',
   'exception.cc',
   'factory.cc',
+  'follow_camera.cc',
   'frame.cc',
   'jacobian.cc',
   'linearization.cc',

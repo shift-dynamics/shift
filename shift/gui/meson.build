@@ -83,9 +83,11 @@ rcc = find_program(qt_tool_candidates['rcc'] + ['rcc6', 'rcc'])
 shader_bundles = []
 foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                   'fluid_depth.vert', 'fluid_depth.frag', 'fluid_blur.frag',
+                  'liquid_copy.frag', 'liquid_thickness.frag',
                   'fullscreen.vert', 'sky.frag', 'stars.vert', 'stars.frag',
                   'floor.vert', 'floor.frag', 'blit.frag', 'upscale.frag',
-                  'raytrace.comp',
+                  'raytrace.comp', 'liquid_clear.comp', 'liquid_scatter.comp',
+                  'liquid_wet.comp', 'liquid_finalize.comp', 'liquid_bricks.comp',
                   'svgf_temporal.comp', 'svgf_variance.comp', 'svgf_atrous.comp',
                   'svgf_composite.comp', 'svgf_taa.comp', 'sun_shadow.comp',
                   'dlss_prepare.comp', 'rr_prepare.comp', 'rr_tonemap.comp',
@@ -96,7 +98,8 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                   'mesh_points.vert', 'mesh_points.frag', 'spider.frag',
                   'flex_deform.comp', 'flex_normals.comp', 'flex_peak.comp',
                   'flex_refit.comp',
-                  'flex_field.comp', 'dust_light.comp', 'dust_view.comp']
+                  'flex_field.comp', 'dust_light.comp', 'dust_view.comp',
+                  'lamp_shadow.vert', 'lamp_shadow.frag']
   shader_bundles += custom_target(
     shader.replace('.', '_') + '_qsb',
     input: 'shaders' / shader,
@@ -107,11 +110,13 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                         'shaders/dust.glsl', 'shaders/dust_common.glsl',
                         'shaders/ground.glsl', 'shaders/water.glsl',
                         'shaders/fluid_common.glsl',
+                        'shaders/liquid.glsl', 'shaders/liquid_field.glsl',
                         'shaders/hex_tiling.glsl',
                         'shaders/flex_common.glsl', 'shaders/tonemap.glsl',
                         'shaders/camera_lod.glsl',
                         'shaders/dlss_motion.glsl',
-                        'shaders/blur_uniforms.glsl'),
+                        'shaders/blur_uniforms.glsl',
+                        'shaders/wet_common.glsl', 'shaders/wet.glsl'),
   )
 endforeach
 
@@ -122,6 +127,28 @@ shader_bundles += custom_target(
   output: 'fluid.frag.qsb',
   command: [qsb, '--glsl', '310 es,430', '-DFLUID', '-o', '@OUTPUT@',
             '@INPUT@'],
+  depend_files: files('shaders/lights.glsl', 'shaders/fluid_common.glsl',
+                      'shaders/dust.glsl',
+                      'shaders/hex_tiling.glsl', 'shaders/tonemap.glsl'),
+)
+
+# the surface of a clear liquid over SPH particles: liquid.frag is mesh.frag
+# shading it; liquid_thickness.vert is fluid_depth.vert over the reach of
+# the particles' Gaussians
+shader_bundles += custom_target(
+  'liquid_thickness_vert_qsb',
+  input: 'shaders/fluid_depth.vert',
+  output: 'liquid_thickness.vert.qsb',
+  command: [qsb, '--glsl', '310 es,430', '-DTHICKNESS', '-o', '@OUTPUT@',
+            '@INPUT@'],
+  depend_files: files('shaders/fluid_common.glsl'),
+)
+shader_bundles += custom_target(
+  'liquid_frag_qsb',
+  input: 'shaders/mesh.frag',
+  output: 'liquid.frag.qsb',
+  command: [qsb, '--glsl', '310 es,430', '-DFLUID', '-DLIQUID', '-o',
+            '@OUTPUT@', '@INPUT@'],
   depend_files: files('shaders/lights.glsl', 'shaders/fluid_common.glsl',
                       'shaders/dust.glsl',
                       'shaders/hex_tiling.glsl', 'shaders/tonemap.glsl'),
@@ -188,23 +215,19 @@ shader_bundles += custom_target(
 )
 
 # ray tracing in hardware (hardware_ray_tracing.h): raytrace.comp with ray
-# queries, compiled to SPIR-V as a C initializer that the source includes;
-# without glslc the viewer traces rays in compute shaders only
+# queries, compiled to SPIR-V as a C initializer that the source includes,
+# rebuilt when any file it includes changes (glslc's depfile); without glslc
+# the viewer traces rays in compute shaders only
 gui_sources = []
 if glslc.found()
   gui_sources += custom_target(
     'raytrace_hardware_spirv',
     input: 'shaders/raytrace.comp',
     output: 'raytrace_hardware.comp.inc',
+    depfile: 'raytrace_hardware.comp.d',
     command: [glslc, '--target-env=vulkan1.2', '-O', '-mfmt=c',
               '-DHARDWARE_RAY_QUERY', '-fshader-stage=compute',
-              '-o', '@OUTPUT@', '@INPUT@'],
-    depend_files: files('shaders/lights.glsl', 'shaders/cad_common.glsl',
-                        'shaders/surfaces.glsl', 'shaders/environment.glsl',
-                        'shaders/dust.glsl', 'shaders/dust_common.glsl',
-                        'shaders/ground.glsl', 'shaders/water.glsl',
-                        'shaders/flex_common.glsl',
-                        'shaders/camera_lod.glsl'),
+              '-MD', '-MF', '@DEPFILE@', '-o', '@OUTPUT@', '@INPUT@'],
   )
   # the instances of its top level acceleration structure, written on the
   # device in every frame
@@ -212,9 +235,10 @@ if glslc.found()
     'rt_instances_spirv',
     input: 'shaders/rt_instances.comp',
     output: 'rt_instances.comp.inc',
+    depfile: 'rt_instances.comp.d',
     command: [glslc, '--target-env=vulkan1.2', '-O', '-mfmt=c',
-              '-fshader-stage=compute', '-o', '@OUTPUT@', '@INPUT@'],
-    depend_files: files('shaders/camera_lod.glsl'),
+              '-fshader-stage=compute', '-MD', '-MF', '@DEPFILE@',
+              '-o', '@OUTPUT@', '@INPUT@'],
   )
   gui_cpp_args += '-DSHIFT_HAVE_HARDWARE_RAY_TRACING'
 endif
@@ -280,12 +304,14 @@ shift_gui_lib = static_library(
   'camera.cc',
   'dlss.cc',
   'drone.cc',
+  'lamp_shadow.cc',
   'dust.cc',
   'dust_volume.cc',
   'flames.cc',
   'environment.cc',
   'flex_gpu.cc',
   'hardware_ray_tracing.cc',
+  'liquid_optics.cc',
   'mode_window.cc',
   'opacity_micromap.cc',
   'overlay_layer.cc',
@@ -300,6 +326,7 @@ shift_gui_lib = static_library(
   'video_encoder.cc',
   'video_trimmer.cc',
   'viewport.cc',
+  'wet_surfaces.cc',
   'workspace.cc',
   gui_moc,
   gui_sources,

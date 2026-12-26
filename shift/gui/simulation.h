@@ -13,6 +13,7 @@
 
 #include <json/json.h>
 
+#include <array>
 #include <condition_variable>
 #include <map>
 #include <cstdint>
@@ -39,6 +40,7 @@ class Flex;
 }
 namespace force_module {
 class Dem;
+class SphFluid;
 }
 namespace logger {
 class Base;
@@ -51,6 +53,7 @@ class Readout;
 }
 namespace sensor {
 class EngineSound;
+class Wetness;
 }
 namespace force_module {
 namespace tire {
@@ -151,6 +154,18 @@ public:
 
   const std::string& get_filename() const {
     return filename_;
+  }
+
+  /*! \brief whether what is loaded is a log (an HDF5 file), not a model */
+  bool is_log() const {
+    return !log_path_.empty();
+  }
+
+  /*! \brief of a log: the model file it was written from, where edits to
+   * its model are saved (the path the log gives, or the name it gives beside
+   * the log); empty for a model, or if that file is not there */
+  const std::string& get_log_model_file() const {
+    return log_model_file_;
   }
 
   shift::core::Context* get_context() {
@@ -288,6 +303,14 @@ public:
    * call; Scene::terrains already holds them, for a viewport that uploads
    * the whole scene again */
   void TakeTerrainUpdates(std::vector<TerrainUpdate>& updates);
+  /*! \brief the states of the cells of the wetness sensors' grids shown
+   * (Scene::wet_grids), soak and the drying time at which each was last
+   * wet, two floats a cell, if they changed since the previous call (or
+   * all is true); and, always, the drying clock of each grid's body at the
+   * time shown. Returns whether cells was filled */
+  bool TakeWetnessUpdate(std::vector<float>& cells,
+                         std::vector<float>& clocks, bool all = false);
+
   /*! \brief true if a terrain, the particles of an SPH soil or a deformable
    * mesh changed since TakeTerrainUpdates, TakeParticleUpdates or
    * TakeFlexUpdates */
@@ -304,6 +327,30 @@ public:
    * since the previous call, or all */
   void TakeParticleUpdates(std::vector<ParticleUpdate>& updates,
                            bool all = false);
+  /*! \brief draw the liquids played back from an HDF5 log that has their
+   * fixed markers (marker_xy, ...) as their particles over the box x0, x1,
+   * y0, y1 of the inertial frame, colored by where each is against the
+   * markers under the soil of its column: free water pale and small,
+   * between the top and the deepest marker orange, under the deepest red;
+   * the particles that are ever under the deepest marker red and large
+   * throughout, with a trail of where they were over the trail seconds
+   * before; the fixed markers in the box as small grey points (the top one
+   * of a column a body presses cyan), the grid of an SCM terrain in the box
+   * as dotted lines and the centres of the columns on its surface yellow.
+   * For a video of how water goes through the soil; with the view's SPH
+   * soil surface off (particles drawn as spheres). Set before Load */
+  static void set_liquid_leaks(const std::array<float, 4>& box, float trail);
+  /*! \brief whether set_liquid_leaks was called, and its box */
+  static bool has_liquid_leaks() {
+    return leaks_;
+  }
+  static const std::array<float, 4>& get_liquid_leak_box() {
+    return leak_box_;
+  }
+  /*! \brief an instance's tint of red, green and blue (0 to 255) and the
+   * factor of its sphere's radius (to 1/32, below 4), as the bits of the w
+   * of its centre (particle.vert) */
+  static float PackTint(int red, int green, int blue, float scale);
 
   // ---------------------------------------------------- flexible bodies
   /*! \brief the flexible bodies built from a mesh, drawn by the surface of
@@ -365,6 +412,8 @@ private:
     int body = 0; /*!< in bodies_ */
     int mesh = 0;
     std::vector<int> vertex_point; /*!< the point of each vertex */
+    /*! the body's other meshes, deformed with it (AddFlexVisuals) */
+    std::vector<int> visual_meshes;
     std::vector<double> eta;       /*!< the elastic coordinates shown */
     /*! the rigid motion that fits each elastic coordinate's shape best
      * over the mesh's nodes (least squares, equal weights): a translation
@@ -409,6 +458,10 @@ private:
   /*! \brief the views of the flexible bodies (in LoadModel) */
   void AddFlexViews();
   /*! \brief the views of the ANCF cables, after AddFlexViews */
+  /*! \brief the meshes drawn on flexible bodies built from a mesh
+   * (visuals: the body and Scene::meshes index of each), deformed with
+   * them: SceneMesh::flex_visual */
+  void AddFlexVisuals(const std::vector<std::pair<int, int>>& visuals);
   void AddCableViews();
   /*! \brief the view of an ANCF shell, body \p body: its two faces, at
    * half its thickness either side of its mid-surface, subdivided within
@@ -449,21 +502,74 @@ private:
   /*! \brief the states of a view not folded into its peak yet (update's
    * peak_samples), if its peak is drawn */
   void FlexPeakSamples(FlexView& view, FlexUpdate& update);
-  /*! an SPH soil drawn as Scene::particles[particles] */
+  /*! an SPH soil, or an SPH liquid, drawn as Scene::particles[particles] */
   struct SphView {
     shift::core::terrain::Sph* sph = nullptr;
+    shift::core::force_module::SphFluid* fluid = nullptr; //!< or the liquid
     int particles = 0;
     /*! the particles' positions in their frame (Sph::get_particle_frame),
      * x, y, z each: at the start, and at each knot point (worker thread,
      * mutex_ held) */
     std::vector<qfloat16> initial;
     std::vector<std::vector<qfloat16>> knots;
+    /*! of a liquid: the positions of the markers on the bodies that bound
+     * it, x, y, z each, at the start and at each knot point, with which the
+     * ray tracer's field of the liquid reaches the walls (ParticleUpdate::
+     * boundary) */
+    std::vector<qfloat16> initial_boundary;
+    std::vector<std::vector<qfloat16>> knot_boundaries;
     long shown = -1;      /*!< the knot shown, -1 for initial (GUI thread) */
     bool changed = true;  /*!< since TakeParticleUpdates */
+    /*! of a liquid, from a log that has them: its fixed markers' x and y,
+     * the changes of their z (index, z) and the first change of each row
+     * of the log, and the row of each knot (set_liquid_leaks) */
+    std::vector<float> marker_xy;
+    std::vector<int32_t> marker_index;
+    std::vector<float> marker_z;
+    std::vector<int64_t> marker_row_start;
+    std::vector<size_t> knot_rows;
+    /*! the columns of the markers in the box: each marker's column (-1 out
+     * of the box), the column of each lattice cell by key */
+    std::vector<int32_t> marker_column;
+    std::map<int64_t, int32_t> column_of_cell;
+    size_t columns = 0;
+    float origin[2] = {0.f, 0.f}; //!< the centre of column (0, 0)
+    /*! the markers' z at scan_row, and the knots scanned for the particles
+     * that go under the deepest marker (escapes, by particle) */
+    std::vector<float> scan_z;
+    long scan_row = -1;
+    size_t scanned = 0;
+    std::vector<uint8_t> escapes;
+    std::vector<float> shown_z; //!< the markers' z at shown_row
+    long shown_row = -1;
   };
+  /*! \brief the z of the fixed markers of view at row of its log, from z at
+   * row at (-1: none applied) */
+  static void MarkersAtRow(const SphView& view, long row, std::vector<float>& z,
+                           long& at);
+  /*! \brief the top and the deepest marker of each column of view
+   * (set_liquid_leaks) for the markers' z */
+  static void ColumnBounds(const SphView& view, const std::vector<float>& z,
+                           std::vector<float>& top, std::vector<float>& deep);
+  /*! \brief the column of view under x, y, -1 for none */
+  static int32_t ColumnAt(const SphView& view, float spacing, float x,
+                          float y);
+  /*! \brief the instances that set_liquid_leaks draws of view at its knot
+   * shown, into centers (x, y, z, PackTint) */
+  void LeakInstances(SphView& view, std::vector<float>& centers);
+  static bool leaks_;
+  static std::array<float, 4> leak_box_;
+  static float leak_trail_;
   /*! \brief the particles' positions of an SPH soil now */
   static void Snapshot(const shift::core::terrain::Sph& sph,
                        std::vector<qfloat16>& positions);
+  /*! \brief the particles' positions of an SPH soil or liquid now, in
+   * the frame of the particles (the inertial frame for a liquid) */
+  static void Snapshot(SphView& view, std::vector<qfloat16>& positions);
+  /*! \brief and of a liquid, the positions of the markers on the bodies
+   * that bound it now, in the inertial frame (none for an SPH soil) */
+  static void Snapshot(SphView& view, std::vector<qfloat16>& positions,
+                       std::vector<qfloat16>& boundary);
   /*! \brief show knot (-1 for the start) of each SPH soil */
   void ShowParticles(long knot);
 
@@ -483,6 +589,28 @@ private:
      * x_min > x_max */
     long x_min = 0, x_max = -1, y_min = 0, y_max = -1;
   };
+  /*! the cells of a wetness sensor */
+  struct WetView {
+    shift::core::sensor::Wetness* sensor = nullptr;
+    int first = 0;      /*!< its first cell in the scene's */
+    int first_grid = 0; /*!< its first grid in Scene::wet_grids */
+    std::vector<float> worker; /*!< soak, wet time: recorded, worker */
+  };
+  /*! a cell's state recorded at a knot point */
+  struct WetDelta {
+    int32_t cell; /*!< in the scene's */
+    float before[2];
+    float after[2];
+  };
+  /*! \brief the grids of the wetness sensors in the scene */
+  void AddWetViews();
+  /*! \brief the cells as at the end of knot k's changes, the clocks
+   * between knots i0 and i1 at p (GUI thread, under the lock) */
+  void ShowWetness(size_t k, size_t i0, size_t i1, double p);
+  /*! \brief the changes and clocks of the wetness sensors at a knot point
+   * (worker thread, under the lock); knot: a new one */
+  void RecordWetness(bool knot);
+
   /*! a level recorded at a knot point */
   struct LevelDelta {
     int32_t view; /*!< in scm_views_ */
@@ -540,13 +668,27 @@ private:
     const shift::core::force_module::tire::Base* tire = nullptr;
     int load_index = -1; /*!< Context::GetBodyLoadIndex of its wheel */
     double load = 0.0;   /*!< N, its share of the weight of the model */
+    /*! the tire's outputs normal_force, longitudinal_force and lateral_force
+     * (the w frame), each null for a tire without them: those of the run */
+    const double* forces[3] = {nullptr, nullptr, nullptr};
+    /*! those outputs in the rows of a recording, empty if it has none */
+    std::vector<double> recorded[3];
+    /*! the water on its tread, the output \<wheel\>_tread_wetness of a
+     * wetness sensor of its wheel (DustWheel::tread_water): of the run,
+     * null without one, and its log path and rows in a recording */
+    const double* tread_water = nullptr;
+    std::string tread_water_path;
+    std::vector<double> recorded_tread_water;
   };
   /*! \brief the tires of the context, and no dust */
   void StartDust();
   /*! \brief the dust raised up to time \p t by the tires, in the state y (q
    * and dq), and by the levels changed, the deltas_ from \p first on, since
-   * the time \p t0; on the thread that records the knot point, mutex_ held */
-  void RaiseDust(double t0, double t, const double* y, size_t first);
+   * the time \p t0; on the thread that records the knot point, mutex_ held.
+   * The forces of the tires are those of the run, or with a \p row of a
+   * recording, those it recorded in the row */
+  void RaiseDust(double t0, double t, const double* y, size_t first,
+                 long row = -1);
   /*! \brief the closed bodies on wheels, as dust_shells_ */
   void FindDustShells();
 
@@ -560,11 +702,18 @@ private:
   void RecordLogSounds(H5::H5File& file, const std::vector<double>& times,
                        const std::vector<double>& states);
 
-  /*! \brief the ground of the active terrains at a point: of its surface
-   * material, soil or texture, the first with a name that tells */
+  /*! \brief the ground of the active terrains at a point: from the keys
+   * of its surface material (silt, clay, bulk_density, loose_depth,
+   * particle_diameter, moisture, color and texture); without a material, a
+   * ground that raises no dust */
   DustGround GroundAt(const ksl_vec3_t& point) const;
-  /*! \brief the ground's reflectance in place of its table's where it has
-   * a texture: the texture's mean (linear RGB) times color */
+  /*! \brief whether point is in a liquid: within two spacings of a
+   * particle of an SPH liquid now, or under the level of its still water
+   * (SphFluid's still_water), over the liquid's box too; the moisture of
+   * the ground by it is its surface material's */
+  bool InLiquid(const ksl_vec3_t& point) const;
+  /*! \brief the ground's reflectance: the texture's mean (linear RGB)
+   * times color, or color without a texture */
   void SetReflectance(const std::string& texture, const ksl_vec3_t& color,
                       DustGround& ground) const;
 
@@ -623,6 +772,8 @@ private:
   std::string log_directory_; /*!< files taken out of a log */
   /*! the log loaded, as an absolute path, empty for a model file */
   std::string log_path_;
+  /*! the model file the log was written from (get_log_model_file) */
+  std::string log_model_file_;
   /*! the entry of the log's model's loggers that wrote it, an hdf5 logger
    * with checkpoints, its logfile the log: the logger Resume starts; null
    * if the model has none */
@@ -707,6 +858,14 @@ private:
   size_t shown_i0_ = 1, shown_i1_ = 0;
   double shown_p_ = 0.0;
   std::vector<SphView> sph_views_;
+  std::vector<WetView> wet_views_;
+  std::vector<WetDelta> wet_deltas_;    /*!< cells changed, in order */
+  std::vector<size_t> knot_wet_deltas_; /*!< first of each knot's */
+  std::vector<float> wet_clocks_;       /*!< of each grid at each knot */
+  size_t wet_base_ = 0;                 /*!< wet_deltas_ applied to shown */
+  std::vector<float> wet_shown_;        /*!< soak, wet time (GUI thread) */
+  std::vector<float> wet_clocks_shown_; /*!< of each grid (GUI thread) */
+  bool wet_changed_ = true;
   Dust dust_; /*!< mutex_ */
   std::vector<DustTire> dust_tires_;
   /*! the bodies that press on deformable terrain, and their load indices */

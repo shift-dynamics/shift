@@ -4,7 +4,9 @@
 layout(local_size_x = 128) in;
 
 // SPH pass 6: the density and stress rates (continuity, Jaumann rate of
-// Hooke's law) and the return to the Drucker-Prager cone, into the A arrays
+// Hooke's law) and the return to the Drucker-Prager cone, into the A arrays;
+// for a liquid, the density with delta-SPH's diffusion, then Tait's pressure
+// and the viscous stress (sph.h, Material)
 
 #include "sph_common.glsl"
 
@@ -33,7 +35,9 @@ void main() {
   }
   const vec3 xi = position[i].xyz;
   const vec3 vi = velocity[i].xyz;
-  float drho = 0.0;
+  float drho = 0.0, diffusion = 0.0;
+  const vec4 m0 = materials[2 * kind[i]], m1 = materials[2 * kind[i] + 1];
+  const bool fluid = m1.w > 0.0;
   float l[3][3] = float[3][3](float[3](0.0, 0.0, 0.0), float[3](0.0, 0.0, 0.0),
                               float[3](0.0, 0.0, 0.0));
   uint hashes[27];
@@ -63,9 +67,39 @@ void main() {
           l[a][b] -= volume * dv[a] * grad[b];
         }
       }
+      // delta-SPH: psi_ij . grad_i W V_j, psi_ij = 2 (rho_j - rho_i)
+      // (x_j - x_i) / r^2, among the liquid's particles
+      if(fluid && kind[j] == kind[i]) {
+        // less the difference of the hydrostatic densities (Fourtakas et
+        // al. 2019): rho0 ((1 + rho0 g . (x_j - x_i) / B)^(1/7) - 1)
+        const float head = -(gravity.x * dx + gravity.y * dy + gravity.z * dz);
+        const float hydrostatic =
+          m0.x * (pow(1.0 + m0.x * head / m0.z, 1.0 / 7.0) - 1.0);
+        diffusion -= 2.0 * (density[j] - density[i] - hydrostatic) * f * volume;
+      }
     }
   }
-  const vec4 m0 = materials[2 * kind[i]], m1 = materials[2 * kind[i] + 1];
+  if(fluid) {
+    // Tait's pressure of the new density, and the viscous stress of the
+    // deviatoric strain rate
+    const float rho =
+      max(density[i] + dt * (drho + m1.y * h * m0.w * diffusion), m0.x);
+    const float ratio = rho / m0.x, r2 = ratio * ratio;
+    const float pressure = m0.z * (r2 * r2 * r2 * ratio - 1.0);
+    const float d[6] = float[6](l[0][0], l[1][1], l[2][2],
+                                0.5 * (l[0][1] + l[1][0]),
+                                0.5 * (l[1][2] + l[2][1]),
+                                0.5 * (l[2][0] + l[0][2]));
+    const float third = (d[0] + d[1] + d[2]) / 3.0;
+    const float mu = m1.z;
+    stress_out[2 * i] =
+      vec4(-pressure + 2.0 * mu * (d[0] - third),
+           -pressure + 2.0 * mu * (d[1] - third),
+           -pressure + 2.0 * mu * (d[2] - third), 2.0 * mu * d[3]);
+    stress_out[2 * i + 1] = vec4(2.0 * mu * d[4], 2.0 * mu * d[5], 0.0, 0.0);
+    density_out[i] = rho;
+    return;
+  }
   const float shear = m0.y, bulk = m0.z, alpha = m1.x, k_c = m1.y,
               beta = m1.z;
   float e[3][3], w[3][3];

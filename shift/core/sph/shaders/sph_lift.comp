@@ -1,0 +1,100 @@
+#version 450
+
+layout(local_size_x = 128) in;
+
+// The particles in the columns of a lattice whose surface rose
+// (sph::RaisedColumns, State::LiftParticles): a particle in such a column
+// deeper than half a spacing above the surface (z down) is lifted to half a
+// spacing above it, its speed into the surface stopped. The columns are in
+// increasing order, found by bisection. With dense (under the soil,
+// RaisedColumns::under_only) surfaces is the whole lattice, a surface and
+// the z of the deepest marker for each column, NaN where there is none, and
+// only a particle deeper than the deepest markers of its own column and the
+// eight around it is lifted
+
+layout(std430, binding = 0) buffer Position { vec4 position[]; };
+layout(std430, binding = 1) buffer Velocity { vec4 velocity[]; };
+layout(std430, binding = 2) readonly buffer Kind { uint kind[]; };
+layout(std430, binding = 3) readonly buffer Columns { int columns[]; };
+layout(std430, binding = 4) readonly buffer Surfaces { float surfaces[]; };
+// the number of particles lifted
+layout(std430, binding = 5) buffer Lifted { uint lifted; };
+
+layout(push_constant) uniform Constants {
+  uint count;   // particles and markers
+  uint raised;  // columns that rose
+  int nx;       // columns of the lattice along x
+  int ny;       // and along y
+  float x0;     // the lattice's first corner
+  float y0;
+  float spacing;
+  float half_spacing;
+  uint dense;   // 1: surfaces is the whole lattice, two for each column
+};
+
+const uint kMarker = 0x80000000u;
+
+// the index in surfaces of column, -1 if it has none
+int Find(int column) {
+  if(dense != 0u) {
+    return isnan(surfaces[2 * column]) ? -1 : column;
+  }
+  int lo = 0;
+  int hi = int(raised);
+  while(lo < hi) {
+    const int mid = (lo + hi) / 2;
+    if(columns[mid] < column) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo < int(raised) && columns[lo] == column ? lo : -1;
+}
+
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  if(i >= count || (kind[i] & kMarker) != 0u) {
+    return;
+  }
+  vec4 p = position[i];
+  const float u = floor((p.x - x0) / spacing);
+  const float v = floor((p.y - y0) / spacing);
+  if(!(u >= 0.0 && v >= 0.0 && u < float(nx) && v < float(ny))) {
+    return;
+  }
+  const int own = Find(int(v) * nx + int(u));
+  if(own < 0) {
+    return;
+  }
+  if(dense == 0u) {
+    const float top = surfaces[own] - half_spacing;
+    if(p.z > top) {
+      position[i].z = top;
+      velocity[i].z = min(velocity[i].z, 0.0);
+      atomicAdd(lifted, 1u);
+    }
+    return;
+  }
+  const float top = surfaces[2 * own] - half_spacing;
+  // through the deepest markers of its own column and the eight around it
+  // (State::LiftParticles)
+  float deepest = surfaces[2 * own + 1];
+  for(int dv = -1; dv <= 1; dv++) {
+    for(int du = -1; du <= 1; du++) {
+      const int cu = int(u) + du, cv = int(v) + dv;
+      if(cu < 0 || cv < 0 || cu >= nx || cv >= ny) {
+        continue;
+      }
+      const int k = Find(cv * nx + cu);
+      if(k >= 0) {
+        deepest = max(deepest, surfaces[2 * k + 1]);
+      }
+    }
+  }
+  if(p.z > deepest) {
+    position[i].z = top;
+    velocity[i].z = min(velocity[i].z, 0.0);
+    atomicAdd(lifted, 1u);
+  }
+}

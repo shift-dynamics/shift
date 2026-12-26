@@ -1,0 +1,299 @@
+#version 450
+
+layout(local_size_x = 128) in;
+
+// No particle crosses the height grids of the terrains under the liquid, as
+// shift::core::sph::Sweep: after the momentum pass, each particle is swept
+// from where it was at the substep's start (the sorted arrays, B) to where
+// the pass moved it (A); where the way first meets a grid's surface, it
+// stops there, its velocity into the surface relative to the surface's own
+// is removed, and it goes the rest of the substep with the rest, swept
+// again, up to four times; at the end it is on or above the surface. The
+// walls of the boxes of the liquid stop it below their tops (WallStop)
+
+layout(std430, binding = 0) readonly buffer Start { vec4 start[]; };
+layout(std430, binding = 1) buffer Position { vec4 position[]; };
+layout(std430, binding = 2) buffer Velocity { vec4 velocity[]; };
+layout(std430, binding = 3) readonly buffer Kind { uint kind[]; };
+// per grid: x0, y0, spacing, 1 / spacing; then nx, ny, offset, unused
+layout(std430, binding = 4) readonly buffer Grids { uvec4 grids[]; };
+// two per node: the level at the interval's start and end
+layout(std430, binding = 5) readonly buffer Levels { float levels[]; };
+// per box of walls: x0, x1, y0, y1; then top and unused
+layout(std430, binding = 6) readonly buffer Walls { vec4 walls[]; };
+
+layout(push_constant) uniform Constants {
+  uint count; // particles and markers
+  uint grid_count;
+  uint wall_count;
+  float dt;
+  float alpha0; // the blend at the substep's start
+  float alpha1; // and end
+};
+
+const uint kMarker = 0x80000000u;
+
+float x0, y0, spacing, inverse;
+uint nx, ny, offset;
+
+bool GridCell(float u, float v, out uint i, out uint j) {
+  i = 0u;
+  j = 0u;
+  if(nx < 2u || ny < 2u ||
+     !(u >= 0.0 && v >= 0.0 && u <= float(nx - 1u) && v <= float(ny - 1u))) {
+    return false;
+  }
+  i = min(uint(u), nx - 2u);
+  j = min(uint(v), ny - 2u);
+  return true;
+}
+
+// precise: rounded as the host rounds it (sph.cc), with no contraction
+float CellLevel(uint i, uint j, float u, float v, float alpha) {
+  precise float s = u - float(i), t = v - float(j);
+  const uint n00 = offset + 2u * (j * nx + i);
+  const uint n10 = n00 + 2u, n01 = n00 + 2u * nx, n11 = n01 + 2u;
+  precise float z[2];
+  for(uint e = 0u; e < 2u; e++) {
+    z[e] = (levels[n00 + e] * (1.0 - s) + levels[n10 + e] * s) * (1.0 - t) +
+           (levels[n01 + e] * (1.0 - s) + levels[n11 + e] * s) * t;
+  }
+  precise float level = z[0] + alpha * (z[1] - z[0]);
+  return level;
+}
+
+bool HeightAt(float x, float y, float alpha, out float z, out float z_x,
+              out float z_y, out float z_a) {
+  z = 0.0;
+  z_x = 0.0;
+  z_y = 0.0;
+  z_a = 0.0;
+  precise float u = (x - x0) * inverse, v = (y - y0) * inverse;
+  uint i, j;
+  if(!GridCell(u, v, i, j)) {
+    return false;
+  }
+  precise float s = u - float(i), t = v - float(j);
+  const uint n00 = offset + 2u * (j * nx + i);
+  const uint n10 = n00 + 2u, n01 = n00 + 2u * nx, n11 = n01 + 2u;
+  precise float l[2], lx[2], ly[2];
+  for(uint e = 0u; e < 2u; e++) {
+    const float a = levels[n00 + e], b = levels[n10 + e];
+    const float c = levels[n01 + e], d = levels[n11 + e];
+    l[e] = (a * (1.0 - s) + b * s) * (1.0 - t) + (c * (1.0 - s) + d * s) * t;
+    lx[e] = ((b - a) * (1.0 - t) + (d - c) * t) * inverse;
+    ly[e] = ((c - a) * (1.0 - s) + (d - b) * s) * inverse;
+  }
+  precise float level = l[0] + alpha * (l[1] - l[0]);
+  z = level;
+  z_x = lx[0] + alpha * (lx[1] - lx[0]);
+  z_y = ly[0] + alpha * (ly[1] - ly[0]);
+  z_a = l[1] - l[0];
+  return true;
+}
+
+float Cubic(vec4 c, float s) {
+  return c.x + s * (c.y + s * (c.z + s * c.w));
+}
+
+// as SurfaceTolerance in sph.cc: 8 float epsilons (1.1920929e-7) of the
+// larger |z|, at least 1 m
+float SurfaceTolerance(float z_a, float z_b) {
+  return 8.0 * 1.1920929e-7 * max(1.0, max(abs(z_a), abs(z_b)));
+}
+
+// as FirstCrossing in sph.cc
+float FirstCrossing(vec3 p0, vec3 p1, float a0, float a1) {
+  precise float u0 = (p0.x - x0) * inverse, v0 = (p0.y - y0) * inverse;
+  precise float du = (p1.x - p0.x) * inverse, dv = (p1.y - p0.y) * inverse;
+  float cuts[20];
+  int n = 0;
+  cuts[n++] = 0.0;
+  const float d[2] = float[2](du, dv), o[2] = float[2](u0, v0);
+  for(int a = 0; a < 2; a++) {
+    if(d[a] == 0.0) {
+      continue;
+    }
+    const float lo = min(o[a], o[a] + d[a]), hi = max(o[a], o[a] + d[a]);
+    for(float k = floor(lo) + 1.0; k < hi && n < 18; k += 1.0) {
+      cuts[n++] = (k - o[a]) / d[a];
+    }
+  }
+  cuts[n++] = 1.0;
+  // insertion sort, as std::sort orders them
+  for(int a = 1; a < n; a++) {
+    const float key = cuts[a];
+    int b = a - 1;
+    while(b >= 0 && cuts[b] > key) {
+      cuts[b + 1] = cuts[b];
+      b--;
+    }
+    cuts[b + 1] = key;
+  }
+  const float tolerance = SurfaceTolerance(p0.z, p1.z);
+  for(int piece = 0; piece + 1 < n; piece++) {
+    const float ta = cuts[piece], tb = cuts[piece + 1];
+    if(!(tb > ta)) {
+      continue;
+    }
+    const float tm = 0.5 * (ta + tb);
+    uint i, j;
+    if(!GridCell(u0 + tm * du, v0 + tm * dv, i, j)) {
+      continue;
+    }
+    float g[4];
+    for(int k = 0; k < 4; k++) {
+      const float tau = k == 3 ? tb : ta + (tb - ta) * float(k) / 3.0;
+      const float alpha = a0 + tau * (a1 - a0);
+      const float z = p0.z + tau * (p1.z - p0.z);
+      g[k] = CellLevel(i, j, u0 + tau * du, v0 + tau * dv, alpha) - z +
+             tolerance;
+    }
+    const float d1 = g[1] - g[0];
+    const float d2 = g[2] - 2.0 * g[1] + g[0];
+    const float d3 = g[3] - 3.0 * g[2] + 3.0 * g[1] - g[0];
+    const vec4 c = vec4(g[0], 3.0 * d1 - 1.5 * d2 + d3, 4.5 * d2 - 4.5 * d3,
+                        4.5 * d3);
+    float split[4];
+    int m = 0;
+    split[m++] = 0.0;
+    const float qa = 3.0 * c.w, qb = 2.0 * c.z, qc = c.y;
+    if(abs(qa) > 1e-12) {
+      const float disc = qb * qb - 4.0 * qa * qc;
+      if(disc >= 0.0) {
+        const float r = sqrt(disc);
+        float s1 = (-qb - r) / (2.0 * qa), s2 = (-qb + r) / (2.0 * qa);
+        if(s1 > s2) {
+          const float w = s1;
+          s1 = s2;
+          s2 = w;
+        }
+        if(s1 > 0.0 && s1 < 1.0) {
+          split[m++] = s1;
+        }
+        if(s2 > 0.0 && s2 < 1.0) {
+          split[m++] = s2;
+        }
+      }
+    } else if(abs(qb) > 1e-12) {
+      const float s1 = -qc / qb;
+      if(s1 > 0.0 && s1 < 1.0) {
+        split[m++] = s1;
+      }
+    }
+    split[m++] = 1.0;
+    for(int k = 0; k + 1 < m; k++) {
+      float lo = split[k], hi = split[k + 1];
+      if(!(Cubic(c, lo) >= 0.0 && Cubic(c, hi) < 0.0)) {
+        continue;
+      }
+      for(int it = 0; it < 32; it++) {
+        const float mid = 0.5 * (lo + hi);
+        if(Cubic(c, mid) >= 0.0) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      return ta + lo * (tb - ta);
+    }
+  }
+  return -1.0;
+}
+
+vec3 StopIntoSurface(float z_x, float z_y, float z_t, vec3 v) {
+  const float norm = sqrt(z_x * z_x + z_y * z_y + 1.0);
+  const vec3 n = vec3(z_x / norm, z_y / norm, -1.0 / norm);
+  const float into = v.x * n.x + v.y * n.y + (v.z - z_t) * n.z;
+  return into < 0.0 ? v - into * n : v;
+}
+
+// as shift::core::sph::WallStop
+bool WallStop(uint b, vec3 start_i, inout vec3 end_i, inout vec3 v) {
+  const vec4 box = walls[2u * b];
+  if(!(end_i.z > walls[2u * b + 1u].x)) {
+    return false;
+  }
+  bool met = false;
+  const vec2 lo = box.xz, hi = box.yw;
+  for(int a = 0; a < 2; a++) {
+    if(start_i[a] >= lo[a] && end_i[a] < lo[a]) {
+      end_i[a] = lo[a];
+      v[a] = max(v[a], 0.0);
+      met = true;
+    } else if(start_i[a] <= hi[a] && end_i[a] > hi[a]) {
+      end_i[a] = hi[a];
+      v[a] = min(v[a], 0.0);
+      met = true;
+    }
+  }
+  return met;
+}
+
+// as shift::core::sph::Sweep, on grid g
+void SweepGrid(uint g, vec3 start_i, inout vec3 end_i, inout vec3 v,
+               float b0, float b1) {
+  x0 = uintBitsToFloat(grids[2u * g].x);
+  y0 = uintBitsToFloat(grids[2u * g].y);
+  spacing = uintBitsToFloat(grids[2u * g].z);
+  inverse = uintBitsToFloat(grids[2u * g].w);
+  nx = grids[2u * g + 1u].x;
+  ny = grids[2u * g + 1u].y;
+  offset = grids[2u * g + 1u].z;
+  const float rate = dt > 0.0 ? (b1 - b0) / dt : 0.0;
+  vec3 p0 = start_i, p1 = end_i;
+  float a0 = b0, left = 1.0;
+  float z, z_x, z_y, z_a;
+  for(int leg = 0; leg < 4; leg++) {
+    const float tau = FirstCrossing(p0, p1, a0, b1);
+    if(tau < 0.0) {
+      break;
+    }
+    vec3 x = p0 + tau * (p1 - p0);
+    const float alpha = a0 + tau * (b1 - a0);
+    if(!HeightAt(x.x, x.y, alpha, z, z_x, z_y, z_a)) {
+      break;
+    }
+    x.z = min(x.z, z);
+    v = StopIntoSurface(z_x, z_y, z_a * rate, v);
+    left *= 1.0 - tau;
+    p0 = x;
+    p1 = leg < 3 ? x + left * dt * v : x;
+    a0 = alpha;
+  }
+  if(HeightAt(p1.x, p1.y, b1, z, z_x, z_y, z_a) &&
+     p1.z > z - SurfaceTolerance(p1.z, z)) {
+    p1.z = min(p1.z, z);
+    v = StopIntoSurface(z_x, z_y, z_a * rate, v);
+  }
+  end_i = p1;
+}
+
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  if(i >= count || (kind[i] & kMarker) != 0u) {
+    return;
+  }
+  const vec3 start_i = start[i].xyz;
+  vec3 end_i = position[i].xyz;
+  vec3 v = velocity[i].xyz;
+  // as Solver::SweepAll
+  for(uint b = 0u; b < wall_count; b++) {
+    WallStop(b, start_i, end_i, v);
+  }
+  for(uint g = 0u; g < grid_count; g++) {
+    SweepGrid(g, start_i, end_i, v, alpha0, alpha1);
+  }
+  bool met = false;
+  for(uint b = 0u; b < wall_count; b++) {
+    met = WallStop(b, start_i, end_i, v) || met;
+  }
+  if(met) {
+    const vec3 at = end_i;
+    for(uint g = 0u; g < grid_count; g++) {
+      SweepGrid(g, at, end_i, v, alpha1, alpha1);
+    }
+  }
+  position[i].xyz = end_i;
+  velocity[i].xyz = v;
+}

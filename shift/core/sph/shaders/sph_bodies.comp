@@ -13,7 +13,7 @@ layout(std430, binding = 1) buffer Velocity { vec4 velocity[]; };
 layout(std430, binding = 2) readonly buffer Kind { uint kind[]; };
 layout(std430, binding = 3) readonly buffer Id { uint id[]; };
 layout(std430, binding = 4) readonly buffer Local { vec4 local[]; };
-// per substep and body: the columns of R, t, v and w
+// per substep and body: the columns of R, t, v, w, a and alpha
 layout(std430, binding = 5) readonly buffer Poses { vec4 poses[]; };
 
 void main() {
@@ -22,7 +22,7 @@ void main() {
     return;
   }
   const uint b = MarkerBody(kind[i]) - 1;
-  const uint p = (bodies.w * bodies.z + b) * 6;
+  const uint p = (bodies.w * bodies.z + b) * 8;
   const vec4 l = local[id[i] - bodies.x];
   const vec4 c0 = poses[p], c1 = poses[p + 1], c2 = poses[p + 2];
   const vec4 t = poses[p + 3], v = poses[p + 4], w = poses[p + 5];

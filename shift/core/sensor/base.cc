@@ -7,6 +7,7 @@
 #include "shift/core/sensor/marker.h"
 #include "shift/core/sensor/sound.h"
 #include "shift/core/sensor/tire_sound.h"
+#include "shift/core/sensor/wetness.h"
 
 /* referencing each module's registration keeps its object file, and so its
 registration, in the static library */
@@ -16,7 +17,8 @@ bool shift::core::sensor::Modules::is_initialized() {
          shift::core::sensor::Joint::is_registered() &&
          shift::core::sensor::Marker::is_registered() &&
          shift::core::sensor::EngineSound::is_registered() &&
-         shift::core::sensor::TireSound::is_registered();
+         shift::core::sensor::TireSound::is_registered() &&
+         shift::core::sensor::Wetness::is_registered();
 }
 
 void shift::core::sensor::Base::Load() {}

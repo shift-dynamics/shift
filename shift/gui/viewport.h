@@ -11,10 +11,12 @@
 #include "shift/gui/ocean_waves.h"
 #include "shift/gui/scene.h"
 #include "shift/gui/terrain_tree.h"
+#include "shift/gui/wet_surfaces.h"
 
 #include <QPoint>
 #include <QWindow>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -227,6 +229,15 @@ public:
    * untextured, by both the rasterizer and the ray tracer. */
   void set_particle_speed_colors(bool enabled, float full_speed,
                                  float least_opacity, float rest_speed = 0.f);
+  /*! \brief the factor by which the ray tracer widens the kernel of the
+   * simulation for the field of a liquid, whose level 1/2 it draws as the
+   * liquid's surface (liquid_field.glsl): wider smooths out the jitter of
+   * the particles at the surface and rounds its smallest features */
+  void set_liquid_smoothing(float factor);
+  float get_liquid_smoothing() const {
+    return liquid_smoothing_;
+  }
+
   bool get_particle_speed_colors() const {
     return particle_speed_colors_;
   }
@@ -256,6 +267,14 @@ public:
   /*! \brief hold the drone where it is (true) while other times are drawn
    * that are not the playback's, as the video panel's previews are, so that
    * it does not take them for a jump of the playback; false lets it fly on */
+  /*! \brief how the camera drone keeps its distance from the body: the
+   * model's follow_camera drone, or the camera panel's */
+  const Drone::Distances& get_drone_distances() const {
+    return drone_distances_;
+  }
+  void set_drone_distances(const Drone::Distances& distances) {
+    drone_distances_ = distances;
+  }
   void set_drone_held(bool held) {
     drone_held_ = held;
   }
@@ -264,8 +283,20 @@ public:
    * panning and zooming change it. -1 stops following and leaves the camera
    * where it is. */
   void set_follow_body(int body, FollowMode mode = FollowMode::kBody);
+  /*! \brief put the camera at start, its pose in the frame of the body
+   * (index into the poses; z down, its x the direction it looks), looking
+   * along its x, or at the body's origin with look_at_body; the camera has
+   * no roll. Following stops; set_follow_body follows from there. */
+  void PlaceCamera(int body, const ksl_SE3f_t& start, bool look_at_body);
   int get_follow_body() const {
     return follow_body_;
+  }
+  FollowMode get_follow_mode() const {
+    return follow_mode_;
+  }
+  /*! \brief the pose of a body shown, index into the poses */
+  const ksl_SE3f_t& get_body_pose(int body) const {
+    return poses_.bodies[body];
   }
 
   /*! \brief take the shown poses of the simulation, if they changed;
@@ -401,6 +432,15 @@ public:
    * drawn only where the device deforms it on the GPU (tessellation and
    * compute shaders), and its mesh's surface otherwise. */
   void set_flex_mesh_surfaces(std::vector<bool> mesh_surface);
+  /*! \brief whether each flexible body, by index into the poses, shows its
+   * stresses: its other meshes (SceneMesh::flex_visual_body) are not drawn
+   * then, the stresses on its surface or CAD in their place */
+  void set_flex_stress_bodies(std::vector<bool> stresses);
+  /*! \brief whether a flexible body's CAD (cad: in Scene::cads, deformed
+   * with its mesh) gives way to the meshes drawn on the body
+   * (SceneMesh::flex_visual_body): while the body does not show its
+   * stresses, those are drawn in its place */
+  bool is_flex_cad_covered(int cad, int body) const;
   const std::vector<bool>& get_flex_mesh_surfaces() const {
     return flex_mesh_surfaces_;
   }
@@ -730,6 +770,26 @@ private:
     std::unique_ptr<QRhiBuffer> centers;
     uint32_t count = 0;
     int particles_index = 0; /*!< in Scene::particles */
+    /*! a liquid's (SceneParticles::liquid), which
+     * the ray tracer draws from its field (UpdateLiquid) */
+    bool liquid = false;
+    ksl_vec3f_t box_min = {}; /*!< of the centres, in the world */
+    ksl_vec3f_t box_max = {};
+    /*! the pass that adds the particles to the liquid's field, its
+     * uniforms (LiquidUniforms) and the centres it was bound to */
+    std::unique_ptr<QRhiBuffer> liquid_ubo;
+    std::unique_ptr<QRhiShaderResourceBindings> liquid_bindings;
+    QRhiBuffer* bound_centers = nullptr;
+    /*! of a liquid: the markers on its walls (ParticleUpdate::boundary),
+     * their wetness in w; the passes that weigh them (liquid_wet.comp) and
+     * add them to the field, their uniforms and the buffer they were bound
+     * to */
+    std::unique_ptr<QRhiBuffer> boundary;
+    uint32_t boundary_count = 0;
+    std::unique_ptr<QRhiBuffer> boundary_ubo;
+    std::unique_ptr<QRhiShaderResourceBindings> boundary_wet_bindings;
+    std::unique_ptr<QRhiShaderResourceBindings> boundary_bindings;
+    QRhiBuffer* bound_boundary = nullptr;
   };
   /*! \brief upload the particles that changed (Simulation::
    * TakeParticleUpdates), or all of them; the buffers grow as needed */
@@ -783,6 +843,18 @@ private:
   /*! \brief uploads the lights of the model in the current poses; false
    * if it has none, and the sun lights the scene */
   bool UpdateLights(QRhiResourceUpdateBatch* batch);
+  /*! \brief the atlas of the shadows of the lamps (LampShadow), its target
+   * and the pipeline drawing it, for the scene's lamps; a placeholder
+   * without any */
+  void CreateLampShadows();
+  /*! \brief the bindings 40 and 41 of the shaders that shade with the
+   * lights (lights.glsl LampShadows) */
+  std::array<QRhiShaderResourceBinding, 2> LampShadowBindings() const;
+  /*! \brief draws the depth about each lamp given a shadow by
+   * UpdateLights, in a pass before the scene's that takes batch; returns
+   * the batch for the uploads after it (batch, without lamps) */
+  QRhiResourceUpdateBatch* RenderLampShadows(QRhiCommandBuffer* cb,
+                                             QRhiResourceUpdateBatch* batch);
   void RenderRaster(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* batch);
   void RenderRayTraced(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* batch);
   /*! \brief the frame the camera holds its transform to */
@@ -797,9 +869,13 @@ private:
   bool BlurCameraViews(const QMatrix4x4& projection, QMatrix4x4& open,
                        QMatrix4x4& close) const;
   /*! \brief the height z (down) of the highest of the terrains at x, y,
-   * and of what is built there (drone_structures_); false where there is
-   * neither */
+   * of what is built there (drone_structures_) and of the water of a
+   * liquid (WaterZ); false where there is none */
   bool GroundZ(float x, float y, float& z) const;
+  /*! \brief the level z (down) of the water of a liquid at x, y: its free
+   * surface where its particles are (LiquidSurface), else the level of its
+   * still water (SceneParticles::still_level); false where there is none */
+  bool WaterZ(float x, float y, float& z) const;
   /*! \brief fly the drone for the time the poses moved on, or put it where
    * the camera is asked to be if they did not (the view changed) or jumped
    * (playback sought), and look from it. Where the camera is asked to be is
@@ -921,6 +997,10 @@ private:
   Drone::Obstacles drone_obstacles_;
   Drone::Structures drone_structures_;
   bool drone_obstacles_built_ = false;
+  float drone_obstacle_height_ = 0.f; //!< drone_obstacles_ built for it
+  /*! the box of each moving body's meshes in its coordinates, with its
+   * index, that the drone's camera keeps out of (Drone::BodyBox) */
+  std::vector<std::pair<int, Drone::BodyBox>> drone_body_boxes_;
   double drone_time_ = 0.0;  /*!< of the poses it last flew to */
   ksl_vec3f_t drone_goal_ = ksl_vec3f(0.f, 0.f, 0.f);
   ksl_vec3f_t drone_goal_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
@@ -937,8 +1017,15 @@ private:
   bool drone_track_set_ = false;
   bool drone_moving_ = false;
   bool drone_held_ = false; //!< set_drone_held
+  Drone::Distances drone_distances_; //!< set_drone_distances
   /*! where the drone's camera looks (UpdateDrone) */
   ksl_vec3f_t drone_view_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! where the body the drone follows was when the drone last flew
+   * (UpdateDrone) */
+  ksl_vec3f_t drone_body_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! the sub-frames of a shutter are being rendered (RenderOffscreen): the
+   * drone, held, has its camera carried along with the body it follows */
+  bool drone_shutter_ = false;
   /*! the ray traced frame being rendered is another sample of the frame
    * before, nothing changed between them (RenderOffscreen) */
   bool rt_still_ = false;
@@ -982,9 +1069,18 @@ private:
   bool smooth_terrain_ = true;
   /*! \brief the dust at the time shown, for the frame */
   void UpdateDust(QRhiResourceUpdateBatch* batch);
+  /*! \brief the wetness of the bodies at the time shown (WetSurfaces), as
+   * the wetness sensors track it (Simulation::TakeWetnessUpdate) */
+  void UpdateWetness(QRhiResourceUpdateBatch* batch);
   bool dust_enabled_ = true;
   bool flames_enabled_ = true;
   DustVolume dust_volume_;
+  /*! the wetness of the bodies, as the wetness sensors track it */
+  std::unique_ptr<WetSurfaces> wet_;
+  /*! bound in place of its buffers without it */
+  std::unique_ptr<QRhiBuffer> wet_placeholder_;
+  std::vector<float> wet_cells_; /*!< the cells' states last uploaded */
+  bool wet_cells_all_ = true;    /*!< upload them all at the next frame */
   std::vector<DustParcel> dust_parcels_;
   double dust_time_ = 0.0;
   bool particle_surface_ = true;
@@ -1063,6 +1159,34 @@ private:
   std::unique_ptr<QRhiBuffer> lights_ubo_; /*!< LightUniforms */
   /*! IES distributions of the lights, R16F: see Scene::ies_profiles */
   std::unique_ptr<QRhiTexture> ies_texture_;
+  /*! the shadows of the lamps (LampShadow): the atlas of their depth (D32F,
+   * a row of six faces for each lamp), its target, the pipeline that draws
+   * it, the clip matrix of each face (at a dynamic offset of
+   * lamp_shadow_face_stride_), LampShadowUniforms, and the instances drawn
+   * into it */
+  std::unique_ptr<QRhiTexture> lamp_shadow_atlas_;
+  std::unique_ptr<QRhiTextureRenderTarget> lamp_shadow_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> lamp_shadow_pass_;
+  std::unique_ptr<QRhiShaderResourceBindings> lamp_shadow_bindings_;
+  std::unique_ptr<QRhiGraphicsPipeline> lamp_shadow_pipeline_;
+  std::unique_ptr<QRhiBuffer> lamp_shadow_faces_;
+  std::unique_ptr<QRhiBuffer> lamp_shadow_ubo_;
+  std::unique_ptr<QRhiSampler> lamp_shadow_sampler_;
+  std::unique_ptr<QRhiBuffer> lamp_shadow_instances_;
+  quint32 lamp_shadow_face_stride_ = 0;
+  /*! rows of the atlas: lamps it can hold, at most LampShadow::kSlots; 0
+   * for none (a placeholder of one texel) */
+  int lamp_shadow_rows_ = 0;
+  /*! the lamps given a shadow in this frame, by row: where, and how far
+   * their depth is drawn */
+  struct ShadowedLamp {
+    ksl_vec3f_t position;
+    float far;
+    /*! of each face of the cube: how far the lamp lights more than
+     * LampShadow::kLevel in it (0: not at all, the face is not drawn) */
+    float face_far[6];
+  };
+  std::vector<ShadowedLamp> shadowed_lamps_;
   quint32 material_stride_ = 0;
   /*! per instance vertex attributes (poses), in Scene::instances order */
   std::unique_ptr<QRhiBuffer> instance_buffer_;
@@ -1131,6 +1255,7 @@ private:
            !hidden_particles_[size_t(index)];
   }
   std::vector<bool> flex_mesh_surfaces_; /*!< see set_flex_mesh_surfaces */
+  std::vector<bool> flex_stress_bodies_; /*!< see set_flex_stress_bodies */
   std::vector<bool> flex_mesh_edges_; /*!< see set_flex_mesh_edges */
   /*! see set_flex_constrained_nodes */
   std::vector<bool> flex_constrained_nodes_;
@@ -1167,7 +1292,57 @@ private:
   std::unique_ptr<QRhiGraphicsPipeline> terrain_pipeline_;
   // the particles of SPH soils, instances of a sphere
   std::vector<GpuParticles> gpu_particles_;
+  /*! the ray traced liquid (liquid.glsl): the grid of its field over the
+   * particles of the liquids (liquid_field.glsl), placed by UpdateLiquid */
+  struct LiquidGrid {
+    bool active = false;    /*!< any liquid particles shown */
+    float origin[3] = {};   /*!< the grid's corner (m, world) */
+    float voxel = 0.f;      /*!< edge of a voxel (m) */
+    int dims[3] = {};       /*!< voxels along x, y, z */
+    int bricks[3] = {};     /*!< bricks along x, y, z */
+    float spacing = 0.f;    /*!< of the particles (m) */
+    int first = -1;         /*!< the first liquid, in Scene::particles,
+                                 whose optics the ray tracer takes */
+  };
+  /*! \brief place the liquid's grid over its particles; false if there
+   * are none */
+  bool UpdateLiquid();
+  /*! \brief record the passes that build the liquid's field and trace
+   * the photons of its caustics, ahead of the ray tracing pass */
+  void DispatchLiquid(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch*& batch,
+                      int parity);
+  LiquidGrid liquid_grid_;
+  /*! \brief the buffers of the liquid's field and caustics, of full size
+   * if any particles are a liquid's, else placeholders */
+  void CreateLiquidBuffers(bool any_liquid);
+  bool liquid_profiled_ = false; /*!< its passes stamped (PrintGpuProfile) */
+  bool liquid_dirty_ = false; /*!< the particles of a liquid moved */
+  std::unique_ptr<QRhiBuffer> liquid_field_buffer_;
+  std::unique_ptr<QRhiBuffer> liquid_brick_buffer_;
+  std::unique_ptr<QRhiBuffer> caustic_buffer_;
+  std::unique_ptr<QRhiBuffer> liquid_ubo_; /*!< clear, finalize, bricks */
+  std::unique_ptr<QRhiBuffer> liquid_no_centers_; /*!< their binding 3 */
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_field_bindings_;
+  std::unique_ptr<QRhiComputePipeline> liquid_clear_pipeline_;
+  std::unique_ptr<QRhiComputePipeline> liquid_scatter_pipeline_;
+  /*! the wetness of the markers (liquid_wet.comp), whose binding 3 they
+   * write */
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_wet_layout_;
+  std::unique_ptr<QRhiComputePipeline> liquid_wet_pipeline_;
+  float liquid_smoothing_ = 1.5f; /*!< see set_liquid_smoothing */
+  std::unique_ptr<QRhiComputePipeline> liquid_finalize_pipeline_;
+  std::unique_ptr<QRhiComputePipeline> liquid_bricks_pipeline_;
+  /*! the voxels and bricks the buffers hold, the entries of the caustics'
+   * table */
+  int liquid_voxel_capacity_ = 0;
+  int liquid_brick_capacity_ = 0;
+  int caustic_entries_ = 0;
+  /*! the ray tracer's uniforms in its photon pass, and its bindings */
+  std::unique_ptr<QRhiBuffer> rt_photon_ubo_;
+  std::unique_ptr<QRhiShaderResourceBindings> rt_photon_bindings_[2];
   std::vector<ParticleUpdate> particle_updates_; /*!< reused each frame */
+  /*! the free surface of each liquid (BuildLiquidSurface), for WaterZ */
+  std::vector<LiquidSurface> liquid_surfaces_;
   bool gpu_particles_reset_ = false; /*!< all to upload, see UploadScene */
   std::vector<FlexUpdate> flex_updates_; /*!< reused each frame */
   std::vector<Vertex> flex_vertices_; /*!< deformed on the CPU, reused */
@@ -1192,6 +1367,47 @@ private:
   /*! the blur from fluid_depth_[k] */
   std::unique_ptr<QRhiGraphicsPipeline> fluid_blur_pipeline_[2];
   std::unique_ptr<QRhiGraphicsPipeline> fluid_pipeline_;
+  /* the surface of a liquid (SceneParticles::liquid): after the opaque
+   * scene the render pass ends; liquid_copy_target_ takes the scene's
+   * color and the distance to it (liquid_copy.frag), liquid_thickness_
+   * the length of each line of sight in the liquid (liquid_thickness.frag),
+   * and the pass goes on in liquid_resume_target_, the render target's own
+   * textures kept, where liquid_pipeline_ draws the liquid over them
+   * (mesh.frag compiled with LIQUID) */
+  std::unique_ptr<QRhiTexture> liquid_color_;     /*!< RGBA8, as drawn */
+  std::unique_ptr<QRhiTexture> liquid_distance_;  /*!< R32F, 1e30: none */
+  std::unique_ptr<QRhiTexture> liquid_thickness_; /*!< R16F, half size */
+  std::unique_ptr<QRhiTextureRenderTarget> liquid_copy_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> liquid_copy_render_pass_;
+  std::unique_ptr<QRhiTextureRenderTarget> liquid_thickness_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> liquid_thickness_render_pass_;
+  /*! the render target's textures, kept at the start of the pass; made for
+   * the target (liquid_resume_color_) when it is first needed, and released
+   * with the target */
+  std::unique_ptr<QRhiTextureRenderTarget> liquid_resume_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> liquid_resume_render_pass_;
+  QRhiTexture* liquid_resume_color_ = nullptr;
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_copy_bindings_;
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_thickness_bindings_;
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_bindings_;
+  std::unique_ptr<QRhiGraphicsPipeline> liquid_copy_pipeline_;
+  std::unique_ptr<QRhiGraphicsPipeline> liquid_thickness_pipeline_;
+  std::unique_ptr<QRhiGraphicsPipeline> liquid_pipeline_;
+  /*! \brief whether the particles are drawn as a liquid: those of the
+   * first SPH soil or liquid (SceneParticles::liquid) */
+  bool is_liquid() const;
+  /*! \brief the render target's color and depth textures, null if it has
+   * none (the swap chain) */
+  void get_target_textures(QRhiTexture*& color, QRhiTexture*& depth) const;
+  /*! \brief liquid_resume_target_ and liquid_copy_bindings_ for the render
+   * target; false if it has no textures to read */
+  bool UpdateLiquidResume();
+  /*! \brief releases liquid_resume_target_, before the textures it holds */
+  void ReleaseLiquidResume();
+  /*! \brief the liquid, drawn over the opaque scene: ends the render pass,
+   * copies the scene, sums the thickness, and draws the surface in the
+   * resumed pass, which stays open */
+  void RenderLiquid(QRhiCommandBuffer* cb, const QRhiViewport& viewport);
   /*! \brief the textures and targets of the surface, at output_size_ */
   void CreateFluidTargets();
   /*! \brief the passes of the surface before the render pass: the spheres'
@@ -1470,6 +1686,13 @@ private:
   /*! this sub-frame and how many are averaged (0: none) */
   int film_sample_ = 0;
   int film_samples_ = 0;
+  /*! the samples of the image RenderOffscreen is making, 0 otherwise */
+  int offscreen_samples_ = 0;
+  /*! the fewest samples a pixel averages for the liquid's dispersion,
+   * which follows one wavelength per sample: fewer show it as speckles of
+   * the three colours, as in the window, which draws one sample a frame
+   * while anything moves */
+  static constexpr int kDispersionSamples = 16;
   /*! the bodies' poses at the opening and closing of the shutter, about
    * the time of poses_, again when the poses or the exposure change */
   std::vector<ksl_SE3f_t> blur_open_bodies_;

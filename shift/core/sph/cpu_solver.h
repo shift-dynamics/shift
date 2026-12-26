@@ -25,11 +25,18 @@ public:
   void Step(float dt) override;
   void GetState(State& state) override;
   void RemoveParticles(const std::vector<uint32_t>& ids) override;
+  void MoveMarkers(const std::vector<uint32_t>& ids,
+                   const std::vector<std::array<float, 3>>& positions,
+                   const std::vector<RaisedColumns>& raised,
+                   double duration) override;
+  size_t LiftParticles(const std::vector<RaisedColumns>& raised) override;
   size_t size() const override {
     return state_.size();
   }
   void ClearImpulses() override;
   void GetImpulses(std::vector<std::array<double, 6>>& impulses) override;
+  /*! \brief Solver's, and the fixed markers on their way (MarkerWay) */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 private:
   /* the neighbors' cells of a point: their hashes, each once, in the order
@@ -37,6 +44,8 @@ private:
   int NeighborCells(const std::array<float, 4>& x, uint32_t hashes[27]) const;
   /* the passes of a substep, on sorted_ */
   void PlaceBodies();
+  /* the travelling fixed markers on their way (Travel) over the substep */
+  void TravelMarkers(float dt);
   void Sort();
   void Markers();
   void Rates(float dt);
@@ -55,6 +64,14 @@ private:
   their markers, six floats each by id, component by component */
   std::vector<BodyPose> poses_;
   std::vector<float> impulse_;
+  /* the fixed markers travelling (MoveMarkers with a duration), by id from
+  first_fixed_: start, then target, then t0 and duration, as the GPU's
+  table; travel_slot_ is the index in travel_ of each id from first_fixed_,
+  or -1 */
+  uint32_t first_fixed_ = 0;
+  std::vector<int32_t> travel_slot_;
+  std::vector<std::array<float, 8>> travel_;
+  std::vector<uint32_t> travel_ids_;
 };
 
 } // namespace sph

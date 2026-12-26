@@ -115,6 +115,23 @@ layout(std140, binding = 1) uniform Uniforms {
                   // structure (low, high bits), z = 1 if there is one
   vec4 color_map[16]; // the stress's colors (sRGB), as in mesh.frag
   vec4 section; // as in mesh.frag
+  // the liquid (liquid.glsl): its field's grid (liquid_field.glsl)
+  vec4 liquid_box;    // xyz: the grid's corner, w: voxel size (0: none)
+  ivec4 liquid_dims;  // voxels along x, y, z
+  ivec4 liquid_bricks; // bricks along x, y, z; w: voxels along an edge
+  vec4 liquid_optics; // x: refractive index at the d line, y: Abbe number
+  vec4 liquid_absorption; // rgb: absorption coefficients (1/m), w: edge of
+                          // the caustics' cells (m)
+  vec4 caustic_grid;  // xyz: the offset of the caustics' cells this frame,
+                      // w: entries of their hash table (a power of 2)
+  ivec4 liquid_control; // x: 1 in the photon pass, y: photons along a side
+                        // of the sun's rectangle (0: no caustics), w: 1 to
+                        // disperse
+  // still water around the liquid (liquid.glsl): x: its level (z, down),
+  // y: 1 if any, z: the width across which the liquid fades to it
+  vec4 still_water;
+  vec4 still_extent; // x0, x1, y0, y1 of the still water
+  vec4 still_box;    // x0, x1, y0, y1 of the liquid's box, which it is not in
 } u;
 
 // the radiance of the sky, equirectangular (see environment.glsl)
@@ -231,6 +248,9 @@ layout(std430, binding = 14) readonly buffer TriangleFaces {
 #define CAD_SEGMENTS_BINDING 16
 #define CAD_TRIM_INDEX_BINDING 17
 #include "cad_common.glsl"
+#define WET_GRIDS_BINDING 35
+#define WET_CELLS_BINDING 36
+#include "wet.glsl"
 
 // (u, v) of a CAD triangle at a hit
 vec2 TriangleUv(int k, vec2 bary) {
@@ -1354,6 +1374,9 @@ Surface GetSurface(vec3 origin, vec3 direction, Hit hit) {
     }
     s.normal = toward < 0.0 ? u.section.xyz : -u.section.xyz;
   }
+  // wet where a liquid was (the body's grid + 1 in owner.w)
+  WetLook(instance.owner.w, s.position, u.sun_direction.xyz, s.albedo,
+          s.roughness, s.metallic, s.normal);
   s.roughness = clamp(s.roughness, 0.05, 1.0);
   s.metallic = clamp(s.metallic, 0.0, 1.0);
   s.emission = instance.optical.yzw * s.albedo;
@@ -1536,6 +1559,8 @@ vec3 Brdf(Surface s, vec3 v, vec3 l, vec3 diffuse_light,
 
 // the sun's angular radius (rad), 0.2666 degrees at its mean distance
 const float kSunRadius = 0.004653;
+
+#include "liquid.glsl"
 // haze and fog scatter part of the sunlight into a narrow lobe about the
 // sun, the solar aureole: particles as large as the wavelength or larger
 // diffract about half of the light they remove into a forward peak about
@@ -1581,8 +1606,20 @@ vec3 SunLight(Surface s, vec3 v, float epsilon) {
   float passed =
     LightPassed(s.position + s.normal * epsilon, l, kInfinity);
   ray_halo_share = 0.0;
+  // the liquid's shadow: the sunlight through it is its caustics'
+  // (LiquidPhotons), which the ray to the sun cannot follow, refracted
+  // (the still water around it lets the sunlight through its level
+  // surface, StillSunlight)
+  float t_liquid;
+  vec3 still_through = vec3(1.0);
+  if(passed > 0.0 &&
+     LiquidBlocks(s.position + s.normal * epsilon, l, kInfinity, t_liquid) &&
+     !StillSunlight(s.position + s.normal * epsilon, l, still_through)) {
+    passed = 0.0;
+    light_blocker = t_liquid;
+  }
   vec3 sun = u.sun_color.rgb * u.sun_direction.w *
-             DustSunlight(s.position);
+             DustSunlight(s.position) * still_through;
   if(split) {
     // the light as if unshadowed, which the shadow's penumbra may let in
     sun_split = Brdf(s, v, l, sun, sun);
@@ -1756,6 +1793,14 @@ float Halton(uint i, uint b) {
 }
 
 void main() {
+  if(u.liquid_control.x != 0) {
+    // the photon pass of the liquid's caustics
+    seed = Hash(gl_GlobalInvocationID.x + 65536u * gl_GlobalInvocationID.y) ^
+           Hash(uint(u.control.y) ^ 0x9e3779b9u);
+    fade_seed = seed;
+    LiquidPhotons();
+    return;
+  }
   ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
   ivec2 size = imageSize(illumination);
   if(pixel.x >= size.x || pixel.y >= size.y) {
@@ -1764,6 +1809,10 @@ void main() {
   int frame = u.control.z;
   seed = Hash(uint(pixel.x + size.x * pixel.y) ^ Hash(uint(u.control.y)));
   fade_seed = seed;
+  // the liquid's dispersion: each pixel's samples cycle through the three
+  // wavelengths, from a channel of its own (liquid.glsl: liquid_stratum)
+  liquid_stratum = int((Hash(uint(pixel.x + size.x * pixel.y)) +
+                        uint(u.control.y)) % 3u);
 
   // jittered primary ray for anti-aliasing: one sub-pixel offset per frame
   // for the whole image, from the Halton (2, 3) sequence. Independent random
@@ -1866,7 +1915,35 @@ void main() {
     }
   }
 
+  // the liquid: the wavelength its interfaces choose (LiquidInterface)
+  int liquid_channel = -1;
+  bool liquid_seen = false;
   for(int layer = 0; layer < kMostLayers && through >= kLeastLight; layer++) {
+    if(HasLiquid()) {
+      // through the liquid, if the ray meets it before the next surface
+      LiquidRay r;
+      r.origin = origin;
+      r.direction = direction;
+      r.weight = vec3(1.0);
+      r.channel = liquid_channel;
+      r.inside = LiquidInside(origin);
+      r.touched = false;
+      float t0 = 0.0;
+      float t1 = kInfinity;
+      if(r.inside ||
+         RayBox(origin, direction, u.liquid_box.xyz, LiquidBoxMax(), t0,
+                t1) ||
+         StillCrossed(origin, direction)) {
+        LiquidPath(r, true);
+        if(r.touched) {
+          liquid_seen = true;
+          liquid_channel = r.channel;
+          tint *= r.weight;
+          origin = r.origin;
+          direction = r.direction;
+        }
+      }
+    }
     Hit hit;
     const bool found = TraceLayer(origin, direction, layer, hit);
     if(in_water && !found) {
@@ -1895,7 +1972,7 @@ void main() {
       // the dust's light is smooth, and so not denoised; but a pixel of the
       // sky shows its color alone, which is not denoised there (composite)
       vec4 dusty = DustBetween(u.camera_position.xyz + direction * 1e5);
-      color += through * dusty.a * Sky(direction, true);
+      color += through * dusty.a * tint * Sky(direction, true);
       if(layer == 0) {
         color += through * dusty.rgb;
       } else {
@@ -1915,9 +1992,13 @@ void main() {
     sun_split = vec3(0.0);
     sun_passed = 1.0;
     sun_blocker = 0.0;
-    split_sun = layer == 0 && !in_water;
+    split_sun = layer == 0 && !in_water && !liquid_seen;
     vec3 surface_color = Shade(s, direction, hit.t, surface_direct);
     split_sun = false;
+    // the sunlight that the liquid focuses on the surface, a Lambertian
+    // reflection of its irradiance
+    surface_direct += (1.0 - s.metallic) * s.albedo / PI *
+                      CausticIrradiance(s.position, s.normal);
     // the last layer's surface takes the light left (TraceLayer)
     float weight = through * (layer == kMostLayers - 1 ? 1.0 : Opacity(hit));
     if(in_water) {

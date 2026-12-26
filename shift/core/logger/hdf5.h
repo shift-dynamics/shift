@@ -9,6 +9,7 @@
 
 #include "shift/core/dem/dem.h"
 #include "shift/core/logger/base.h"
+#include "shift/core/sph/sph.h"
 
 namespace shift {
 namespace core {
@@ -17,6 +18,10 @@ class Scm;
 }
 namespace force_module {
 class Dem;
+class SphFluid;
+}
+namespace sensor {
+class Wetness;
 }
 namespace logger {
 
@@ -61,6 +66,32 @@ At each output time step the logger appends a row to each of:
   velocity (float32, rows x n x 3, m/s) and angular_velocity (float32, rows x
   n x 3, rad/s, in the particle's principal axes) are the particles' states
   (Dem::GetParticles), as a file of Dem's save holds them.
+- /sph_fluid/\<assembly\>__\<name\>, for each SPH liquid
+  (force_module::SphFluid): its particles at each row, not its markers, so
+  that the liquid can be drawn again without simulating it. Its attribute
+  particle_count is the number of particles n; position (float32, rows x n
+  x 3, m, the inertial frame) holds their positions, as the solver computes
+  them, in the order the solver holds them at that row, which changes as it
+  sorts them, so a particle is not followed from row to row. Its attribute
+  body_marker_count is the number m of the markers on the bodies that bound
+  it (sph::State::AddBodyMarker), and body_marker_position (float32, rows x
+  m x 3, m, the inertial frame) holds their positions, in the solver's
+  order (both made on the first row that has them, as the liquid places
+  them when it starts, its earlier rows as that one; absent for a liquid
+  without bodies), with which the viewer draws the liquid up to the bodies; the
+  liquid's fixed markers, of its walls and terrains, are those of the
+  model.
+- /wetness/\<assembly\>__\<name\>, for each wetness sensor
+  (sensor::Wetness): the changes of its surface cells at each output time,
+  as /terrain's of its nodes. Its attributes cell_count, cell_size,
+  runoff_time, evaporation_time and film_thickness are the sensor's.
+  index (int32, the surface cell), soak (float32) and wet_time (float32,
+  the drying time at which the cell was last wet, 1e30 while it is wet)
+  list the changes of every row in turn, and row_start (int64, one per row)
+  is the first of them for each row; the cells at row r are those of all
+  the changes of rows 0 to r applied in order to dry cells (soak 0,
+  wet_time -1e30). clock (float64, rows x bodies) is the drying clock of
+  each of its bodies at each row.
 
 The log also holds the model, so that it can be played back without the
 files it came from (the viewer opens it as it opens a model file):
@@ -211,6 +242,59 @@ private:
   void CreateDemLogs();
   void AppendDemLogs();
   std::vector<DemLog> dem_logs_;
+
+  /*! \brief the particles of an SPH liquid */
+  struct SphFluidLog {
+    shift::core::force_module::SphFluid* fluid = nullptr;
+    hsize_t particles = 0;
+    H5::DataSet position; //!< float32, rows x particles x 3
+    H5::Group node; //!< /sph_fluid/<assembly>__<name>
+    bool has_body_markers = false; //!< body_marker_position made
+    hsize_t body_markers = 0;
+    H5::DataSet body_marker_position; //!< float32, rows x body_markers x 3
+    std::vector<float> positions;
+    std::vector<float> body_marker_positions;
+    /*! the fixed markers that moved since the last row, such as those
+     * under an SCM terrain: their index from the first fixed marker's id
+     * (int32) and z (float32), all of them on the first row, the first
+     * change of each row at row_start (int64); marker_xy (float32, markers
+     * x 2) their x and y, which do not change */
+    H5::DataSet marker_index;
+    H5::DataSet marker_z;
+    H5::DataSet marker_row_start;
+    hsize_t marker_length = 0; //!< changes written
+    uint32_t first_marker = 0;  //!< the id of the first fixed marker
+    std::vector<float> marker_zs; //!< of the last row, by index
+    std::vector<int32_t> marker_indices;
+    std::vector<float> marker_changes;
+  };
+  /*! \brief /sph_fluid/\<assembly\>__\<name\> for each SPH liquid, on
+   * the first row */
+  void CreateSphFluidLogs();
+  /*! \brief the changes of the cells of a wetness sensor */
+  struct WetnessLog {
+    const shift::core::sensor::Wetness* sensor = nullptr;
+    H5::DataSet index;     //!< int32
+    H5::DataSet soak;      //!< float32
+    H5::DataSet wet_time;  //!< float32
+    H5::DataSet row_start; //!< int64
+    Series clock;          //!< rows x grids
+    hsize_t length = 0;    //!< changes written
+    std::vector<int32_t> indices;
+    std::vector<float> soaks;
+    std::vector<float> wet_times;
+  };
+  /*! \brief /wetness/\<assembly\>__\<name\> for each wetness sensor, on
+   * the first row */
+  void CreateWetnessLogs();
+  void AppendWetnessLogs();
+  std::vector<WetnessLog> wetness_logs_;
+
+  /*! \brief whether a particle of kind (sph::State::kind) is a marker on
+   * a body */
+  static bool IsBodyMarker(uint32_t kind);
+  void AppendSphFluidLogs();
+  std::vector<SphFluidLog> sph_fluid_logs_;
 };
 
 } // namespace logger

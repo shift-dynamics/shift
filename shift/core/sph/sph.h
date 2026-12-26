@@ -79,7 +79,40 @@ particles; the GPU (GpuSolver) and the CPU (CpuSolver, a reference for
 small problems and tests) do the same arithmetic in the same order.
 */
 
-/*! \brief a material of the particles */
+/*!
+@brief a material of the particles: soil, or a liquid if fluid
+
+A liquid is weakly compressible (Monaghan 1994): its pressure follows the
+density by Tait's equation,
+
+\f[
+p = B \left[ \left( \frac{\rho}{\rho_0} \right)^\gamma - 1 \right], \quad
+B = \frac{\rho_0 c^2}{\gamma}, \quad \gamma = 7
+\f]
+
+with the sound speed c of the settings, which must be given: some ten times
+the fastest flow keeps the density within about one percent of
+\f$\rho_0\f$. Its stress is \f$-p \mathbf I + 2 \mu \dot{\mathbf e}\f$,
+with the dynamic viscosity \f$\mu\f$ and the deviatoric strain rate. The
+density is no less than \f$\rho_0\f$, so the pressure is never negative
+(a free surface does not pull particles to it), and the continuity equation
+has the diffusive term of delta-SPH (Molteni and Colagrossi 2009), less the
+difference of the hydrostatic densities (Fourtakas et al. 2019),
+
+\f[
+\delta h c \sum_j 2 \left( \rho_j - \rho_i - \rho^H_{ji} \right)
+\frac{\underline{r}_{ji} \cdot \nabla_i W_{ij}}{r_{ij}^2} \frac{m_j}{\rho_j},
+\quad
+\rho^H_{ji} = \rho_0 \left[ \left( 1 + \frac{\rho_0 \underline{g} \cdot
+\underline{r}_{ji}}{B} \right)^{1/\gamma} - 1 \right]
+\f]
+
+over the particles of the liquid, with \f$\underline{r}_{ji} = \underline{x}_j
+- \underline{x}_i\f$: it smooths the noise of the pressure and leaves water at
+rest at rest.
+A liquid's youngs_modulus, poisson_ratio, friction_angle, dilatancy_angle
+and cohesion are not used.
+*/
 struct Material {
   float density = 1700.0f;       //!< kg/m^3, at rest
   float youngs_modulus = 1.0e6f; //!< Pa
@@ -87,6 +120,9 @@ struct Material {
   float friction_angle = 0.6f;  //!< radians
   float dilatancy_angle = 0.0f; //!< radians
   float cohesion = 0.0f;        //!< Pa
+  bool fluid = false;           //!< a liquid, see above
+  float viscosity = 0.0f;       //!< of a liquid, \f$\mu\f$, Pa s
+  float density_diffusion = 0.1f; //!< of a liquid, \f$\delta\f$
 };
 
 struct Settings {
@@ -96,11 +132,120 @@ struct Settings {
   float cfl = 0.25f;             //!< substep over h / c
   float sound_speed = 0.0f;      //!< c, m/s; 0 for that of the materials
   std::array<float, 3> gravity = {0.0f, 0.0f, 9.81f}; //!< m/s^2
+  /*! an absorbing zone (see Absorbing): the box x[0], x[1], y[0], y[1] whose
+   * sides it lines, absorbing_width wide (m, 0 for none), and its greatest
+   * rate (1/s) */
+  std::array<float, 4> absorbing_box = {0.0f, 0.0f, 0.0f, 0.0f};
+  float absorbing_width = 0.0f;
+  float absorbing_rate = 0.0f;
 };
 
 /*! \brief the particles and markers, one array per field, in the order the
  * solver keeps them (which changes as it sorts them; id is the order they
  * were given in) */
+/*!
+@brief columns of a lattice whose surface rose, such as the rim of a rut in
+soil under a liquid (sph::AddSurfaceMarkers' columns): the particles in a
+column under its surface, deeper than half a spacing above it (z down:
+\f$z > z_s - s / 2\f$, as RemoveUnderSurface leaves them out), are lifted
+to that height, their speed into the surface stopped, as the soil rising
+under them would lift them
+*/
+struct RaisedColumns {
+  std::array<double, 2> origin = {0.0, 0.0}; //!< x, y of the first corner
+  double spacing = 0.0;
+  long nx = 0; //!< the lattice's columns along x
+  long ny = 0; //!< and along y
+  /*! the columns, j nx + i, in increasing order, and the surface z_s of
+   * each */
+  std::vector<long> columns;
+  std::vector<float> surface;
+  /*! with under_only, the z of the deepest marker of each column */
+  std::vector<float> bottom;
+  /*! lift only the particles that went through all the markers under the
+   * surface, deeper than the deepest of its own column and the eight around
+   * it (bottom), rather than those deeper than half a spacing above z_s: to
+   * keep the particles out of a surface that does not let them through,
+   * without moving those that rest on it, that the liquid's pressure
+   * presses into its markers or that the flow throws into them, as over
+   * any markers, or those beside a rut's wall, above the markers of the rut
+   * next to it */
+  bool under_only = false;
+};
+
+/*!
+@brief a height map of the surface of a terrain under the liquid, which no
+particle crosses (Sweep)
+
+The levels z of a grid of nodes, nx along x by ny along y from (x0, y0) at
+a spacing, in the frame of the positions, z down; between the nodes the
+surface is bilinear in each cell. Each node has two levels, at the start and
+the end of an interval of time (Solver::MoveHeights), and the surface in
+between is their linear blend, alpha = 0 at the start and 1 at the end.
+Outside the grid there is no surface.
+*/
+struct HeightGrid {
+  float x0 = 0.0f, y0 = 0.0f; //!< x, y of node (0, 0)
+  float spacing = 0.0f;
+  /*! 1 / spacing, rounded once (SetHeightGrids): the grid coordinates of x,
+   * y are (x - x0) inverse, as both solvers compute them, rounded alike */
+  float inverse = 0.0f;
+  uint32_t nx = 0, ny = 0;
+  /*! of node (0, 0) in the levels of all the grids: two floats per node,
+   * the level at the start and at the end of the interval, node j nx + i */
+  uint32_t offset = 0;
+};
+
+/*!
+@brief the walls of a box of the liquid, which no particle crosses below
+their top (WallStop): the planes x = x0, x = x1, y = y0 and y = y1, from z =
+top down, z down
+*/
+struct WallBox {
+  float x0 = 0.0f, x1 = 0.0f, y0 = 0.0f, y1 = 0.0f;
+  float top = 0.0f;
+};
+
+/*! \brief the way of a fixed marker travelling to its place (Travel): its
+ * id, where it started and its target (m), the time it started and the
+ * duration of the way (s); a duration of 0 for a marker placed at once,
+ * which travels no more. Both solvers keep their travelling markers as
+ * these in a checkpoint (Solver::Checkpoint) */
+struct MarkerWay {
+  uint32_t id = 0;
+  std::array<float, 3> start = {0.0f, 0.0f, 0.0f};
+  std::array<float, 3> target = {0.0f, 0.0f, 0.0f};
+  float t0 = 0.0f;
+  float duration = 0.0f;
+};
+
+/*! \brief keep a particle that was inside a box at start from crossing its
+ * walls below their top in a substep: where end is beyond a wall, it is put
+ * on the wall and its velocity out through it removed, the rest kept (the
+ * wall a plane, the rest of its way along it). Returns whether it met a
+ * wall */
+bool WallStop(const WallBox& box, const std::array<float, 4>& start,
+              std::array<float, 4>& end, std::array<float, 4>& v);
+
+/*! \brief the level of a height grid's surface at x, y and the blend alpha,
+ * and its slopes dz/dx and dz/dy, and its rate dz/dalpha; false off the
+ * grid */
+bool HeightAt(const HeightGrid& grid, const float* levels, float x, float y,
+              float alpha, float& z, float& z_x, float& z_y, float& z_alpha);
+
+/*! \brief keep a particle from crossing the surface of a height grid in a
+ * substep: sweep it from start, where it was, to end, where the substep's
+ * velocity v takes it in dt, while the surface blends from alpha0 to alpha1
+ * (continuous collision detection). If it would cross, it stops on the
+ * surface where it first meets it, its velocity into the surface relative
+ * to the surface's own is removed, and it goes the rest of the substep
+ * with the velocity left, swept again, up to four times; at the end it is
+ * on or above the surface as the substep leaves it, carried by a surface
+ * that rises. end and v are updated; returns whether it met the surface */
+bool Sweep(const HeightGrid& grid, const float* levels, float alpha0,
+           float alpha1, float dt, const std::array<float, 4>& start,
+           std::array<float, 4>& end, std::array<float, 4>& v);
+
 struct State {
   /*! x, y, z (m, from the origin) and mass (kg) */
   std::vector<std::array<float, 4>> position;
@@ -137,6 +282,17 @@ struct State {
    * the material and the mass of a cube of spacing) */
   void AddParticle(const std::array<float, 3>& x, uint32_t material,
                    const Material& properties, float spacing);
+  /*! \brief add particles of the liquid material (settings' sound speed
+   * and gravity, Material) on a lattice of the settings' spacing, at the
+   * centres of the cells of the box from min to max, at rest at the
+   * hydrostatic pressure from its top: p = rho0 |g| d at a depth d along
+   * gravity below half a spacing above the top particles, of density
+   * rho0 (1 + p / B)^(1/7) by Tait's equation and mass rho spacing^3.
+   * Returns the number of particles; throws if the box is thinner than the
+   * spacing */
+  size_t AddLiquidBox(const std::array<double, 3>& min,
+                      const std::array<double, 3>& max, uint32_t material,
+                      const Material& properties, const Settings& settings);
   /*! \brief add a fixed wall marker at x */
   void AddMarker(const std::array<float, 3>& x, const Material& properties,
                  float spacing);
@@ -150,6 +306,19 @@ struct State {
   /*! \brief remove the particles of ids (in any order), keeping the order
    * of the rest; throws if one is a marker or not there */
   void RemoveParticles(const std::vector<uint32_t>& ids);
+  /*! \brief place the fixed markers of ids (in any order) at positions,
+   * one each, and lift the particles of the raised columns out of them;
+   * throws if an id is not a fixed marker's or not there */
+  void MoveMarkers(const std::vector<uint32_t>& ids,
+                   const std::vector<std::array<float, 3>>& positions,
+                   const std::vector<RaisedColumns>& raised);
+  /*! \brief lift the particles in the columns of raised out of them: a
+   * particle deeper than half a spacing above the surface z_s of its
+   * column (z down), or with RaisedColumns::under_only deeper than the
+   * deepest markers around (RaisedColumns::bottom), to
+   * half a spacing above it, its speed into the surface stopped */
+  /*! \return the number of particles lifted */
+  size_t LiftParticles(const std::vector<RaisedColumns>& raised);
 };
 
 /*! \brief the pose and velocity of a body in the frame of the positions:
@@ -160,19 +329,53 @@ struct BodyPose {
   std::array<double, 3> t = {0.0, 0.0, 0.0};
   std::array<double, 3> v = {0.0, 0.0, 0.0};
   std::array<double, 3> w = {0.0, 0.0, 0.0};
+  /*! the acceleration of the origin and the angular acceleration, of a pose
+   * on a path (Interpolate); the markers' pressure takes them (Adami et al.
+   * 2012) */
+  std::array<double, 3> a = {0.0, 0.0, 0.0};
+  std::array<double, 3> alpha = {0.0, 0.0, 0.0};
 };
 
 /*! \brief the pose of a body at s from 0 to 1 of an interval of duration
  * from a to b: cubic Hermite in the position and in the rotation vector of
- * R_b R_a^T, from their values and rates at the ends; s outside 0 to 1
- * extrapolates */
+ * R_b R_a^T, from their values and rates at the ends, with the accelerations
+ * of the cubics; s outside 0 to 1 extrapolates */
 BodyPose Interpolate(const BodyPose& a, const BodyPose& b, double duration,
                      double s);
+
+/*!
+@brief the share of a particle's velocity left after a substep dt at x, y in
+the absorbing zone of settings, 1 outside it
+
+The zone lines the sides of absorbing_box inside it, absorbing_width wide.
+At the depth \f$d\f$ into it from its inner edge, a particle's velocity
+decays at the rate \f$k = k_{max} (d / w)^2\f$, with the zone's width
+\f$w\f$ and greatest rate \f$k_{max}\f$, absorbing_rate: the quadratic
+ramp of a sponge layer, which takes up waves running into it with little
+reflection from its inner edge (Israeli and Orszag 1981). The share is
+\f$e^{-k\,dt}\f$. Outside the box the rate is \f$k_{max}\f$.
+*/
+float Absorbing(const Settings& settings, float x, float y, float dt);
 
 /*! \brief Wendland's C2 kernel in 3D and its derivative over r, of support
  * 2 h */
 float Kernel(float r, float h);
 float KernelDerivative(float r, float h);
+
+/*!
+@brief the place and velocity of a fixed marker travelling from start, at
+time t0, to target, duration later (Solver::MoveMarkers), over the substep
+from t_begin to t_end: at the fraction \f$s = (t_{end} - t_0) / T\f$ (no
+more than 1) of the way, so that it reaches the target at the end of the
+last substep, with the velocity \f$(\underline{x}_{target} -
+\underline{x}_{start}) / T\f$ while the substep begins more than half of
+itself before t0 + T (the rounding of the times adds no substep to the
+way), 0 after; as both solvers compute it
+*/
+void Travel(const std::array<float, 3>& start,
+            const std::array<float, 3>& target, float t0, float duration,
+            float t_begin, float t_end, std::array<float, 4>& position,
+            std::array<float, 4>& velocity);
 
 /*! \brief throw unless the bodies' markers of state are laid out as
  * State::AddBodyMarker lays them out */
@@ -188,7 +391,8 @@ uint32_t HashTableSize(size_t count);
 
 /*! \brief the constants of each material as the solvers use them: density,
  * shear modulus G, bulk modulus K, sound speed c, then alpha_phi, k_c,
- * alpha_psi of the Drucker-Prager cone and 0 */
+ * alpha_psi of the Drucker-Prager cone and 0; of a liquid, density, 0, Tait's
+ * B, c, then 0, delta, the viscosity mu and 1 */
 std::vector<std::array<float, 8>> MaterialTable(
   const Settings& settings, const std::vector<Material>& materials);
 
@@ -223,6 +427,12 @@ public:
   long Advance(double duration);
   /*! \brief the particles and markers now */
   virtual void GetState(State& state) = 0;
+  /*! \brief the positions, ids and kinds of the particles and markers now;
+   * the other arrays are of their size, with nothing set (all of the state
+   * unless a solver reads less, as the GPU's does) */
+  virtual void GetPositions(State& state) {
+    GetState(state);
+  }
 
   /*! \brief the bodies' path from time t0, at start, to t1, at end (one
    * pose per body): the substeps from t0 on place the markers on it.
@@ -239,6 +449,51 @@ public:
   /*! \brief remove the particles of ids (State::RemoveParticles), such as
    * those that left the soil; the ids of the rest stay */
   virtual void RemoveParticles(const std::vector<uint32_t>& ids) = 0;
+  /*! \brief move the fixed markers of ids to positions (one each, in the
+   * frame of the positions), such as those under a terrain whose surface a
+   * body deforms, and lift the particles out of the columns that rose
+   * (State::MoveMarkers); throws if an id is not a fixed marker's. With a
+   * duration of 0 the markers are placed there at once, at rest; with a
+   * duration, each travels there from where it is at a constant velocity
+   * over the substeps from now to duration later, the velocity of its wall
+   * in the liquid's equations, and stays (Travel) */
+  virtual void MoveMarkers(const std::vector<uint32_t>& ids,
+                           const std::vector<std::array<float, 3>>& positions,
+                           const std::vector<RaisedColumns>& raised,
+                           double duration) = 0;
+  /*! \brief lift the particles out of the columns of raised
+   * (State::LiftParticles), such as those that the liquid's pressure pushed
+   * under the surface of a soil */
+  /*! \return the number of particles lifted */
+  virtual size_t LiftParticles(const std::vector<RaisedColumns>& raised) = 0;
+  /*! \brief the height grids of the terrains under the liquid, which no
+   * particle crosses (Sweep), and the levels of their nodes (two per node,
+   * HeightGrid::offset), level now at both ends of the interval */
+  void SetHeightGrids(const std::vector<HeightGrid>& grids,
+                      const std::vector<float>& levels);
+  /*! \brief the nodes (index into the levels / 2, as HeightGrid::offset /
+   * 2 + j nx + i) whose levels change to levels from t_begin, now, to
+   * t_end: the surface blends from its levels now to these over the
+   * substeps in between, and stays there after. Called before the substeps
+   * of each interval, with no nodes when none change, so that the nodes of
+   * the last interval stay at its end */
+  void MoveHeights(const std::vector<uint32_t>& nodes,
+                   const std::vector<float>& levels, double t_begin,
+                   double t_end);
+  /*! \brief the walls of the boxes of the liquid (WallStop) */
+  void SetWalls(const std::vector<WallBox>& walls);
+  const std::vector<WallBox>& get_walls() const {
+    return walls_;
+  }
+  const std::vector<HeightGrid>& get_height_grids() const {
+    return height_grids_;
+  }
+  /*! \brief the levels of the height grids, two per node */
+  const std::vector<float>& get_height_levels() const {
+    return height_levels_;
+  }
+  /*! \brief the blend of the height grids' levels at time (HeightGrid) */
+  float HeightBlend(double time) const;
   /*! \brief the number of particles and markers */
   virtual size_t size() const = 0;
   /*! \brief set the bodies' impulses to zero */
@@ -259,7 +514,9 @@ public:
 
   /*!
   \brief the state of the solver besides its particles and markers: the
-  time, the bodies' paths and the table count, which loading checks
+  time, the bodies' paths, the height grids and their levels at both ends
+  of the interval (MoveHeights), the walls, and the table count, which
+  loading checks
 
   The particles and markers are saved with CheckpointState (of GetState).
   To continue from a checkpoint, the owner of the solver loads them and
@@ -286,6 +543,21 @@ protected:
 
   /*! \brief the poses of the bodies at time, on their paths */
   void PosesAt(double time, std::vector<BodyPose>& poses) const;
+  /*! \brief the levels of the height grids' nodes changed, each node's
+   * at both ends of the interval (index into the levels / 2): for a solver
+   * that keeps a copy of them */
+  virtual void UploadHeights(const std::vector<uint32_t>& nodes) {
+    (void)nodes;
+  }
+  /*! \brief the walls changed: for a solver that keeps a copy */
+  virtual void UploadWalls() {}
+  /*! \brief the particles that would cross the height grids in the substep
+   * from time to time + dt swept (Sweep) from start to end */
+  void SweepAll(double time, float dt,
+                const std::vector<std::array<float, 4>>& start,
+                std::vector<std::array<float, 4>>& end,
+                std::vector<std::array<float, 4>>& v,
+                const std::vector<uint32_t>& kind) const;
 
   Settings settings_;
   std::vector<Material> materials_;
@@ -293,6 +565,12 @@ protected:
   size_t bodies_ = 0;
   std::vector<BodyPose> path_start_, path_end_;
   double path_t0_ = 0.0, path_t1_ = 0.0;
+  std::vector<HeightGrid> height_grids_;
+  std::vector<float> height_levels_;
+  std::vector<WallBox> walls_;
+  /*! the nodes whose levels differ at the two ends of the interval */
+  std::vector<uint32_t> height_moving_;
+  double height_t0_ = 0.0, height_t1_ = 0.0;
   size_t table_count_ = 0;
 };
 
@@ -300,6 +578,9 @@ protected:
 } // namespace core
 } // namespace shift
 
+/* the ends of the bodies' paths (Solver::SetBodyPaths) are poses with no
+accelerations, which only the poses Interpolate makes on a path have: a and
+alpha are not part of a checkpoint */
 template <>
 struct shift::core::checkpoint::Layout<shift::core::sph::BodyPose> {
   using T = shift::core::sph::BodyPose;
@@ -308,6 +589,43 @@ struct shift::core::checkpoint::Layout<shift::core::sph::BodyPose> {
     f.Add("t", &T::t);
     f.Add("v", &T::v);
     f.Add("w", &T::w);
+  }
+};
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::HeightGrid> {
+  using T = shift::core::sph::HeightGrid;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("x0", &T::x0);
+    f.Add("y0", &T::y0);
+    f.Add("spacing", &T::spacing);
+    f.Add("nx", &T::nx);
+    f.Add("ny", &T::ny);
+    f.Add("offset", &T::offset);
+  }
+};
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::WallBox> {
+  using T = shift::core::sph::WallBox;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("x0", &T::x0);
+    f.Add("x1", &T::x1);
+    f.Add("y0", &T::y0);
+    f.Add("y1", &T::y1);
+    f.Add("top", &T::top);
+  }
+};
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::MarkerWay> {
+  using T = shift::core::sph::MarkerWay;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("id", &T::id);
+    f.Add("start", &T::start);
+    f.Add("target", &T::target);
+    f.Add("t0", &T::t0);
+    f.Add("duration", &T::duration);
   }
 };
 
