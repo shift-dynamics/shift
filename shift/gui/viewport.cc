@@ -1846,13 +1846,18 @@ void shift::gui::Viewport::UpdateDrone() {
   if(!drone_obstacles_built_) {
     drone_structures_.Build(simulation_->get_scene(), poses_.bodies);
     // the boxes of the moving bodies' meshes, in their coordinates: the
-    // corners of each mesh's box, scaled and placed on the body
+    // corners of each mesh's box, scaled and placed on the body. The
+    // model's bodies only: not the particles of a DEM nor the stones the
+    // tires throw (Scene::body_count on), which the camera flies through
+    // as through the dust, and which would push it about as they pass
     const Scene& scene = simulation_->get_scene();
     std::vector<int> index(poses_.bodies.size(), -1);
     drone_body_boxes_.clear();
+    const int bodies =
+      std::min(scene.body_count, int(poses_.bodies.size()));
     for(const SceneInstance& instance : scene.instances) {
       const int b = instance.body_index;
-      if(b <= 0 || b >= int(poses_.bodies.size()) || instance.mesh_index < 0 ||
+      if(b <= 0 || b >= bodies || instance.mesh_index < 0 ||
          instance.mesh_index >= int(scene.meshes.size())) {
         continue;
       }

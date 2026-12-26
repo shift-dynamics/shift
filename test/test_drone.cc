@@ -72,15 +72,60 @@ TEST(Drone, KeepsClearOfATree) {
   for(int k = 0; k < 400; k++) {
     drone.Fly(0.05f, goal, still, still, goal, Flat, trees);
     const ksl_vec3f_t c = drone.get_camera();
-    // the camera kept kTreeCameraMargin from the tree, beside or over it
-    const bool in = std::hypot(c.x - 20.f, c.y) < 2.f + margin - 1e-3f &&
-                    c.z > -10.f - margin + 1e-3f;
+    // the camera kept from the tree, beside or over it: out to
+    // kTreeCameraMargin over kObstacleResponse once nearer, so never
+    // within half of it
+    const bool in = std::hypot(c.x - 20.f, c.y) < 2.f + 0.5f * margin &&
+                    c.z > -10.f - 0.5f * margin;
     ASSERT_FALSE(in) << "near the tree at " << c.x << ", " << c.y << ", "
                      << c.z;
   }
   ksl_vec3f_t error;
   ksl_subtract_vvf(&drone.get_position(), &goal, &error);
   EXPECT_LT(ksl_vec3f_l2norm(&error), 0.5f);
+}
+
+/* a camera that finds itself within the margin of a tree, as one does when
+a tree comes within reach between two frames, is moved out of it over a few
+frames, not in one step: no camera jump in a video */
+TEST(Drone, MovesOutOfATreesMarginWithoutAStep) {
+  shift::gui::Scene scene;
+  shift::gui::SceneMesh tree;
+  tree.bounds_min = ksl_vec3f(-1.f, -1.f, -10.f);
+  tree.bounds_max = ksl_vec3f(1.f, 1.f, 0.f);
+  scene.meshes.push_back(tree);
+  shift::gui::SceneInstance instance;
+  instance.mesh_index = 0;
+  instance.body_index = 0;
+  instance.placement.t = ksl_vec3f(20.f, 0.f, 0.f);
+  scene.instances.push_back(instance);
+  shift::gui::Drone::Obstacles trees;
+  trees.Build(scene, {shift::gui::Identity()});
+  ASSERT_FALSE(trees.empty());
+  // half a margin into the margin of the tree, at the camera's height
+  const float margin = shift::gui::Drone::kTreeCameraMargin;
+  shift::gui::Drone drone;
+  drone.Reset(ksl_vec3f(21.f + 0.5f * margin, 0.f, -3.f));
+  const ksl_vec3f_t goal = drone.get_position();
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  // the change of the camera's step from frame to frame: a jump out of the
+  // margin in one step is half a margin; moved out over kObstacleResponse,
+  // a fifth of that
+  ksl_vec3f_t last = drone.get_camera(), last_step = ksl_vec3f(0.f, 0.f, 0.f);
+  float largest = 0.f;
+  for(int k = 0; k < 60; k++) {
+    drone.Fly(1.f / 30.f, goal, still, still, goal, Flat, trees);
+    const ksl_vec3f_t c = drone.get_camera();
+    ksl_vec3f_t step, change;
+    ksl_subtract_vvf(&c, &last, &step);
+    ksl_subtract_vvf(&step, &last_step, &change);
+    largest = std::max(largest, ksl_vec3f_l2norm(&change));
+    last = c;
+    last_step = step;
+  }
+  EXPECT_LT(largest, 0.1f * margin);
+  // and out of the margin after 2 s
+  EXPECT_GE(std::hypot(last.x - 20.f, last.y), 1.f + 0.95f * margin);
 }
 
 /* the drone's camera at its eye, looking at the point, level */

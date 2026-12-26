@@ -80,7 +80,8 @@ the place behind it swinging with it) by a / kNaturalFrequency^2. It does not ta
 - the trees (Obstacles, vertical cylinders): the goal is moved out of them,
   over their tops if that is nearer, the drone is pushed away from those
   within kTreeMargin of where it is and will be over the next second, and up
-  over them, and its camera never comes within kTreeCameraMargin of one; it
+  over them, and its camera is moved out to kTreeCameraMargin of one, over
+  kObstacleResponse, once it comes nearer; it
   keeps the point it looks at in sight of them as of the ground, climbing
   until the line to it passes kSightClearance over the top of each tree it
   crosses over the first kSightShare of the way.
@@ -211,6 +212,9 @@ public:
   static constexpr float kLeastHeight = 1.5f;   /*!< m, of an obstacle */
   static constexpr float kCell = 10.f;          /*!< m */
   static constexpr float kStep = 1.f / 120.f;   /*!< s, of the integration */
+  /*! s, the time over which the drone is moved out of the margin of a tree
+   * it has come within (Fly) */
+  static constexpr float kObstacleResponse = 0.25f;
   /*! m, the rise of the ground from one step to the next taken as a wall */
   static constexpr float kStepUp = 1.f;
   /*! m below the drone's middle, the camera on its gimbal */

@@ -697,7 +697,12 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
       }
     }
     // nor its camera near a tree: out over its top or to its side, the
-    // nearer, kTreeCameraMargin from it, the velocity into it taken away
+    // nearer, toward kTreeCameraMargin from it, the velocity into it taken
+    // away. Out by the share h / kObstacleResponse of the way each step, not
+    // at once: a tree that comes within the margin from one step to the
+    // next (the margin's edge, or the side it is left by changing) would
+    // move the camera by a step of some decimetres in one frame
+    const float share = std::min(h / kObstacleResponse, 1.f);
     obstacles.Visit(
       position_.x, position_.y, tree_camera_margin_,
       [&](float x, float y, float radius, float top) {
@@ -710,12 +715,12 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
           return;
         }
         if(over <= side) {
-          position_.z -= over;
+          position_.z -= share * over;
           velocity_.z = std::min(velocity_.z, 0.f);
         } else {
           const float nx = dx / d, ny = dy / d;
-          position_.x += nx * side;
-          position_.y += ny * side;
+          position_.x += share * nx * side;
+          position_.y += share * ny * side;
           const float in = velocity_.x * nx + velocity_.y * ny;
           if(in < 0.f) {
             velocity_.x -= in * nx;
