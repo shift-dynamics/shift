@@ -17,6 +17,7 @@ water goes under the deformed surface. */
 #include <H5Cpp.h>
 #include <gtest/gtest.h>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/force_module/sph_fluid.h"
@@ -1359,6 +1360,106 @@ TEST_F(SphFluidScmTest, WheelLeavesNoWaterUnderTheSoil) {
       EXPECT_EQ(lost, 0.0);
       std::remove(path.c_str());
       std::remove(log.c_str());
+    }
+  }
+}
+
+/* a GPU solver restarted from a checkpoint taken as the fixed markers end
+their ways goes on as the one it was saved from, bit for bit: the ways it
+restores take the markers to rest on the next substep. The constructor
+clears the table of the ways with a command that runs at the next
+submission; the ways the checkpoint restores are written after it */
+TEST_F(SphFluidScmTest, GpuRestartKeepsTheMarkersWays) {
+  if(!shift::core::gpu::Device::is_built()) {
+    GTEST_SKIP() << "no GPU device";
+  }
+  std::unique_ptr<shift::core::gpu::Device> device;
+  try {
+    device = std::make_unique<shift::core::gpu::Device>();
+  } catch(const shift::core::Exception& e) {
+    if(shift::test::Options::is_gpu_required()) {
+      ADD_FAILURE() << e.what();
+    }
+    GTEST_SKIP() << "no GPU device";
+  }
+  const float s = 0.01f;
+  shift::core::sph::Material water;
+  water.fluid = true;
+  water.density = 1000.0f;
+  water.viscosity = 0.001f;
+  shift::core::sph::Settings settings;
+  settings.spacing = s;
+  settings.sound_speed = 10.0f;
+  shift::core::sph::State state;
+  state.AddLiquidBox({0.0, 0.0, -0.03}, {0.1, 0.1, 0.0}, 0, water, settings);
+  const size_t particles = state.size();
+  std::vector<uint32_t> counts;
+  const shift::core::sph::SurfaceZ flat = [](double, double) { return 0.0; };
+  shift::core::sph::AddSurfaceMarkers(flat, {0.0, 0.1}, {0.0, 0.1}, NAN, s, 3,
+                                      water, state, &counts);
+  const float dt = shift::core::sph::StableStep(settings, {water});
+  shift::core::sph::GpuSolver gpu(*device, settings, {water}, state);
+  gpu.Steps(dt, 3);
+  /* the markers of the first 40 columns down 0.3 spacings, over two
+  substeps, to the end of the second */
+  std::vector<uint32_t> ids;
+  std::vector<std::array<float, 3>> ways;
+  shift::core::sph::State now;
+  gpu.GetState(now);
+  uint32_t id = static_cast<uint32_t>(particles);
+  for(size_t c = 0; c < 40; c++) {
+    for(uint32_t k = 0; k < counts[c]; k++, id++) {
+      const long m = now.Find(id);
+      ASSERT_GE(m, 0);
+      const std::array<float, 4>& p = now.position[size_t(m)];
+      ids.push_back(id);
+      ways.push_back({p[0], p[1], p[2] + 0.3f * s});
+    }
+  }
+  gpu.MoveMarkers(ids, ways, {}, 2.0 * double(dt));
+  gpu.Steps(dt, 2);
+  /* the checkpoint, at the end of the ways */
+  const std::string filename =
+    testing::TempDir() + "/sph_restart_marker_ways.h5";
+  {
+    H5::H5File file(filename, H5F_ACC_TRUNC);
+    shift::core::checkpoint::Archive archive(file.createGroup("/solver"),
+                                             true);
+    shift::core::sph::State saved;
+    gpu.GetState(saved);
+    shift::core::sph::CheckpointState(archive, saved);
+    gpu.Checkpoint(archive);
+    archive.Finish();
+  }
+  H5::H5File file(filename, H5F_ACC_RDONLY);
+  shift::core::checkpoint::Archive archive(file.openGroup("/solver"), false);
+  shift::core::sph::State loaded;
+  shift::core::sph::CheckpointState(archive, loaded);
+  shift::core::sph::GpuSolver restarted(*device, settings, {water}, loaded,
+                                        gpu.get_table_count());
+  restarted.Checkpoint(archive);
+  archive.Finish();
+  shift::core::sph::State a, b;
+  for(int step = 0; step < 3; step++) {
+    gpu.Step(dt);
+    restarted.Step(dt);
+    gpu.GetState(a);
+    restarted.GetState(b);
+    ASSERT_EQ(a.size(), b.size());
+    size_t differ = 0;
+    for(size_t m = 0; m < a.size(); m++) {
+      for(int c = 0; c < 4; c++) {
+        differ += a.position[m][c] != b.position[m][c] ||
+                  a.velocity[m][c] != b.velocity[m][c];
+      }
+      differ += a.id[m] != b.id[m] || a.density[m] != b.density[m];
+    }
+    EXPECT_EQ(differ, 0u) << "substep " << step;
+    /* the moved markers at rest after their ways */
+    for(uint32_t moved : ids) {
+      const long m = b.Find(moved);
+      ASSERT_GE(m, 0);
+      EXPECT_EQ(b.velocity[size_t(m)][2], 0.0f) << "substep " << step;
     }
   }
 }

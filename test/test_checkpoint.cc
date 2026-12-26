@@ -450,7 +450,8 @@ the checkpoint, and a cube on the wheel's hanger, half in the water, that a
 wetness sensor reads; the model is written to directory, with the cube's
 mesh */
 static std::string SphFluidOnScmModel(const std::string& directory,
-                                      const std::string& device) {
+                                      const std::string& device,
+                                      double hmax = 0.002) {
   std::filesystem::create_directories(directory);
   {
     std::ofstream mesh(directory + "/cube.obj");
@@ -472,7 +473,7 @@ static std::string SphFluidOnScmModel(const std::string& directory,
     "gravity": [0.0, 0.0, 9.81],
     "solvers": [{"type": "rnca"}],
     "integrators": [{"type": "ode113", "time_span": 0.1, "time_step": 0.005,
-                     "hmax": 0.002}]
+                     "hmax": )" << hmax << R"(}]
   },
   "terrain": [{"type": "scm", "name": "soil", "x": [0, 1.6],
                "y": [-0.3, 0.3], "spacing": 0.02, "damping": 0.1,
@@ -565,6 +566,27 @@ TEST(Checkpoint, SphFluidOnScmGpu) {
     testing::TempDir() + "/checkpoint_sph_scm_gpu", "gpu");
   shift::test::Checkpoints::ExpectSameRestart("sph_scm_gpu", path, 0.06,
                                               50.0, 0.035, true);
+}
+
+/* the same with the integrator's steps shorter than the liquid's substep, so
+that a checkpoint falls between two of the liquid's steps: the liquid has
+not reached the checkpoint's time, and the moves of the markers under the
+soil that bodies changed since are pending */
+TEST(Checkpoint, SphFluidOnScmBetweenSubstepsCpu) {
+  const std::string path = SphFluidOnScmModel(
+    testing::TempDir() + "/checkpoint_sph_scm_between_cpu", "cpu", 0.0004);
+  shift::test::Checkpoints::ExpectSameRestart("sph_scm_between_cpu", path,
+                                              0.06, 50.0, 0.035);
+}
+
+TEST(Checkpoint, SphFluidOnScmBetweenSubstepsGpu) {
+  if(!shift::core::gpu::Device::is_built()) {
+    GTEST_SKIP() << "built without the GPU";
+  }
+  const std::string path = SphFluidOnScmModel(
+    testing::TempDir() + "/checkpoint_sph_scm_between_gpu", "gpu", 0.0004);
+  shift::test::Checkpoints::ExpectSameRestart("sph_scm_between_gpu", path,
+                                              0.06, 50.0, 0.035, true);
 }
 
 /* a component whose checkpoint gained a value in its version 2: the speed,
