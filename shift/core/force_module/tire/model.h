@@ -131,6 +131,21 @@ public:
   virtual void Checkpoint(shift::core::checkpoint::Archive& archive) {
     (void)archive;
   }
+
+  /*! \brief the parameters of the brush model that matches the tire's
+   * lateral force at the load \p fz (N): its cornering stiffness
+   * \f$C_{F\alpha} = \partial F_y / \partial \alpha\f$ at zero slip (N/rad,
+   * positive) and its friction coefficient \f$\mu\f$, as the viewer's
+   * conforming tire draws the tread's lateral deflection along the contact
+   * patch with (Pacejka, Tire and Vehicle Dynamics, 3rd ed., 2012,
+   * section 3.2); false if the model has none */
+  virtual bool BrushParameters(double fz, double& cornering_stiffness,
+                               double& friction) const {
+    (void)fz;
+    (void)cornering_stiffness;
+    (void)friction;
+    return false;
+  }
 };
 
 } // namespace tire

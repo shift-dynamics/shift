@@ -16,6 +16,7 @@
 #include <QPoint>
 #include <QWindow>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -269,6 +270,14 @@ public:
   /*! \brief hold the drone where it is (true) while other times are drawn
    * that are not the playback's, as the video panel's previews are, so that
    * it does not take them for a jump of the playback; false lets it fly on */
+  /*! \brief how the camera drone keeps its distance from the body: the
+   * model's follow_camera drone, or the camera panel's */
+  const Drone::Distances& get_drone_distances() const {
+    return drone_distances_;
+  }
+  void set_drone_distances(const Drone::Distances& distances) {
+    drone_distances_ = distances;
+  }
   void set_drone_held(bool held) {
     drone_held_ = held;
   }
@@ -277,8 +286,20 @@ public:
    * panning and zooming change it. -1 stops following and leaves the camera
    * where it is. */
   void set_follow_body(int body, FollowMode mode = FollowMode::kBody);
+  /*! \brief put the camera at start, its pose in the frame of the body
+   * (index into the poses; z down, its x the direction it looks), looking
+   * along its x, or at the body's origin with look_at_body; the camera has
+   * no roll. Following stops; set_follow_body follows from there. */
+  void PlaceCamera(int body, const ksl_SE3f_t& start, bool look_at_body);
   int get_follow_body() const {
     return follow_body_;
+  }
+  FollowMode get_follow_mode() const {
+    return follow_mode_;
+  }
+  /*! \brief the pose of a body shown, index into the poses */
+  const ksl_SE3f_t& get_body_pose(int body) const {
+    return poses_.bodies[body];
   }
 
   /*! \brief take the shown poses of the simulation, if they changed;
@@ -825,6 +846,18 @@ private:
   /*! \brief uploads the lights of the model in the current poses; false
    * if it has none, and the sun lights the scene */
   bool UpdateLights(QRhiResourceUpdateBatch* batch);
+  /*! \brief the atlas of the shadows of the lamps (LampShadow), its target
+   * and the pipeline drawing it, for the scene's lamps; a placeholder
+   * without any */
+  void CreateLampShadows();
+  /*! \brief the bindings 40 and 41 of the shaders that shade with the
+   * lights (lights.glsl LampShadows) */
+  std::array<QRhiShaderResourceBinding, 2> LampShadowBindings() const;
+  /*! \brief draws the depth about each lamp given a shadow by
+   * UpdateLights, in a pass before the scene's that takes batch; returns
+   * the batch for the uploads after it (batch, without lamps) */
+  QRhiResourceUpdateBatch* RenderLampShadows(QRhiCommandBuffer* cb,
+                                             QRhiResourceUpdateBatch* batch);
   void RenderRaster(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* batch);
   void RenderRayTraced(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* batch);
   /*! \brief the frame the camera holds its transform to */
@@ -839,9 +872,13 @@ private:
   bool BlurCameraViews(const QMatrix4x4& projection, QMatrix4x4& open,
                        QMatrix4x4& close) const;
   /*! \brief the height z (down) of the highest of the terrains at x, y,
-   * and of what is built there (drone_structures_); false where there is
-   * neither */
+   * of what is built there (drone_structures_) and of the water of a
+   * liquid (WaterZ); false where there is none */
   bool GroundZ(float x, float y, float& z) const;
+  /*! \brief the level z (down) of the water of a liquid at x, y: its free
+   * surface where its particles are (LiquidSurface), else the level of its
+   * still water (SceneParticles::still_level); false where there is none */
+  bool WaterZ(float x, float y, float& z) const;
   /*! \brief fly the drone for the time the poses moved on, or put it where
    * the camera is asked to be if they did not (the view changed) or jumped
    * (playback sought), and look from it. Where the camera is asked to be is
@@ -963,6 +1000,10 @@ private:
   Drone::Obstacles drone_obstacles_;
   Drone::Structures drone_structures_;
   bool drone_obstacles_built_ = false;
+  float drone_obstacle_height_ = 0.f; //!< drone_obstacles_ built for it
+  /*! the box of each moving body's meshes in its coordinates, with its
+   * index, that the drone's camera keeps out of (Drone::BodyBox) */
+  std::vector<std::pair<int, Drone::BodyBox>> drone_body_boxes_;
   double drone_time_ = 0.0;  /*!< of the poses it last flew to */
   ksl_vec3f_t drone_goal_ = ksl_vec3f(0.f, 0.f, 0.f);
   ksl_vec3f_t drone_goal_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
@@ -979,8 +1020,15 @@ private:
   bool drone_track_set_ = false;
   bool drone_moving_ = false;
   bool drone_held_ = false; //!< set_drone_held
+  Drone::Distances drone_distances_; //!< set_drone_distances
   /*! where the drone's camera looks (UpdateDrone) */
   ksl_vec3f_t drone_view_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! where the body the drone follows was when the drone last flew
+   * (UpdateDrone) */
+  ksl_vec3f_t drone_body_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! the sub-frames of a shutter are being rendered (RenderOffscreen): the
+   * drone, held, has its camera carried along with the body it follows */
+  bool drone_shutter_ = false;
   /*! the ray traced frame being rendered is another sample of the frame
    * before, nothing changed between them (RenderOffscreen) */
   bool rt_still_ = false;
@@ -1124,6 +1172,34 @@ private:
   std::unique_ptr<QRhiBuffer> lights_ubo_; /*!< LightUniforms */
   /*! IES distributions of the lights, R16F: see Scene::ies_profiles */
   std::unique_ptr<QRhiTexture> ies_texture_;
+  /*! the shadows of the lamps (LampShadow): the atlas of their depth (D32F,
+   * a row of six faces for each lamp), its target, the pipeline that draws
+   * it, the clip matrix of each face (at a dynamic offset of
+   * lamp_shadow_face_stride_), LampShadowUniforms, and the instances drawn
+   * into it */
+  std::unique_ptr<QRhiTexture> lamp_shadow_atlas_;
+  std::unique_ptr<QRhiTextureRenderTarget> lamp_shadow_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> lamp_shadow_pass_;
+  std::unique_ptr<QRhiShaderResourceBindings> lamp_shadow_bindings_;
+  std::unique_ptr<QRhiGraphicsPipeline> lamp_shadow_pipeline_;
+  std::unique_ptr<QRhiBuffer> lamp_shadow_faces_;
+  std::unique_ptr<QRhiBuffer> lamp_shadow_ubo_;
+  std::unique_ptr<QRhiSampler> lamp_shadow_sampler_;
+  std::unique_ptr<QRhiBuffer> lamp_shadow_instances_;
+  quint32 lamp_shadow_face_stride_ = 0;
+  /*! rows of the atlas: lamps it can hold, at most LampShadow::kSlots; 0
+   * for none (a placeholder of one texel) */
+  int lamp_shadow_rows_ = 0;
+  /*! the lamps given a shadow in this frame, by row: where, and how far
+   * their depth is drawn */
+  struct ShadowedLamp {
+    ksl_vec3f_t position;
+    float far;
+    /*! of each face of the cube: how far the lamp lights more than
+     * LampShadow::kLevel in it (0: not at all, the face is not drawn) */
+    float face_far[6];
+  };
+  std::vector<ShadowedLamp> shadowed_lamps_;
   quint32 material_stride_ = 0;
   /*! per instance vertex attributes (poses), in Scene::instances order */
   std::unique_ptr<QRhiBuffer> instance_buffer_;
@@ -1278,6 +1354,8 @@ private:
   std::unique_ptr<QRhiBuffer> rt_photon_ubo_;
   std::unique_ptr<QRhiShaderResourceBindings> rt_photon_bindings_[2];
   std::vector<ParticleUpdate> particle_updates_; /*!< reused each frame */
+  /*! the free surface of each liquid (BuildLiquidSurface), for WaterZ */
+  std::vector<LiquidSurface> liquid_surfaces_;
   bool gpu_particles_reset_ = false; /*!< all to upload, see UploadScene */
   std::vector<FlexUpdate> flex_updates_; /*!< reused each frame */
   std::vector<Vertex> flex_vertices_; /*!< deformed on the CPU, reused */

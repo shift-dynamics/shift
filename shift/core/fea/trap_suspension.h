@@ -46,6 +46,53 @@ private:
   int enabled_ = -1;
 };
 
+/*!
+@brief the floating-point traps of another thread (SHIFT_FP_TRAP), taken by
+this one for the lifetime of the object, and its own restored after
+
+Traps are set per thread: a worker of an OpenMP region runs untrapped
+where the thread that started the region traps a division by zero. The
+starting thread reads its traps (Current) and each worker takes them
+around its work, so that a division by zero on a worker raises SIGFPE
+there, which shift-cli's handler turns into an exception on that thread
+(-fnon-call-exceptions) for the region to hand back.
+*/
+class FloatingPointTraps {
+public:
+  /*! \brief the traps enabled on the calling thread */
+  static int Current() {
+#if defined(SHIFT_FP_TRAP) && defined(__linux__)
+    return fegetexcept();
+#else
+    return 0;
+#endif
+  }
+  explicit FloatingPointTraps(int traps) {
+#if defined(SHIFT_FP_TRAP) && defined(__linux__)
+    own_ = fegetexcept();
+    if(own_ != traps) {
+      fedisableexcept(FE_ALL_EXCEPT);
+      feenableexcept(traps);
+    }
+#else
+    (void)traps;
+#endif
+  }
+  ~FloatingPointTraps() {
+#if defined(SHIFT_FP_TRAP) && defined(__linux__)
+    if(fegetexcept() != own_) {
+      fedisableexcept(FE_ALL_EXCEPT);
+      feenableexcept(own_);
+    }
+#endif
+  }
+  FloatingPointTraps(const FloatingPointTraps&) = delete;
+  FloatingPointTraps& operator=(const FloatingPointTraps&) = delete;
+
+private:
+  int own_ = 0;
+};
+
 } // namespace fea
 } // namespace core
 } // namespace shift

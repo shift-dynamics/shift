@@ -1,6 +1,8 @@
 #ifndef SHIFT_FORCEMODULE_TIRE_FIALA_H_
 #define SHIFT_FORCEMODULE_TIRE_FIALA_H_
 
+#include <cmath>
+
 #include "shift/core/force_module/tire/model.h"
 #include "shift/core/parameter/list.h"
 
@@ -98,6 +100,15 @@ public:
 
   /*! \brief the slips of the last Evaluate */
   void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
+  /*! \brief calpha, and u_max: the friction without sliding */
+  bool BrushParameters(double fz, double& cornering_stiffness,
+                       double& friction) const override {
+    (void)fz;
+    cornering_stiffness = std::fabs(calpha);
+    friction = u_max;
+    return true;
+  }
 
 protected:
   virtual void DeclareParameters() override;

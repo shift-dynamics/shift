@@ -266,6 +266,82 @@ Model parameters
 The units name the units of the numbers in the file; the force modules'
 defaults (and the descriptions on these pages) assume SI units.
 
+Follow camera
+*************
+
+``follow_camera`` names the body the viewer's camera follows when the model
+or its log opens, where the camera starts relative to that body, and how it
+follows: ``mode`` ``"body"`` moves and turns the camera with the body,
+``"ground"`` keeps it level at the height of the ground under the body,
+turning with its heading, and ``"drone"`` flies a camera drone after the
+body (see :ref:`following-a-body`). ``body`` is the name the viewer's
+*Camera* box lists. Without ``follow_camera`` the viewer opens with the view
+that frames the model and follows nothing. ``shutter_angle`` is the share of
+each frame's time, of 360 degrees, that the camera's shutter is open in the
+viewer's shutter motion blur (``--motion-blur shutter``): a camera in
+daylight without a neutral density filter shoots at a short shutter, as
+60 degrees, which shows small fast things such as thrown stones as short
+streaks; film's 180 degrees smears them. Not given, the viewer's own setting
+holds (180 degrees unless changed in its settings), and ``--shutter-angle``
+takes the place of either. The *Camera* box shows and sets it, written to
+the file with File > Save. None of it acts on the dynamics.
+
+.. code-block:: json
+
+   "model_parameters": {
+     "follow_camera": {
+       "body": "chassis",
+       "mode": "drone",
+       "start": {"T": [-9.0, 0.0, -4.0]},
+       "drone": {"nearest": 8.0},
+       "shutter_angle": 60.0
+     }
+   }
+
+.. shift-parameters:: shift/core/follow_camera.cc
+   :function: FollowCamera::DeclareParameters
+
+``start`` is the camera's pose in the body's frame, in the form of the
+model's other poses, with +z down. The camera looks along the x axis of
+``R`` (its y is the camera's right); a camera has no roll, so only that
+direction counts. Without ``R`` the camera looks at the body's origin. In
+drone mode the drone takes the start's bearing from the body, within its
+``nearest`` and ``farthest`` distances.
+
+.. shift-parameters:: shift/core/follow_camera.cc
+   :function: FollowCameraStart::DeclareParameters
+
+``drone`` sets how the camera drone keeps its distance from the body. The
+defaults suit a car on a road through hills, as the Glendora Mountain Road
+run, which pulls back now and then to show the land; a vehicle fording a
+river, seen close enough to show its wheels and the ruts under them, might
+take ``"nearest": 8.0``. ``ground_clearance``, ``least_height`` and
+``tree_clearance`` set how near the ground and the trees the drone comes;
+not given, they are 3 m, 1.2 m and 2.5 m times ``nearest`` / 15 m for a
+``nearest`` under 15 m, so that ``"nearest": 1.0`` follows a vehicle 1 m
+behind at the height of its wheels. ``body_clearance`` keeps the camera out
+of the box of each moving body's meshes, the body followed among them: a
+camera asked to be nearer the body than its box stays over the box or at its
+side; not given, it is 0.3 m for a ``nearest`` under 15 m. With ``nearest``
+15 m or more and none of the clearances given, the drone flies exactly as it
+did before the keys: its camera is not kept from the bodies, and of the
+scenery it keeps clear of only what stands as high as a tree, 1.5 m, not the
+lower bushes. The distances are from the body's origin, which may be deep in a
+vehicle: a start 1 m behind its back follows it that close.
+
+.. shift-parameters:: shift/core/follow_camera.cc
+   :function: FollowCameraDrone::DeclareParameters
+
+The *Camera* box shows the body, the mode and the drone's distances, and
+changes them at once; *Start here* takes the camera's present pose relative
+to the body as the start. *File > Save* writes what the box changed to
+``follow_camera`` (a ``follow_camera`` it makes holds the box's ``body`` and
+``mode``), in the file the model parameters came from. Images and videos
+(``--image``, ``--video``) start with ``follow_camera`` too. ``--follow``,
+with ``--follow-ground`` or ``--follow-drone``, takes the place of its body
+and mode, and ``--view`` or ``--frame`` the place of its start; the drone's
+distances are always the model's.
+
 Solvers
 *******
 
@@ -2109,6 +2185,19 @@ times ``intensity``.
     "luminous_intensity": 80.0, "intensity": 0.0,
     "attenuation": [0.0, 0.0, 1.0],
     "glow": ["right_stop_lamp_lens"], "glow_luminance": 8876.4}
+
+The ray traced view finds the shadows of every light with its shadow rays.
+The raster view gives shadows to the four point, spot and IES lights that
+are brightest at the camera, a lamp switched off taking no place among them:
+it draws the depth of what stands around each on the six faces of a cube
+(512 by 512 texels a face), out to the distance at which its light has fallen
+to 1/300 of that of a light of ``Kd`` 1 at 1 m (at most 40 m, and on each
+face by the most the light sends into it), and lights a surface only where nothing nearer stands
+between. The bodies cast the shadows; the scenery within 15 m of the lamp
+casts them too, at its coarsest level of detail; cut-out meshes such as
+foliage, terrains, particles, CAD geometry and what lets light through cast
+none. Directional lights and the flames' light have no shadows in the raster
+view.
 
 .. shift-parameters:: shift/core/light/base.cc shift/core/light/spot.cc shift/core/light/ies.cc
 

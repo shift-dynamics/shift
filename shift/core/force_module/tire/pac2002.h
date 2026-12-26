@@ -265,6 +265,12 @@ public:
   /*! \brief the normalized load and the slips of the last Evaluate */
   void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
+  /*! \brief the pure-slip cornering stiffness \f$K_{y0}\f$ and the peak
+   * friction \f$\mu_y\f$ at the load fz, without camber, as CalcFxyMz
+   * computes them */
+  bool BrushParameters(double fz, double& cornering_stiffness,
+                       double& friction) const override;
+
 protected:
   virtual void DeclareParameters() override;
 

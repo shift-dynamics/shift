@@ -98,7 +98,8 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                   'mesh_points.vert', 'mesh_points.frag', 'spider.frag',
                   'flex_deform.comp', 'flex_normals.comp', 'flex_peak.comp',
                   'flex_refit.comp',
-                  'flex_field.comp', 'dust_light.comp', 'dust_view.comp']
+                  'flex_field.comp', 'dust_light.comp', 'dust_view.comp',
+                  'lamp_shadow.vert', 'lamp_shadow.frag']
   shader_bundles += custom_target(
     shader.replace('.', '_') + '_qsb',
     input: 'shaders' / shader,
@@ -304,6 +305,7 @@ shift_gui_lib = static_library(
   'dlss.cc',
   'drone.cc',
   'debris.cc',
+  'lamp_shadow.cc',
   'dust.cc',
   'tire_marks.cc',
   'dust_volume.cc',
@@ -323,6 +325,7 @@ shift_gui_lib = static_library(
   'simulation.cc',
   'sound_tracks.cc',
   'terrain_tree.cc',
+  'tire_conform.cc',
   'video_encoder.cc',
   'video_trimmer.cc',
   'viewport.cc',
