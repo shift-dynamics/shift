@@ -66,7 +66,10 @@ other upright scenery; and body_clearance, how far its camera keeps from
 the boxes of the moving bodies, the body it follows among them. Those not
 given are 3 m, 1.2 m and 2.5 m, as near as nearest asks: times nearest /
 15 m below 15 m, so that a drone 1 m from the body flies at its wheels;
-body_clearance is 0.3 m.
+body_clearance is 0.3 m below 15 m. At nearest 15 m or more, with none of
+them given, the drone flies as before the keys: its camera is not kept from
+the bodies, and of the scenery it keeps from only what stands as high as a
+tree (least_height 1.5 m), not the lower bushes it could come down to.
 
 JSON:
 \code
@@ -102,9 +105,9 @@ public:
   double get_ground_clearance() const;
   double get_least_height() const;
   double get_tree_clearance() const;
-  double get_body_clearance() const {
-    return body_clearance_;
-  }
+  /*! \brief as given, else 0.3 m for nearest under 15 m and -1 (none: the
+   * camera is not kept from the bodies) from 15 m */
+  double get_body_clearance() const;
   /*! \brief whether key is given in the model file */
   bool is_given(const char* key) const;
   /*! \brief a clearance not given: value (for a drone 15 m or more from the

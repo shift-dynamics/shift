@@ -32,13 +32,14 @@ struct DroneDistances {
    * height it keeps over the ground (Drone::kClearance by default), the
    * least it comes down to (Drone::kFloor), how far it keeps from the trees
    * (Drone::kTreeMargin) and how far its camera keeps from the boxes of the
-   * moving bodies, the one it follows too (Drone::kBodyClearance). The
+   * moving bodies, the one it follows too (Drone::kBodyClearance; negative,
+   * the default, not kept from them, as the drone flew before). The
    * clearances over the ground and the trees asked of the line of sight and
    * of the way ahead, and the camera's from the trees, are in proportion. */
   float ground_clearance = 3.f;
   float least_height = 1.2f;
   float tree_clearance = 2.5f;
-  float body_clearance = 0.3f;
+  float body_clearance = -1.f;
 };
 
 /*!
@@ -80,8 +81,7 @@ the place behind it swinging with it) by a / kNaturalFrequency^2. It does not ta
 - the trees (Obstacles, vertical cylinders): the goal is moved out of them,
   over their tops if that is nearer, the drone is pushed away from those
   within kTreeMargin of where it is and will be over the next second, and up
-  over them, and its camera is moved out to kTreeCameraMargin of one, over
-  kObstacleResponse, once it comes nearer; it
+  over them, and its camera never comes within kTreeCameraMargin of one; it
   keeps the point it looks at in sight of them as of the ground, climbing
   until the line to it passes kSightClearance over the top of each tree it
   crosses over the first kSightShare of the way.
@@ -212,9 +212,6 @@ public:
   static constexpr float kLeastHeight = 1.5f;   /*!< m, of an obstacle */
   static constexpr float kCell = 10.f;          /*!< m */
   static constexpr float kStep = 1.f / 120.f;   /*!< s, of the integration */
-  /*! s, the time over which the drone is moved out of the margin of a tree
-   * it has come within (Fly) */
-  static constexpr float kObstacleResponse = 0.25f;
   /*! m, the rise of the ground from one step to the next taken as a wall */
   static constexpr float kStepUp = 1.f;
   /*! m below the drone's middle, the camera on its gimbal */

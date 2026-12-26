@@ -319,7 +319,11 @@ void shift::gui::Drone::set_distances(const Distances& distances) {
 
 float shift::gui::Drone::get_obstacle_height() const {
   // the camera, at its lowest floor_ - kGimbal over the ground, reaches what
-  // stands that high; and the trees, which it keeps clear of
+  // stands that high; and the trees, which it keeps clear of. Flying no
+  // lower than kFloor, the trees only, as the drone always kept from
+  if(floor_ >= kFloor) {
+    return tree_height_;
+  }
   return std::min(tree_height_, std::max(floor_ - kGimbal, kCameraFloor));
 }
 
@@ -365,6 +369,9 @@ bool shift::gui::Drone::OutOfBox(const BodyBox& box, float clearance,
 
 bool shift::gui::Drone::OutOfBodies(ksl_vec3f_t& point) const {
   bool moved = false;
+  if(distances_.body_clearance < 0.f) {
+    return false; // not kept from the bodies
+  }
   // a box pushed out of may be pushed into another: a few passes
   for(int pass = 0; pass < 4; pass++) {
     bool any = false;
@@ -697,12 +704,7 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
       }
     }
     // nor its camera near a tree: out over its top or to its side, the
-    // nearer, toward kTreeCameraMargin from it, the velocity into it taken
-    // away. Out by the share h / kObstacleResponse of the way each step, not
-    // at once: a tree that comes within the margin from one step to the
-    // next (the margin's edge, or the side it is left by changing) would
-    // move the camera by a step of some decimetres in one frame
-    const float share = std::min(h / kObstacleResponse, 1.f);
+    // nearer, kTreeCameraMargin from it, the velocity into it taken away
     obstacles.Visit(
       position_.x, position_.y, tree_camera_margin_,
       [&](float x, float y, float radius, float top) {
@@ -715,12 +717,12 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
           return;
         }
         if(over <= side) {
-          position_.z -= share * over;
+          position_.z -= over;
           velocity_.z = std::min(velocity_.z, 0.f);
         } else {
           const float nx = dx / d, ny = dy / d;
-          position_.x += share * nx * side;
-          position_.y += share * ny * side;
+          position_.x += nx * side;
+          position_.y += ny * side;
           const float in = velocity_.x * nx + velocity_.y * ny;
           if(in < 0.f) {
             velocity_.x -= in * nx;

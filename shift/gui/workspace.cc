@@ -972,9 +972,12 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
              "how far the drone keeps from the trees; until set, 2.5 m, less "
              "for a nearest under 15 m in proportion");
   camera.body_clearance =
-    make_box(0.0, 100.0, 0.05, 2, " m",
+    make_box(-1.0, 100.0, 0.05, 2, " m",
              "how far the drone's camera keeps from the box of each moving "
-             "body, the one it follows too");
+             "body, the one it follows too; none: not kept from them (until "
+             "set, for a nearest of 15 m or more), 0.3 m nearer");
+  // below 0: not kept from the bodies
+  camera.body_clearance->setSpecialValueText("none");
   drone_layout->addWidget(new QLabel("Over ground"), 3, 0);
   drone_layout->addWidget(camera.ground_clearance, 3, 1);
   drone_layout->addWidget(new QLabel("Lowest"), 3, 2);

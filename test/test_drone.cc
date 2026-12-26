@@ -72,60 +72,15 @@ TEST(Drone, KeepsClearOfATree) {
   for(int k = 0; k < 400; k++) {
     drone.Fly(0.05f, goal, still, still, goal, Flat, trees);
     const ksl_vec3f_t c = drone.get_camera();
-    // the camera kept from the tree, beside or over it: out to
-    // kTreeCameraMargin over kObstacleResponse once nearer, so never
-    // within half of it
-    const bool in = std::hypot(c.x - 20.f, c.y) < 2.f + 0.5f * margin &&
-                    c.z > -10.f - 0.5f * margin;
+    // the camera kept kTreeCameraMargin from the tree, beside or over it
+    const bool in = std::hypot(c.x - 20.f, c.y) < 2.f + margin - 1e-3f &&
+                    c.z > -10.f - margin + 1e-3f;
     ASSERT_FALSE(in) << "near the tree at " << c.x << ", " << c.y << ", "
                      << c.z;
   }
   ksl_vec3f_t error;
   ksl_subtract_vvf(&drone.get_position(), &goal, &error);
   EXPECT_LT(ksl_vec3f_l2norm(&error), 0.5f);
-}
-
-/* a camera that finds itself within the margin of a tree, as one does when
-a tree comes within reach between two frames, is moved out of it over a few
-frames, not in one step: no camera jump in a video */
-TEST(Drone, MovesOutOfATreesMarginWithoutAStep) {
-  shift::gui::Scene scene;
-  shift::gui::SceneMesh tree;
-  tree.bounds_min = ksl_vec3f(-1.f, -1.f, -10.f);
-  tree.bounds_max = ksl_vec3f(1.f, 1.f, 0.f);
-  scene.meshes.push_back(tree);
-  shift::gui::SceneInstance instance;
-  instance.mesh_index = 0;
-  instance.body_index = 0;
-  instance.placement.t = ksl_vec3f(20.f, 0.f, 0.f);
-  scene.instances.push_back(instance);
-  shift::gui::Drone::Obstacles trees;
-  trees.Build(scene, {shift::gui::Identity()});
-  ASSERT_FALSE(trees.empty());
-  // half a margin into the margin of the tree, at the camera's height
-  const float margin = shift::gui::Drone::kTreeCameraMargin;
-  shift::gui::Drone drone;
-  drone.Reset(ksl_vec3f(21.f + 0.5f * margin, 0.f, -3.f));
-  const ksl_vec3f_t goal = drone.get_position();
-  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
-  // the change of the camera's step from frame to frame: a jump out of the
-  // margin in one step is half a margin; moved out over kObstacleResponse,
-  // a fifth of that
-  ksl_vec3f_t last = drone.get_camera(), last_step = ksl_vec3f(0.f, 0.f, 0.f);
-  float largest = 0.f;
-  for(int k = 0; k < 60; k++) {
-    drone.Fly(1.f / 30.f, goal, still, still, goal, Flat, trees);
-    const ksl_vec3f_t c = drone.get_camera();
-    ksl_vec3f_t step, change;
-    ksl_subtract_vvf(&c, &last, &step);
-    ksl_subtract_vvf(&step, &last_step, &change);
-    largest = std::max(largest, ksl_vec3f_l2norm(&change));
-    last = c;
-    last_step = step;
-  }
-  EXPECT_LT(largest, 0.1f * margin);
-  // and out of the margin after 2 s
-  EXPECT_GE(std::hypot(last.x - 20.f, last.y), 1.f + 0.95f * margin);
 }
 
 /* the drone's camera at its eye, looking at the point, level */
@@ -658,6 +613,7 @@ static shift::gui::Drone::Distances Close() {
   distances.ground_clearance = 3.f / 15.f;
   distances.least_height = 1.2f / 15.f;
   distances.tree_clearance = 2.5f / 15.f;
+  distances.body_clearance = shift::gui::Drone::kBodyClearance;
   return distances;
 }
 
@@ -749,7 +705,8 @@ TEST(Drone, CameraStaysOverTheGround) {
   EXPECT_EQ(defaults.ground_clearance, shift::gui::Drone::kClearance);
   EXPECT_EQ(defaults.least_height, shift::gui::Drone::kFloor);
   EXPECT_EQ(defaults.tree_clearance, shift::gui::Drone::kTreeMargin);
-  EXPECT_EQ(defaults.body_clearance, shift::gui::Drone::kBodyClearance);
+  // not kept from the bodies, as the drone flew before body_clearance
+  EXPECT_LT(defaults.body_clearance, 0.f);
 }
 
 /* a low bush, under what counts as a tree: a drone flying low keeps its
@@ -825,4 +782,39 @@ TEST(Drone, FliesOverTheFreeSurfaceNotTheSpray) {
   const float domain[5] = {0.f, 0.9f, 0.f, 2.f, 1.f};
   shift::gui::BuildLiquidSurface(centers, radius, domain, surface);
   EXPECT_FALSE(shift::gui::LiquidSurfaceZ(surface, 1.2f, 0.2f, z));
+}
+
+/* the default distances, a drone 15 m or more from the body with none of the
+clearances given, fly as the drone did before them: its camera not kept from
+the bodies (a body's box about the camera changes nothing of its flight), and
+of the scenery only what stands as high as a tree kept clear of */
+TEST(Drone, DefaultsFlyAsBeforeTheClearances) {
+  const shift::gui::Drone::Distances defaults;
+  shift::gui::Drone with_body, without;
+  with_body.set_distances(defaults);
+  without.set_distances(defaults);
+  EXPECT_EQ(with_body.get_obstacle_height(), shift::gui::Drone::kLeastHeight);
+  shift::gui::Drone::Obstacles none;
+  shift::gui::Drone::BodyBox box;
+  box.pose = shift::gui::Identity();
+  box.min = ksl_vec3f(-30.f, -30.f, -30.f);
+  box.max = ksl_vec3f(30.f, 30.f, 30.f);
+  with_body.set_bodies({box});
+  const ksl_vec3f_t velocity = ksl_vec3f(10.f, 0.f, 0.f);
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  with_body.Reset(ksl_vec3f(-15.f, 0.f, -6.f), velocity);
+  without.Reset(ksl_vec3f(-15.f, 0.f, -6.f), velocity);
+  const float h = 1.f / 30.f;
+  for(int k = 1; k <= 90; k++) {
+    const float t = h * float(k);
+    box.pose.t = ksl_vec3f(10.f * t, 0.f, -1.f);
+    with_body.set_bodies({box});
+    const ksl_vec3f_t goal = ksl_vec3f(10.f * t - 15.f, 2.f, -6.f);
+    with_body.Fly(h, goal, velocity, still, box.pose.t, Flat, none);
+    without.Fly(h, goal, velocity, still, box.pose.t, Flat, none);
+    const ksl_vec3f_t a = with_body.get_camera(), b = without.get_camera();
+    ASSERT_EQ(a.x, b.x) << t;
+    ASSERT_EQ(a.y, b.y) << t;
+    ASSERT_EQ(a.z, b.z) << t;
+  }
 }

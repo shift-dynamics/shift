@@ -153,7 +153,8 @@ TEST(FollowCamera, Clearances) {
   EXPECT_EQ(far.get_ground_clearance(), 3.0);
   EXPECT_EQ(far.get_least_height(), 1.2);
   EXPECT_EQ(far.get_tree_clearance(), 2.5);
-  EXPECT_EQ(far.get_body_clearance(), 0.3);
+  // at 15 m and farther, not kept from the bodies, as before the keys
+  EXPECT_LT(far.get_body_clearance(), 0.0);
   shift::core::Context near;
   LoadFollow(near, "follow_camera_clearances_near", R"("follow_camera": {
     "body": "bob", "drone": {"nearest": 1.0, "tree_clearance": 0.5}},)");
@@ -162,6 +163,7 @@ TEST(FollowCamera, Clearances) {
   EXPECT_NEAR(close.get_ground_clearance(), 0.2, 1e-12);
   EXPECT_NEAR(close.get_least_height(), 0.08, 1e-12);
   EXPECT_EQ(close.get_tree_clearance(), 0.5);
+  EXPECT_EQ(close.get_body_clearance(), 0.3);
   EXPECT_FALSE(close.is_given("ground_clearance"));
   EXPECT_TRUE(close.is_given("tree_clearance"));
   EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",

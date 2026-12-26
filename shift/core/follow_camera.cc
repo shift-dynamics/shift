@@ -76,7 +76,9 @@ void shift::core::FollowCameraDrone::DeclareParameters() {
   DeclareParameter("body_clearance", &body_clearance_,
                    "how far (m) the drone's camera keeps from the box of "
                    "each moving body, the body it follows among them; "
-                   "defaults to 0.3",
+                   "defaults to 0.3 for nearest under 15, and for nearest "
+                   "15 or more to none: the camera is not kept from the "
+                   "bodies, as the drone flew before the key",
                    false);
 }
 
@@ -101,6 +103,12 @@ double shift::core::FollowCameraDrone::get_least_height() const {
 double shift::core::FollowCameraDrone::get_tree_clearance() const {
   return is_given("tree_clearance") ? tree_clearance_
                                     : Scaled(kTreeClearance, nearest_);
+}
+
+double shift::core::FollowCameraDrone::get_body_clearance() const {
+  return is_given("body_clearance") ? body_clearance_
+         : nearest_ < 15.0          ? body_clearance_
+                                    : -1.0;
 }
 
 void shift::core::FollowCameraDrone::Check() const {

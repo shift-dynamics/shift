@@ -313,7 +313,11 @@ not given, they are 3 m, 1.2 m and 2.5 m times ``nearest`` / 15 m for a
 behind at the height of its wheels. ``body_clearance`` keeps the camera out
 of the box of each moving body's meshes, the body followed among them: a
 camera asked to be nearer the body than its box stays over the box or at its
-side. The distances are from the body's origin, which may be deep in a
+side; not given, it is 0.3 m for a ``nearest`` under 15 m. With ``nearest``
+15 m or more and none of the clearances given, the drone flies exactly as it
+did before the keys: its camera is not kept from the bodies, and of the
+scenery it keeps clear of only what stands as high as a tree, 1.5 m, not the
+lower bushes. The distances are from the body's origin, which may be deep in a
 vehicle: a start 1 m behind its back follows it that close.
 
 .. shift-parameters:: shift/core/follow_camera.cc
