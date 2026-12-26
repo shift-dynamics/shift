@@ -12,6 +12,7 @@ core_src += files(
   'vegetation.cc',
   'vegetation_shape.cc',
   'sph_fluid.cc',
+  'sph_fluid_waves.cc',
   'electric_motor.cc',
   'gear_mesh.cc',
   'gear_teeth.cc',

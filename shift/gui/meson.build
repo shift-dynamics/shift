@@ -111,6 +111,7 @@ foreach shader : ['mesh.vert', 'mesh.frag', 'particle.vert',
                         'shaders/ground.glsl', 'shaders/water.glsl',
                         'shaders/fluid_common.glsl',
                         'shaders/liquid.glsl', 'shaders/liquid_field.glsl',
+                        'shaders/still_waves.glsl',
                         'shaders/hex_tiling.glsl',
                         'shaders/flex_common.glsl', 'shaders/tonemap.glsl',
                         'shaders/camera_lod.glsl',
@@ -150,7 +151,7 @@ shader_bundles += custom_target(
   command: [qsb, '--glsl', '310 es,430', '-DFLUID', '-DLIQUID', '-o',
             '@OUTPUT@', '@INPUT@'],
   depend_files: files('shaders/lights.glsl', 'shaders/fluid_common.glsl',
-                      'shaders/dust.glsl',
+                      'shaders/dust.glsl', 'shaders/still_waves.glsl',
                       'shaders/hex_tiling.glsl', 'shaders/tonemap.glsl'),
 )
 

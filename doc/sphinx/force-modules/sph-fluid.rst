@@ -394,8 +394,134 @@ the liquid's surface to the level across the absorbing zone (the field
 \phi_s`, with :math:`\sigma = 1 - d' / w` at the distance :math:`d'` from
 the nearest side and :math:`\phi_s` the still water's), so that the two
 surfaces meet without a seam. The sunlight reaches the bed under the still
-water through its level surface, by the Fresnel equations and absorbed
-along the refracted path.
+water through its surface, by the Fresnel equations and absorbed along the
+refracted path; the photons that make the caustics are traced through the
+still water too, within ``caustic_reach`` of the box.
+
+Waves on the still water
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The waves of the liquid's surface run on across the still water, which
+carries the linear waves of an ideal fluid over the depth :math:`h(x, y)`
+of the ground under its level. Its elevation :math:`\eta(x, y, t)` above
+the level (up) advances by
+
+.. math::
+   :label: still-waves
+
+   \frac{\partial^2 \eta}{\partial t^2} = -g\, G_h\, \eta,
+
+with :math:`g = |\underline{g}|` and :math:`G_h` the operator that takes
+the elevation to the vertical velocity of the water at its surface, whose
+symbol for a wave of wavenumber :math:`k = |\underline{k}|` over a level
+bed at the depth :math:`h` is :math:`k \tanh(k h)`
+:cite:`craig1993,zakharov1968`; each wave then travels at the frequency of
+linear theory,
+
+.. math::
+   :label: still-waves-dispersion
+
+   \omega^2 = g k \tanh(k h),
+
+in deep water and shallow :cite:`dean1991`, as in the iWave method of
+:cite:`tessendorf2004`, of which :eq:`still-waves` is the form for any
+depth. The elevation is held on a grid of cells of side :math:`\Delta x`
+(``resolution``), zero padded to a power of two in each direction, and
+:math:`G_h \eta` is computed by the fast Fourier transform
+:cite:`cooley1965` for depths :math:`h_m` a factor of :math:`\sqrt{2}`
+apart, between the least and the greatest depth of the cells, and
+interpolated linearly in :math:`h` between the two that bracket the depth
+of each cell. With the velocity :math:`\dot\eta`, a step :math:`\delta t`
+is
+
+.. math::
+
+   \dot\eta \leftarrow \dot\eta - g\, \delta t\, G_h \eta, \qquad
+   \eta \leftarrow \eta + \delta t\, \dot\eta,
+
+which is stable for :math:`\omega_{max} \delta t < 2`, :math:`\omega_{max}`
+the frequency :eq:`still-waves-dispersion` of the shortest wave of the
+grid, :math:`k = \pi \sqrt{2} / \Delta x`, at the greatest depth;
+:math:`\delta t = 0.5 / \omega_{max}`. The waves advance after each step
+the integrator accepts, once the step has reached :math:`\delta t`, in
+equal steps of at most :math:`\delta t` that end on its time; the
+integrator's steps are not changed. Nothing in the dynamics feels them.
+
+The waves are made by the liquid. Its surface is taken at the cells of the
+grid in the absorbing zone of the box and a little deeper in, as the
+highest point where the smoothed fraction of liquid,
+
+.. math::
+
+   \phi(\underline{x}) = \sum_j s^3\, W(|\underline{x} - \underline{x}_j|,
+   h_s), \qquad h_s = \text{smoothing}\; h,
+
+reaches :math:`1/2`, :math:`s` the spacing and :math:`h` the particles'
+smoothing length; ``smoothing`` (1 by default) averages out the jitter of
+the particles at the surface. The cells are as wide as the spacing by
+default: the short waves the liquid makes then run on across the still
+water, where cells of the smoothing length end them at the generation
+zone in a visible edge. Its mean elevation at the first
+step is taken as the liquid's rest and subtracted from it after. The waves
+are drawn to the surface :math:`\eta_s` over a generation zone inside the
+inner edge of the absorbing zone, and to the level at the sides of the
+still water's extent, by relaxation :cite:`mayer1998,jacobsen2012`: after
+each step
+
+.. math::
+   :label: still-waves-relaxation
+
+   \eta \leftarrow (1 - \gamma)\, \eta + \gamma\, \eta_t, \qquad
+   \dot\eta \leftarrow (1 - \gamma)\, \dot\eta + \gamma\, \dot\eta_t,
+   \qquad \gamma = 1 - (1 - r(\chi))^{\delta t / \delta t_0}, \qquad
+   r(\chi) = \frac{e^{\chi^{3.5}} - 1}{e - 1},
+
+with :math:`\eta_t` the target (:math:`\eta_s`, interpolated in time
+between the liquid's samples, and its rate, in the generation zone; zero
+in the damping zone), :math:`\chi` from 0 at the side of the zone towards
+the open water to 1 at its far side, and :math:`\delta t_0` the nominal
+step, so that the blend does not depend on the step. In the generation
+zone :math:`\chi = (w + w_g - d) / w_g`, :math:`d` the distance in from
+the box's side, :math:`w` the absorbing zone's width and :math:`w_g`
+``generation_width``; in the damping zone :math:`\chi = 1 - d_e /
+w_d`, :math:`d_e` the distance in from the nearest side of the extent and
+:math:`w_d` ``damping_width``. Cells deeper in the box, and those where the
+ground is above the level, are held at the level (:math:`r = 1`).
+
+The waves then meet the liquid at the box. The viewer fades the liquid's
+surface to the still water's across the absorbing zone (:math:`\sigma`
+above), and in the zone the still water's surface is the liquid's own up to
+:math:`1 - r(\chi)` of the waves it has not yet followed: at the inner edge
+of the absorbing zone (:math:`d = w`, :math:`\chi = 1`) the two are the
+same, and across the zone the liquid's waves, which the absorbing zone
+damps, fade while the still water's grow, the field
+
+.. math::
+
+   \phi = (1 - \sigma)\, \phi_l + \sigma\, \phi_s, \qquad
+   \phi_s = \tfrac{1}{2} + \frac{z - (z_0 - \eta)}{2 \Delta z},
+
+being continuous in :math:`d`, with :math:`\phi_l` the liquid's,
+:math:`z_0` the level and :math:`\Delta z` the side of a voxel.
+Waves that reach the sides of the extent leave through the damping zone
+with a small reflection: a wave of 0.5 m in water 1 m deep, through a
+damping zone 1 m wide, comes back with less than 3 % of its amplitude
+(:source:`test/fluid/test_still_waves.cc`). The shore is held at the
+level: waves reflect from the banks inside the extent, as from a wall.
+
+.. code:: javascript
+
+   "still_water": {"level": 0, "x": [-60, 60], "y": [-180, 180],
+                   "waves": {"resolution": 0.1, "caustic_reach": 10}}
+
+``waves`` is on by default with its defaults derived from the liquid: an
+existing ``still_water`` gets waves with no change to the file, and
+``"waves": {"enabled": false}`` keeps it level. The grid covers the cells
+under the level within the extent, outside the box's interior deeper than
+the generation zone; it holds at most :math:`2^{24}` cells, and a large
+extent takes a coarser ``resolution``. The HDF5 logger records the waves
+at each row (``wave_elevation``, see :doc:`../logging/logging`), and the
+viewer draws the still water from the log, live and in playback.
 
 The substep is ``cfl`` :math:`h / c`; the particles of 5 mm in the example,
 at 20 m/s, take 81 μs substeps. No substep is longer than the particles of
@@ -546,6 +672,11 @@ Each of ``terrain``, and ``still_water``:
 .. shift-parameters:: shift/core/force_module/sph_fluid.cc
    :function: SphFluidStillWater::DeclareParameters
 
+``waves`` of ``still_water``:
+
+.. shift-parameters:: shift/core/sph/still_waves.cc
+   :function: sph::StillWaves::DeclareParameters
+
 Examples and tests
 ------------------
 
@@ -565,6 +696,18 @@ Examples and tests
   box the field is the still water's, 1 under the level and 1/2 on it, and
   joins the liquid's on the box's side; deeper in than the absorbing zone it
   is the liquid's own.
+* :source:`test/fluid/test_still_waves.cc`: a train of waves driven over
+  the generation zone runs across the still water at the wavenumber of
+  :eq:`still-waves-dispersion` (within 1 % in deep water and at a depth
+  between two of the :math:`h_m`, within 2 % in shallow water), with the
+  amplitude of the drive (within 10 %), less than 3 % of it reflected from
+  the damping zone and the inner edge of the generation zone at the drive;
+  two runs give the same waves.
+* :source:`test/fluid/test_still_waves_playback.cc`: the waves made by SPH
+  water in a pond are logged at each row, the same in two runs, and the
+  viewer shows the row of the time it shows, going back and forth.
+* :source:`test/test_liquid_field.cc` (``StillWaterWavesBeyondTheBox``):
+  past the box the field is 1/2 on the waves' surface.
 * :source:`test/fluid/test_sph_fluid_scm.cc`: water over an SCM terrain a
   plate presses: the markers follow the rut and no water goes under it; the
   GPU moves the markers as the CPU does, in any order, twice in a step, and

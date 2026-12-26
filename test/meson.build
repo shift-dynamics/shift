@@ -113,6 +113,7 @@ test_sources = [
   'fluid/test_sph_fluid.cc',
   'fluid/test_sph_fluid_terrain.cc', 'fluid/test_sph_fluid_scm.cc',
   'fluid/test_sph_fluid_load_filter.cc', 'fluid/test_sph_fluid_walls.cc',
+  'fluid/test_still_waves.cc',
   'terramechanics/test_sph_terrain.cc',
   'dem/test_dem.cc',
   'dem/test_dem_model.cc',
@@ -148,6 +149,7 @@ if not is_disabler(shift_gui_dep)
                    'test_flex_gpu.cc', 'test_sound_tracks.cc',
                    'test_liquid_field.cc', 'test_wetness.cc', 'test_vegetation.cc',
                    'fluid/test_sph_fluid_playback.cc',
+                   'fluid/test_still_waves_playback.cc',
                    'test_resume_playback.cc']
   test_deps += [shift_gui_dep]
 endif

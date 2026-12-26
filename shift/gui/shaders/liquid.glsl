@@ -42,10 +42,17 @@ bool HasLiquid() {
   return u.liquid_box.w > 0.0;
 }
 
+#define WAVES_BINDING 37
+#define WAVE_GRID u.wave_grid
+#define WAVE_DIMS u.wave_dims
+#include "still_waves.glsl"
+
 // The still water around the liquid (SphFluid's still_water): level at
 // still_water.x within its extent, outside the liquid's box, wherever the
-// ground is under the level (the ground hides the rest). Its field is that
-// of a level surface, phi = 1/2 + (z - level) / (2 dx), clamped to 0 and 1,
+// ground is under the level (the ground hides the rest), less the
+// elevation of the waves on it (still_waves.glsl). Its field is that of
+// its surface, phi = 1/2 + (z - level + elevation) / (2 dx), clamped to 0
+// and 1,
 // so that the field's level set 1/2 is its surface, as the grid holds it
 // where the grid reaches past the liquid's box (liquid_field.glsl); beyond
 // the grid the field is this, and a ray meets its surface where it crosses
@@ -70,8 +77,8 @@ float StillPhi(vec3 p) {
   if(!InStill(p.xy)) {
     return 0.0;
   }
-  return clamp(0.5 + (p.z - u.still_water.x) / (2.0 * u.liquid_box.w), 0.0,
-               1.0);
+  float surface = u.still_water.x - WaveElevation(p.xy);
+  return clamp(0.5 + (p.z - surface) / (2.0 * u.liquid_box.w), 0.0, 1.0);
 }
 
 vec3 LiquidBoxMax();
@@ -198,11 +205,11 @@ bool LiquidCrossing(vec3 o, vec3 d, float t0, float t1, bool inside,
   // the still water's surface beyond the grid, crossed down into it or up
   // out of it (z down)
   float t_still = -1.0;
-  if(HasStill() && abs(d.z) > 1e-9 && (inside ? d.z < 0.0 : d.z > 0.0)) {
-    float t_level = (u.still_water.x - o.z) / d.z;
+  float t_level;
+  if(HasStill() &&
+     WaveCrossing(o, d, u.still_water.x, kept0, kept1, !inside, t_level)) {
     vec3 q = o + d * t_level;
-    if(t_level >= kept0 && t_level <= kept1 && InStill(q.xy) &&
-       !InLiquidGrid(q)) {
+    if(InStill(q.xy) && !InLiquidGrid(q)) {
       t_still = t_level;
     }
   }
@@ -266,7 +273,7 @@ bool LiquidCrossing(vec3 o, vec3 d, float t0, float t1, bool inside,
   }
   if(t_still >= 0.0) {
     t = t_still;
-    n = vec3(0.0, 0.0, -1.0);
+    n = WaveNormal((o + d * t).xy);
     return true;
   }
   if(inside && kept1 < t1) {
@@ -440,18 +447,28 @@ bool LiquidPath(inout LiquidRay r, bool camera) {
   return false;
 }
 
-// the sunlight through the still water to p under it, beyond the grid:
-// through its level surface (Fresnel) and absorbed along the refracted
-// path down to p (Beer-Lambert), the surface being flat; false where p is
-// not under the still water, or the sun is under the horizon
+// whether the photons trace the caustics of the still water over q (x,
+// y): within caustic_area, with the sun up
+bool InCausticArea(vec2 q) {
+  return u.liquid_control.y > 0 && q.x >= u.caustic_area.x &&
+         q.x <= u.caustic_area.y && q.y >= u.caustic_area.z &&
+         q.y <= u.caustic_area.w;
+}
+
+// the sunlight through the still water to p under it, beyond the grid and
+// the photons' area (where the photons bring it, LiquidPhotons): through
+// its surface (Fresnel, at the normal of the waves over p) and absorbed
+// along the refracted path down to p (Beer-Lambert), the surface taken as
+// flat; false where p is not under the still water, or the sun is under
+// the horizon
 bool StillSunlight(vec3 p, vec3 l, out vec3 through) {
   through = vec3(1.0);
   if(!HasStill() || InLiquidGrid(p) || StillPhi(p) <= kLiquidLevel ||
-     l.z >= 0.0) {
+     l.z >= 0.0 || InCausticArea(p.xy)) {
     return false;
   }
   float n = LiquidIndex(-1);
-  float cos_i = -l.z;
+  float cos_i = clamp(dot(l, WaveNormal(p.xy)), 0.0, 1.0);
   float sin_t = sqrt(max(1.0 - cos_i * cos_i, 0.0)) / n;
   float cos_t = sqrt(max(1.0 - sin_t * sin_t, 1e-6));
   float depth = max(p.z - u.still_water.x, 0.0);
@@ -463,10 +480,12 @@ bool StillSunlight(vec3 p, vec3 l, out vec3 through) {
 // whether the ray o + t d, t > 0, crosses the still water's level down
 // into it beyond the grid
 bool StillCrossed(vec3 o, vec3 d) {
-  if(!HasStill() || d.z <= 1e-9 || o.z >= u.still_water.x) {
+  float t;
+  if(!HasStill() ||
+     !WaveCrossing(o, d, u.still_water.x, 0.0, kInfinity, true, t)) {
     return false;
   }
-  vec3 q = o + d * ((u.still_water.x - o.z) / d.z);
+  vec3 q = o + d * t;
   return InStill(q.xy) && !InLiquidGrid(q);
 }
 
@@ -547,7 +566,8 @@ void Across(vec3 l, out vec3 a, out vec3 b) {
 }
 
 // the photon pass: one photon per invocation, from a rectangle across the
-// sun's rays that covers the liquid's grid, the photons stratified over
+// sun's rays that covers the liquid's grid and the still water whose
+// caustics are traced (caustic_area), the photons stratified over
 // it, each a direction within the sun's disk. A photon carries the flux of
 // the sunlight through its share of the rectangle; it follows the liquid's
 // interfaces (LiquidPath) and leaves its flux on the first surface it
@@ -568,6 +588,16 @@ void LiquidPhotons() {
   Across(l, a, b);
   vec3 lo = u.liquid_box.xyz;
   vec3 hi = LiquidBoxMax();
+  // with the still water whose caustics are traced (caustic_area), the
+  // slab of its waves' surface
+  if(HasStill() && u.caustic_area.y > u.caustic_area.x &&
+     u.caustic_area.w > u.caustic_area.z) {
+    float peak = HasWaves() ? WAVE_GRID.w : 0.0;
+    lo = min(lo, vec3(u.caustic_area.x, u.caustic_area.z,
+                      u.still_water.x - peak));
+    hi = max(hi, vec3(u.caustic_area.y, u.caustic_area.w,
+                      u.still_water.x + peak));
+  }
   vec2 least = vec2(1e30);
   vec2 most = vec2(-1e30);
   float top = -1e30;

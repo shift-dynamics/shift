@@ -132,6 +132,11 @@ layout(std140, binding = 1) uniform Uniforms {
   vec4 still_water;
   vec4 still_extent; // x0, x1, y0, y1 of the still water
   vec4 still_box;    // x0, x1, y0, y1 of the liquid's box, which it is not in
+  // the waves on the still water (still_waves.glsl), and the rectangle x0,
+  // x1, y0, y1 of it whose caustics the photons trace (none if empty)
+  vec4 wave_grid;
+  vec4 wave_dims;
+  vec4 caustic_area;
 } u;
 
 // the radiance of the sky, equirectangular (see environment.glsl)

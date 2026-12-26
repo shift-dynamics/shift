@@ -91,7 +91,13 @@ At each output time step the logger appends a row to each of:
   them when it starts, its earlier rows as that one; absent for a liquid
   without bodies), with which the viewer draws the liquid up to the bodies; the
   liquid's fixed markers, of its walls and terrains, are those of the
-  model.
+  model. With waves on its still water (SphFluid::get_still_waves,
+  sph::StillWaves), wave_elevation (float32, rows x nx ny x 1, m, up from
+  the still water's level) holds their elevation at the centre of cell (i,
+  j), at i + nx j, at each row, with the attributes wave_dims ([nx, ny]),
+  wave_origin ([x0, y0], the corner of cell 0, inertial frame), wave_spacing
+  (the side of a cell) and wave_level (z, down, of the level), so that the
+  viewer draws them at any time of the run.
 - /wetness/\<assembly\>__\<name\>, for each wetness sensor
   (sensor::Wetness): the changes of its surface cells at each output time,
   as /terrain's of its nodes. Its attributes cell_count, cell_size,
@@ -300,6 +306,12 @@ private:
     std::vector<float> marker_zs; //!< of the last row, by index
     std::vector<int32_t> marker_indices;
     std::vector<float> marker_changes;
+    /*! the waves on its still water (SphFluid::get_still_waves), if any:
+     * wave_elevation, float32, rows x cells x 1 */
+    bool has_waves = false;
+    hsize_t wave_cells = 0;
+    H5::DataSet wave_elevation;
+    std::vector<float> elevation;
   };
   /*! \brief /sph_fluid/\<assembly\>__\<name\> for each SPH liquid, on
    * the first row */
@@ -345,7 +357,8 @@ private:
   /*! \brief whether a particle of kind (sph::State::kind) is a marker on
    * a body */
   static bool IsBodyMarker(uint32_t kind);
-  void AppendSphFluidLogs();
+  /*! \brief a row of each SPH liquid at time t */
+  void AppendSphFluidLogs(double t);
   std::vector<SphFluidLog> sph_fluid_logs_;
 };
 
