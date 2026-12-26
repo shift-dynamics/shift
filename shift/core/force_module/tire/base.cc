@@ -4,6 +4,7 @@
 #include <cmath>
 #include <vector>
 
+#include "ksl/SE3.h"
 #include "ksl/coscrew.h"
 #include "ksl/screw.h"
 #include "ksl/vec3.h"
@@ -32,8 +33,10 @@ void shift::core::force_module::tire::Base::DeclareParameters() {
   shift::core::force_module::Base::DeclareParameters();
   DeclareParameter("tire_type", &tire_type_,
                    "tire model: \"fiala\", \"pac2002\", \"bekker_wong\", "
-                   "\"iowa\" or \"ancf\" (a layered shell body of its own)",
-                   true, {"fiala", "pac2002", "bekker_wong", "iowa", "ancf"});
+                   "\"iowa\", \"ancf\" (a layered shell body of its own) or "
+                   "\"ring\" (a rim and tread nodes, RingTire)",
+                   true,
+                   {"fiala", "pac2002", "bekker_wong", "iowa", "ancf", "ring"});
   DeclareParameter("wheel_body", &wheel_body_name_,
                    "name of the wheel body, in the same assembly; the wheel "
                    "spins about the y axis of its origin frame",
@@ -46,6 +49,15 @@ void shift::core::force_module::tire::Base::DeclareParameters() {
   DeclareParameter("iowa", &iowa_, "the Iowa tire; optional", false);
   DeclareParameter("ancf", &ancf_,
                    "the ANCF tire: tire_body, pressure and contact", false);
+  DeclareParameter("ring", &ring_,
+                   "the ring tire (RingTire): rim, tread nodes, sidewalls, "
+                   "pressure and contact",
+                   false);
+  DeclareParameter("conform", &conform_,
+                   "draw the tire of a tire model conforming to the ground "
+                   "(Conform): geometry, rim_radius, bulge and nodes; true is "
+                   "{}; only the drawing, not the forces (optional)",
+                   false);
 }
 
 std::string shift::core::force_module::tire::Base::FindFile(
@@ -59,6 +71,19 @@ std::string shift::core::force_module::tire::Base::FindFile(
 }
 
 void shift::core::force_module::tire::Base::ReadJSON(Json::Value& json_value) {
+  /* "conform": true is "conform": {}, false none */
+  conform_given_ = false;
+  if(json_value.isMember("conform")) {
+    Json::Value& conform = json_value["conform"];
+    if(conform.isBool()) {
+      if(conform.asBool()) {
+        conform = Json::Value(Json::objectValue);
+      } else {
+        json_value.removeMember("conform");
+      }
+    }
+    conform_given_ = json_value.isMember("conform");
+  }
   for(const std::string& key : json_value.getMemberNames()) {
     if(key != "comment" && Find(key) == nullptr) {
       throw shift::core::Exception(
@@ -110,7 +135,26 @@ void shift::core::force_module::tire::Base::Load() {
   } else if(tire_type_ == "iowa") {
     iowa_.ResolveSoil("Tire " + get_name());
     model_ = &iowa_;
+  } else if(tire_type_ == "ring") {
+    if(conform_given_) {
+      conform_.Prepare("Tire " + get_name());
+    }
+    ring_.Prepare("Tire " + get_name(),
+                  *context_->get_model_parameters().get_gravity());
+    model_ = nullptr;
+    equation_count_ = 0;
+    q_0_.clear();
+    force_w_ = ksl_coscrew(0, 0, 0, 0, 0, 0);
+    DeclareOutputs(OutputNames(), &outputs_,
+                   "an output of the tire (see the tire models)");
+    return;
   } else if(tire_type_ == "ancf") {
+    if(conform_given_) {
+      throw shift::core::Exception(
+        "Tire " + get_name() +
+        ": conform is for the Fiala, Iowa and PAC2002 tires; an ancf tire "
+        "deforms of itself");
+    }
     ancf_.Prepare("Tire " + get_name());
     model_ = nullptr;
     equation_count_ = 0;
@@ -124,6 +168,14 @@ void shift::core::force_module::tire::Base::Load() {
                                  tire_type_ + "\" is not supported");
   }
   model_->Prepare();
+  if(conform_given_) {
+    if(tire_type_ == "bekker_wong") {
+      throw shift::core::Exception(
+        "Tire " + get_name() +
+        ": conform is for the Fiala, Iowa and PAC2002 tires");
+    }
+    conform_.Prepare("Tire " + get_name());
+  }
   equation_count_ = model_->get_state_count();
   q_0_.assign(equation_count_, 0.0);
   force_w_ = ksl_coscrew(0, 0, 0, 0, 0, 0);
@@ -469,6 +521,11 @@ void shift::core::force_module::tire::Base::SetContact(
                            ksl_dot_vv(&w.R.v2, &wheel_normal)}};
 }
 
+bool shift::core::force_module::tire::Base::Concurrent() const {
+  return tire_type_ == "ring" || tire_type_ == "iowa" ||
+         tire_type_ == "fiala" || tire_type_ == "pac2002";
+}
+
 void shift::core::force_module::tire::Base::Service(const double* y,
                                                     double* dy) {
   if(tire_type_ == "ancf") {
@@ -476,19 +533,46 @@ void shift::core::force_module::tire::Base::Service(const double* y,
     ancf_.Apply(context_, y);
     return;
   }
-  assert(context_ && model_ && wheel_origin_);
+  /* evaluated already in this evaluation of the forces, with the other
+  tires of its group (Context::EvaluateTireGroup) */
+  if(!evaluated_ || evaluation_ != context_->get_force_evaluation()) {
+    Evaluate(y, dy);
+  }
+  evaluated_ = false;
+  if(pending_apply_) {
+    context_->AddBodyLoad(load_index_, pending_load_);
+  }
+}
+
+void shift::core::force_module::tire::Base::Evaluate(const double* y,
+                                                     double* dy) {
+  assert(tire_type_ != "ancf");
+  evaluated_ = true;
+  evaluation_ = context_->get_force_evaluation();
+  pending_apply_ = false;
   if(load_index_ == -2) {
     load_index_ = context_->GetBodyLoadIndex(wheel_body_);
   }
+  if(tire_type_ == "ring") {
+    const ksl_SE3_t& hub = context_->get_dhva().d[wheel_origin_->get_index()];
+    const ksl_screw_t velocity = context_->GetBodyVelocity(load_index_);
+    const bool started = ring_.is_started();
+    const ksl_coscrew_t load = ring_.RimLoad(context_, hub, velocity, true);
+    if(!started) {
+      RingOutputs(hub, velocity);
+    }
+    pending_load_ = load;
+    pending_apply_ = load_index_ >= 0;
+    return;
+  }
+  assert(context_ && model_ && wheel_origin_);
   const ksl_SE3_t& hub = context_->get_dhva().d[wheel_origin_->get_index()];
   const ksl_screw_t velocity = context_->GetBodyVelocity(load_index_);
 
   const ksl_coscrew_t load =
     WheelLoad(hub, velocity, y + state_offset_, dy + state_offset_);
-  if(!contact_.in_contact) {
-    return;
-  }
-  context_->AddBodyLoad(load_index_, load);
+  pending_load_ = load;
+  pending_apply_ = contact_.in_contact;
 }
 
 std::vector<std::string>
@@ -496,6 +580,11 @@ shift::core::force_module::tire::Base::OutputNames() const {
   if(tire_type_ == "ancf") {
     return {"contact_force_x", "contact_force_y", "contact_force_z",
             "contact_nodes"};
+  }
+  if(tire_type_ == "ring") {
+    return {"deflection",   "slip",          "slip_angle",
+            "normal_force", "longitudinal_force", "lateral_force",
+            "aligning_moment", "contact_nodes", "pressure"};
   }
   if(tire_type_ == "iowa" || tire_type_ == "fiala" ||
      tire_type_ == "pac2002") {
@@ -520,6 +609,9 @@ void shift::core::force_module::tire::Base::UpdateOutputs(double,
     }
     outputs_[3] = ancf_.get_contact_nodes();
     return;
+  }
+  if(tire_type_ == "ring") {
+    return; // set at each accepted step (RingOutputs)
   }
   const bool touching = contact_.in_contact;
   /* the Iowa, Fiala and PAC2002 tires: the same outputs, the forces in the
@@ -601,6 +693,49 @@ bool shift::core::force_module::tire::Base::AddTangents(const double* y,
   if(tire_type_ == "ancf") {
     assert(context_);
     return ancf_.AddTangents(context_, y, tangents);
+  }
+  if(tire_type_ == "ring") {
+    if(load_index_ < 0 || !ring_.is_started()) {
+      return true;
+    }
+    /* central differences of the rim's load, the nodes held: in the hub's
+    displacement exp(e s_k) and in its twist */
+    const ksl_SE3_t hub = context_->get_dhva().d[wheel_origin_->get_index()];
+    const ksl_screw_t velocity = context_->GetBodyVelocity(load_index_);
+    double stiffness[36] = {}, damping[36] = {};
+    const double epsilon = 1e-7;
+    for(int k = 0; k < 6; k++) {
+      ksl_coscrew_t sides[2][2];
+      for(int sign = 0; sign < 2; sign++) {
+        const double step = sign == 0 ? epsilon : -epsilon;
+        ksl_screw_t delta = ksl_screw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        (k < 3 ? delta.lin.at[k] : delta.ang.at[k - 3]) = step;
+        ksl_SE3_t displacement, moved;
+        ksl_SE3_exp(&delta, &displacement);
+        ksl_product_dd(&displacement, &hub, &moved);
+        sides[0][sign] = ring_.RimLoad(context_, moved, velocity, false, false);
+        ksl_screw_t faster = velocity;
+        for(int r = 0; r < 3; r++) {
+          faster.lin.at[r] += delta.lin.at[r];
+          faster.ang.at[r] += delta.ang.at[r];
+        }
+        sides[1][sign] = ring_.RimLoad(context_, hub, faster, false, false);
+      }
+      for(int which = 0; which < 2; which++) {
+        double* block = which == 0 ? stiffness : damping;
+        for(int r = 0; r < 3; r++) {
+          block[r * 6 + k] = -(sides[which][0].lin.at[r] -
+                               sides[which][1].lin.at[r]) /
+                             (2.0 * epsilon);
+          block[(r + 3) * 6 + k] = -(sides[which][0].ang.at[r] -
+                                     sides[which][1].ang.at[r]) /
+                                   (2.0 * epsilon);
+        }
+      }
+    }
+    tangents.AddBodyStiffness(load_index_, load_index_, stiffness);
+    tangents.AddBodyDamping(load_index_, load_index_, damping);
+    return true;
   }
   assert(context_ && model_ && wheel_origin_);
   if(load_index_ < 0) {
@@ -728,6 +863,9 @@ void shift::core::force_module::tire::Base::Checkpoint(
   } else if(tire_type_ == "ancf") {
     shift::core::checkpoint::Archive ancf = archive.Group("ancf");
     ancf_.Checkpoint(ancf);
+  } else if(tire_type_ == "ring") {
+    shift::core::checkpoint::Archive ring = archive.Group("ring");
+    ring_.Checkpoint(ring);
   }
   if(archive.is_saving()) {
     return;
@@ -743,4 +881,62 @@ void shift::core::force_module::tire::Base::Checkpoint(
       }
     }
   }
+}
+
+void shift::core::force_module::tire::Base::AcceptStep() {
+  if(tire_type_ != "ring" || !context_ || !wheel_origin_) {
+    return;
+  }
+  if(load_index_ == -2) {
+    load_index_ = context_->GetBodyLoadIndex(wheel_body_);
+  }
+  const ksl_SE3_t& hub = context_->get_dhva().d[wheel_origin_->get_index()];
+  const ksl_screw_t velocity = context_->GetBodyVelocity(load_index_);
+  ring_.Advance(context_, context_->get_force_time(), hub, velocity);
+  RingOutputs(hub, velocity);
+}
+
+void shift::core::force_module::tire::Base::RingOutputs(
+  const ksl_SE3_t& hub, const ksl_screw_t& velocity) {
+  assert(outputs_.size() == 9);
+  /* the w frame: x along the ground across the axle, z into the ground
+  (that under the hub), y = z x x */
+  ksl_vec3_t surface = ksl_vec3(hub.t.x, hub.t.y, 0.0);
+  ksl_vec3_t down = ksl_vec3(0.0, 0.0, 1.0);
+  for(auto terrain : context_->get_active_terrain()) {
+    if(terrain->Query(hub.t, surface, down)) {
+      break;
+    }
+  }
+  const ksl_vec3_t axle = hub.v1;
+  ksl_vec3_t x, y;
+  ksl_cross_vv(&axle, &down, &x);
+  const double length = ksl_vec3_l2norm(&x);
+  if(length < 0.01) {
+    std::fill(outputs_.begin(), outputs_.end(), 0.0);
+    return;
+  }
+  ksl_vec3_scale(&x, 1.0 / length);
+  ksl_cross_vv(&down, &x, &y);
+  const ksl_vec3_t& force = ring_.get_ground_force();
+  const ksl_vec3_t& moment = ring_.get_ground_moment();
+  ksl_vec3_t center;
+  ksl_cross_vv(&velocity.ang, &hub.t, &center);
+  ksl_axpy_vv(1.0, &velocity.lin, &center);
+  const double vx = ksl_dot_vv(&center, &x), vy = ksl_dot_vv(&center, &y);
+  const double omega = ksl_dot_vv(&axle, &velocity.ang);
+  const double deflection = ring_.get_deflection();
+  const double touching = ring_.get_contact_nodes() > 0.0;
+  /* the rolling radius about R0 - delta / 3 (Pacejka, Tire and Vehicle
+  Dynamics, 3rd ed., section 2.2: between the loaded and the free radius) */
+  const double rolling = ring_.unloaded_radius - deflection / 3.0;
+  outputs_[0] = touching ? deflection : 0.0;
+  outputs_[1] = (-omega * rolling - vx) / std::max(std::fabs(vx), 0.1);
+  outputs_[2] = std::atan2(vy, std::max(std::fabs(vx), 0.1));
+  outputs_[3] = -ksl_dot_vv(&force, &down);
+  outputs_[4] = ksl_dot_vv(&force, &x);
+  outputs_[5] = ksl_dot_vv(&force, &y);
+  outputs_[6] = ksl_dot_vv(&moment, &down);
+  outputs_[7] = ring_.get_contact_nodes();
+  outputs_[8] = ring_.get_current_pressure();
 }

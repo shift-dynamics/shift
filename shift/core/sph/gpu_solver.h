@@ -103,6 +103,10 @@ private:
   std::vector<uint32_t> body_offsets_host_;
   bool placed_ = false; //!< whether the poses of the batch are uploaded
   std::unique_ptr<gpu::Buffer> body_local_, poses_, impulse_, sums_;
+  /*! the stable rate, the largest over the substeps of a call of Steps,
+   * the bits of a float, that sph_momentum.comp finds
+   * (Solver::get_stable_step) */
+  std::unique_ptr<gpu::Buffer> stable_;
   std::unique_ptr<gpu::SegmentSum> segment_sum_;
   std::unique_ptr<gpu::Commands> commands_;
   /* the moves of the fixed markers (MoveMarkers): the table of the ids

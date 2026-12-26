@@ -2,6 +2,7 @@
 #define SHIFT_SPH_SPH_H_
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -68,11 +69,21 @@ force and moment about the origin of the positions, sum to each body's
 
 Each substep: sort the particles and markers by the cell of a hashed grid
 (cells 2 h wide), then by id, so that every sum runs in the same order on
-every run; the markers' stresses; the density and stress rates and the
-return to the cone; the acceleration; then the velocity and position
-(symplectic Euler). The substep is cfl h / c, with c the speed of
-compression waves of the stiffest material, \f$\sqrt{(K + 4 G / 3) / \rho}\f$,
-or sound_speed if given.
+every run; the density and stress rates and the return to the cone; the
+markers' stresses, from the particles' new stresses (so that a marker pushes
+on a particle as hard leaving as coming in); the acceleration; then the
+velocity and position (symplectic Euler). The substep is cfl h / c, with c
+the speed of compression waves of the stiffest material,
+\f$\sqrt{(K + 4 G / 3) / \rho}\f$, or sound_speed if given, and no longer
+than the stable step of the particles of the last substep (get_stable_step,
+Monaghan 1994): cfl times the smaller of
+\f$h / (c_i + |\underline{v}_i|)\f$, with \f$c_i = c (\rho_i / \rho_0)^3\f$
+a liquid's speed of sound at its density (\f$c_i^2 = dp / d\rho\f$ of Tait's
+equation), and \f$\sqrt{h / |\underline{a}_i|}\f$, over the particles.
+Water squeezed between a body and a wall, or a body and the ground, is
+compressed and accelerated far past the rest of the liquid; at the fixed
+substep its pressure would grow faster than one substep resolves and throw
+it off at hundreds of m/s, while shorter substeps let it flow out of the gap.
 
 Positions are float32, relative to an origin chosen by the caller near the
 particles; the GPU (GpuSolver) and the CPU (CpuSolver, a reference for
@@ -396,6 +407,14 @@ uint32_t HashTableSize(size_t count);
 std::vector<std::array<float, 8>> MaterialTable(
   const Settings& settings, const std::vector<Material>& materials);
 
+/*! \brief max((c_i + |v|) / h, sqrt(|a| / h)) (1/s) of a particle of
+ * material (a row of MaterialTable) at density with velocity v and
+ * acceleration a, as both solvers compute it (Solver::get_stable_step): a
+ * liquid's speed of sound at its density is \f$c_i = c (\rho /
+ * \rho_0)^3\f$, a soil's is c */
+float StableRate(const std::array<float, 8>& material, float density,
+                 const float v[3], const float a[3], float h);
+
 /*! \brief the cell of the grid a point is in, and its hash, as both solvers
  * compute them */
 std::array<int32_t, 3> Cell(const std::array<float, 4>& x, float cell);
@@ -416,15 +435,31 @@ public:
   virtual ~Solver() {}
   /*! \brief advance by one substep of dt */
   virtual void Step(float dt) = 0;
-  /*! \brief advance by n substeps of dt */
+  /*! \brief advance by n substeps of dt; the stable rate is then the
+   * largest over them (get_stable_step) */
   virtual void Steps(float dt, long n) {
+    float most = 0.0f;
     for(long k = 0; k < n; k++) {
       Step(dt);
+      if(std::isnan(stable_rate_) ||
+         (!std::isnan(most) && stable_rate_ > most)) {
+        most = stable_rate_;
+      }
+    }
+    if(n > 0) {
+      stable_rate_ = most;
     }
   }
   /*! \brief advance by duration in equal substeps no longer than
-   * StableStep; returns the number of substeps */
+   * StableStep or get_stable_step; returns the number of substeps */
   long Advance(double duration);
+  /*! \brief the longest substep (s) that keeps the particles of the last
+   * substeps (the last call of Steps) stable: cfl times the smaller of h /
+   * (c_i + |v_i|) and sqrt(h / |a_i|) over them, with c_i a liquid's sound
+   * speed at its density (see the notes of the class); infinity before the
+   * first substep. Throws if a particle's acceleration or density is not
+   * finite */
+  double get_stable_step() const;
   /*! \brief the particles and markers now */
   virtual void GetState(State& state) = 0;
   /*! \brief the positions, ids and kinds of the particles and markers now;
@@ -572,6 +607,10 @@ protected:
   std::vector<uint32_t> height_moving_;
   double height_t0_ = 0.0, height_t1_ = 0.0;
   size_t table_count_ = 0;
+  /*! the largest over the particles and the substeps of the last call of
+   * Steps (or the last Step) of max((c_i + |v_i|) / h, sqrt(|a_i| / h))
+   * (1/s), 0 before the first (get_stable_step) */
+  float stable_rate_ = 0.0f;
 };
 
 } // namespace sph

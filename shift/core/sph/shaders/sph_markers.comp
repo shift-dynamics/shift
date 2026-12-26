@@ -3,10 +3,13 @@
 
 layout(local_size_x = 128) in;
 
-// SPH pass 5: the markers' stresses, from the particles around them (Adami
-// et al. 2012): sigma_w = (sum sigma_f W - I (g - a_w) . sum rho_f (x_w -
-// x_f) W) / sum W, with the acceleration a_w of a body's marker; its mean stress no more than the weighted apex of the particles'
-// cones (no tension in cohesionless soil)
+// SPH pass 6, after the rates: the markers' stresses, from the particles'
+// new stresses and densities around them (Adami et al. 2012): sigma_w =
+// (sum sigma_f W - I (g - a_w) . sum rho_f (x_w - x_f) W) / sum W, with the
+// acceleration a_w of a body's marker; its mean stress no more than the
+// weighted apex of the particles' cones (no tension in cohesionless soil).
+// From the stresses of the substep before, a marker would push less on a
+// particle coming at it than on one leaving it, and give it energy
 
 #include "sph_common.glsl"
 

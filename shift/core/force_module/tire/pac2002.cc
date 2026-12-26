@@ -383,6 +383,24 @@ double shift::core::force_module::tire::Pac2002::NormalStiffnessForce(
          (1.0 + p_.qpfz1 * dpi_) * p_.lcz * p_.fnomin;
 }
 
+bool shift::core::force_module::tire::Pac2002::BrushParameters(
+  double fz, double& cornering_stiffness, double& friction) const {
+  if(!(fz0_prime_ > 0.0) || !(p_.pky2 != 0.0)) {
+    return false;
+  }
+  const double dfz = (fz - fz0_prime_) / fz0_prime_;
+  const double dpi = dpi_;
+  cornering_stiffness = std::fabs(
+    p_.pky1 * p_.fnomin * (1 + p_.ppy1 * dpi) *
+    std::sin(2.0 * std::atan(fz / (p_.pky2 * fz0_prime_ *
+                                   (1.0 + p_.ppy2 * dpi)))) *
+    p_.lfzo * p_.lmuy);
+  friction = std::abs((p_.pdy1 + p_.pdy2 * dfz) *
+                      (1.0 + p_.ppy3 * dpi + p_.ppy4 * std::pow(dpi, 2)) *
+                      p_.lmuy);
+  return cornering_stiffness > 0.0 && friction > 0.0;
+}
+
 void shift::core::force_module::tire::Pac2002::CalcFxyMz(
   double& Fx, double& Fy, double& Mz, double kappa, double alpha, double Fz,
   double gamma) const {

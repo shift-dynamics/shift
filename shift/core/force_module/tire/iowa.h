@@ -289,6 +289,14 @@ public:
   /*! \brief the slip ratio and slip angle of the last Evaluate, outputs */
   void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
+  /*! \brief cornering_stiffness, and the friction under the load (Friction) */
+  bool BrushParameters(double fz, double& cornering_stiffness,
+                       double& friction) const override {
+    cornering_stiffness = std::fabs(this->cornering_stiffness);
+    friction = Friction(fz);
+    return true;
+  }
+
   /*! \brief the friction coefficient under the load normal: \f$\mu\f$, or
    * \f$\mu (f_n / f_0)^{n_\mu}\f$ with a load_sensitivity */
   double Friction(double normal) const;

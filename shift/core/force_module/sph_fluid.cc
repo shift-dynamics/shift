@@ -28,7 +28,16 @@ shift::core::force_module::SphFluid::Create() {
   return std::make_unique<shift::core::force_module::SphFluid>();
 }
 
-shift::core::force_module::SphFluid::~SphFluid() {}
+shift::core::force_module::SphFluid::~SphFluid() {
+  if(substeps_ > 0) {
+    SHIFT_INFO("SPH fluid " + get_name() + ": " + std::to_string(substeps_) +
+               " substeps over " + std::to_string(substep_time_) +
+               " s, a mean of " +
+               std::to_string(substep_time_ / double(substeps_)) +
+               " s, the shortest " + std::to_string(shortest_substep_) +
+               " s, the longest allowed " + std::to_string(step_) + " s");
+  }
+}
 
 void shift::core::force_module::SphFluidMaterial::DeclareParameters() {
   DeclareParameter("name", &name, "name of the liquid", true);
@@ -787,9 +796,24 @@ void shift::core::force_module::SphFluid::AcceptStep() {
     solver_->SetBodyPaths(last_poses_, poses, last_time_, t);
     solver_->ClearImpulses();
   }
-  const long n =
-    std::max(1L, static_cast<long>(std::ceil(duration / step_ - 1e-9)));
-  solver_->Steps(static_cast<float>(duration / n), n);
+  /* equal substeps no longer than the stable step of the substeps of the
+  step before (Solver::get_stable_step): where water is squeezed, shorter
+  substeps until it is out of the gap. In one call, so that the GPU runs
+  them in one submission */
+  const double most = std::min(step_, solver_->get_stable_step());
+  const double count = std::ceil(duration / most - 1e-9);
+  if(!(count <= 1e6)) {
+    throw shift::core::Exception(
+      "SPH fluid " + get_name() + ": more than a million substeps for the "
+      "step to t = " + std::to_string(t) +
+      ": a particle is accelerated without bound");
+  }
+  const long n = std::max(1L, static_cast<long>(count));
+  const double dt = duration / double(n);
+  solver_->Steps(static_cast<float>(dt), n);
+  substeps_ += n;
+  shortest_substep_ = std::min(shortest_substep_, dt);
+  substep_time_ += duration;
   positions_read_ = false;
   /* the float substeps sum to about duration; the time is t */
   solver_->set_time(t);

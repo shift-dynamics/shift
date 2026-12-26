@@ -1,4 +1,5 @@
 #include "shift/core/gpu/device.h"
+#include "shift/core/context.h"
 #include "shift/gui/dlss.h"
 #include "shift/gui/hardware_ray_tracing.h"
 #include "shift/gui/simulation.h"
@@ -10,6 +11,7 @@
 #include <QPalette>
 #include <QStyleFactory>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -382,6 +384,11 @@ int main(int argc, char* argv[]) {
      "first whose name contains this, e.g. llvmpipe (default: a discrete "
      "GPU, else an integrated one, else any)",
      "name"},
+    {"tire-threads",
+     "the threads that evaluate the tires (Iowa, Fiala, PAC2002, ring) at "
+     "once, on rigid terrains: 1 one at a time, 0 as many as save time "
+     "(default 0); the results are the same for any count",
+     "count"},
   });
   parser.process(app);
   shift::gui::HardwareRayTracing::set_enabled(
@@ -392,6 +399,10 @@ int main(int argc, char* argv[]) {
   shift::core::gpu::Device::set_validation(parser.isSet("vulkan-validation"));
   shift::core::gpu::Device::set_default_name(
     parser.value("gpu-device").toStdString());
+  if(parser.isSet("tire-threads")) {
+    shift::core::Context::set_tire_threads(
+      std::max(0, parser.value("tire-threads").toInt()));
+  }
   if(parser.isSet("liquid-leaks")) {
     const QStringList parts = parser.value("liquid-leaks").split(',');
     bool ok = parts.size() == 4 || parts.size() == 5;

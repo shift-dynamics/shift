@@ -184,7 +184,8 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
   rates_ =
     std::make_unique<gpu::Kernel>(device, kRates, sizeof(kRates), 9, constants);
   momentum_ = std::make_unique<gpu::Kernel>(device, kMomentum,
-                                            sizeof(kMomentum), 13, constants);
+                                            sizeof(kMomentum), 14, constants);
+  stable_ = std::make_unique<gpu::Buffer>(device, 4);
   bodies_kernel_ = std::make_unique<gpu::Kernel>(device, kBodies,
                                                  sizeof(kBodies), 6, constants);
   /* the bodies; without any, buffers of one element for the bindings */
@@ -312,24 +313,25 @@ void shift::core::sph::GpuSolver::Record(float dt, uint32_t substep,
                      b_.density.get(), b_.stress.get(), b_.id.get(),
                      b_.kind.get()},
                     p, size, Groups(count_));
-  /* the markers, the rates, the motion */
-  commands.Dispatch(*markers_,
-                    {b_.position.get(), b_.density.get(), b_.stress.get(),
-                     b_.kind.get(), start_.get(), materials_buffer_.get(),
-                     poses_.get()},
-                    p, size, Groups(count_));
+  /* the rates, the markers from the particles' new stresses (CpuSolver::
+  Step), the motion */
   commands.Dispatch(*rates_,
                     {b_.position.get(), b_.velocity.get(), b_.density.get(),
                      b_.stress.get(), b_.kind.get(), start_.get(),
                      materials_buffer_.get(), a_.density.get(),
                      a_.stress.get()},
                     p, size, Groups(count_));
+  commands.Dispatch(*markers_,
+                    {b_.position.get(), a_.density.get(), a_.stress.get(),
+                     b_.kind.get(), start_.get(), materials_buffer_.get(),
+                     poses_.get()},
+                    p, size, Groups(count_));
   commands.Dispatch(*momentum_,
                     {b_.position.get(), b_.velocity.get(), b_.kind.get(),
                      b_.id.get(), start_.get(), materials_buffer_.get(),
                      a_.density.get(), a_.stress.get(), a_.position.get(),
                      a_.velocity.get(), a_.id.get(), a_.kind.get(),
-                     impulse_.get()},
+                     impulse_.get(), stable_.get()},
                     p, size, Groups(count_));
   /* no particle crosses the terrains' surfaces: momentum moved particle i
   of B to i of A */
@@ -462,6 +464,11 @@ void shift::core::sph::GpuSolver::Step(float dt) {
 }
 
 void shift::core::sph::GpuSolver::Steps(float dt, long n) {
+  /* the stable rate, the largest over the substeps of the call
+  (Solver::get_stable_step), from the first submission's start */
+  if(n > 0) {
+    commands_->Fill(*stable_, 0u);
+  }
   /* in batches, so that a submission does not run for long; the poses of
   the bodies at the substeps of each batch go up before it */
   for(long first = 0; first < n; first += kBatch) {
@@ -477,6 +484,11 @@ void shift::core::sph::GpuSolver::Steps(float dt, long n) {
     for(long k = 0; k < count; k++) {
       time_ += dt;
     }
+  }
+  if(n > 0) {
+    uint32_t bits = 0;
+    stable_->Download(&bits, 4);
+    std::memcpy(&stable_rate_, &bits, 4);
   }
 }
 

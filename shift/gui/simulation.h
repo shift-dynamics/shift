@@ -8,6 +8,7 @@
 #include "shift/gui/flames.h"
 #include "shift/gui/scene.h"
 #include "shift/gui/sound_tracks.h"
+#include "shift/gui/tire_conform.h"
 
 #include <QFloat16>
 
@@ -23,6 +24,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <thread>
 #include <vector>
 
@@ -680,6 +682,46 @@ private:
     std::string tread_water_path;
     std::vector<double> recorded_tread_water;
   };
+  /*! a tire drawn conforming to the ground
+   * (shift::core::force_module::tire::Conform): its own meshes, of its
+   * wheel body, deformed by the CPU (SceneMesh::flex_direct) as the
+   * tire's contact and outputs at the time shown say (TireConformVertices)
+   */
+  struct TireView {
+    const shift::core::force_module::tire::Base* tire = nullptr;
+    int body = 0;       /*!< in bodies_ */
+    int load_index = -1; /*!< Context::GetBodyLoadIndex of its wheel */
+    std::vector<int> meshes;
+    std::vector<TireConformShape> shapes; /*!< of each of meshes */
+    /*! the tire's outputs deflection, slip_angle, normal_force and
+     * lateral_force: of the run (null for those it has not), and in the
+     * rows of a recording (empty if it has none) */
+    const double* outputs[4] = {nullptr, nullptr, nullptr, nullptr};
+    std::vector<double> recorded[4];
+    /*! a ring tire's: its tread nodes' displacements drawn
+     * (TireNodeVertices), of the run or of the rows of a recording, 3 per
+     * node each */
+    bool ring = false;
+    std::vector<float> recorded_nodes;
+    std::vector<double> nodes;
+    TireConformContact contact;
+    bool changed = true; /*!< since TakeFlexUpdates */
+  };
+  /*! \brief the tire with a conform, or a ring tire, of wheel body body
+   * that draws its mesh geometry geometry (Conform::geometry, or any if it
+   * names none); null if none */
+  const shift::core::force_module::tire::Base*
+  ConformingTire(const shift::core::body::Base* body,
+                 const std::string& geometry) const;
+  /*! \brief the views of the conforming tires, of their meshes (tire, body
+   * and Scene::meshes index of each), as LoadModel made them */
+  void AddTireViews(
+    const std::vector<std::tuple<const shift::core::force_module::tire::Base*,
+                                 int, int>>& meshes);
+  /*! \brief the conforming tires' contacts in the state y (q and dq) shown,
+   * with the outputs of the rows i0 and i1 of a recording, p of the way
+   * from i0 to i1, or with i0 negative those of the run */
+  void ShowTires(const double* y, long i0, long i1, double p);
   /*! \brief the tires of the context, and no dust */
   void StartDust();
   /*! \brief the dust raised up to time \p t by the tires, in the state y (q
@@ -871,6 +913,12 @@ private:
   /*! the bodies that press on deformable terrain, and their load indices */
   std::vector<std::pair<shift::core::body::Base*, int>> dust_bodies_;
   shift::core::topology::DHVA dust_dhva_; /*!< RaiseDust's */
+  std::vector<TireView> tire_views_;
+  /*! the rows of the recording and the share between them that ShowTime
+   * last showed, for ShowTires */
+  size_t tire_i0_ = 0, tire_i1_ = 0;
+  double tire_p_ = 0.0;
+  shift::core::topology::DHVA tire_dhva_; /*!< ShowTires' */
   std::vector<DustShell> dust_shells_;
   /*! the mean (linear RGB) of each texture of the ground, by path; null
    * where it can't be read */
