@@ -1539,9 +1539,18 @@ diameters, 6, 10, 16 and 25 mm, each standing for the sizes nearest it by
 ratio. The forest stage's gravel follows the gravel surfacing of South
 Dakota's standard specifications :cite:`skorseth2000` (table 1: all of it
 passing 19 mm, 50 to 78 % 4.75 mm, 37 to 67 % 2.36 mm, 13 to 35 % 0.425 mm and
-4 to 15 % 0.075 mm): a distribution of median 2.3 mm and exponent 0.54,
-truncated at its top size ``largest`` of 19 mm, passes 72, 57, 27 and 12 % at
-those sieves, and of it the stones from 6 to 19 mm are drawn, none larger. The grit under the smallest stone is its sand
+4 to 15 % 0.075 mm): a distribution of median 3.8 mm and exponent 0.545,
+truncated at its top size ``largest`` of 19 mm, passes 67, 51, 23 and 9.7 %
+at those sieves, near the middle of each band, and of it the stones from 6 to
+19 mm are drawn, none larger. Its berms are coarser: the traffic loosens the
+surface, its fines are lost to dust and the stone and sand left loose are
+whipped off to the edges :cite:`skorseth2000`, the gravel moved from the
+wheel paths into ridges at the roadway edges :cite:`walker2002paser`. With
+no gradation of such ridges found, they take the coarse limit of the same
+bands (median 9.6 mm, exponent 0.665: 53, 36, 12.6 and 4.1 % passing), of the
+same top size, 4 % fines (``silt``), and a loose layer of 3 mm, the depth a
+wheel sinks into the heap; the wheel paths a loose layer of half the
+gravel's, an estimate. The grit under the smallest stone is its sand
 and fine gravel from 75 µm, in three classes by the sieves: fine sand to
 0.425 mm, coarse sand to 2 mm and gravel above, each thrown with the share of
 the distribution between its bounds and flying with the settling speed of
@@ -1576,7 +1585,7 @@ water's reflectance at normal incidence :cite:`angstrom1925,lekner1988`.
     "stones_layer": {"coverage": 0.35, "size": 0.025, "relief": 0.006,
                      "shade": 0.35},
     "marks": {"darkening": 0.25, "smoothing": 0.6},
-    "thrown_stones": {"median": 0.0023, "spread": 0.54, "smallest": 0.006,
+    "thrown_stones": {"median": 0.0038, "spread": 0.545, "smallest": 0.006,
                       "largest": 0.019, "restitution": 0.3}}
 
 .. shift-parameters:: shift/core/environment/ground_look.cc
