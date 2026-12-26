@@ -158,6 +158,7 @@ const int kLargeLayer = 65536;
 
 #define LIGHTS_BINDING 8
 #define IES_BINDING 9
+#define LAMP_SHADOWS_BINDING 40
 #include "lights.glsl"
 #include "surfaces.glsl"
 #define GROUND_BINDING 17
@@ -627,10 +628,15 @@ void main() {
     vec3 sun = frame.sun_color.rgb * frame.sun_direction.w *
                DustSunlight(world_position);
     reflected += LiquidSpecular(n, v, frame.sun_direction.xyz, roughness, sun);
+    vec3 face_normal = normalize(cross(dFdx(world_position),
+                                       dFdy(world_position)));
     for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
       vec3 l;
       float distance;
       float factor = LightAt(i, world_position, l, distance);
+      if(factor > 0.0) {
+        factor *= LampShadow(i, world_position, face_normal);
+      }
       if(factor > 0.0) {
         reflected += factor * LiquidSpecular(n, v, l, roughness,
                                              lights.light[i].specular.rgb);
@@ -956,10 +962,16 @@ void main() {
              DustSunlight(world_position);
   vec3 color = DirectLight(n, v, frame.sun_direction.xyz, albedo, metallic,
                            roughness, sun, sun);
+  // the face's own normal, for the shadows of the lamps
+  vec3 face_normal = normalize(cross(dFdx(world_position),
+                                     dFdy(world_position)));
   for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
     vec3 l;
     float distance;
     float factor = LightAt(i, world_position, l, distance);
+    if(factor > 0.0) {
+      factor *= LampShadow(i, world_position, face_normal);
+    }
     if(factor > 0.0) {
       color += factor * DirectLight(n, v, l, albedo, metallic, roughness,
                                     lights.light[i].diffuse.rgb,
@@ -999,6 +1011,7 @@ void main() {
 #ifdef TERRAIN
         factor *= TerrainLightPassed(world_position, l, distance);
 #endif
+        factor *= LampShadow(i, world_position, face_normal);
         returned += factor * lobe * lights.light[i].diffuse.rgb;
       }
     }

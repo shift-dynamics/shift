@@ -1999,6 +1999,19 @@ and intensity, so that a stop lamp's lens turns bright red as the brake is
 pressed. A mesh file that several bodies load is drawn once for all of
 them, and glows on all of them.
 
+The ray traced view finds the shadows of every light with its shadow rays.
+The raster view gives shadows to the four point, spot and IES lights that
+are brightest at the camera, a lamp switched off taking no place among them:
+it draws the depth of what stands around each on the six faces of a cube
+(512 by 512 texels a face), out to the distance at which its light has fallen
+to 1/300 of that of a light of ``Kd`` 1 at 1 m (at most 40 m, and on each
+face by the most the light sends into it), and lights a surface only where nothing nearer stands
+between. The bodies cast the shadows; the scenery within 15 m of the lamp
+casts them too, at its coarsest level of detail; cut-out meshes such as
+foliage, terrains, particles, CAD geometry and what lets light through cast
+none. Directional lights and the flames' light have no shadows in the raster
+view.
+
 .. shift-parameters:: shift/core/light/base.cc shift/core/light/spot.cc shift/core/light/ies.cc
 
 .. _overlay:
