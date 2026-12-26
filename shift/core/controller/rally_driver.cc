@@ -816,7 +816,10 @@ void shift::core::controller::RallyDriver::PlanMinimumTime() {
   } else {
     /* the states (vx, vy, yaw_rate, lateral, course_error, steering,
     carrier) of each station of the file */
-    std::ifstream in(minimum_time_plan_);
+    /* next to the model file or in its include directories, as the
+    model's other files, or else as given */
+    const std::string found = context_->FindFile(minimum_time_plan_);
+    std::ifstream in(found.empty() ? minimum_time_plan_ : found);
     std::string line;
     if(!std::getline(in, line)) {
       throw shift::core::Exception(get_name() + ": cannot read " +
