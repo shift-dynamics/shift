@@ -77,6 +77,33 @@ files it came from (the viewer opens it as it opens a model file):
 
 The datasets grow as the simulation runs, and the file is flushed after
 each row so it can be read while the simulation runs.
+
+Checkpoints: with checkpoint set to true, the logger also saves the whole
+state of the simulation, from which a simulation interrupted midway can be
+restarted (shift-cli --restart) and continue exactly as it would have:
+
+- /checkpoints/\<k\>, k = 0, 1, ...: the state at the first accepted
+  integration step at or past each multiple of 1 / checkpoint_rate seconds
+  (1 by default), with the attributes time, that of the step, row, the
+  number of rows of the log at the checkpoint (the rows up to and including
+  that time), and complete, written last, so that a checkpoint interrupted
+  while it was written is not used. Its groups hold the state of the
+  context, the Jacobian, the integrators, the solvers and each joint, body,
+  force module, controller, sensor and terrain that has one, by fully
+  qualified name (see Base::Checkpoint and checkpoint::Archive), each value
+  a named dataset of a portable type, each object's group with the
+  versions of what it saves (checkpoint::Archive::Version). /checkpoints
+  carries the attributes format_version (checkpoint::kFormatVersion),
+  shift_version and git_commit.
+
+The checkpoints are only in the HDF5 log; readers of the log that do not
+know them ignore the group. A restart continues the log of the checkpoint:
+the logger keeps the rows of the log up to the time of the checkpoint and
+the checkpoints up to it, removes the rest and appends to it, so that the
+log of a restarted simulation is that of the uninterrupted one. When the
+logger's file is the file restarted from, the log is continued in place;
+otherwise the file restarted from is copied to the logger's file, and the
+copy is continued. The log must record the same outputs.
 */
 class HDF5 : public Base {
 
@@ -103,6 +130,9 @@ public:
   virtual void WriteHeader() override;
   virtual void WriteStates(const double t,
                            const std::vector<double>& q) override;
+  /*! \brief save a checkpoint at the first accepted step at or past each
+   * multiple of 1 / checkpoint_rate_, if checkpoint_ is set */
+  virtual void CheckpointStep(const double t) override;
 
 private:
   static std::unique_ptr<HDF5> Create();
@@ -112,6 +142,17 @@ private:
   const std::string description_ = "";
   std::string logfile_ = "simulation.h5";
   bool timestamp_logfile_ = false;
+  bool checkpoint_ = false;     //!< save checkpoints
+  double checkpoint_rate_ = 1.0; //!< checkpoints per second
+  /*! \brief the multiple of 1 / checkpoint_rate_ of the next checkpoint,
+   * and the index of its group */
+  uint64_t next_checkpoint_ = 1;
+  uint64_t checkpoint_count_ = 0;
+
+  /*! \brief on a restart (Context::is_restarting): continue the log of the
+   * checkpoint, in place or in a copy, keeping its rows and checkpoints up
+   * to the time of the checkpoint */
+  void ContinueLog();
 
   /*! \brief a dataset that grows by a row at each output step: rows x
    * columns doubles, or rows doubles if columns is 0 */

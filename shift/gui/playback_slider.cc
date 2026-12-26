@@ -41,6 +41,21 @@ void shift::gui::PlaybackSlider::set_progress_time(double t) {
   update();
 }
 
+void shift::gui::PlaybackSlider::set_resume_time(double t) {
+  const bool has = !std::isnan(t);
+  if(has == has_resume_time_ && (!has || t == resume_time_)) {
+    return;
+  }
+  has_resume_time_ = has;
+  resume_time_ = has ? t : 0.0;
+  setToolTip(has ? QString("The run stopped before its end; playing past the "
+                           "end continues it from its checkpoint at "
+                           "t = %1 s")
+                     .arg(t, 0, 'f', 3)
+                 : QString());
+  update();
+}
+
 void shift::gui::PlaybackSlider::Enable(bool enabled) {
   enabled_ = enabled;
   if(!enabled) {
@@ -97,6 +112,16 @@ void shift::gui::PlaybackSlider::paintEvent(QPaintEvent*) {
   p.drawRoundedRect(
     QRect(margin_, margin_, position_offset + radius - margin_, bar_height),
     8.0, 8.0);
+
+  // the checkpoint an unfinished run continues from: a tick across the track
+  if(has_resume_time_) {
+    const int ticks = std::clamp(
+      static_cast<int>(
+        std::lround((resume_time_ - t_min_) / (t_max_ - t_min_) * kTicks)),
+      0, kTicks);
+    p.setBrush(resume_brush_);
+    p.drawRect(QRect(OffsetOf(ticks) - 1, 1, 3, height() - 2));
+  }
 
   p.setBrush(enabled_ ? thumb_brush_ : track_brush_);
   p.drawEllipse(QRectF(position_offset - height() / 2.0, y - height() / 2.0,

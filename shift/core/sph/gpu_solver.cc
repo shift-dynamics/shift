@@ -62,8 +62,11 @@ static uint32_t Groups(uint32_t n) {
 shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
                                        const Settings& settings,
                                        const std::vector<Material>& materials,
-                                       const State& state)
-  : Solver(settings, materials, state.body_count()), device_(device) {
+                                       const State& state,
+                                       size_t table_count)
+  : Solver(settings, materials, state.body_count(),
+           table_count > 0 ? table_count : state.size()),
+    device_(device) {
 #if !SHIFT_HAVE_GPU
   throw shift::core::Exception("SPH: shift was built without Vulkan");
 #else
@@ -79,7 +82,7 @@ shift::core::sph::GpuSolver::GpuSolver(gpu::Device& device,
     }
   }
   count_ = static_cast<uint32_t>(state.size());
-  table_size_ = HashTableSize(state.size());
+  table_size_ = HashTableSize(table_count_);
   h_ = settings.smoothing_ratio * settings.spacing;
   const size_t n = count_;
   for(Arrays* arrays : {&a_, &b_}) {

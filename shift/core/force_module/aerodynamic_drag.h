@@ -70,6 +70,9 @@ public:
 
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the airspeed and drag of the last UpdateOutputs, which only it computes */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
 protected:
   void DeclareParameters() override;
 

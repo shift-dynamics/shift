@@ -114,6 +114,15 @@ public:
   void Load() override;
   void AcceptStep() override;
   void UpdateOutput() override;
+  /*! \brief whether the soil has started; once it has, its time, the
+   * times of the last step and the next landing, the volumes landed and
+   * lost, the counts of particles and of those displaced, the bodies'
+   * loads, impulses, poses and markers' offsets, the surface of the
+   * columns, and the solver's particles and markers (sph::CheckpointState)
+   * and state (sph::Solver::Checkpoint). Loading makes the solver again
+   * from the particles and markers of the checkpoint, without sampling the
+   * bodies or displacing the soil again */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
   /*! \brief substeps_per_step stable steps of the soil */
   double StepLimit() const override;
 
@@ -206,6 +215,11 @@ private:
   /*! \brief the solver, with gravity in the terrain frame, at the first
    * accepted step, when the pose of the frame is known */
   void Start();
+  /*! \brief gravity of the model, in the terrain frame, into settings_ */
+  void SetGravity();
+  /*! \brief the solver on the device, made from state with the grid sized
+   * for table_count particles and markers (0 for those of state) */
+  void MakeSolver(const shift::core::sph::State& state, size_t table_count);
   /*! \brief the particles that have landed outside the extent leave the
    * soil, their volume to the SCM terrain that holds it or lost */
   void Land();

@@ -159,6 +159,9 @@ public:
 
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the direction of the line, kept from the last evaluation while the two points coincide */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   /*! \brief the stiffness and damping of the force (moment) between the two
    * bodies, from the derivatives of the law with respect to the deflection
    * and its rate (central differences of Force) and the geometry of the

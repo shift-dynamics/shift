@@ -1,3 +1,4 @@
+#include "shift/core/checkpoint.h"
 #include "shift/core/integrator/alpha.h"
 
 #include <algorithm>
@@ -1014,42 +1015,56 @@ void shift::core::integrator::Alpha::Integrate() {
     throw shift::core::Exception(ss.str());
   }
 
-  /* the coordinates as the solver left them at its initialization, with
-  the position constraints satisfied to the tightest tolerance, that of the
-  projection of each step (ProjectPositions) */
-  memcpy(y_.data(), context_->get_q().data(),
-         context_->get_state_count() * sizeof(double));
-  context_->get_jacobian().RemoveConstraintViolationsFast(true);
-  memcpy(y_.data(), context_->get_q().data(), q_count_ * sizeof(double));
+  if(context_->is_restarting()) {
+    /* a restart continues from the state of its checkpoint, which already
+    has its output */
+    context_->Restore();
+  } else {
+    /* the coordinates as the solver left them at its initialization, with
+    the position constraints satisfied to the tightest tolerance, that of the
+    projection of each step (ProjectPositions) */
+    memcpy(y_.data(), context_->get_q().data(),
+           context_->get_state_count() * sizeof(double));
+    context_->get_jacobian().RemoveConstraintViolationsFast(true);
+    memcpy(y_.data(), context_->get_q().data(), q_count_ * sizeof(double));
 
-  /* the accelerations, multipliers and rates at the initial state */
-  if(solver_->Solve(t_, y_, dy_)) {
-    throw shift::core::Exception(
-      "Newton-Raphson failure at the initial state, integration stopped");
+    /* the accelerations, multipliers and rates at the initial state */
+    if(solver_->Solve(t_, y_, dy_)) {
+      throw shift::core::Exception(
+        "Newton-Raphson failure at the initial state, integration stopped");
+    }
+    for(unsigned int i = 0; i < dq_count_; i++) {
+      ddq_[i] = dy_[q_count_ + i];
+    }
+    a_ = ddq_;
+    for(unsigned int j = 0; j < other_count_; j++) {
+      dz_[j] = dy_[other_offset_ + j];
+    }
+    w_ = dz_;
+    solver_->Multipliers(la_);
+    context_->WriteStates(t_, y_);
+    report_ = 1;
   }
-  for(unsigned int i = 0; i < dq_count_; i++) {
-    ddq_[i] = dy_[q_count_ + i];
-  }
-  a_ = ddq_;
-  for(unsigned int j = 0; j < other_count_; j++) {
-    dz_[j] = dy_[other_offset_ + j];
-  }
-  w_ = dz_;
-  solver_->Multipliers(la_);
-  context_->WriteStates(t_, y_);
 
   /* report every time_step_, the last internal step of each report
-  shortened to land on it */
+  shortened to land on it; a checkpoint may follow each accepted step, after
+  the output of a reporting time it lands on */
   const unsigned int report_count = ceil(time_span_ / time_step_ - 1e-9);
-  for(unsigned int report = 1; report <= report_count; report++) {
-    const double t_report = std::min(report * time_step_, time_span_);
-    while(t_report - t_ > 1e-12 * std::max(1.0, t_report)) {
+  while(report_ <= report_count) {
+    const double t_report = std::min(report_ * time_step_, time_span_);
+    if(t_report - t_ > 1e-12 * std::max(1.0, t_report)) {
       const double remaining = t_report - t_;
       const bool truncated = remaining < h_;
-      Step(truncated ? remaining : h_, truncated);
+      if(!Step(truncated ? remaining : h_, truncated)) {
+        continue; /* rejected: the state is that of the last accepted step */
+      }
     }
-    context_->WriteStates(t_, y_);
-    ReportProgress(t_);
+    if(!(t_report - t_ > 1e-12 * std::max(1.0, t_report))) {
+      context_->WriteStates(t_, y_);
+      ReportProgress(t_);
+      report_++;
+    }
+    context_->CheckpointStep(t_);
   }
 
   SHIFT_INFO("Simulation finished t=" + std::to_string(t_) + " (" +
@@ -1066,4 +1081,77 @@ void shift::core::integrator::Alpha::Integrate() {
              std::to_string(differenced_matrix_count_) +
              " by differences, " +
              std::to_string(newton_iterations_) + " Newton iterations)");
+}
+
+void shift::core::integrator::Alpha::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::integrator::Base::Checkpoint(archive);
+  archive.Version("integrator::Alpha", 1);
+  archive.Value("t", t_);
+  archive.Value("h", h_);
+  archive.Value("report", report_);
+  archive.Values("y", y_);
+  archive.Values("ddq", ddq_);
+  archive.Values("a", a_);
+  archive.Values("a_step", a_step_);
+  archive.Values("w", w_);
+  archive.Values("w_step", w_step_);
+  archive.Values("dw", dw_);
+  archive.Value("has_dw", has_dw_);
+  archive.Values("projection_q", projection_q_);
+  archive.Value("a_step_size", a_step_size_);
+  archive.Values("la", la_);
+  archive.Values("dz", dz_);
+  archive.Values("dy", dy_);
+  archive.Values("k_columns", k_columns_);
+  archive.Values("c_columns", c_columns_);
+  archive.Values("matrix_columns", matrix_columns_);
+  archive.Values("state_stiffness", state_stiffness_);
+  archive.Values("state_damping", state_damping_);
+  archive.Values("force_state_columns", force_state_columns_);
+  archive.Values("rate_state_block", rate_state_block_);
+  archive.Value("s_current", s_current_);
+  archive.Value("s_step_size", s_step_size_);
+  /* by name: tangent or differenced */
+  std::string matrix_kind =
+    matrix_kind_ == MatrixKind::kTangent ? "tangent" : "differenced";
+  archive.String("matrix_kind", matrix_kind);
+  if(archive.is_loading()) {
+    if(matrix_kind != "tangent" && matrix_kind != "differenced") {
+      throw shift::core::Exception("checkpoint: " + archive.get_path() +
+                                   "/matrix_kind is '" + matrix_kind +
+                                   "', neither tangent nor differenced");
+    }
+    matrix_kind_ = matrix_kind == "tangent" ? MatrixKind::kTangent
+                                            : MatrixKind::kDifferenced;
+  }
+  archive.Value("rescue_rate", rescue_rate_);
+  archive.Value("tangent_failures", tangent_failures_);
+  shift::core::checkpoint::Archive tangents = archive.Group("tangents");
+  tangents_.Checkpoint(tangents);
+  archive.Values("coupling", coupling_);
+  archive.Values("state_rows", state_rows_);
+  archive.Values("schur", schur_);
+  archive.Values("pivots", pivots_);
+  archive.Value("coupled_size", coupled_size_);
+  archive.Value("states_first", states_first_);
+  archive.Value("gamma_h", gamma_h_);
+  archive.Values("block_states", block_states_);
+  archive.Values("block_begin", block_begin_);
+  archive.Values("block_lu_begin", block_lu_begin_);
+  archive.Values("block_lu", block_lu_);
+  archive.Values("block_pivots", block_pivots_);
+  archive.Values("solved_rows", solved_rows_);
+  archive.Values("state_rhs", state_rhs_);
+  archive.Value("accepted_steps", accepted_steps_);
+  archive.Value("rejected_steps", rejected_steps_);
+  archive.Value("iteration_matrix_count", iteration_matrix_count_);
+  archive.Value("newton_iterations", newton_iterations_);
+  archive.Value("tangent_matrix_count", tangent_matrix_count_);
+  archive.Value("differenced_matrix_count", differenced_matrix_count_);
+  archive.Value("states_first_count", states_first_count_);
+  archive.Value("mixed_matrix_count", mixed_matrix_count_);
+  archive.Value("rescaled_matrix_count", rescaled_matrix_count_);
+  archive.Value("reformed_matrix_count", reformed_matrix_count_);
+  archive.Values("mixed_columns", mixed_columns_);
 }

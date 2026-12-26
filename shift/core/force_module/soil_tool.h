@@ -134,6 +134,10 @@ public:
 
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the outputs of the last evaluation: pile, depth, rake, failure
+   * angle, draft and lift */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   double get_depth() const {
     return depth_;
   }

@@ -453,6 +453,11 @@ public:
 
   void Connect();
 
+  /*! \brief the partition of the last full factorization (SetupPO1): the
+   * rank, the row and column permutations and the infinity norm of B the
+   * refactor check compares with */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
+
 private:
   std::vector<Constraint> constraints_;
 

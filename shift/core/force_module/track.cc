@@ -7,6 +7,7 @@
 #include "shift/core/body/base.h"
 #include "shift/core/collision_geometry/base.h"
 #include "shift/core/collision_geometry/gjk.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -241,6 +242,14 @@ void shift::core::force_module::Track::CheckUniqueNames() {
     }
   }
   CheckNames(names, "Track span");
+}
+
+void shift::core::force_module::Track::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::force_module::Base::Checkpoint(archive);
+  archive.Version("force_module::Track", 1);
+  /* in place: the outputs point into outputs_ */
+  archive.Values("outputs", outputs_.data(), outputs_.size());
 }
 
 } // namespace force_module

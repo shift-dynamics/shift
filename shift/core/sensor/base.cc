@@ -1,4 +1,5 @@
 #include "shift/core/sensor/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/sensor/body_load.h"
 #include "shift/core/sensor/frame.h"
@@ -40,4 +41,11 @@ void shift::core::sensor::Base::DeclareSignalOutputs() {
   if(has_rate_) {
     DeclareOutput("rate", &rate_, "the time derivative of the signal");
   }
+}
+
+void shift::core::sensor::Base::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("sensor::Base", 1);
+  archive.Value("value", value_);
+  archive.Value("rate", rate_);
 }

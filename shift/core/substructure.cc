@@ -1,3 +1,4 @@
+#include "shift/core/checkpoint.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -1357,4 +1358,16 @@ void shift::core::Substructure::ComputeMobility() {
 void shift::core::Substructure::Connect() {
   print_constraint_error_ =
     (*context_)["model_parameters"]["print_constraint_error"].get<bool>();
+}
+
+void shift::core::Substructure::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("Substructure", 1);
+  archive.Value("rank", rank_);
+  archive.Values("pr_12", pr_12_);
+  archive.Values("pc_12", pc_12_);
+  archive.Values("pr_21", pr_21_);
+  archive.Values("pc_21", pc_21_);
+  archive.Value("initial_infinity_norm_b", initial_infinity_norm_b_);
+  archive.Value("infinity_norm_b", infinity_norm_b_);
 }

@@ -124,6 +124,13 @@ public:
 
   virtual void Initialize() override;
 
+  /*! \brief the multipliers of the last solve, the counts of the records
+   * of the operations and the pattern and factors of the iteration matrix
+   * of the implicit integrators, which a step may use again; loading
+   * records the operations of the partition the Jacobian loaded
+   * (Jacobian::Checkpoint) first */
+  virtual void Checkpoint(checkpoint::Archive& archive) override;
+
   virtual void set_velocity_constraints(bool velocity) override {
     velocity_constraints_ = velocity;
   }

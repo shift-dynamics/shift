@@ -238,6 +238,12 @@ public:
   /*! \brief holds the outputs between the outputs: the driver decides at
    * each output, UpdateOutputs */
   void Service(const double* y, double* dy) override;
+  /*! \brief the held outputs, the decisions and integrals carried from one
+   * output to the next (slide, pulls of the handbrake, gear and its last
+   * shift, mode and blend, the regulator's reference) and the run of least
+   * time; on load, the slides and the speed profile are made again first
+   * when the run made them again at its first output */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
   /*! \brief the outputs for the pose of the vehicle's frame, the velocity of
    * its origin in the fixed frame, and its rate of yaw (rad/s, about its z

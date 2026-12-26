@@ -22,8 +22,11 @@ sort, by cell and then id, so a run gives the same results each time.
 */
 class GpuSolver : public Solver {
 public:
+  /*! \brief table_count: the particles and markers the grid is sized for,
+   * 0 for those of state (see Solver::get_table_count) */
   GpuSolver(gpu::Device& device, const Settings& settings,
-            const std::vector<Material>& materials, const State& state);
+            const std::vector<Material>& materials, const State& state,
+            size_t table_count = 0);
   ~GpuSolver() override;
 
   void Step(float dt) override;

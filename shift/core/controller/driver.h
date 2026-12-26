@@ -102,6 +102,8 @@ public:
   void Connect() override;
   void Service(const double* y, double* dy) override;
   void UpdateOutputs(double t, const double* y) override;
+  /*! \brief the outputs of the last evaluation */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
   /*! \brief the length of the path (m) */
   double get_length() const {

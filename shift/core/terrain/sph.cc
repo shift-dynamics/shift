@@ -7,6 +7,7 @@
 #include "ksl/vec3.h"
 #include "shift/core/body/base.h"
 #include "shift/core/collision_geometry/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -598,13 +599,30 @@ void shift::core::terrain::Sph::BodyPoses(
   }
 }
 
-void shift::core::terrain::Sph::Start() {
+void shift::core::terrain::Sph::SetGravity() {
   /* gravity in the terrain frame: R^T g */
   const ksl_vec3_t* g = context_->get_model_parameters().get_gravity();
   const ksl_SE3_t& d = get_pose();
   settings_.gravity = {static_cast<float>(ksl_dot_vv(&d.R.v0, g)),
                        static_cast<float>(ksl_dot_vv(&d.R.v1, g)),
                        static_cast<float>(ksl_dot_vv(&d.R.v2, g))};
+}
+
+void shift::core::terrain::Sph::MakeSolver(
+  const shift::core::sph::State& state, size_t table_count) {
+  solver_.reset();
+  if(device_ == "gpu") {
+    device_ptr_ = context_->GetGpuDevice();
+    solver_ = std::make_unique<shift::core::sph::GpuSolver>(
+      *device_ptr_, settings_, materials_, state, table_count);
+  } else {
+    solver_ = std::make_unique<shift::core::sph::CpuSolver>(
+      settings_, materials_, state, table_count);
+  }
+}
+
+void shift::core::terrain::Sph::Start() {
+  SetGravity();
   /* the particles and walls, and the bodies' markers */
   shift::core::sph::State state = state_;
   SampleBodies(state);
@@ -615,15 +633,70 @@ void shift::core::terrain::Sph::Start() {
                " markers on " + std::to_string(bodies_.size()) + " bodies");
   }
   BodyPoses(last_poses_);
-  if(device_ == "gpu") {
-    device_ptr_ = context_->GetGpuDevice();
-    solver_ = std::make_unique<shift::core::sph::GpuSolver>(
-      *device_ptr_, settings_, materials_, state);
-  } else {
-    solver_ = std::make_unique<shift::core::sph::CpuSolver>(settings_,
-                                                            materials_, state);
-  }
+  MakeSolver(state, 0);
   solver_->GetState(state_);
+}
+
+/*!
+The particles and markers are the solver's, in its order, with the bodies'
+markers in their bodies; the solver is made again from them on the grid it
+was first made on (sph::Solver::get_table_count), so that the sums run in
+the order of the run that saved them. The state shown (get_state) is the
+solver's at the checkpoint, the surface that of the last output time
+*/
+void shift::core::terrain::Sph::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::terrain::Basic::Checkpoint(archive);
+  archive.Version("terrain::Sph", 1);
+  archive.Value("started", started_);
+  if(!started_) {
+    if(archive.is_loading()) {
+      Restart();
+    }
+    return;
+  }
+  archive.Value("time", time_);
+  archive.Value("last_time", last_time_);
+  archive.Value("next_landing", next_landing_);
+  archive.Value("landed_volume", landed_volume_);
+  archive.Value("lost_volume", lost_volume_);
+  uint64_t displaced = displaced_count_, particles = particle_count_;
+  archive.Value("displaced_count", displaced);
+  archive.Value("particle_count", particles);
+  displaced_count_ = displaced;
+  particle_count_ = particles;
+  archive.Values("body_loads", body_loads_.data(), body_loads_.size());
+  archive.Values("body_impulses", body_impulses_.data(),
+                 body_impulses_.size());
+  archive.Values("body_offsets", body_offsets_);
+  archive.Values("last_poses", last_poses_);
+  archive.Values("surface", surface_.data(), surface_.size());
+  if(archive.is_loading() && !bodies_.empty() &&
+     (last_poses_.size() != bodies_.size() ||
+      body_offsets_.size() != bodies_.size() + 1)) {
+    throw shift::core::Exception("Terrain " + get_name() +
+                                 ": the checkpoint " + archive.get_path() +
+                                 " is of another number of bodies");
+  }
+  shift::core::checkpoint::Archive group = archive.Group("solver");
+  shift::core::sph::State state;
+  if(archive.is_saving()) {
+    solver_->GetState(state);
+  }
+  shift::core::sph::CheckpointState(group, state);
+  if(archive.is_loading()) {
+    uint64_t table_count = 0;
+    group.Value("table_count", table_count);
+    if(state.body_count() != bodies_.size()) {
+      throw shift::core::Exception("Terrain " + get_name() +
+                                   ": the checkpoint " + archive.get_path() +
+                                   " is of another number of bodies");
+    }
+    SetGravity();
+    MakeSolver(state, table_count);
+    state_ = state;
+  }
+  solver_->Checkpoint(group);
 }
 
 void shift::core::terrain::Sph::AcceptStep() {

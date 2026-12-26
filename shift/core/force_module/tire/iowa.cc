@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ksl/coscrew.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/exception.h"
 
 void shift::core::force_module::tire::Iowa::DeclareParameters() {
@@ -417,4 +418,11 @@ void shift::core::force_module::tire::Iowa::Evaluate(const Contact& contact,
   const double camber = aligning_coefficient * normal * a.z;
   force_w->ang.y -= camber * a.z;
   force_w->ang.z += camber * a.y;
+}
+
+void shift::core::force_module::tire::Iowa::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::tire::Iowa", 1);
+  archive.Value("slip", slip_);
+  archive.Value("slip_angle", slip_angle_);
 }

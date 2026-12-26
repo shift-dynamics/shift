@@ -244,6 +244,15 @@ public:
   void AcceptStep() override;
   void UpdateOutput() override;
 
+  /*! \brief the nodes that differ from the undisturbed state, as arrays by
+   * field (the shear displacements, slip velocities and contacts only of
+   * the nodes that have them), the tiles made, the nodes pressed since the
+   * last bulldozing, the unsettled and changed nodes, the contacts, the
+   * time of the last accepted step and of the next bulldozing, and then the
+   * regions (Base::Checkpoint), which may start from this surface; the trials of an evaluation are dropped
+   * when loading */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   double SurfaceZ(double x, double y, double& z_x,
                   double& z_y) const override;
 

@@ -46,6 +46,10 @@ public:
   const gpu::Buffer& get_accelerations() const {
     return *acceleration_;
   }
+  /*! \brief the accelerations of the last evaluation, which the steps
+   * between evaluations (SelfGravity::interval) take: read from the device
+   * when saving, written to it when loading */
+  void Checkpoint(shift::core::checkpoint::Archive& archive);
 
 private:
   SelfGravity settings_;

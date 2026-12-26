@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/exception.h"
 
 namespace shift {
@@ -120,6 +121,51 @@ void shift::core::sph::Solver::SetBodyPaths(const std::vector<BodyPose>& start,
   path_end_ = end;
   path_t0_ = t0;
   path_t1_ = t1;
+}
+
+void CheckpointState(shift::core::checkpoint::Archive& archive, State& state) {
+  archive.Values("position", state.position);
+  archive.Values("velocity", state.velocity);
+  archive.Values("density", state.density);
+  archive.Values("stress", state.stress);
+  archive.Values("id", state.id);
+  archive.Values("kind", state.kind);
+  archive.Values("body_local", state.body_local);
+  archive.Value("first_body_marker", state.first_body_marker);
+  archive.Values("body_offsets", state.body_offsets);
+  const size_t n = state.position.size();
+  if(archive.is_loading() &&
+     (state.velocity.size() != n || state.density.size() != n ||
+      state.stress.size() != n || state.id.size() != n ||
+      state.kind.size() != n)) {
+    throw shift::core::Exception("SPH: the particles of the checkpoint " +
+                                 archive.get_path() +
+                                 " have arrays of different lengths");
+  }
+}
+
+void shift::core::sph::Solver::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("sph::Solver", 1);
+  uint64_t table_count = table_count_;
+  archive.Value("table_count", table_count);
+  if(archive.is_loading() && table_count != table_count_) {
+    throw shift::core::Exception(
+      "SPH: the solver was made for " + std::to_string(table_count_) +
+      " particles and markers, the checkpoint " + archive.get_path() +
+      " for " + std::to_string(table_count));
+  }
+  archive.Value("time", time_);
+  archive.Values("path_start", path_start_);
+  archive.Values("path_end", path_end_);
+  archive.Value("path_t0", path_t0_);
+  archive.Value("path_t1", path_t1_);
+  if(archive.is_loading() &&
+     ((!path_start_.empty() && path_start_.size() != bodies_) ||
+      path_end_.size() != path_start_.size())) {
+    throw shift::core::Exception("SPH: the checkpoint " + archive.get_path() +
+                                 " has paths of another number of bodies");
+  }
 }
 
 void shift::core::sph::Solver::PosesAt(double time,

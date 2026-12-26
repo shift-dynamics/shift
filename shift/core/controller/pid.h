@@ -92,6 +92,9 @@ public:
   /*! \brief the error and the effort at the state y, with the sensor
    * updated to it, and the input of the component set to the effort */
   void UpdateOutputs(double t, const double* y) override;
+  /*! \brief the error and the effort of the last evaluation; on load, the
+   * input of the component is set to the effort again */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
 
 private:
   /*! \brief the error and the effort for the state y */

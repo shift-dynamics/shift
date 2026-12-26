@@ -388,6 +388,14 @@ private:
   void LoadModelParameters();
 
   void RunSimulation();
+  /*! \brief continue the unfinished run of the log loaded from its last
+   * checkpoint (Simulation::Resume), playing on from the time shown;
+   * false, with the reason in the status bar, if it cannot */
+  bool ResumeSimulation();
+  /*! \brief whether the run of the log loaded can be continued now:
+   * unfinished, with a checkpoint, and not refused (read-only, or open in
+   * another program) */
+  bool CanResume();
   void StopSimulation();
   void ResetSimulation();
   void PlayPauseSimulation();

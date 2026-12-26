@@ -5,8 +5,13 @@
 #include <cstdint>
 #include <vector>
 
+#include "shift/core/checkpoint.h"
+
 namespace shift {
 namespace core {
+namespace checkpoint {
+class Archive;
+}
 namespace sph {
 
 /*!
@@ -192,6 +197,13 @@ std::vector<std::array<float, 8>> MaterialTable(
 std::array<int32_t, 3> Cell(const std::array<float, 4>& x, float cell);
 uint32_t CellHash(const std::array<int32_t, 3>& c, uint32_t mask);
 
+/*! \brief every array of the particles and markers of state, and the
+ * bodies' markers, as datasets of archive (see checkpoint::Archive): saving
+ * writes state, loading replaces it. A solver is made again from the state
+ * loaded, with the table count of its Checkpoint, to continue a run from a
+ * checkpoint (see Solver::Checkpoint) */
+void CheckpointState(shift::core::checkpoint::Archive& archive, State& state);
+
 /*!
 @brief the solver's interface: CpuSolver and GpuSolver
 */
@@ -239,11 +251,38 @@ public:
   const Settings& get_settings() const {
     return settings_;
   }
+  /*! \brief the number of particles and markers the hash table of the grid
+   * is sized for (HashTableSize): those the solver was first made with */
+  size_t get_table_count() const {
+    return table_count_;
+  }
+
+  /*!
+  \brief the state of the solver besides its particles and markers: the
+  time, the bodies' paths and the table count, which loading checks
+
+  The particles and markers are saved with CheckpointState (of GetState).
+  To continue from a checkpoint, the owner of the solver loads them and
+  makes the solver again from them, with the table count saved here (the
+  constructors' table_count), so that the grid hashes the cells as before
+  and every sum runs in the same order however many particles were removed
+  since; then it calls Checkpoint. The order of the particles is kept, and
+  each substep starts from the particles and markers alone (the sort, the
+  markers' stresses and the rates are made again), so the run continues as
+  it would have, bit for bit. terrain::Sph::Checkpoint does so; another
+  owner of a solver follows it, and a solver with state that one substep
+  carries to the next (other than the particles' arrays) saves it in its
+  own Checkpoint, after this one's.
+  */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive);
 
 protected:
+  /*! \brief table_count: of the particles and markers the grid is sized
+   * for, see get_table_count */
   Solver(const Settings& settings, const std::vector<Material>& materials,
-         size_t bodies)
-    : settings_(settings), materials_(materials), bodies_(bodies) {}
+         size_t bodies, size_t table_count)
+    : settings_(settings), materials_(materials), bodies_(bodies),
+      table_count_(table_count) {}
 
   /*! \brief the poses of the bodies at time, on their paths */
   void PosesAt(double time, std::vector<BodyPose>& poses) const;
@@ -254,10 +293,22 @@ protected:
   size_t bodies_ = 0;
   std::vector<BodyPose> path_start_, path_end_;
   double path_t0_ = 0.0, path_t1_ = 0.0;
+  size_t table_count_ = 0;
 };
 
 } // namespace sph
 } // namespace core
 } // namespace shift
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sph::BodyPose> {
+  using T = shift::core::sph::BodyPose;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("R", &T::R);
+    f.Add("t", &T::t);
+    f.Add("v", &T::v);
+    f.Add("w", &T::w);
+  }
+};
 
 #endif

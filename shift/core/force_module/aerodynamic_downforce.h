@@ -76,6 +76,9 @@ public:
 
   void UpdateOutputs(double t, const double* y) override;
 
+  /*! \brief the airspeed and downforce of the last UpdateOutputs, which only it computes */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
   /*! \brief the downforce at the forward airspeed u_x (N) */
   double Downforce(double u_x) const;
 

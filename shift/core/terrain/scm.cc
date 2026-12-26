@@ -1,10 +1,12 @@
 #include "shift/core/terrain/scm.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <unordered_set>
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -490,6 +492,189 @@ void shift::core::terrain::Scm::SetLevels(const std::vector<float>& levels) {
     }
   }
   revision_++;
+}
+
+/* whether value is +0, bit for bit */
+static bool IsPositiveZero(double value) {
+  return std::bit_cast<uint64_t>(value) == 0;
+}
+
+/* whether node has no shear displacement, slip velocity or contact, bit for
+bit as a new tile makes it */
+static bool IsAtRest(const shift::core::terrain::Scm::Node& node) {
+  return IsPositiveZero(node.shear[0]) && IsPositiveZero(node.shear[1]) &&
+         IsPositiveZero(node.slip[0]) && IsPositiveZero(node.slip[1]) &&
+         !node.in_contact;
+}
+
+/* whether node is bit for bit as a new tile makes it, so that a checkpoint
+need not hold it */
+static bool IsAsMade(const shift::core::terrain::Scm::Node& node) {
+  return IsPositiveZero(node.level) && IsPositiveZero(node.plastic_sinkage) &&
+         IsPositiveZero(node.compaction) && IsAtRest(node);
+}
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::terrain::Scm::LevelChange> {
+  using T = shift::core::terrain::Scm::LevelChange;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("index", &T::index);
+    f.Add("level", &T::level);
+  }
+};
+
+void shift::core::terrain::Scm::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("terrain::Scm", 1);
+  /* the nodes not as a new tile makes them, a field to an array, so that
+  the arrays compress; those under bodies also with their shear
+  displacements, slip velocities and contacts */
+  std::vector<uint64_t> tiles;
+  std::vector<int32_t> nodes, moving;
+  std::vector<double> levels, plastic_sinkages, compactions, shears, slips;
+  std::vector<bool> in_contact;
+  std::vector<long long> pressed_keys, contacts, dirty, unsettled;
+  std::vector<double> pressed_heights, pressed_sinkages;
+  std::vector<LevelChange> output_changes;
+  double accepted_time = accepted_time_;
+  double next_bulldozing = next_bulldozing_;
+  long revision = revision_;
+  if(archive.is_saving()) {
+    tiles.assign(made_tiles_.begin(), made_tiles_.end());
+    for(size_t index : made_tiles_) {
+      const long i0 = long(index % size_t(tile_count_x_)) * kTileWidth;
+      const long j0 = long(index / size_t(tile_count_x_)) * kTileWidth;
+      for(long j = j0; j < std::min(j0 + kTileWidth, node_count_y_); j++) {
+        for(long i = i0; i < std::min(i0 + kTileWidth, node_count_x_); i++) {
+          const Node& node = tiles_[index]->nodes[InTile(i, j)];
+          if(IsAsMade(node)) {
+            continue;
+          }
+          const int32_t key = static_cast<int32_t>(Key(i, j));
+          nodes.push_back(key);
+          levels.push_back(node.level);
+          plastic_sinkages.push_back(node.plastic_sinkage);
+          compactions.push_back(node.compaction);
+          if(!IsAtRest(node)) {
+            moving.push_back(key);
+            shears.insert(shears.end(), {node.shear[0], node.shear[1]});
+            slips.insert(slips.end(), {node.slip[0], node.slip[1]});
+            in_contact.push_back(node.in_contact);
+          }
+        }
+      }
+    }
+    pressed_keys = pressed_keys_;
+    pressed_heights = pressed_heights_;
+    pressed_sinkages = pressed_sinkages_;
+    contacts = contacts_;
+    dirty = dirty_;
+    unsettled = unsettled_;
+    output_changes = output_changes_;
+  }
+  archive.Values("tiles", tiles);
+  archive.Values("nodes", nodes);
+  archive.Values("levels", levels);
+  archive.Values("plastic_sinkages", plastic_sinkages);
+  archive.Values("compactions", compactions);
+  archive.Values("moving_nodes", moving);
+  archive.Values("shears", shears);
+  archive.Values("slips", slips);
+  archive.Values("in_contact", in_contact);
+  archive.Values("pressed_keys", pressed_keys);
+  archive.Values("pressed_heights", pressed_heights);
+  archive.Values("pressed_sinkages", pressed_sinkages);
+  archive.Values("contacts", contacts);
+  archive.Values("dirty", dirty);
+  archive.Values("unsettled", unsettled);
+  archive.Values("output_changes", output_changes);
+  archive.Value("accepted_time", accepted_time);
+  archive.Value("next_bulldozing", next_bulldozing);
+  archive.Value("revision", revision);
+  if(archive.is_saving()) {
+    /* the regions last: one may start from the surface of this terrain
+    when it loads (Sph) */
+    shift::core::terrain::Basic::Checkpoint(archive);
+    return;
+  }
+
+  const std::string prefix =
+    "checkpoint: " + archive.get_path() + ": terrain " + get_name() + ": ";
+  const long long node_count =
+    static_cast<long long>(node_count_x_) * node_count_y_;
+  if(levels.size() != nodes.size() || plastic_sinkages.size() != nodes.size() ||
+     compactions.size() != nodes.size() ||
+     shears.size() != 2 * moving.size() || slips.size() != 2 * moving.size() ||
+     in_contact.size() != moving.size() ||
+     pressed_heights.size() != pressed_keys.size() ||
+     pressed_sinkages.size() != pressed_keys.size()) {
+    throw shift::core::Exception(prefix + "the arrays of the nodes differ in "
+                                          "length");
+  }
+  /* the trials of the evaluation at the start are dropped with the rest;
+  the sets start from a new generation in new tiles, as the run's did in its
+  own */
+  Clear();
+  output_changes_ = output_changes;
+  for(uint64_t index : tiles) {
+    if(index >= tiles_.size() || tiles_[size_t(index)]) {
+      throw shift::core::Exception(prefix + "a tile that is not of the grid "
+                                            "or is repeated");
+    }
+    tiles_[size_t(index)] = std::make_unique<Tile>();
+    made_tiles_.push_back(size_t(index));
+  }
+  /* the node of key, in a tile the checkpoint made */
+  auto node_at = [&](long long key) -> Node& {
+    if(key < 0 || key >= node_count) {
+      throw shift::core::Exception(prefix + "a node that is not of the grid");
+    }
+    Tile* tile = FindTile(KeyI(key), KeyJ(key));
+    if(!tile) {
+      throw shift::core::Exception(prefix + "a node of a tile not made");
+    }
+    return tile->nodes[InTile(KeyI(key), KeyJ(key))];
+  };
+  for(size_t k = 0; k < nodes.size(); k++) {
+    Node& node = node_at(nodes[k]);
+    node.level = levels[k];
+    node.plastic_sinkage = plastic_sinkages[k];
+    node.compaction = compactions[k];
+  }
+  for(size_t k = 0; k < moving.size(); k++) {
+    Node& node = node_at(moving[k]);
+    node.shear[0] = shears[2 * k];
+    node.shear[1] = shears[2 * k + 1];
+    node.slip[0] = slips[2 * k];
+    node.slip[1] = slips[2 * k + 1];
+    node.in_contact = in_contact[k];
+  }
+  for(size_t k = 0; k < pressed_keys.size(); k++) {
+    node_at(pressed_keys[k]);
+    AddPressed(pressed_keys[k], pressed_heights[k], pressed_sinkages[k]);
+  }
+  for(long long key : contacts) {
+    node_at(key);
+  }
+  contacts_ = contacts;
+  /* the sets of nodes in the order of the run, with their flags */
+  for(long long key : dirty) {
+    node_at(key);
+    MarkDirty(key);
+  }
+  for(long long key : unsettled) {
+    node_at(key);
+    uint8_t& flags = FindTile(KeyI(key), KeyJ(key))->flags[InTile(
+      KeyI(key), KeyJ(key))];
+    if(!(flags & kUnsettled)) {
+      flags |= kUnsettled;
+      unsettled_.push_back(key);
+    }
+  }
+  accepted_time_ = accepted_time;
+  next_bulldozing_ = next_bulldozing;
+  revision_ = revision;
+  shift::core::terrain::Basic::Checkpoint(archive);
 }
 
 double shift::core::terrain::Scm::Pressure(

@@ -4,7 +4,10 @@
 #include "shift/core/body/ancf.h"
 #include "shift/core/body/flex.h"
 
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
+#include "shift/core/factory.h"
+#include "shift/core/logger/base.h"
 #include "shift/core/exception.h"
 #include "shift/core/body/base.h"
 #include "shift/core/force_module/dem.h"
@@ -33,6 +36,10 @@
 
 #include <H5Cpp.h>
 #include <QImage>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -1580,12 +1587,19 @@ static void AddLight(const shift::core::light::Base& light,
 
 shift::gui::Simulation::~Simulation() {
   JoinWorker();
+  EndResume();
   context_.reset();
   RemoveLogDirectory();
 }
 
 void shift::gui::Simulation::Unload() {
   JoinWorker();
+  EndResume();
+  log_path_.clear();
+  log_logger_ = Json::Value();
+  resume_time_ = std::nan("");
+  resume_problem_.clear();
+  log_results_ = false;
   scm_views_.clear();
   sph_views_.clear();
   terrain_indices_.clear();
@@ -1995,6 +2009,7 @@ void shift::gui::Simulation::Run() {
     return;
   }
   JoinWorker();
+  log_results_ = false;
 
   // start from the configuration currently shown
   if(has_results()) {
@@ -2013,6 +2028,8 @@ void shift::gui::Simulation::Run() {
   error_.clear();
   wall_start_ = WallTime();
   real_time_factor_ = 0.0;
+  run_start_time_ = 0.0;
+  replay_until_ = -HUGE_VAL;
   worker_ = std::thread(&Simulation::Work, this);
 }
 
@@ -2024,6 +2041,7 @@ void shift::gui::Simulation::Work() {
   } catch(std::exception& e) {
     error = e.what();
   }
+  EndResume();
   std::lock_guard<std::mutex> lock(mutex_);
   computing_ = false;
   error_ = error;
@@ -2032,6 +2050,27 @@ void shift::gui::Simulation::Work() {
 void shift::gui::Simulation::Observe(double time,
                                      const std::vector<double>& y) {
   // runs on the worker thread from Context::WriteStates at each output step
+  if(time <= replay_until_) {
+    /* a resumed run computing again a knot point read from the log, which
+    stays as it was read */
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(stop_requested_) {
+      throw StopRequested();
+    }
+    const auto at = std::lower_bound(times_.begin(), times_.end(), time);
+    if(at != times_.end() && *at == time && !replay_differed_) {
+      const double* logged =
+        states_.data() + size_t(at - times_.begin()) * state_size_;
+      if(std::memcmp(logged, y.data(), state_size_ * sizeof(double)) != 0) {
+        replay_differed_ = true;
+        SHIFT_WARNING("The continued run differs from the log at t = " +
+                      std::to_string(time) +
+                      " s; the log holds the continued run from its "
+                      "checkpoint on");
+      }
+    }
+    return;
+  }
   sound_tracks_.Append(time);
   bool knot = false;
   {
@@ -2105,7 +2144,7 @@ void shift::gui::Simulation::Observe(double time,
     RaiseDust(times_[k > 0 ? k - 1 : 0], time, y.data(), knot_deltas_[k]);
   }
   const double wall = WallTime() - wall_start_;
-  real_time_factor_ = wall > 0.0 ? time / wall : 0.0;
+  real_time_factor_ = wall > 0.0 ? (time - run_start_time_) / wall : 0.0;
 }
 
 void shift::gui::Simulation::Stop() {
@@ -2128,6 +2167,7 @@ void shift::gui::Simulation::Reset() {
     return;
   }
   Stop();
+  log_results_ = false;
   RestartTerrains(true);
   RestartParticles(true);
   for(SphView& view : sph_views_) {
@@ -4353,6 +4393,7 @@ bool shift::gui::Simulation::AdoptShownState() {
     RestartParticles(false);
     ClearResults();
     context_->UpdateDHVA();
+    log_results_ = false;
   }
   return true;
 }
@@ -4576,6 +4617,39 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
       std::istringstream in(text);
       if(!Json::parseFromStream(builder, in, &model, &errors)) {
         throw shift::core::Exception(error_prefix + "its model: " + errors);
+      }
+    }
+    /* the logger that wrote the log, for Resume: an hdf5 logger with
+    checkpoints, the one of the log's name if there are several */
+    log_path_ = std::filesystem::absolute(filename).lexically_normal().string();
+    if(model.isMember("model_parameters") &&
+       model["model_parameters"]["loggers"].isArray()) {
+      const std::string name = std::filesystem::path(filename).filename();
+      for(const auto& entry : model["model_parameters"]["loggers"]) {
+        if(!entry.isObject() || entry.get("type", "").asString() != "hdf5" ||
+           !entry.get("checkpoint", false).asBool()) {
+          continue;
+        }
+        const std::string logfile =
+          std::filesystem::path(entry.get("logfile", "").asString())
+            .filename();
+        if(log_logger_.isNull() || logfile == name) {
+          log_logger_ = entry;
+        }
+      }
+      if(!log_logger_.isNull()) {
+        log_logger_["logfile"] = log_path_;
+        log_logger_["timestamp_logfile"] = false;
+      }
+    }
+    if(file.nameExists("/checkpoints")) {
+      try {
+        int index = -1;
+        shift::core::checkpoint::FindLatest(filename, std::nan(""),
+                                            resume_time_, index);
+      } catch(const shift::core::Exception& e) {
+        resume_time_ = std::nan("");
+        resume_problem_ = e.what();
       }
     }
     if(model.isMember("model_parameters")) {
@@ -4901,7 +4975,114 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     std::lock_guard<std::mutex> lock(mutex_);
     shown_time_ = times_.front();
   }
+  log_results_ = true;
   ShowTime(shown_time_);
+}
+
+// --------------------------------------------------------------- resume
+
+bool shift::gui::Simulation::is_resumable() {
+  if(!context_ || !log_results_ || log_logger_.isNull() || is_computing()) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  return !std::isnan(resume_time_) && !times_.empty() &&
+         times_.back() < get_end_time();
+}
+
+double shift::gui::Simulation::get_resume_time() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return resume_time_;
+}
+
+std::string shift::gui::Simulation::ResumeRefusal() {
+  if(!resume_problem_.empty()) {
+    return resume_problem_;
+  }
+  if(log_path_.empty()) {
+    return "";
+  }
+  if(::access(log_path_.c_str(), W_OK) != 0) {
+    return "the log " + log_path_ + " is read-only";
+  }
+  /* HDF5 locks a file it writes for as long as it has it open */
+  const int fd = ::open(log_path_.c_str(), O_RDONLY);
+  if(fd < 0) {
+    return "the log " + log_path_ + " cannot be opened";
+  }
+  const bool locked = ::flock(fd, LOCK_EX | LOCK_NB) != 0;
+  if(!locked) {
+    ::flock(fd, LOCK_UN);
+  }
+  ::close(fd);
+  if(locked) {
+    return "another program has the log " + log_path_ +
+           " open (a shift-cli still writing it?)";
+  }
+  return "";
+}
+
+bool shift::gui::Simulation::Resume(std::string& error) {
+  if(!is_resumable()) {
+    error = "the results are not those of an unfinished log with a "
+            "checkpoint";
+    return false;
+  }
+  error = ResumeRefusal();
+  if(!error.empty()) {
+    return false;
+  }
+  JoinWorker();
+  EndResume();
+  /* the core path of shift-cli --restart: the restart set, then the log's
+  logger started, which continues the log in place from the checkpoint */
+  try {
+    context_->set_restart(log_path_, std::nan(""));
+    Json::Value json = log_logger_;
+    auto logger = shift::core::Factory<shift::core::logger::Base>::get()->Create(
+      json["type"].asString());
+    if(!logger) {
+      throw shift::core::Exception("no logger of type " +
+                                   json["type"].asString());
+    }
+    logger->ReadJSON(json);
+    context_->StartLogger(*logger);
+    resume_logger_ = std::move(logger);
+  } catch(const std::exception& e) {
+    context_->set_restart("", std::nan(""));
+    resume_logger_.reset();
+    error = e.what();
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  computing_ = true;
+  stop_requested_ = false;
+  error_.clear();
+  replay_until_ = times_.empty() ? -HUGE_VAL : times_.back();
+  replay_differed_ = false;
+  run_start_time_ = context_->get_restart_time();
+  wall_start_ = WallTime();
+  real_time_factor_ = 0.0;
+  worker_ = std::thread(&Simulation::Work, this);
+  return true;
+}
+
+void shift::gui::Simulation::EndResume() {
+  if(!resume_logger_) {
+    return;
+  }
+  context_->StopLogger(*resume_logger_);
+  resume_logger_.reset();
+  context_->set_restart("", std::nan(""));
+  double time = std::nan("");
+  try {
+    int index = -1;
+    shift::core::checkpoint::FindLatest(log_path_, std::nan(""), time, index);
+  } catch(const shift::core::Exception&) {
+    time = std::nan("");
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  resume_time_ = time;
 }
 
 } // namespace gui

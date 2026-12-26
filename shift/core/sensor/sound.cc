@@ -6,6 +6,7 @@
 #include "ksl/screw.h"
 #include "ksl/vec3.h"
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/exception.h"
 #include "shift/core/factory.h"
@@ -280,6 +281,16 @@ void shift::core::sensor::EngineSound::Connect() {
 }
 
 void shift::core::sensor::EngineSound::Restart(double) {
+  FindOutputs();
+  bangs_.clear();
+  synthesizer_.Configure(voice_, sample_rate_);
+  last_speed_ = *speed_;
+  last_load_ = load_ ? *load_ : 1.0;
+  last_ignition_ = ignition_ ? *ignition_ : 1.0;
+  last_cut_time_ = cut_time_ ? *cut_time_ : 0.0;
+}
+
+void shift::core::sensor::EngineSound::FindOutputs() {
   speed_ = FindOutput(speed_pair_, "speed");
   load_ = load_pair_.empty() ? nullptr : FindOutput(load_pair_, "load");
   ignition_ = ignition_pair_.empty()
@@ -292,12 +303,6 @@ void shift::core::sensor::EngineSound::Restart(double) {
     throw shift::core::Exception(Prefix() + "the recording has no " +
                                  speed_pair_[0] + " " + speed_pair_[1]);
   }
-  bangs_.clear();
-  synthesizer_.Configure(voice_, sample_rate_);
-  last_speed_ = *speed_;
-  last_load_ = load_ ? *load_ : 1.0;
-  last_ignition_ = ignition_ ? *ignition_ : 1.0;
-  last_cut_time_ = cut_time_ ? *cut_time_ : 0.0;
 }
 
 void shift::core::sensor::EngineSound::Synthesize(double t0, double t1,
@@ -338,4 +343,60 @@ void shift::core::sensor::EngineSound::Synthesize(double t0, double t1,
   last_speed_ = speed;
   last_load_ = load;
   last_ignition_ = ignition;
+}
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::sensor::EngineSound::Bang> {
+  using T = shift::core::sensor::EngineSound::Bang;
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("time", &T::time);
+    f.Add("size", &T::size);
+  }
+};
+
+void shift::core::sensor::Sound::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sensor::Base::Checkpoint(archive);
+  archive.Version("sensor::Sound", 1);
+  archive.Value("started", started_);
+  archive.Value("first_sample", first_sample_);
+  archive.Value("next_sample", next_sample_);
+  archive.Value("last_time", last_time_);
+  archive.Value("position", position_);
+  archive.Value("velocity", velocity_);
+  archive.Value("x", x_);
+  archive.Value("y", y_);
+  archive.Value("z", z_);
+  archive.Value("level", level_);
+  archive.Values("samples", samples_);
+  /* the WAV file as it was at the checkpoint: its samples on disk, and,
+  on load, those after them that an interrupted run wrote cut off */
+  uint32_t wav_samples = wav_.get_sample_count();
+  archive.Value("wav_samples", wav_samples);
+  if(archive.is_saving()) {
+    wav_.Flush();
+  } else if(started_ && !file_.empty() && !find_) {
+    try {
+      wav_.Resume(file_, static_cast<int>(std::lround(sample_rate_)),
+                  wav_samples);
+    } catch(const std::exception& e) {
+      throw shift::core::Exception(Prefix() + e.what());
+    }
+  }
+}
+
+void shift::core::sensor::EngineSound::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  shift::core::sensor::Sound::Checkpoint(archive);
+  archive.Version("sensor::EngineSound", 1);
+  archive.Values("bangs", bangs_);
+  archive.Value("last_speed", last_speed_);
+  archive.Value("last_load", last_load_);
+  archive.Value("last_ignition", last_ignition_);
+  archive.Value("last_cut_time", last_cut_time_);
+  shift::core::checkpoint::Archive synthesizer = archive.Group("synthesizer");
+  synthesizer_.Checkpoint(synthesizer);
+  if(archive.is_loading() && is_started()) {
+    FindOutputs();
+  }
 }

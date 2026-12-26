@@ -236,6 +236,9 @@ public:
   void Evaluate(const Contact& contact, const double* states,
                 double* state_rates, ksl_coscrew_t* force_w) override;
 
+  /*! \brief the normalized load of the last Evaluate */
+  void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
 protected:
   virtual void DeclareParameters() override;
 

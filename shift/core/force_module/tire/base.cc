@@ -10,6 +10,7 @@
 
 #include "shift/core/assembly.h"
 #include "shift/core/body/base.h"
+#include "shift/core/checkpoint.h"
 #include "shift/core/context.h"
 #include "shift/core/tangents.h"
 #include "shift/core/exception.h"
@@ -676,4 +677,56 @@ bool shift::core::force_module::tire::Base::AddTangents(const double* y,
     }
   }
   return true;
+}
+
+template <>
+struct shift::core::checkpoint::Layout<shift::core::force_module::tire::Contact> {
+  using T = shift::core::force_module::tire::Contact;
+  /* the soil, a pointer, is found again when loading */
+  static void Describe(shift::core::checkpoint::Fields<T>& f) {
+    f.Add("in_contact", &T::in_contact);
+    f.Add("depth", &T::depth);
+    f.Add("w_frame", &T::w_frame);
+    f.Add("contact_velocity_w", &T::contact_velocity_w);
+    f.Add("center_velocity_w", &T::center_velocity_w);
+    f.Add("spin_axis_w", &T::spin_axis_w);
+    f.Add("hub_w", &T::hub_w);
+    f.Add("hub_velocity_w", &T::hub_velocity_w);
+    f.Add("angular_velocity_w", &T::angular_velocity_w);
+    f.Add("vx", &T::vx);
+    f.Add("omega", &T::omega);
+  }
+};
+
+void shift::core::force_module::tire::Base::Checkpoint(
+  shift::core::checkpoint::Archive& archive) {
+  archive.Version("force_module::tire::Base", 1);
+  /* the contact without its soil, a pointer: found again when loading */
+  Contact contact = contact_;
+  contact.soil = nullptr;
+  archive.Value("contact", contact);
+  archive.Value("force_w", force_w_);
+  /* in place: the outputs point into outputs_ */
+  archive.Values("outputs", outputs_.data(), outputs_.size());
+  if(model_) {
+    shift::core::checkpoint::Archive model = archive.Group("model");
+    model_->Checkpoint(model);
+  } else if(tire_type_ == "ancf") {
+    shift::core::checkpoint::Archive ancf = archive.Group("ancf");
+    ancf_.Checkpoint(ancf);
+  }
+  if(archive.is_saving()) {
+    return;
+  }
+  contact_ = contact;
+  contact_.soil = nullptr;
+  if(contact_.in_contact && context_) {
+    /* as SetContact: the soil of the terrain under the contact frame's
+    origin */
+    for(auto terrain : context_->get_active_terrain()) {
+      if((contact_.soil = terrain->SoilAt(contact_.w_frame.t))) {
+        break;
+      }
+    }
+  }
 }

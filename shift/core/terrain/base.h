@@ -174,6 +174,12 @@ public:
    * Scm::get_output_changes) */
   virtual void UpdateOutput() {}
 
+  /*! \brief the state of the regions, each in a group of its own named by
+   * its name, in the group regions; a terrain with state of its own
+   * calls it, Scm after its own values, since a region may start from the
+   * surface of the terrain that holds it */
+  virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
+
 protected:
   virtual void DeclareParameters() override;
 
