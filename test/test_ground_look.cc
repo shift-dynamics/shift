@@ -219,6 +219,49 @@ TEST(GroundLook, StonesThrownOneForOne) {
   EXPECT_LE(int(debris.get_count()), expected + shift::gui::Debris::kSizes);
 }
 
+/* the sizes of the stones change the grit thrown, sand and fine gravel
+that falls within a few metres, not the dust lofted: the fine dust's mass is
+that of the silt alone, the same with and without them; the grit's sand
+hides more of the view while it flies */
+TEST(GroundLook, StonesSizesLeaveTheDustAlone) {
+  shift::gui::DebrisSizes sizes;
+  sizes.median = 0.0023f;
+  sizes.spread = 0.54f;
+  sizes.smallest = 0.006f;
+  sizes.largest = 0.019f;
+  shift::gui::Dust plain, sized;
+  plain.Clear(9.81f);
+  sized.Clear(9.81f);
+  for(int n = 0; n <= 100; n++) {
+    for(int k = 0; k < 4; k++) {
+      shift::gui::DustWheel wheel = GroundLook::Wheel(k, 0.01 * n);
+      wheel.ground.silt = 8.3f;
+      wheel.ground.clay = 5.f;
+      wheel.ground.density = 1700.f;
+      wheel.ground.loose = 1e-3f;
+      plain.AddWheel(k, 0.01 * n, wheel);
+      wheel.ground.thrown_stones = sizes;
+      sized.AddWheel(k, 0.01 * n, wheel);
+    }
+  }
+  ASSERT_GT(plain.get_mass(), 0.0);
+  EXPECT_EQ(sized.get_mass(), plain.get_mass());
+  EXPECT_GT(sized.get_stones().get_count(), 0u);
+  EXPECT_EQ(plain.get_stones().get_count(), 0u);
+  // the grit in the air just after: more of the view hidden by the sand
+  const auto hidden = [](const shift::gui::Dust& dust, double t) {
+    std::vector<shift::gui::DustParcel> parcels;
+    dust.At(t, parcels);
+    double area = 0.0;
+    for(const shift::gui::DustParcel& p : parcels) {
+      area += double(p.extinction) * double(p.sigma) * double(p.sigma) *
+              double(p.sigma);
+    }
+    return area;
+  };
+  EXPECT_GT(hidden(sized, 1.0), hidden(plain, 1.0));
+}
+
 /* the dust a moist ground raises never grows with its water */
 TEST(GroundLook, DustFallsWithTheMoisture) {
   shift::gui::DustWheel wheel = GroundLook::Wheel(0, 1.0);

@@ -49,8 +49,11 @@ struct DustGround {
    * marks, core::environment::GroundMarks), 0: none (TireMarks) */
   float marks = 0.f;
   /*! the sizes of the stones its tires throw (the surface material's
-   * thrown_stones), drawn one by one (Debris); median 0: none, all of the
-   * loose layer thrown drawn as grit */
+   * thrown_stones), drawn one by one (Debris), and of the grit under the
+   * smallest: its sand and fine gravel from 75 um (the fines, the dust's,
+   * under it) in three classes, fine sand, coarse sand and gravel, each
+   * thrown and falling at the size of the geometric mean of its bounds;
+   * median 0: none, all of the loose layer thrown drawn as grit of 2 mm */
   DebrisSizes thrown_stones;
   /*! \brief percent of water by mass the clay holds, adsorbed, before
    * capillary bridges bind the particles: w' = 0.0014 c^2 + 0.17 c of the

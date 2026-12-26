@@ -17,6 +17,14 @@ static constexpr float kThrown = 150e-6f;
 static constexpr float kEjected = 300e-6f;
 /* the stones and lumps of soil a tread flings, m */
 static constexpr float kGrit = 2e-3f;
+/* m, the bounds of the grit's classes where the ground gives the sizes of
+its stones (DustGround::thrown_stones), below the smallest stone: the
+fines' upper bound kFinest (sieve No. 200, 75 um, ASTM D2487), fine sand
+to 0.425 mm (No. 40), coarse sand to 2 mm (No. 10), gravel up */
+static constexpr int kGritClasses = 3;
+static constexpr float kFinest = 75e-6f;
+static constexpr float kGritBounds[kGritClasses + 1] = {kFinest, 0.425e-3f,
+                                                         2e-3f, 1.f};
 /* the mass a wheel throws, per mass of fine dust: dust is raised by the
 impacts of such larger particles, of which far more mass is moved */
 static constexpr float kThrownShare = 6.f;
@@ -429,15 +437,37 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
     /* the stones of it, drawn one by one, from the smallest to the largest;
     the grit those finer */
     const DebrisSizes& sizes = ground.ground.thrown_stones;
+    /* the grit's classes: one of kGrit without the stones' sizes; with
+    them, the sand and fine gravel from the fines' kFinest to the smallest
+    stone, by the classes' shares of the sizes' distribution, each of the
+    geometric mean of its bounds; the fines under kFinest are the dust's,
+    lofted from the silt (WheelRate) */
+    float grit_masses[kGritClasses] = {grit_mass};
+    float grit_sizes[kGritClasses] = {kGrit};
+    int grit_classes = 1;
     if(sizes.median > 0.f && grit_mass > 0.f) {
       const float stones =
         grit_mass * Debris::Share(sizes, sizes.smallest, sizes.largest);
       stones_.Throw(fine.time, ground.contact ? position : ground.position,
                     ground.normal, ground.axle, ground.width, velocity, tread,
                     release, kGritRelease, stones, sizes);
-      grit_mass *= Debris::Share(sizes, 0.f, sizes.smallest);
+      grit_classes = 0;
+      for(int c = 0; c < kGritClasses; c++) {
+        const float d0 = std::min(kGritBounds[c], sizes.smallest);
+        const float d1 = std::min(kGritBounds[c + 1], sizes.smallest);
+        if(d1 > d0) {
+          grit_masses[grit_classes] = grit_mass * Debris::Share(sizes, d0, d1);
+          grit_sizes[grit_classes] = std::sqrt(d0 * d1);
+          grit_classes++;
+        }
+      }
     }
-    if(grit_mass > 0.f) {
+    for(int c = 0; c < grit_classes; c++) {
+      const float grit_size = grit_sizes[c];
+      grit_mass = grit_masses[c];
+      if(!(grit_mass > 0.f)) {
+        continue;
+      }
       Emission grit = fine;
       grit.color = DustGround::Albedo(ground.ground.reflectance, 1.f);
       grit.sigma = 0.04f + 0.04f * Random();
@@ -452,8 +482,8 @@ void Dust::AddWheel(int index, double t, const DustWheel& wheel) {
       grit.velocity = Sum(grit.velocity, speed * 0.15f * (Random() - 0.5f),
                           ground.axle);
       grit.mass = grit_mass;
-      grit.area = Area(kGrit);
-      grit.settling = SettlingSpeed(kGrit, gravity_);
+      grit.area = Area(grit_size);
+      grit.settling = SettlingSpeed(grit_size, gravity_);
       grit.response = grit.settling / gravity_;
       grit.thinning = 1e30f;
       Emit(grit);

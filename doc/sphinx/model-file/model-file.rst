@@ -1540,7 +1540,18 @@ Dakota's standard specifications :cite:`skorseth2000` (table 1: all of it
 passing 19 mm, 50 to 78 % 4.75 mm, 37 to 67 % 2.36 mm, 13 to 35 % 0.425 mm and
 4 to 15 % 0.075 mm): a distribution of median 2.3 mm and exponent 0.54
 passes 64, 50, 24 and 10 % at those sieves, and of it the stones from 6 to
-19 mm are drawn, none larger.
+19 mm are drawn, none larger. The grit under the smallest stone is its sand
+and fine gravel from 75 µm, in three classes by the sieves: fine sand to
+0.425 mm, coarse sand to 2 mm and gravel above, each thrown with the share of
+the distribution between its bounds and flying with the settling speed of
+Ferguson and Church :cite:`ferguson2004` at the geometric mean of its
+bounds. Thrown, it falls within a few metres, a short, low spray; it lofts
+no dust of its own. The fines under 75 µm (the specification's 4 to 15 %
+passing 0.075 mm) are the dust's, given by the material's ``silt`` (8.3 %
+for the stage, at the middle of that range), ``clay`` and ``moisture``,
+loosened at the rate of AP-42's unpaved roads :cite:`epa2006ap42unpaved`,
+of which the vehicle's wake lofts a share, whatever the stones. Without ``thrown_stones`` all of the loose layer thrown
+is grit of 2 mm.
 
 A material wetter than its clay holds (``moisture`` beyond :math:`w'`)
 shows darker: the share of its pores filled by the water beyond :math:`w'`
