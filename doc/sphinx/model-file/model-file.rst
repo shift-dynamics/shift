@@ -276,7 +276,15 @@ follows: ``mode`` ``"body"`` moves and turns the camera with the body,
 turning with its heading, and ``"drone"`` flies a camera drone after the
 body (see :ref:`following-a-body`). ``body`` is the name the viewer's
 *Camera* box lists. Without ``follow_camera`` the viewer opens with the view
-that frames the model and follows nothing. None of it acts on the dynamics.
+that frames the model and follows nothing. ``shutter_angle`` is the share of
+each frame's time, of 360 degrees, that the camera's shutter is open in the
+viewer's shutter motion blur (``--motion-blur shutter``): a camera in
+daylight without a neutral density filter shoots at a short shutter, as
+60 degrees, which shows small fast things such as thrown stones as short
+streaks; film's 180 degrees smears them. Not given, the viewer's own setting
+holds (180 degrees unless changed in its settings), and ``--shutter-angle``
+takes the place of either. The *Camera* box shows and sets it, written to
+the file with File > Save. None of it acts on the dynamics.
 
 .. code-block:: json
 
@@ -285,7 +293,8 @@ that frames the model and follows nothing. None of it acts on the dynamics.
        "body": "chassis",
        "mode": "drone",
        "start": {"T": [-9.0, 0.0, -4.0]},
-       "drone": {"nearest": 8.0}
+       "drone": {"nearest": 8.0},
+       "shutter_angle": 60.0
      }
    }
 

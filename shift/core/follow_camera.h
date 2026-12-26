@@ -145,7 +145,11 @@ FollowCameraDrone). start places the camera relative to the body when the
 model opens (FollowCameraStart); without it the camera starts from the view
 that frames the model. The viewer, its images and its videos use it; the
 command-line options --follow, --follow-ground, --follow-drone, --view and
---frame, when given, take its place. None of it acts on the dynamics.
+--frame, when given, take its place. shutter_angle is the share of each
+frame's time, of 360 degrees, that the camera's shutter is open in the
+viewer's shutter motion blur (--motion-blur shutter): not given, the
+viewer's own setting (180 degrees unless changed); --shutter-angle, given,
+takes its place. None of it acts on the dynamics.
 
 JSON:
 \code
@@ -154,7 +158,8 @@ JSON:
     "body": "chassis",
     "mode": "drone",
     "start": {"T": [-9.0, 0.0, -4.0]},
-    "drone": {"nearest": 8.0}
+    "drone": {"nearest": 8.0},
+    "shutter_angle": 60.0
   }
 }
 \endcode
@@ -181,6 +186,12 @@ public:
   const FollowCameraDrone& get_drone() const {
     return drone_;
   }
+  /*! \brief the shutter angle of the motion blur, degrees (1 to 360,
+   * default 180); is_given whether the model gives it */
+  double get_shutter_angle() const {
+    return shutter_angle_;
+  }
+  bool is_given(const char* key) const;
 
 protected:
   void DeclareParameters() override;
@@ -188,6 +199,7 @@ protected:
 private:
   std::string body_;
   std::string mode_ = "body";
+  double shutter_angle_ = 180.0;
   FollowCameraStart start_;
   FollowCameraDrone drone_;
 };

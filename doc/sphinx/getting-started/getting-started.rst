@@ -323,8 +323,9 @@ default 180 degrees and 30 frames per second the shutter is open for
   joins the copies the samples would leave of a fast body. The window
   shows *Fast*.
 
-``--motion-blur off|fast|shutter`` and ``--shutter-angle DEGREES`` set them
-for one render, and ``--fps`` gives an image's frame rate. The exposure
+A model's ``follow_camera`` ``shutter_angle`` sets the shutter angle for
+that model. ``--motion-blur off|fast|shutter`` and ``--shutter-angle
+DEGREES`` set them for one render, over the model's, and ``--fps`` gives an image's frame rate. The exposure
 reaches past the computed results only as far as their ends: an image at the
 last time computed is blurred over the first half of its exposure only.
 

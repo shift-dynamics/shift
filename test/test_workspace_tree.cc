@@ -1647,3 +1647,17 @@ TEST(WorkspaceTree, FollowCameraSavedFromThePanel) {
   // the camera where it was when the start was taken, to the file's 0.1 mm
   ExpectNear(viewport->get_camera().get_position(), start_world, 2e-3f);
 }
+
+/* the shutter angle the viewer takes: the command line's over the model's
+follow_camera shutter_angle, the model's over the viewer's setting */
+TEST(WorkspaceShutter, CommandLineOverTheModelOverTheSetting) {
+  shift::core::FollowCamera follow;
+  EXPECT_EQ(shift::gui::Workspace::ShutterAngle(nullptr, 180.0, 0.0), 180.0);
+  EXPECT_EQ(shift::gui::Workspace::ShutterAngle(&follow, 120.0, 0.0), 120.0);
+  Json::Value keys(Json::objectValue);
+  keys["body"] = "bob";
+  keys["shutter_angle"] = 60.0;
+  follow.ReadJSON(keys);
+  EXPECT_EQ(shift::gui::Workspace::ShutterAngle(&follow, 180.0, 0.0), 60.0);
+  EXPECT_EQ(shift::gui::Workspace::ShutterAngle(&follow, 180.0, 90.0), 90.0);
+}

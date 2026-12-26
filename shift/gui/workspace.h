@@ -1,6 +1,7 @@
 #ifndef SHIFT_GUI_WORKSPACE_H_
 #define SHIFT_GUI_WORKSPACE_H_
 
+#include "shift/core/follow_camera.h"
 #include "shift/gui/settings.h"
 #include "shift/gui/simulation.h"
 #include "shift/gui/viewport.h"
@@ -202,8 +203,15 @@ public:
    * (Settings::get_motion_blur), see Viewport::set_motion_blur */
   void set_motion_blur(Viewport::MotionBlur blur);
   /*! \brief the shutter angle (degrees) for this session, over the
-   * settings (Settings::get_shutter_angle) */
+   * settings (Settings::get_shutter_angle) and the model's follow_camera
+   * shutter_angle (--shutter-angle) */
   void set_shutter_angle(float degrees);
+  /*! \brief the shutter angle (degrees) the viewer takes: \p given (the
+   * command line's, > 0) if given, else the model's follow_camera
+   * shutter_angle if \p follow gives it, else \p setting (the viewer's
+   * settings) */
+  static double ShutterAngle(const shift::core::FollowCamera* follow,
+                             double setting, double given);
   /*! \brief the output scale of the ray traced view for this session, over
    * the settings (Settings::get_output_scale); images and videos use it
    * with --dlss or --denoiser (Viewport::set_dlss_offscreen) */
@@ -706,7 +714,13 @@ private:
      * start (SetFollowCameraStart), and the start shown */
     QPushButton* set_start = nullptr;
     QLabel* start = nullptr;
+    /*! the shutter angle of the motion blur, the model's follow_camera
+     * shutter_angle (ShutterAngle) */
+    QDoubleSpinBox* shutter_angle = nullptr;
   } camera_panel_;
+  /*! degrees, the shutter angle of the command line (set_shutter_angle),
+   * over the model's; 0 if not given */
+  float shutter_angle_given_ = 0.f;
 
   /* a cross section of the models: a plane of the inertial frame, x-y, y-z
    * or z-x, rotated about the x, y or z axis and offset along its normal,

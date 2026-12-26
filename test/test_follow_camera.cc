@@ -171,3 +171,27 @@ TEST(FollowCamera, Clearances) {
               .find("least_height"),
             std::string::npos);
 }
+
+/* the shutter angle: 180 degrees and not given unless the model gives it,
+as given if it does, and 1 to 360 degrees */
+TEST(FollowCamera, ShutterAngle) {
+  shift::core::Context plain;
+  LoadFollow(plain, "follow_camera_shutter_default",
+             R"("follow_camera": {"body": "bob"},)");
+  const auto* none = plain.get_model_parameters().get_follow_camera();
+  EXPECT_EQ(none->get_shutter_angle(), 180.0);
+  EXPECT_FALSE(none->is_given("shutter_angle"));
+  shift::core::Context given;
+  LoadFollow(given, "follow_camera_shutter_given",
+             R"("follow_camera": {"body": "bob", "shutter_angle": 60.0},)");
+  const auto* sixty = given.get_model_parameters().get_follow_camera();
+  EXPECT_EQ(sixty->get_shutter_angle(), 60.0);
+  EXPECT_TRUE(sixty->is_given("shutter_angle"));
+  for(const char* angle : {"0.5", "400.0"}) {
+    EXPECT_NE(FollowError(std::string(R"("follow_camera": {"body": "bob",
+                             "shutter_angle": )") + angle + "},")
+                .find("shutter_angle"),
+              std::string::npos)
+      << angle;
+  }
+}

@@ -987,6 +987,29 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
   drone_layout->addWidget(new QLabel("From bodies"), 4, 2);
   drone_layout->addWidget(camera.body_clearance, 4, 3);
   camera_rows->addWidget(camera.drone);
+  // the shutter angle of the motion blur: the model's, saved with File >
+  // Save
+  camera.shutter_angle = new QDoubleSpinBox;
+  camera.shutter_angle->setRange(1.0, 360.0);
+  camera.shutter_angle->setDecimals(0);
+  camera.shutter_angle->setSingleStep(15.0);
+  camera.shutter_angle->setSuffix(" °");
+  camera.shutter_angle->setValue(settings_.get_shutter_angle());
+  camera.shutter_angle->setToolTip(
+    "the share of each frame's time, of 360°, that the shutter is open in "
+    "the shutter's motion blur: the model's model_parameters follow_camera "
+    "shutter_angle, saved with File > Save; until set, the viewer's setting");
+  // after the drone's boxes, the first of the box's spin boxes
+  auto* shutter_layout = new QHBoxLayout;
+  shutter_layout->addWidget(new QLabel("Shutter angle"));
+  shutter_layout->addWidget(camera.shutter_angle);
+  shutter_layout->addStretch(1);
+  camera_rows->addLayout(shutter_layout);
+  connect(camera.shutter_angle, &QDoubleSpinBox::valueChanged, this,
+          [this](double degrees) {
+            viewport_->set_shutter_angle(float(degrees));
+            SetFollowCameraKey({"shutter_angle"}, degrees);
+          });
   camera.drone->setVisible(false);
   // a clearance set here is given from now on (before the
   // distances are taken from the boxes)
@@ -1305,6 +1328,14 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
   }
   viewport_->set_drone_distances(distances);
   ShowDroneDistances();
+  {
+    // the model's shutter angle, under the command line's
+    const double angle = ShutterAngle(follow, settings_.get_shutter_angle(),
+                                      double(shutter_angle_given_));
+    viewport_->set_shutter_angle(float(angle));
+    const QSignalBlocker blocker(camera.shutter_angle);
+    camera.shutter_angle->setValue(angle);
+  }
   const shift::core::FollowCameraStart* given =
     follow ? follow->get_start() : nullptr;
   camera.start->setText(given ? StartText(StartPose(*given).t) : QString());
@@ -2557,7 +2588,23 @@ void shift::gui::Workspace::set_motion_blur(Viewport::MotionBlur blur) {
 
 void shift::gui::Workspace::set_shutter_angle(float degrees) {
   settings_.set_shutter_angle(degrees);
+  shutter_angle_given_ = degrees;
   viewport_->set_shutter_angle(degrees);
+  if(camera_panel_.shutter_angle) {
+    const QSignalBlocker blocker(camera_panel_.shutter_angle);
+    camera_panel_.shutter_angle->setValue(double(degrees));
+  }
+}
+
+double shift::gui::Workspace::ShutterAngle(
+  const shift::core::FollowCamera* follow, double setting, double given) {
+  if(given > 0.0) {
+    return given;
+  }
+  if(follow && follow->is_given("shutter_angle")) {
+    return follow->get_shutter_angle();
+  }
+  return setting;
 }
 
 void shift::gui::Workspace::set_section(int plane, int side, double offset,

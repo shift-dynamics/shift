@@ -156,6 +156,16 @@ void shift::core::FollowCamera::DeclareParameters() {
                    "how the camera drone keeps its distance from the body "
                    "(see FollowCameraDrone); optional",
                    false);
+  DeclareParameter("shutter_angle", &shutter_angle_,
+                   "the share of each frame's time, of 360 degrees, that the "
+                   "camera's shutter is open in the shutter's motion blur, "
+                   "1 to 360; defaults to the viewer's setting, 180 unless "
+                   "changed; the viewer's --shutter-angle overrides it",
+                   false);
+}
+
+bool shift::core::FollowCamera::is_given(const char* key) const {
+  return Given(*this, key);
 }
 
 const shift::core::FollowCameraStart*
@@ -173,6 +183,10 @@ void shift::core::FollowCamera::Check() const {
     throw shift::core::Exception("model_parameters: follow_camera: mode \"" +
                                  mode_ +
                                  "\" is not \"body\", \"ground\" or \"drone\"");
+  }
+  if(!(shutter_angle_ >= 1.0 && shutter_angle_ <= 360.0)) {
+    throw shift::core::Exception("model_parameters: follow_camera: "
+                                 "shutter_angle must be 1 to 360 degrees");
   }
   drone_.Check();
 }
