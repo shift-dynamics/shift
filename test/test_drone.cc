@@ -264,6 +264,49 @@ TEST(Drone, WandersAndPullsBack) {
   EXPECT_EQ(a.z, b.z);
 }
 
+/* with establishing_shot, the drone pulls back once: all the way from the
+start to that time, flying in over Drone::kEstablishingEase, nearer each
+moment, and from then on where asked, with the bob only: the periodic pulls
+are not made */
+TEST(Drone, PullsBackOnceForTheEstablishingShot) {
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t eye = ksl_vec3f(-4.f, 0.f, -2.f);
+  shift::gui::Drone::Distances once;
+  once.pull_back = 6.f;
+  once.pull_rise = 2.f;
+  once.establishing_shot = 3.f;
+  shift::gui::Drone::Distances none;
+  none.pull_back = 1.f;
+  none.pull_rise = 0.f;
+  const float distance = std::sqrt(4.f * 4.f + 1.f);
+  auto level = [&](const ksl_vec3f_t& p) {
+    return std::hypot(p.x - target.x, p.y - target.y);
+  };
+  for(const double time : {0.0, 1.5, 3.0}) {
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, once);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, none);
+    EXPECT_NEAR(level(p), 6.f * 4.f, 1e-3f) << time;
+    // out 6 times as far along the line to the target (1 m up), and up
+    EXPECT_NEAR(p.z - q.z, -(6.f - 1.f) * 1.f - 2.f * distance, 1e-3f) << time;
+  }
+  float last = 1e30f;
+  const double ease = double(shift::gui::Drone::kEstablishingEase);
+  for(int k = 1; k < 40; k++) {
+    const ksl_vec3f_t p =
+      shift::gui::Drone::Wander(eye, target, 3.0 + ease * k / 40.0, once);
+    EXPECT_LT(level(p), last) << k;
+    last = level(p);
+  }
+  for(int k = 0; k <= 400; k++) {
+    const double time = 3.0 + ease + 0.5 * double(k);
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, once);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, none);
+    ASSERT_EQ(p.x, q.x) << time;
+    ASSERT_EQ(p.y, q.y) << time;
+    ASSERT_EQ(p.z, q.z) << time;
+  }
+}
+
 /* a box mesh from x0, y0, z0 to x1, y1, z1 (z down: z1 its top) */
 static shift::gui::SceneMesh Box(float x0, float y0, float z0, float x1,
                                  float y1, float z1) {

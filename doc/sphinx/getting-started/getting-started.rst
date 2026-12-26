@@ -423,8 +423,11 @@ times for a few seconds to some tens of seconds, it pulls back to up to two
 and a half times its distance from the body and climbs by up to 22 % of it,
 showing more of the road (the ``pull_back``, ``pull_rise`` and
 ``pull_periods`` of the model's ``follow_camera`` ``drone``, the periods of
-the two slow waves that time the pulls). The same moment of the run always puts it at the same place, so a
-replay or a rendered video repeats it.
+the two slow waves that time the pulls). With ``establishing_shot`` it
+pulls back once instead: it opens the run pulled back, holds there that
+many seconds, flies in over 4 s and stays close. The same moment of the run
+always puts it at the same place, so a replay or a rendered video repeats
+it.
 
 Orbiting, panning and zooming set where the drone flies. While the run is
 paused the drone moves there at once; while the run plays it flies there.

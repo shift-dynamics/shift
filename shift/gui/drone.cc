@@ -246,14 +246,22 @@ ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
                                       const ksl_vec3f_t& target, double time,
                                       const Distances& distances) {
   const double two_pi = 2.0 * M_PI;
-  // the two waves, each 0 to 1, high together now and then
-  const float wave =
-    float(0.25 * (2.0 +
-                  std::sin(two_pi * time / double(distances.pull_periods[0])) +
-                  std::sin(two_pi * time / double(distances.pull_periods[1]) +
-                           1.0)));
-  // pulled back above the middle of the waves' range, smoothly
-  const float t = std::clamp((wave - 0.55f) / 0.35f, 0.f, 1.f);
+  float t = 0.f;
+  if(distances.establishing_shot > 0.f) {
+    // pulled back once: all the way at the start, eased in after
+    t = std::clamp(1.f - float(time - double(distances.establishing_shot)) /
+                           kEstablishingEase,
+                   0.f, 1.f);
+  } else {
+    // the two waves, each 0 to 1, high together now and then
+    const float wave = float(
+      0.25 * (2.0 +
+              std::sin(two_pi * time / double(distances.pull_periods[0])) +
+              std::sin(two_pi * time / double(distances.pull_periods[1]) +
+                       1.0)));
+    // pulled back above the middle of the waves' range, smoothly
+    t = std::clamp((wave - 0.55f) / 0.35f, 0.f, 1.f);
+  }
   const float pull = t * t * (3.f - 2.f * t);
   const float bob = float(std::sin(two_pi * time / kBobPeriod + 2.0));
   ksl_vec3f_t away;

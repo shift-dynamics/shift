@@ -28,6 +28,10 @@ struct DroneDistances {
   float pull_rise = 0.22f;
   /*! s, the periods of the two slow waves that time the pulls */
   float pull_periods[2] = {29.f, 47.f};
+  /*! s, how long the drone opens the run pulled back all the way, before
+   * it flies in (over Drone::kEstablishingEase) and stays at its distance,
+   * without the pulls of pull_periods; 0 for those */
+  float establishing_shot = 0.f;
   /*! m, how near the ground and what stands on it the drone comes: the
    * height it keeps over the ground (Drone::kClearance by default), the
    * least it comes down to (Drone::kFloor), how far it keeps from the trees
@@ -289,6 +293,9 @@ public:
    * distance asked for) does not turn the view up or down. */
   static constexpr float kBobPeriod = 17.f;
   static constexpr float kBobHeight = 0.045f;
+  /*! s, how long the drone takes to fly in from the establishing shot
+   * (Distances::establishing_shot) */
+  static constexpr float kEstablishingEase = 4.f;
 
   /*! \brief the place eye asked for, looking at target, moved as a camera
    * operator would over the time of the run: up and down a little, and now
@@ -296,8 +303,11 @@ public:
    * Two slow waves of incommensurate periods (distances.pull_periods) make
    * the pull, out to distances.pull_back times the distance,
    * so that it comes at uneven times and lasts a few seconds to some tens of
-   * seconds; a third (kBobPeriod) the bob. The same time gives the same
-   * place, so that playback and rendering repeat it. z down. */
+   * seconds; a third (kBobPeriod) the bob. With
+   * distances.establishing_shot given, the pull is made once instead: all
+   * the way from the start of the run to that time, then eased off over
+   * kEstablishingEase. The same time gives the same place, so that
+   * playback and rendering repeat it. z down. */
   static ksl_vec3f_t Wander(const ksl_vec3f_t& eye, const ksl_vec3f_t& target,
                             double time,
                             const Distances& distances = Distances());

@@ -1239,7 +1239,8 @@ void shift::gui::Workspace::UpdateDroneDistances() {
       }
     }
   }
-  Drone::Distances distances;
+  // what the panel does not show (establishing_shot) as it was
+  Drone::Distances distances = viewport_->get_drone_distances();
   distances.nearest = float(camera.nearest->value());
   distances.farthest =
     float(std::max(camera.farthest->value(), camera.nearest->value()));
@@ -1315,6 +1316,7 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
     distances.pull_rise = float(drone.get_pull_rise());
     distances.pull_periods[0] = float(drone.get_pull_periods()[0]);
     distances.pull_periods[1] = float(drone.get_pull_periods()[1]);
+    distances.establishing_shot = float(drone.get_establishing_shot());
     distances.ground_clearance = float(drone.get_ground_clearance());
     distances.least_height = float(drone.get_least_height());
     distances.tree_clearance = float(drone.get_tree_clearance());

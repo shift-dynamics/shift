@@ -55,9 +55,12 @@ pulls back from the body, to show the land about it: out to pull_back times
 its distance, and up by pull_rise times that distance, at the times two slow
 waves of periods pull_periods (s) are high together, which come unevenly and
 last a few seconds to some tens of seconds. pull_back 1 holds it at its
-distance. The defaults (15 m, 80 m, 2.5, 0.22, 29 s and 47 s) suit a car on
-a road through hills; a nearer drone shows a body's wheels and the ground
-under them.
+distance. With establishing_shot (s) given, it pulls back once instead: it
+opens the run pulled back all the way, holds there for establishing_shot
+seconds, flies in to its distance over the next 4 s and stays there. The
+defaults (15 m, 80 m, 2.5, 0.22, 29 s and 47 s, no establishing shot) suit
+a car on a road through hills; a nearer drone shows a body's wheels and the
+ground under them.
 
 How near the ground and what stands on it the drone comes:
 ground_clearance, the height it keeps over the ground; least_height, the
@@ -100,6 +103,11 @@ public:
   const std::vector<double>& get_pull_periods() const {
     return pull_periods_;
   }
+  /*! \brief s, how long the drone opens pulled back; 0 for the periodic
+   * pulls back */
+  double get_establishing_shot() const {
+    return establishing_shot_;
+  }
   /*! \brief the clearances, as given or else as near as nearest asks
    * (Scaled) */
   double get_ground_clearance() const;
@@ -131,6 +139,7 @@ private:
   double pull_back_ = 2.5;
   double pull_rise_ = 0.22;
   std::vector<double> pull_periods_ = {29.0, 47.0};
+  double establishing_shot_ = 0.0;
 };
 
 /*!

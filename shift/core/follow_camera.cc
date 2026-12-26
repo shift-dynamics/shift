@@ -57,6 +57,14 @@ void shift::core::FollowCameraDrone::DeclareParameters() {
                    "[29, 47]",
                    false)
     .set_row_dim(2);
+  DeclareParameter("establishing_shot", &establishing_shot_,
+                   "how long (s) the drone opens the run pulled back as far "
+                   "as pull_back and pull_rise take it, to show the land "
+                   "about the body once, before it flies in to its distance "
+                   "and stays there, without the periodic pulls back; "
+                   "defaults to 0: no opening shot, the pulls back of "
+                   "pull_periods",
+                   false);
   DeclareParameter("ground_clearance", &ground_clearance_,
                    "the height (m) the drone keeps over the ground and what "
                    "is built on it, on its way and under the line to the "
@@ -124,10 +132,11 @@ void shift::core::FollowCameraDrone::Check() const {
                                  "nearest must be positive and farthest no "
                                  "less than it");
   }
-  if(!(pull_back_ >= 1.0) || !(pull_rise_ >= 0.0)) {
+  if(!(pull_back_ >= 1.0) || !(pull_rise_ >= 0.0) ||
+     !(establishing_shot_ >= 0.0)) {
     throw shift::core::Exception("model_parameters: follow_camera: drone: "
-                                 "pull_back must be at least 1 and pull_rise "
-                                 "not negative");
+                                 "pull_back must be at least 1, pull_rise "
+                                 "and establishing_shot not negative");
   }
   if(pull_periods_.size() != 2 || !(pull_periods_[0] > 0.0) ||
      !(pull_periods_[1] > 0.0)) {

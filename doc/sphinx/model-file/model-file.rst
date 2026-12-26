@@ -315,9 +315,15 @@ drone mode the drone takes the start's bearing from the body, within its
 defaults suit a car on a road through hills, as the Glendora Mountain Road
 run, which pulls back now and then to show the land; a vehicle fording a
 river, seen close enough to show its wheels and the ruts under them, might
-take ``"nearest": 8.0``. ``ground_clearance``, ``least_height`` and
-``tree_clearance`` set how near the ground and the trees the drone comes;
-not given, they are 3 m, 1.2 m and 2.5 m times ``nearest`` / 15 m for a
+take ``"nearest": 8.0``. ``establishing_shot`` makes the pull back once,
+at the start, in place of the periodic pulls of ``pull_periods``: the drone
+opens the run pulled back all the way (``pull_back`` times its distance,
+raised by ``pull_rise`` times it), holds there for ``establishing_shot``
+seconds to show the land about the body, flies in to its distance over the
+next 4 s and stays there for the rest of the run, as close as ``nearest``
+for a view of the wheels and the ground. ``ground_clearance``,
+``least_height`` and ``tree_clearance`` set how near the ground and the
+trees the drone comes; not given, they are 3 m, 1.2 m and 2.5 m times ``nearest`` / 15 m for a
 ``nearest`` under 15 m, so that ``"nearest": 1.0`` follows a vehicle 1 m
 behind at the height of its wheels. ``body_clearance`` keeps the camera out
 of the box of each moving body's meshes, the body followed among them: a
