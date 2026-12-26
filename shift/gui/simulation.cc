@@ -1518,12 +1518,17 @@ MakeEnvironment(const shift::core::environment::Environment* model) {
   e.turbidity = float(sky.get_turbidity());
   e.image_path = sky.get_path();
   e.image_rotation = float(sky.get_rotation() * M_PI / 180.0);
-  e.sky_intensity = float(sky.get_intensity());
   e.white_lux = float(model->get_white_lux());
+  // the sky and the sun in the units of white_lux: brighter by as much as
+  // white_lux is below its default, the eyes or the camera adapted to the
+  // dark
+  const float adapted =
+    float(shift::core::environment::Environment::kWhiteLux) / e.white_lux;
+  e.sky_intensity = float(sky.get_intensity()) * adapted;
   const auto& sun = model->get_sun();
   e.sun_direction = ToVec3f(sun.Direction());
   ksl_vec3f_normalize(&e.sun_direction);
-  e.sun_intensity = float(sun.get_intensity());
+  e.sun_intensity = float(sun.get_intensity()) * adapted;
   e.sun_color_given = sun.has_color();
   if(e.sun_color_given) {
     e.sun_color = ToVec3f(sun.get_color());

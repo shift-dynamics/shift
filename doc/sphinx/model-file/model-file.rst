@@ -1831,15 +1831,34 @@ bluish away from the sun and brighter toward it: under a sky of turbidity
 .. _environment-white-lux:
 
 ``white_lux`` is the illuminance, in lux, that shows a white, matte surface
-as white at the viewer's exposure 0, and so the scale of the lights given in
-photometric units (``luminous_intensity`` and ``glow_luminance``, see
-`Lights`_). It defaults to a third of the 100,000 lux of a high sun in a
-clear sky, about 33,000 lux, since the sun's ``intensity`` defaults to 3 in
-those units: a stop lamp of 80 cd lights gravel 2 m behind it with a few
-lux, under a thousandth of daylight. At night the same lamps light the road
-as they should once the exposure (the viewer's ``--exposure``, in stops)
-adapts to the dark, as an eye or a camera does, with no change to the
-lamps.
+as white at the viewer's exposure 0: the adaptation of the eyes or of the
+camera. The lights given in photometric units (``luminous_intensity`` and
+``glow_luminance``, see `Lights`_), the sky and the sun are all shown in its
+units. It defaults to a third of the 100,000 lux of a high sun in a clear
+sky, about 33,000 lux, since the sun's ``intensity`` defaults to 3 in those
+units: a stop lamp of 80 cd lights gravel 2 m behind it with a few lux,
+under a thousandth of daylight. A scene at dusk or at night gives the
+illuminance of its sky, or a little more: the sky, the sun and the lamps
+are then brighter together by the ratio of the default to it, as eyes
+adapted to the dark see them. Under a physical sky the light of the sky
+falls through the twilight as the sun sets (below 1.15°, where the model
+of Preetham, Shirley and Smits holds no longer), as the illuminance
+measured on a horizontal surface under a clear sky at Sacramento Peak
+(Koomen, Lock, Packer, Scolnik, Tousey and Hulburt, *J. Opt. Soc. Am.*
+42:353, 1952, table III):
+430 lux at sunset, 43 lux with the sun 3° below the horizon, 1.3 lux at 6°,
+0.27 lux at 9°, and on at the same rate to the 0.002 lux of a moonless
+night at 18°; the glow about the sun fades into the even light of the
+twilight by the time the sun is 6° below the horizon. The two low beams of the example cars (about 28,000 cd below
+the cutoff, 0.65 m above the road) light it with about 30 lux 10 m ahead,
+5 lux at 20 m and 1.3 lux at 30 m, a few percent of the light at sunset, so
+their light shows on the road in the late twilight and at night, as it
+does on a real road. For a scene lit by headlamps, ``"white_lux"`` of 5
+to 10 shows the road in their light about as eyes adapted to them see it:
+the sky of the late twilight (the sun 6° below the horizon) dim, and that of
+the night dark. The viewer's ``--exposure`` (in stops)
+brightens or darkens the image on top of it. The stars keep their own
+brightness (see Stars).
 
 .. shift-parameters:: shift/core/environment/environment.cc
    :function: Environment::DeclareParameters
