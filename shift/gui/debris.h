@@ -73,7 +73,7 @@ public:
   /*! m, the diameters of the stones drawn */
   static constexpr float kDiameters[kSizes] = {0.006f, 0.01f, 0.016f,
                                                0.025f};
-  static constexpr int kMostPerThrow = 64;
+  static constexpr int kMostPerThrow = 128;
   static constexpr int kBounces = 2;
   /*! the share of the speed along the ground a bounce keeps, an estimate */
   static constexpr float kSliding = 0.6f;
