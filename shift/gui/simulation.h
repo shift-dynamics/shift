@@ -5,6 +5,7 @@
 #include "shift/core/parameter/include.h"
 #include "shift/core/topology.h"
 #include "shift/gui/dust.h"
+#include "shift/gui/tire_marks.h"
 #include "shift/gui/flames.h"
 #include "shift/gui/scene.h"
 #include "shift/gui/sound_tracks.h"
@@ -273,6 +274,11 @@ public:
   /*! \brief the dust (see Dust) that the tires and the bodies on
    * deformable terrain raised, as it is at time \p t */
   void DustAt(double t, std::vector<DustParcel>& parcels);
+  /*! \brief the tires' marks packed for ground.glsl (TireMarks::Pack) if
+   * they changed since \p version, which is then theirs; false if not */
+  bool TakeMarks(uint64_t& version, uint32_t first,
+                 std::vector<uint32_t>& words, float grid[3],
+                 int32_t info[4]);
   /*! \brief the closed bodies of vehicles, which the dust does not enter,
    * in the poses \p bodies (Poses::bodies) */
   void DustShellsAt(const std::vector<ksl_SE3f_t>& bodies,
@@ -640,6 +646,12 @@ private:
   void AddDemView(shift::core::force_module::Dem& dem,
                   TextureLoader& textures);
   /*! \brief the particles' poses (in poses_) from their states */
+  /*! \brief the meshes and instances of the stones the tires throw
+   * (Debris), if a ground's tires throw stones; after the DEM's */
+  void AddDebris(TextureLoader& textures);
+  /*! \brief the poses of the stones thrown at the time shown */
+  void ShowDebris();
+  size_t debris_first_ = 0; /*!< the first stone's pose */
   void ShowDemParticles(const DemView& view,
                         const shift::core::dem::State& state);
   /*! \brief the particles shown at knot points i0 and i1 and the fraction p
@@ -909,6 +921,7 @@ private:
   std::vector<float> wet_clocks_shown_; /*!< of each grid (GUI thread) */
   bool wet_changed_ = true;
   Dust dust_; /*!< mutex_ */
+  TireMarks marks_; /*!< mutex_ */
   std::vector<DustTire> dust_tires_;
   /*! the bodies that press on deformable terrain, and their load indices */
   std::vector<std::pair<shift::core::body::Base*, int>> dust_bodies_;

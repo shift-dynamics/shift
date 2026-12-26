@@ -202,7 +202,7 @@ public:
    * balance out; slope as PathDerivatives' */
   void Derivatives(const double* s, double delta, double torque, double* ds,
                    double* differences = nullptr,
-                   const double* slope = nullptr) const;
+                   const double* slope = nullptr, double grip = 1.0) const;
 
   /*! \brief the rates of the state with the path's (kPathStates): the
    * lateral error from the path, positive to the right, and the course's
@@ -210,11 +210,14 @@ public:
    * positive to the right); slope, if given, is gravity's acceleration in
    * the car's frame (m/s^2) on a sloping road: along x and y, in the
    * road's plane, and normal to it, which the tires' loads carry in place of
-   * gravity */
+   * gravity; grip, the ground's friction over the tire's
+   * friction_coefficient, which the tires' forces scale by
+   * (tire::Iowa::TreadForces) */
   void PathDerivatives(const double* s, double delta, double torque,
                        double curvature, double* ds,
                        double* differences = nullptr,
-                       const double* slope = nullptr) const;
+                       const double* slope = nullptr,
+                       double grip = 1.0) const;
 
   /*! \brief the greater share of its friction that a front tire uses in
    * the state, \f$\sqrt{f_x^2 + f_y^2} / (\mu(f_z) f_z)\f$: below one, the
@@ -290,14 +293,15 @@ private:
    * of speed and the steering */
   void Wheels(double vx, double vy, double r, double ax, double ay,
               double carrier, const double* difference, double delta,
-              Totals* totals, State* state, double normal = -1.0) const;
+              Totals* totals, State* state, double normal = -1.0,
+              double grip = 1.0) const;
 
   /*! \brief the forces of the wheels, as Wheels, with the differences d of
    * the axles' wheel speeds that balance their differentials, from the
    * guess in d */
   void Balance(double vx, double vy, double r, double ax, double ay,
                double carrier, double delta, double* d, Totals* totals,
-               double normal = -1.0) const;
+               double normal = -1.0, double grip = 1.0) const;
 
   /*! \brief the tire's resting deflection and rolling resistance at the
    * load, from the samples of TabulateDeflection if any */

@@ -255,7 +255,7 @@ vec4 SampleTriplanar(int layer, vec3 p, vec3 w, vec3 dpx, vec3 dpy,
 }
 
 vec4 HexLookup(int layer, vec2 st, vec2 dx, vec2 dy) {
-  return textureGrad(textures, vec3(st, float(layer)), dx, dy);
+  return SampleLayerGrad(layer, st, dx, dy);
 }
 #include "hex_tiling.glsl"
 
@@ -770,8 +770,14 @@ void main() {
       GroundMaterial g = ground_materials[k[e]];
       if(g.layers.w >= 0) {
         float scale = g.scale.x;
-        height[e] = SampleTriplanar(g.layers.w, relief * scale, w,
-                                    dbx * scale, dby * scale, vary).r;
+        if(g.scale.w > 0.5) {
+          HexPlanes hp = HexPlanesSetup(relief * scale, w, dbx * scale,
+                                        dby * scale);
+          height[e] = HexPlanesSample(hp, g.layers.w).r;
+        } else {
+          height[e] = SampleTriplanar(g.layers.w, relief * scale, w,
+                                      dbx * scale, dby * scale, vary).r;
+        }
       }
     }
     weight = GroundHeightBlend(count, k, weight, height);
@@ -780,30 +786,51 @@ void main() {
     float roughness_sum = 0.0;
     float brightness_sum = 0.0;
     vec3 seen = normalize(body_rotation * nb);
+    // the map frame's x, y and its axes in world coordinates, for the
+    // variation and the loose stones
+    mat4 world_to_map = ground_maps[ground_map].world_to_map;
+    vec2 map_xy = (world_to_map * vec4(world_position, 1.0)).xy;
+    mat3 map_to_world = transpose(mat3(world_to_map));
+    vec3 map_x = map_to_world[0], map_y = map_to_world[1];
+    float mark = GroundMarkAt(world_position.xy);
     for(int e = 0; e < count; e++) {
       GroundMaterial g = ground_materials[k[e]];
       float scale = g.scale.x;
       vec3 q = relief * scale;
+      bool hexed = g.scale.w > 0.5;
+      HexPlanes hp;
+      if(hexed) {
+        hp = HexPlanesSetup(q, w, dbx * scale, dby * scale);
+      }
       vec3 c = g.color.rgb;
       float brightness = 0.5;
       if(g.layers.x >= 0) {
-        vec4 t = SampleTriplanar(g.layers.x, q, w, dbx * scale, dby * scale,
-                                 vary);
+        vec4 t = hexed ? HexPlanesColor(hp, g.layers.x)
+                       : SampleTriplanar(g.layers.x, q, w, dbx * scale,
+                                         dby * scale, vary);
         brightness = dot(t.rgb, vec3(0.333));
         c *= SrgbToLinear(t.rgb);
       }
       float r = g.color.w;
       if(g.layers.z >= 0) {
-        r *= SampleTriplanar(g.layers.z, q, w, dbx * scale, dby * scale,
-                             vary).g;
+        r *= (hexed ? HexPlanesSample(hp, g.layers.z)
+                    : SampleTriplanar(g.layers.z, q, w, dbx * scale,
+                                      dby * scale, vary)).g;
       }
       vec3 ng = seen;
       if(g.layers.y >= 0) {
-        ng = side * normalize(body_rotation *
-                              TriplanarNormal(g.layers.y, q, side * nb, w,
-                                              g.scale.y, dbx * scale,
-                                              dby * scale, vary));
+        ng = side * normalize(
+          body_rotation *
+          (hexed ? HexPlanesNormal(hp, g.layers.y, side * nb, g.scale.y)
+                 : TriplanarNormal(g.layers.y, q, side * nb, w, g.scale.y,
+                                   dbx * scale, dby * scale, vary)));
       }
+      GroundSurfaceLook look =
+        GroundLookAt(g, map_xy, footprint, c, r, mark);
+      c = look.color;
+      r = look.roughness;
+      ng = normalize(mix(ng, seen, look.flatten) -
+                     look.slope.x * map_x - look.slope.y * map_y);
       albedo_sum += weight[e] * c;
       roughness_sum += weight[e] * r;
       normal_sum += weight[e] * ng;

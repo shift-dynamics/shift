@@ -882,6 +882,32 @@ shift::core::terrain::Basic::SurfaceMaterialAt(const ksl_vec3_t& point) const {
   return index >= 0 ? map->get_materials()[size_t(index)] : fallback;
 }
 
+bool shift::core::terrain::Basic::FrictionAt(const ksl_vec3_t& point,
+                                            double* sum,
+                                            double* share) const {
+  *sum = *share = 0.0;
+  if(!frame_) {
+    return false;
+  }
+  double x, y, z;
+  ToLocal(point, x, y, z);
+  if(const MaterialMap* map = get_material_map()) {
+    if(map->MaterialIndex(x, y) >= 0) {
+      return map->Friction(x, y, sum, share);
+    }
+  }
+  const environment::SurfaceMaterial* material =
+    surface_material_
+      ? surface_material_
+      : (parent_basic_ ? parent_basic_->surface_material_ : nullptr);
+  if(material && material->get_friction() > 0.0) {
+    *sum = material->get_friction();
+    *share = 1.0;
+    return true;
+  }
+  return false;
+}
+
 const std::string&
 shift::core::terrain::Basic::SoilNameAt(const ksl_vec3_t& point) const {
   if(frame_) {

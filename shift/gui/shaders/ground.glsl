@@ -9,8 +9,16 @@ const int kMaxGroundMaterials = 64;
 struct GroundMaterial {
   vec4 color;   // rgb: linear factor of the texture, w = roughness factor
   vec4 scale;   // x = 1 / texture scale, y = normal scale, z = height
-                // scale (m, the depth of the height map's relief)
+                // scale (m, the depth of the height map's relief), w = 1:
+                // hex-tiled (hex_tiling.glsl)
   ivec4 layers; // base color, normal, roughness (G), height (R); -1: none
+  vec4 variation; // x = 1 / size of the patches of brightness and hue (m,
+                  // 0: none), y = brightness, z = hue, w = fines share
+  vec4 stones;    // x = coverage (0: none), y = 1 / median size (1/m), z =
+                  // relief (m), w = shade
+  vec4 marks;     // x = darkening (0: none), y = smoothing, z = 1 / size of
+                  // the patches of fines (1/m), w = share of the surface
+                  // wet
 };
 
 struct GroundMap {
@@ -50,6 +58,12 @@ struct GroundMap {
 
 layout(std430, binding = GROUND_BINDING) readonly buffer Ground {
   ivec4 ground_counts; // x = maps, y = materials
+  // the tires' marks (shift::gui::TireMarks::Pack): x, y = the corner of
+  // their grid (world), z = 1 / side of its squares, w = the time shown (s)
+  vec4 ground_marks_grid;
+  // squares along x, y (x = 0: no marks), the first word (of
+  // ground_indices) of their starts and of the pieces
+  ivec4 ground_marks;
   GroundMap ground_maps[kMaxGroundMaps];
   GroundMaterial ground_materials[kMaxGroundMaterials];
   uint ground_indices[]; // index in the map's materials, four per word
@@ -1074,4 +1088,209 @@ vec4 GroundHeightBlend(int count, ivec4 material, vec4 weight,
     blended[e] = max(lifted[e] - top + depth, 0.0);
   }
   return blended / (blended.x + blended.y + blended.z + blended.w);
+}
+
+// ---------------------------------------------------------------------------
+// the look of a material varied over the ground and the loose stones drawn
+// over it (core::environment::GroundVariation and GroundStones), from fixed
+// noise and hashes of the map frame's x, y (m), the same in mesh.frag and
+// raytrace.comp
+
+// the factor of a material's color at xy, and the share of fines there
+struct GroundVaried {
+  vec3 tint;
+  float fines;
+};
+
+GroundVaried GroundVariationAt(GroundMaterial g, vec2 xy) {
+  GroundVaried v;
+  v.tint = vec3(1.0);
+  v.fines = 0.0;
+  if(g.variation.x > 0.0) {
+    vec2 q = xy * g.variation.x;
+    // Fbm is about 0.5 +- 0.25: about -1 to 1 here
+    float b = clamp((Fbm(q, 41u) - 0.5) * 4.0, -1.0, 1.0);
+    float h = clamp((Fbm(q * 1.7 + vec2(3.1, 7.7), 43u) - 0.5) * 4.0,
+                    -1.0, 1.0);
+    v.tint = vec3(1.0 + g.variation.y * b);
+    // toward red-brown (h > 0) or toward gray (h < 0)
+    v.tint *= max(vec3(1.0) + g.variation.z * h * vec3(0.5, 0.0, -0.7),
+                  vec3(0.0));
+  }
+  if(g.variation.w > 0.0) {
+    // the patches where the noise is above the level that about the fines
+    // share of the ground is over
+    float f = Fbm(xy * g.marks.z, 47u);
+    float level = 0.5 + 0.25 * (1.0 - 2.0 * g.variation.w);
+    v.fines = smoothstep(level - 0.04, level + 0.04, f);
+  }
+  return v;
+}
+
+// the dry fines over a material: lighter, grayer and smoother than the
+// stones they lie between
+vec3 GroundFinesColor(vec3 c) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  return mix(c, vec3(l), 0.35) * 1.35;
+}
+
+// a loose stone over the ground at xy: its cover of the point (0 to 1), the
+// factor of the ground's color there and the slope of its dome (up, along
+// the map's x and y)
+struct GroundStone {
+  float cover;
+  vec3 shade;
+  vec2 slope;
+};
+
+GroundStone GroundStonesAt(GroundMaterial g, vec2 xy, float footprint) {
+  GroundStone s;
+  s.cover = 0.0;
+  s.shade = vec3(1.0);
+  s.slope = vec2(0.0);
+  if(g.stones.x <= 0.0) {
+    return s;
+  }
+  // two sizes of cell: the median size and two and a half times it, the
+  // larger stones fewer
+  for(int o = 0; o < 2; o++) {
+    float cell = (o == 0 ? 1.0 : 2.5) / g.stones.y;
+    // too small to see: their average, the ground's own color
+    float seen = 1.0 - smoothstep(0.25, 0.6, footprint / cell);
+    if(seen <= 0.0) {
+      continue;
+    }
+    vec2 q = xy / cell;
+    ivec2 c0 = ivec2(floor(q));
+    uint seed = 61u + 13u * uint(o);
+    float coverage = g.stones.x * (o == 0 ? 1.0 : 0.5);
+    for(int dj = -1; dj <= 1; dj++) {
+      for(int di = -1; di <= 1; di++) {
+        ivec2 c = c0 + ivec2(di, dj);
+        if(CellRandom(c, seed) >= coverage) {
+          continue;
+        }
+        vec2 center = vec2(c) + vec2(CellRandom(c, seed + 1u),
+                                     CellRandom(c, seed + 2u));
+        float r = 0.3 + 0.25 * CellRandom(c, seed + 3u); // cells
+        float a = 6.2831853 * CellRandom(c, seed + 4u);
+        float e = 0.6 + 0.4 * CellRandom(c, seed + 5u);
+        vec2 d = q - center;
+        vec2 local = vec2(cos(a) * d.x + sin(a) * d.y,
+                          (-sin(a) * d.x + cos(a) * d.y) / e);
+        float rho = length(local) / r;
+        if(rho >= 1.0) {
+          continue;
+        }
+        float edge = clamp(footprint / (cell * r), 0.02, 1.0);
+        float cover = (1.0 - smoothstep(1.0 - edge, 1.0, rho)) * seen;
+        if(cover <= s.cover) {
+          continue;
+        }
+        s.cover = cover;
+        float tone = (2.0 * CellRandom(c, seed + 6u) - 1.0) * g.stones.w;
+        s.shade = vec3(1.0 + tone) *
+                  mix(vec3(1.0), vec3(1.06, 1.0, 0.9),
+                      CellRandom(c, seed + 7u));
+        // the dome h = H sqrt(1 - rho^2), H the relief times the size
+        float height = g.stones.z * (o == 0 ? 1.0 : 2.5);
+        float dh = -height * rho / sqrt(max(1.0 - rho * rho, 0.04));
+        vec2 dir = length(d) > 1e-6 ? normalize(d) : vec2(0.0);
+        s.slope = dh / (r * cell) * dir * seen;
+      }
+    }
+  }
+  return s;
+}
+
+// a material's color c and roughness r at xy varied, its fines and loose
+// stones over it: the color, the roughness, the share by which its normal
+// map is flattened (under the fines) and the slope of the stones' domes
+// (up, along the map's x and y) to tilt the normal by
+struct GroundSurfaceLook {
+  vec3 color;
+  float roughness;
+  float flatten;
+  vec2 slope;
+};
+
+// the albedo of a ground of albedo c (per channel) under a film of water:
+// light the ground reflects is reflected back to it by the water's surface,
+// a share p = 0.475 of it for a Lambertian ground under water (n = 4/3),
+// and absorbed again, the albedo 1 - A of A = (1 - R) a / (1 - p (1 - a))
+// with a = 1 - c (Angstrom 1925, extended by Lekner and Dorf 1988, their
+// eqs. 1 and 9), R = 0.02 the water's reflectance at normal incidence; a
+// lower bound on the darkening, for the absorption of the ground unchanged
+vec3 GroundWetAlbedo(vec3 c) {
+  const float p = 0.475, reflectance = 0.02;
+  vec3 a = vec3(1.0) - c;
+  return vec3(1.0) - (1.0 - reflectance) * a / (vec3(1.0) - p * c);
+}
+
+GroundSurfaceLook GroundLookAt(GroundMaterial g, vec2 xy, float footprint,
+                               vec3 c, float r, float mark) {
+  GroundSurfaceLook l;
+  GroundVaried v = GroundVariationAt(g, xy);
+  // the tires' marks: the fines swept away, the stones pressed in, the
+  // ground darker
+  mark *= step(1e-6, g.marks.x); // none on a material without marks
+  v.fines *= 1.0 - mark;
+  c *= 1.0 - g.marks.x * mark;
+  c *= v.tint;
+  l.color = mix(c, GroundFinesColor(c), v.fines);
+  l.roughness = mix(r, min(r + 0.08, 1.0), v.fines);
+  l.flatten = 0.7 * v.fines;
+  l.slope = vec2(0.0);
+  GroundStone s = GroundStonesAt(g, xy, footprint);
+  // fewer loose stones show on the fines and in the marks
+  float cover = s.cover * (1.0 - 0.6 * v.fines) * (1.0 - g.marks.y * mark);
+  l.color = mix(l.color, c * s.shade, cover);
+  l.roughness = mix(l.roughness, max(r - 0.1, 0.3), cover);
+  l.flatten = mix(l.flatten, 0.8, cover);
+  l.slope = s.slope * (1.0 - 0.6 * v.fines) * (1.0 - g.marks.y * mark);
+  l.flatten = mix(l.flatten, 0.5, g.marks.x * mark);
+  if(g.marks.w > 0.0) {
+    l.color = mix(l.color, GroundWetAlbedo(l.color), g.marks.w);
+    l.roughness = mix(l.roughness, 0.35, g.marks.w);
+  }
+  return l;
+}
+
+// the share (0 to 1) the tires' marks laid by the time shown cover world
+// point xy with (as shift::gui::TireMarks::At): the pieces over its square
+// of the grid, laid in order, each darkening it by 0.7 of its strength
+// across the middle of its width, fading to its edges
+float GroundMarkAt(vec2 xy) {
+  ivec4 info = ground_marks;
+  if(info.x <= 0) {
+    return 0.0;
+  }
+  ivec2 c = ivec2(floor((xy - ground_marks_grid.xy) * ground_marks_grid.z));
+  if(c.x < 0 || c.y < 0 || c.x >= info.x || c.y >= info.y) {
+    return 0.0;
+  }
+  uint starts = uint(info.z);
+  uint lists = starts + uint(info.x * info.y) + 1u;
+  uint cell = uint(c.y * info.x + c.x);
+  uint first = ground_indices[starts + cell];
+  uint end = min(ground_indices[starts + cell + 1u], first + 96u);
+  float keep = 1.0;
+  for(uint e = first; e < end; e++) {
+    uint w = uint(info.w) + 8u * ground_indices[lists + e];
+    if(uintBitsToFloat(ground_indices[w + 4u]) > ground_marks_grid.w) {
+      break; // laid in order: the rest later
+    }
+    vec2 a = vec2(uintBitsToFloat(ground_indices[w]),
+                  uintBitsToFloat(ground_indices[w + 1u]));
+    vec2 b = vec2(uintBitsToFloat(ground_indices[w + 2u]),
+                  uintBitsToFloat(ground_indices[w + 3u]));
+    float half_width = uintBitsToFloat(ground_indices[w + 5u]);
+    float strength = uintBitsToFloat(ground_indices[w + 6u]);
+    vec2 ab = b - a, p = xy - a;
+    float h = clamp(dot(p, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
+    float d = length(p - h * ab);
+    keep *= 1.0 - 0.7 * strength *
+                    (1.0 - smoothstep(0.6 * half_width, half_width, d));
+  }
+  return 1.0 - keep;
 }

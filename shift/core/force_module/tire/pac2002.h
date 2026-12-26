@@ -233,6 +233,23 @@ public:
     return p_.unloaded_radius;
   }
 
+  int get_contact_segments() const override {
+    return segments;
+  }
+
+  int get_contact_lateral_segments() const override {
+    return lateral_segments;
+  }
+
+  double get_contact_width() const override {
+    return p_.width;
+  }
+
+  void Prepare() override;
+
+  int segments = 0;         //!< slices of the wheel (see Iowa); 0, a plane
+  int lateral_segments = 1; //!< lines of slices across the WIDTH
+
   void Evaluate(const Contact& contact, const double* states,
                 double* state_rates, ksl_coscrew_t* force_w) override;
 

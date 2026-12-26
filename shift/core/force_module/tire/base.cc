@@ -239,6 +239,7 @@ void shift::core::force_module::tire::Base::UpdateContact(
   contact_.in_contact = false;
   contact_.depth = 0.0;
   contact_.soil = nullptr;
+  contact_.friction_sum = contact_.friction_share = 0.0;
   const int segments = model_->get_contact_segments();
   if(segments > 0) {
     UpdateSlicedContact(hub, velocity, segments);
@@ -321,8 +322,13 @@ void shift::core::force_module::tire::Base::UpdateContact(
 void shift::core::force_module::tire::Base::UpdateSlicedContact(
   const ksl_SE3_t& hub, const ksl_screw_t& velocity, int segments) {
   const double radius = model_->get_unloaded_radius();
-  const ksl_vec3_t& center = hub.t;
   const ksl_vec3_t& axle = hub.R.v1;
+  /* the lines of the slices across the tread: lines of them, each in the
+  middle of an equal strip of the width, along the axle from the hub; one,
+  in the wheel's plane, by default */
+  const int lines = std::max(model_->get_contact_lateral_segments(), 1);
+  const double width = lines > 1 ? model_->get_contact_width() : 0.0;
+  ksl_vec3_t center = hub.t;
 
   /* the wheel's plane: the heading, level, and the direction in it that points
   most down; a wheel lying flat has no contact */
@@ -367,48 +373,56 @@ void shift::core::force_module::tire::Base::UpdateSlicedContact(
   };
 
   /* the area below the terrain of each slice, a trapezoid or a triangle,
-  with sums for the centroid and the mean normal */
+  with sums for the centroid and the mean normal, over every line */
   double area = 0.0;
   ksl_vec3_t moment = {{0.0, 0.0, 0.0}}, normal_sum = {{0.0, 0.0, 0.0}};
-  Sample a = sample(0);
-  for(int j = 1; j <= segments; j++) {
-    const Sample b = sample(j);
-    const double d_a = a.depth(), d_b = b.depth();
-    if(d_a > 0.0 || d_b > 0.0) {
-      const double length = std::hypot(b.rim.x - a.rim.x, b.rim.y - a.rim.y);
-      double part, along, height;
-      if(d_a > 0.0 && d_b > 0.0) {
-        part = 0.5 * (d_a + d_b) * length;
-        along = (d_a + 2.0 * d_b) / (3.0 * (d_a + d_b));
-        const double rim = a.rim.z * a.rim.z + a.rim.z * b.rim.z +
-                           b.rim.z * b.rim.z;
-        const double ground = a.ground * a.ground + a.ground * b.ground +
-                              b.ground * b.ground;
-        height = (rim - ground) / (3.0 * (d_a + d_b));
-      } else {
-        /* the rim crosses the terrain within the slice, at the fraction
-        crossing; the triangle is on the side of the deeper end */
-        const double crossing = d_a / (d_a - d_b);
-        const double cross_z =
-          a.ground + crossing * (b.ground - a.ground);
-        const Sample& deep = d_a > 0.0 ? a : b;
-        const double base = d_a > 0.0 ? crossing : 1.0 - crossing;
-        part = 0.5 * deep.depth() * base * length;
-        along = d_a > 0.0 ? base / 3.0 : 1.0 - base / 3.0;
-        height = (deep.ground + deep.rim.z + cross_z) / 3.0;
+  for(int line = 0; line < lines; line++) {
+    if(lines > 1) {
+      const double offset = width * ((2.0 * line + 1.0) / (2.0 * lines) - 0.5);
+      for(int i = 0; i < 3; i++) {
+        center.at[i] = hub.t.at[i] + offset * axle.at[i];
       }
-      const double slope_x = a.slope_x + along * (b.slope_x - a.slope_x);
-      const double slope_y = a.slope_y + along * (b.slope_y - a.slope_y);
-      const double size = std::sqrt(1.0 + slope_x * slope_x + slope_y * slope_y);
-      area += part;
-      moment.x += part * (a.rim.x + along * (b.rim.x - a.rim.x));
-      moment.y += part * (a.rim.y + along * (b.rim.y - a.rim.y));
-      moment.z += part * height;
-      normal_sum.x += part * slope_x / size;
-      normal_sum.y += part * slope_y / size;
-      normal_sum.z += part / size;
     }
-    a = b;
+    Sample a = sample(0);
+    for(int j = 1; j <= segments; j++) {
+      const Sample b = sample(j);
+      const double d_a = a.depth(), d_b = b.depth();
+      if(d_a > 0.0 || d_b > 0.0) {
+        const double length = std::hypot(b.rim.x - a.rim.x, b.rim.y - a.rim.y);
+        double part, along, height;
+        if(d_a > 0.0 && d_b > 0.0) {
+          part = 0.5 * (d_a + d_b) * length;
+          along = (d_a + 2.0 * d_b) / (3.0 * (d_a + d_b));
+          const double rim = a.rim.z * a.rim.z + a.rim.z * b.rim.z +
+                             b.rim.z * b.rim.z;
+          const double ground = a.ground * a.ground + a.ground * b.ground +
+                                b.ground * b.ground;
+          height = (rim - ground) / (3.0 * (d_a + d_b));
+        } else {
+          /* the rim crosses the terrain within the slice, at the fraction
+          crossing; the triangle is on the side of the deeper end */
+          const double crossing = d_a / (d_a - d_b);
+          const double cross_z =
+            a.ground + crossing * (b.ground - a.ground);
+          const Sample& deep = d_a > 0.0 ? a : b;
+          const double base = d_a > 0.0 ? crossing : 1.0 - crossing;
+          part = 0.5 * deep.depth() * base * length;
+          along = d_a > 0.0 ? base / 3.0 : 1.0 - base / 3.0;
+          height = (deep.ground + deep.rim.z + cross_z) / 3.0;
+        }
+        const double slope_x = a.slope_x + along * (b.slope_x - a.slope_x);
+        const double slope_y = a.slope_y + along * (b.slope_y - a.slope_y);
+        const double size = std::sqrt(1.0 + slope_x * slope_x + slope_y * slope_y);
+        area += part;
+        moment.x += part * (a.rim.x + along * (b.rim.x - a.rim.x));
+        moment.y += part * (a.rim.y + along * (b.rim.y - a.rim.y));
+        moment.z += part * height;
+        normal_sum.x += part * slope_x / size;
+        normal_sum.y += part * slope_y / size;
+        normal_sum.z += part / size;
+      }
+      a = b;
+    }
   }
   if(!(area > 0.0)) {
     return;
@@ -417,7 +431,8 @@ void shift::core::force_module::tire::Base::UpdateSlicedContact(
   /* the half angle of the circular segment of this area, by Newton's method
   on theta - sin(2 theta) / 2 = area / r^2, from the half disc; its
   derivative, 1 - cos(2 theta), is positive between 0 and pi */
-  const double target = std::min(area / (radius * radius), M_PI);
+  const double line_area = lines > 1 ? area / lines : area;
+  const double target = std::min(line_area / (radius * radius), M_PI);
   double theta = 0.5 * M_PI;
   for(int i = 0; i < 50; i++) {
     const double step = (theta - 0.5 * std::sin(2.0 * theta) - target) /
@@ -454,6 +469,14 @@ void shift::core::force_module::tire::Base::SetContact(
   contact_.soil = nullptr;
   for(auto terrain : context_->get_active_terrain()) {
     if((contact_.soil = terrain->SoilAt(origin))) {
+      break;
+    }
+  }
+  /* and the friction of its surface materials, if they give one */
+  contact_.friction_sum = contact_.friction_share = 0.0;
+  for(auto terrain : context_->get_active_terrain()) {
+    if(terrain->FrictionAt(origin, &contact_.friction_sum,
+                           &contact_.friction_share)) {
       break;
     }
   }
@@ -872,11 +895,19 @@ void shift::core::force_module::tire::Base::Checkpoint(
   }
   contact_ = contact;
   contact_.soil = nullptr;
+  contact_.friction_sum = contact_.friction_share = 0.0;
   if(contact_.in_contact && context_) {
     /* as SetContact: the soil of the terrain under the contact frame's
     origin */
     for(auto terrain : context_->get_active_terrain()) {
       if((contact_.soil = terrain->SoilAt(contact_.w_frame.t))) {
+        break;
+      }
+    }
+    /* and its friction, which is not saved either */
+    for(auto terrain : context_->get_active_terrain()) {
+      if(terrain->FrictionAt(contact_.w_frame.t, &contact_.friction_sum,
+                             &contact_.friction_share)) {
         break;
       }
     }

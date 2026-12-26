@@ -6,6 +6,7 @@ first run, and through a bend it keeps the car's outline on the road */
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 #include "shift/core/controller/minimum_time.h"
@@ -106,6 +107,48 @@ TEST(MinimumTime, ThroughABendTheCarStaysOnTheRoad) {
   const double widest = inside + width / (1.0 - std::cos(0.25 * M_PI));
   EXPECT_LT(fastest, std::sqrt(a * widest));
   EXPECT_GT(fastest, 5.0);
+}
+
+/* the fastest mid-bend of the bend of ThroughABendTheCarStaysOnTheRoad, with
+the ground's grip */
+static double MidBendSpeed(const std::function<double(double, double)>& grip) {
+  auto plan = Polo();
+  const double arc = 0.5 * M_PI * 15.0;
+  plan.curvature = [arc](double s) {
+    return s > 20.0 && s < 20.0 + arc ? 1.0 / 15.0 : 0.0;
+  };
+  plan.grip = grip;
+  plan.end = 40.0 + arc;
+  if(!plan.Solve()) {
+    return 0.0;
+  }
+  const auto& x = plan.get_states();
+  constexpr int ns = shift::core::controller::MinimumTime::kStates;
+  double fastest = 0.0;
+  for(int k = 0; k < plan.get_stations(); ++k) {
+    const double station = k * plan.step;
+    if(station > 20.0 + 0.4 * arc && station < 20.0 + 0.6 * arc) {
+      fastest = std::max(fastest, std::hypot(x[k * ns], x[k * ns + 1]));
+    }
+  }
+  return fastest;
+}
+
+TEST(MinimumTime, OnAStripOfLessGripTheBendIsSlower) {
+  // the bend and its approach on ground of 0.7 of the tires' friction: the
+  // speed on the same circle by the root of the friction
+  const double full = MidBendSpeed(nullptr);
+  const double less = MidBendSpeed(
+    [](double s, double) {
+      /* 0.7 from 10 m to 50 m, eased in and out over 4 m */
+      const auto ease = [](double u) {
+        u = std::clamp(u, 0.0, 1.0);
+        return u * u * (3.0 - 2.0 * u);
+      };
+      return 1.0 - 0.3 * ease((s - 6.0) / 4.0) * (1.0 - ease((s - 50.0) / 4.0));
+    });
+  ASSERT_GT(full, 5.0);
+  EXPECT_NEAR(less / full, std::sqrt(0.7), 0.03);
 }
 
 TEST(MinimumTime, DownhillTheRunIsFaster) {

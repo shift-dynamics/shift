@@ -1,6 +1,7 @@
 #ifndef SHIFT_GUI_ENVIRONMENT_H_
 #define SHIFT_GUI_ENVIRONMENT_H_
 
+#include "shift/core/environment/environment.h"
 #include "ksl/vec3.h"
 
 #include <string>
@@ -29,6 +30,9 @@ struct SceneEnvironment {
   std::string image_path; /*!< kImage: an OpenEXR file or resource */
   float image_rotation = 0.f; /*!< kImage: about the vertical (rad) */
   float sky_intensity = 1.f;
+  /*! lux shown as white at exposure 0, the scale of the lights in
+   * photometric units (environment::Environment::get_white_lux) */
+  float white_lux = float(shift::core::environment::Environment::kWhiteLux);
 
   /*! unit vector toward the sun */
   ksl_vec3f_t sun_direction = ksl_vec3f(0.450428f, 0.300285f, -0.840799f);
@@ -99,6 +103,19 @@ ksl_vec3f_t PreethamRadiance(const ksl_vec3f_t& d, const ksl_vec3f_t& sun,
  * along the air mass of its elevation, normalized to the default sun color
  * overhead */
 ksl_vec3f_t SunlightColor(const ksl_vec3f_t& sun, float turbidity);
+
+/*! \brief the share of the clear sky's light at the sun toward sun that
+ * remains as it sets: 1 while the sun is high enough for the model of
+ * Preetham et al. (above 1.15 degrees), and below it the horizontal
+ * illuminance of the twilight at the sun's elevation over that at 1.15
+ * degrees. The illuminance is that measured on a horizontal surface under a
+ * clear sky at Sacramento Peak (Koomen et al., "Measurements of the
+ * brightness of the twilight sky", J. Opt. Soc. Am. 42(5), 1952, table III):
+ * 430 lux at sunset, 43 lux 3 degrees below the horizon, 1.3 lux at 6 and
+ * 0.27 lux at 9 degrees, falling on at the same rate (a fifth every 3
+ * degrees) to the 0.002 lux of a moonless night sky at 18 degrees, and
+ * constant below. BuildSkyMap scales the physical sky by it. */
+float TwilightShare(const ksl_vec3f_t& sun);
 
 /*! \brief Angstrom's turbidity coefficient of the haze turbidity, the
  * optical depth of the aerosols overhead at 1 um (Preetham et al. 1999): the

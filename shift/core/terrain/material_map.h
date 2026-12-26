@@ -226,6 +226,14 @@ public:
    * frame (that of the nearest sample), -1 if none */
   int SoilIndex(double x, double y) const;
 
+  /*! \brief the tires' friction coefficient at x, y of the terrain frame,
+   * blended bilinearly between the four samples about it so that it has no
+   * step at the edge of a zone: sum, that of the samples whose materials
+   * give friction (environment::SurfaceMaterial::get_friction), each by its
+   * weight, and share, the sum of their weights (0 to 1; the rest is the
+   * tires' own); false, with both 0, if no sample about it gives one */
+  bool Friction(double x, double y, double* sum, double* share) const;
+
   /*! \brief the materials in use, in the order of the indices of samples */
   const std::vector<const environment::SurfaceMaterial*>& get_materials()
     const {
@@ -301,6 +309,7 @@ private:
   parameter::Array<Road> roads_;
   std::vector<const Road*> road_list_;
   bool has_markers_ = false;
+  bool has_friction_ = false; //!< a material in use gives friction
 
   long nx_ = 0;
   long ny_ = 0;

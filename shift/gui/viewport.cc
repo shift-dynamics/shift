@@ -231,8 +231,15 @@ struct MaterialUniforms {
  * by their samples' indices, four per 32 bit word */
 struct GroundMaterialData {
   float color[4];     // rgb: factor of the texture, w = roughness factor
-  float scale[4];     // x = 1 / texture scale, y = normal scale
+  float scale[4];     // x = 1 / texture scale, y = normal scale, z = height
+                      // scale, w = 1: hex-tiled
   int32_t layers[4];  // base color, normal, roughness; -1: none
+  float variation[4]; // x = 1 / size of its patches (0: none), y =
+                      // brightness, z = hue, w = fines share
+  float stones[4];    // x = coverage (0: none), y = 1 / median size, z =
+                      // relief (m), w = shade
+  float marks[4];     // x = darkening (0: none), y = smoothing, z = 1 /
+                      // size of the fines' patches, w = share wet
 };
 struct GroundMapData {
   float world_to_map[16];
@@ -253,12 +260,17 @@ struct GroundMapData {
 };
 struct GroundBuffer {
   int32_t counts[4];
+  float marks_grid[4]; // the tires' marks (TireMarks::Pack): x, y = the
+                       // corner of their grid (world), z = 1 / side of its
+                       // squares, w = the time shown (s)
+  int32_t marks[4];    // squares along x, y (0: no marks), the first word
+                       // of their starts and of the pieces
   GroundMapData maps[shift::gui::Scene::kMaxMaterialMaps];
   GroundMaterialData materials[shift::gui::Scene::kMaxGroundMaterials];
 };
-static_assert(sizeof(GroundMaterialData) == 48);
+static_assert(sizeof(GroundMaterialData) == 96);
 static_assert(sizeof(GroundMapData) == 160);
-static_assert(sizeof(GroundBuffer) == 16 + 8 * 160 + 64 * 48);
+static_assert(sizeof(GroundBuffer) == 48 + 8 * 160 + 64 * 96);
 
 void shift::gui::Viewport::SelectTerrainPatches(GpuTerrain& gpu,
                                                 const SceneTerrain& terrain,
@@ -344,7 +356,11 @@ void shift::gui::Viewport::SelectTerrainPatches(GpuTerrain& gpu,
 
 /*! the contents of the ground buffer for the material maps of a scene,
  * which keeps to Scene::kMaxMaterialMaps and kMaxGroundMaterials */
-static QByteArray GroundContents(const shift::gui::Scene& scene) {
+/*! the material maps of the scene for ground.glsl, with room for kMarkWords
+ * words of the tires' marks after them if a material has marks; the first
+ * of those in \p marks_word, 0 if none */
+static QByteArray GroundContents(const shift::gui::Scene& scene,
+                                 uint32_t& marks_word) {
   GroundBuffer header{};
   std::vector<uint8_t> bytes;
   int materials = 0;
@@ -535,6 +551,20 @@ static QByteArray GroundContents(const shift::gui::Scene& scene) {
       d.scale[0] = 1.f / g.texture_scale;
       d.scale[1] = g.normal_scale;
       d.scale[2] = g.height_scale;
+      d.scale[3] = g.hex_tiling ? 1.f : 0.f;
+      d.variation[0] =
+        g.variation_scale > 0.f ? 1.f / g.variation_scale : 0.f;
+      d.variation[1] = g.variation_brightness;
+      d.variation[2] = g.variation_hue;
+      d.variation[3] = g.variation_fines;
+      d.stones[0] = g.stones_coverage;
+      d.stones[1] = 1.f / g.stones_size;
+      d.stones[2] = g.stones_relief;
+      d.stones[3] = g.stones_shade;
+      d.marks[0] = g.marks_darkening;
+      d.marks[1] = g.marks_smoothing;
+      d.marks[2] = 1.f / g.variation_fines_scale;
+      d.marks[3] = g.wet;
       d.layers[0] = g.base_color_layer;
       d.layers[1] = g.normal_layer;
       d.layers[2] = g.roughness_layer;
@@ -545,6 +575,14 @@ static QByteArray GroundContents(const shift::gui::Scene& scene) {
   header.counts[0] = map_count;
   header.counts[1] = materials;
   bytes.resize((bytes.size() + 3) / 4 * 4 + 4, 0); // whole words, not empty
+  marks_word = 0;
+  for(int k = 0; k < materials; k++) {
+    if(header.materials[k].marks[0] > 0.f) {
+      marks_word = uint32_t(bytes.size() / 4);
+      bytes.resize(bytes.size() + 4 * shift::gui::Viewport::kMarkWords, 0);
+      break;
+    }
+  }
   QByteArray data(int(sizeof(GroundBuffer) + bytes.size()), 0);
   std::memcpy(data.data(), &header, sizeof(GroundBuffer));
   std::memcpy(data.data() + sizeof(GroundBuffer), bytes.data(), bytes.size());
@@ -1018,8 +1056,10 @@ static void CopyEmission(const shift::gui::Scene& scene,
   const float intensity = mesh.glow_light < int(poses.lights.size())
                             ? poses.lights[mesh.glow_light]
                             : light.intensity;
+  // in photometric units, the lens's luminance over that of white
+  const float glow = light.Glow(intensity, scene.environment.white_lux);
   for(int k = 0; k < 3; k++) {
-    emission[k] += light.diffuse.at[k] * intensity;
+    emission[k] += light.diffuse.at[k] * glow;
   }
 }
 
@@ -1065,8 +1105,10 @@ static int FillLights(const shift::gui::Scene& scene,
       break;
     }
     // as bright as at the time shown (a controller may switch it)
-    const float intensity =
+    const float dimmer =
       i < poses.lights.size() ? poses.lights[i] : light.intensity;
+    // in photometric units, its candela over the lux shown as white
+    const float intensity = light.Cast(dimmer, scene.environment.white_lux);
     if(light.body_index >= int(poses.bodies.size()) ||
        (light.flame && !(intensity > 0.f))) {
       continue;
@@ -5704,8 +5746,11 @@ void shift::gui::Viewport::UploadScene(QRhiResourceUpdateBatch* batch) {
 
   // the material maps of the terrains
   {
-    const QByteArray ground = GroundContents(scene);
-    ground_buffer_.reset(rhi_->newBuffer(QRhiBuffer::Immutable,
+    const QByteArray ground = GroundContents(scene, marks_word_);
+    std::memcpy(ground_header_, ground.constData(), sizeof(ground_header_));
+    marks_version_ = ~uint64_t(0);
+    marks_time_ = -1.0;
+    ground_buffer_.reset(rhi_->newBuffer(QRhiBuffer::Static,
                                          QRhiBuffer::StorageBuffer,
                                          quint32(ground.size())));
     ground_buffer_->create();
@@ -5994,6 +6039,7 @@ void shift::gui::Viewport::render(QRhiCommandBuffer* cb) {
   }
 
   UpdateDust(batch);
+  UpdateMarks(batch);
   batch = dust_volume_.Fill(cb, batch);
   UpdateWetness(batch);
 
@@ -6066,6 +6112,46 @@ void shift::gui::Viewport::UpdateDust(QRhiResourceUpdateBatch* batch) {
     rt_frame_ = 0;
   }
   dust_time_ = poses_.time;
+}
+
+void shift::gui::Viewport::UpdateMarks(QRhiResourceUpdateBatch* batch) {
+  if(marks_word_ == 0 || !simulation_ || !ground_buffer_) {
+    return;
+  }
+  std::vector<uint32_t> words;
+  float grid[3];
+  int32_t info[4];
+  bool changed = false;
+  if(simulation_->TakeMarks(marks_version_, marks_word_, words, grid, info)) {
+    if(words.size() > kMarkWords) {
+      if(!marks_warned_) {
+        qWarning("The tires' marks need %zu words, more than the %u kept for "
+                 "them: not drawn",
+                 words.size(), unsigned(kMarkWords));
+        marks_warned_ = true;
+      }
+      info[0] = info[1] = 0;
+      words.clear();
+    }
+    /* the header: counts, then the marks' grid and info (GroundBuffer) */
+    std::memcpy(&ground_header_[4], grid, 3 * sizeof(float));
+    std::memcpy(&ground_header_[8], info, 4 * sizeof(int32_t));
+    if(!words.empty()) {
+      batch->uploadStaticBuffer(
+        ground_buffer_.get(),
+        quint32(sizeof(GroundBuffer) + 4 * size_t(marks_word_)),
+        quint32(4 * words.size()), words.data());
+    }
+    changed = true;
+  }
+  if(changed || poses_.time != marks_time_) {
+    const float time = float(poses_.time);
+    std::memcpy(&ground_header_[7], &time, sizeof(float));
+    batch->uploadStaticBuffer(ground_buffer_.get(), 0,
+                              quint32(sizeof(ground_header_)),
+                              ground_header_);
+    marks_time_ = poses_.time;
+  }
 }
 
 void shift::gui::Viewport::set_dust_enabled(bool enabled) {

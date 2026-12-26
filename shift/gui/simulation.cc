@@ -835,6 +835,25 @@ static void LoadMapImage(const shift::core::terrain::MapImage& image,
   }
 }
 
+/*! \brief the share of the surface of a ground that shows wet: the share of
+ * its pores the water beyond what its clay holds fills. The water held
+ * w' (Fecan, Marticorena and Bergametti 1999; DustGround::HeldWater) coats
+ * the particles and leaves the surface looking dry; the rest, by volume
+ * (m - w') rho_b / rho_w of the ground, fills the pores, a share
+ * phi = 1 - rho_b / rho_s of it, rho_s = 2650 kg/m^3 of quartz */
+static float WetShare(const shift::core::environment::SurfaceMaterial& m) {
+  shift::gui::DustGround ground;
+  ground.clay = float(100.0 * m.get_clay());
+  const double held = 0.01 * double(ground.HeldWater());
+  const double free = m.get_moisture() - held;
+  const double porosity = 1.0 - m.get_bulk_density() / 2650.0;
+  if(!(free > 0.0) || !(porosity > 0.0)) {
+    return 0.f;
+  }
+  return float(std::min(free * m.get_bulk_density() / (1000.0 * porosity),
+                        1.0));
+}
+
 static int AddTerrain(const shift::core::terrain::Basic& terrain,
                       shift::gui::TextureLoader& textures,
                       shift::gui::Scene& scene) {
@@ -1028,6 +1047,21 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
         g.color = ToVec3f(material->get_color());
         g.roughness = float(material->get_roughness());
         g.label = material->get_label();
+        g.hex_tiling = material->get_hex_tiling();
+        const auto& variation = material->get_variation();
+        g.variation_scale = float(variation.get_scale());
+        g.variation_brightness = float(variation.get_brightness());
+        g.variation_hue = float(variation.get_hue());
+        g.variation_fines = float(variation.get_fines());
+        g.variation_fines_scale = float(variation.get_fines_scale());
+        const auto& stones = material->get_stones_layer();
+        g.stones_coverage = float(stones.get_coverage());
+        g.stones_size = float(stones.get_size());
+        g.stones_relief = float(stones.get_relief());
+        g.stones_shade = float(stones.get_shade());
+        g.marks_darkening = float(material->get_marks().get_darkening());
+        g.marks_smoothing = float(material->get_marks().get_smoothing());
+        g.wet = WetShare(*material);
         m.materials.push_back(g);
       }
       if(map->get_image().is_given()) {
@@ -1484,11 +1518,17 @@ MakeEnvironment(const shift::core::environment::Environment* model) {
   e.turbidity = float(sky.get_turbidity());
   e.image_path = sky.get_path();
   e.image_rotation = float(sky.get_rotation() * M_PI / 180.0);
-  e.sky_intensity = float(sky.get_intensity());
+  e.white_lux = float(model->get_white_lux());
+  // the sky and the sun in the units of white_lux: brighter by as much as
+  // white_lux is below its default, the eyes or the camera adapted to the
+  // dark
+  const float adapted =
+    float(shift::core::environment::Environment::kWhiteLux) / e.white_lux;
+  e.sky_intensity = float(sky.get_intensity()) * adapted;
   const auto& sun = model->get_sun();
   e.sun_direction = ToVec3f(sun.Direction());
   ksl_vec3f_normalize(&e.sun_direction);
-  e.sun_intensity = float(sun.get_intensity());
+  e.sun_intensity = float(sun.get_intensity()) * adapted;
   e.sun_color_given = sun.has_color();
   if(e.sun_color_given) {
     e.sun_color = ToVec3f(sun.get_color());
@@ -1575,6 +1615,8 @@ static void AddLight(const shift::core::light::Base& light,
   l.specular = color(light.get_Ks(), 1.0);
   l.intensity = float(light.get_intensity());
   l.attenuation = color(light.get_attenuation(), 1.0);
+  l.luminous_intensity = float(light.get_luminous_intensity());
+  l.glow_luminance = float(light.get_glow_luminance());
   if(auto spot = dynamic_cast<const shift::core::light::Spot*>(&light)) {
     l.cone_angle = float(spot->get_cone_angle());
     l.inner_cone_angle = float(spot->get_inner_cone_angle());
@@ -2091,6 +2133,7 @@ void shift::gui::Simulation::LoadModel(
   other_dhva_ = context_->get_dhva();
   other_state_.assign(state_size_, 0.0);
   StartDust();
+  AddDebris(textures);
 
   sound_tracks_.Reset(context_.get());
   context_->set_state_observer(
@@ -2341,6 +2384,7 @@ void shift::gui::Simulation::ClearResults() {
     dust_.Clear(float(ksl_vec3_l2norm(context_->get_model_parameters()
                                         .get_gravity())));
   }
+  marks_.Clear();
   shown_i0_ = 1;
   shown_i1_ = 0;
   base_delta_ = partial_begin_ = partial_end_ = 0;
@@ -2861,6 +2905,7 @@ void shift::gui::Simulation::StartDust() {
   }
   dust_dhva_ = context_->get_dhva();
   dust_.Clear(float(gravity));
+  marks_.Clear();
   FindDustShells();
 }
 
@@ -2993,6 +3038,18 @@ void shift::gui::Simulation::DustAt(double t,
   dust_.At(t, parcels);
 }
 
+bool shift::gui::Simulation::TakeMarks(uint64_t& version, uint32_t first,
+                                       std::vector<uint32_t>& words,
+                                       float grid[3], int32_t info[4]) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if(marks_.get_version() == version) {
+    return false;
+  }
+  version = marks_.get_version();
+  marks_.Pack(first, words, grid, info);
+  return true;
+}
+
 void shift::gui::Simulation::SetReflectance(const std::string& texture,
                                             const ksl_vec3_t& color,
                                             DustGround& ground) const {
@@ -3106,6 +3163,13 @@ shift::gui::Simulation::GroundAt(const ksl_vec3_t& point) const {
     ground.density = float(material->get_bulk_density());
     ground.loose = float(material->get_loose_depth());
     ground.diameter = float(material->get_particle_diameter());
+    ground.marks = float(material->get_marks().get_darkening());
+    const auto& thrown = material->get_thrown_stones();
+    ground.thrown_stones.median = float(thrown.get_median());
+    ground.thrown_stones.spread = float(thrown.get_spread());
+    ground.thrown_stones.smallest = float(thrown.get_smallest());
+    ground.thrown_stones.largest = float(thrown.get_largest());
+    ground.thrown_stones.restitution = float(thrown.get_restitution());
     /* the color of the dust: the material's texture, or without one the
     terrain's, times the material's color */
     SetReflectance(material->get_texture_path().empty()
@@ -3208,6 +3272,7 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       }
     }
     dust_.AddWheel(int(i), t, wheel);
+    marks_.AddWheel(int(i), t, wheel);
   }
   for(size_t i = 0; i < dust_shells_.size(); i++) {
     const DustShell& shell = dust_shells_[i];
@@ -3452,7 +3517,8 @@ void shift::gui::Simulation::UpdatePoses(
   poses_.lights = shown_lights_;
   poses_.overlay = shown_overlay_;
   // the particles' poses after the bodies' stay as they are
-  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count));
+  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count) +
+                       size_t(scene_.debris_count));
   for(size_t i = 0; i < bodies_.size(); i++) {
     if(bodies_[i] == context_->get_fixed_body()) {
       ksl_SE3f_setIdentity(&poses_.bodies[i]);
@@ -3461,6 +3527,7 @@ void shift::gui::Simulation::UpdatePoses(
         ToPose(context_->get_body_origin_pose(bodies_[i], dhva));
     }
   }
+  ShowDebris();
   poses_changed_ = true;
 }
 
@@ -5294,9 +5361,92 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem,
   dem_views_.push_back(view);
 }
 
+void shift::gui::Simulation::AddDebris(TextureLoader& textures) {
+  scene_.debris_count = 0;
+  debris_first_ = 0;
+  /* only if a ground's tires throw stones */
+  bool thrown = false;
+  for(auto* top : context_->get_active_terrain()) {
+    auto terrain = dynamic_cast<const shift::core::terrain::Basic*>(top);
+    const auto* map = terrain ? terrain->get_material_map() : nullptr;
+    if(!map) {
+      continue;
+    }
+    for(const auto* material : map->get_materials()) {
+      thrown = thrown || material->get_thrown_stones().get_median() > 0.0;
+    }
+  }
+  if(!thrown || dust_tires_.empty()) {
+    return;
+  }
+  debris_first_ = bodies_.size() + size_t(scene_.dem_particle_count);
+  /* the stones' meshes, shaded with a photograph of rock as the particles
+  of a DEM, in grays and browns */
+  static constexpr float kTints[Debris::kShapes][3] = {
+    {0.62f, 0.58f, 0.54f}, {0.5f, 0.47f, 0.43f}, {0.7f, 0.64f, 0.56f},
+    {0.45f, 0.43f, 0.42f}};
+  int first_mesh = static_cast<int>(scene_.meshes.size());
+  for(int m = 0; m < Debris::kMeshes; m++) {
+    std::vector<float> vertices;
+    std::vector<int> triangles;
+    Debris::Mesh(m % Debris::kShapes, vertices, triangles);
+    const float d = Debris::kDiameters[Debris::MeshSize(m)];
+    std::vector<std::array<float, 3>> corners;
+    for(size_t v = 0; v + 2 < vertices.size(); v += 3) {
+      corners.push_back(
+        {d * vertices[v], d * vertices[v + 1], d * vertices[v + 2]});
+    }
+    std::vector<std::array<uint32_t, 3>> faces;
+    for(size_t f = 0; f + 2 < triangles.size(); f += 3) {
+      faces.push_back({uint32_t(triangles[f]), uint32_t(triangles[f + 1]),
+                       uint32_t(triangles[f + 2])});
+    }
+    SceneMesh mesh;
+    EmptyBox(mesh.bounds_min, mesh.bounds_max);
+    AddTriangles(corners, faces, mesh);
+    const float* tint = kTints[m % Debris::kShapes];
+    mesh.albedo = ksl_vec3f(tint[0], tint[1], tint[2]);
+    mesh.roughness = 0.85f;
+    mesh.base_color_layer = textures.Load("qrc:/textures/rock.jpg");
+    mesh.normal_layer = textures.Load("qrc:/textures/rock_normal.jpg");
+    mesh.triplanar = true;
+    mesh.texture_scale = d;
+    scene_.meshes.push_back(std::move(mesh));
+  }
+  for(int k = 0; k < Debris::kSlots; k++) {
+    scene_.instances.push_back(
+      {first_mesh + Debris::SlotMesh(k), static_cast<int>(debris_first_) + k});
+  }
+  scene_.debris_count = Debris::kSlots;
+  /* the stones land on the ground the terrains hold */
+  dust_.get_stones().set_ground([this](const ksl_vec3f_t& point,
+                                       ksl_vec3f_t& surface, ksl_vec3f_t& up) {
+    const ksl_vec3_t p = {{point.x, point.y, point.z}};
+    ksl_vec3_t s, down;
+    for(auto terrain : context_->get_active_terrain()) {
+      if(terrain->Query(p, s, down)) {
+        surface = ksl_vec3f(float(s.x), float(s.y), float(s.z));
+        up = ksl_vec3f(float(-down.x), float(-down.y), float(-down.z));
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+void shift::gui::Simulation::ShowDebris() {
+  if(scene_.debris_count == 0) {
+    return;
+  }
+  poses_.bodies.resize(debris_first_ + size_t(scene_.debris_count));
+  std::lock_guard<std::mutex> lock(mutex_);
+  dust_.get_stones().At(shown_time_, &poses_.bodies[debris_first_]);
+}
+
 void shift::gui::Simulation::ShowDemParticles(
   const DemView& view, const shift::core::dem::State& state) {
-  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count));
+  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count) +
+                       size_t(scene_.debris_count));
   poses_.particle_speeds.resize(size_t(scene_.dem_particle_count), 0.f);
   const size_t first_particle = view.first - bodies_.size();
   for(size_t g = 0; g < state.size(); g++) {
