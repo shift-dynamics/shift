@@ -12,6 +12,9 @@
  * --time-span (test/options.h), and a model then runs for that many seconds
  * (at least three of its output intervals) instead of its whole time span.
  * The benchmarks leave it out and run the models in full.
+ *
+ * The models of NotTests() are demonstrations only, never tests: they are
+ * left out here and in test/meson.build.
  */
 #include "gtest/gtest.h"
 
@@ -31,6 +34,16 @@
 
 namespace fs = std::filesystem;
 
+/* the models that are never run as tests, not even as benchmarks: the
+gravity cloud is a long n-body demonstration, and even three of its output
+intervals take hours in a debug build (keep in step with not_tests in test/meson.build) */
+static const std::vector<std::string>& NotTests() {
+  static const std::vector<std::string> models = {
+    "dem/gravity_cloud/gravity_cloud.json",
+  };
+  return models;
+}
+
 static std::vector<std::string> FindExampleModels() {
   std::vector<std::string> models;
   const fs::path root(SHIFT_EXAMPLES_DIR);
@@ -38,7 +51,12 @@ static std::vector<std::string> FindExampleModels() {
     const std::string extension = entry.path().extension().string();
     if(entry.is_regular_file() &&
        (extension == ".json" || extension == ".yaml" || extension == ".yml")) {
-      models.push_back(fs::relative(entry.path(), root).generic_string());
+      const std::string model =
+        fs::relative(entry.path(), root).generic_string();
+      if(std::find(NotTests().begin(), NotTests().end(), model) ==
+         NotTests().end()) {
+        models.push_back(model);
+      }
     }
   }
   std::sort(models.begin(), models.end());
