@@ -331,22 +331,36 @@ TEST(FlexPlayback, DrawsTheBodysOtherMeshesDeformed) {
       file << "v " << c.position[0] << " " << c.position[1] << " "
            << c.position[2] << "\n";
     }
-    file << "f 1 2 3\n";
+    /* and one hanging 0.3 m off the plate, drawn whatever is shown */
+    for(const auto& c : corners) {
+      file << "v " << c.position[0] << " " << c.position[1] << " "
+           << c.position[2] + 0.3 << "\n";
+    }
+    file << "f 1 2 3\nf 4 5 6\n";
   }
   shift::gui::Simulation simulation;
   simulation.Load(WritePlate(0.001, R"(, {"name": "dress", "type": "mesh",
                       "filename": [")" + obj + R"("]})"));
   const shift::gui::Scene& scene = simulation.get_scene();
-  int surface = -1, dress = -1;
+  /* the surface, the triangle on it (hidden while the stress is drawn), and
+  the hanging one (always drawn), all deformed */
+  int surface = -1, dress = -1, hanging = -1;
   for(size_t m = 0; m < scene.meshes.size(); m++) {
     if(scene.meshes[m].flex_visual_body >= 0) {
       dress = int(m);
+    } else if(scene.meshes[m].deformable &&
+              scene.meshes[m].flex_stress_basis.empty()) {
+      hanging = int(m);
     } else if(scene.meshes[m].deformable) {
       surface = int(m);
     }
   }
   ASSERT_GE(surface, 0);
   ASSERT_GE(dress, 0);
+  ASSERT_GE(hanging, 0);
+  EXPECT_EQ(scene.meshes[size_t(dress)].indices.size(), 3u);
+  EXPECT_EQ(scene.meshes[size_t(hanging)].indices.size(), 3u);
+  EXPECT_EQ(scene.meshes[size_t(hanging)].flex_visual_body, -1);
   const shift::gui::SceneMesh& mesh = scene.meshes[size_t(dress)];
   EXPECT_TRUE(mesh.deformable);
   EXPECT_EQ(mesh.flex_columns, scene.meshes[size_t(surface)].flex_columns);
@@ -355,13 +369,16 @@ TEST(FlexPlayback, DrawsTheBodysOtherMeshesDeformed) {
 
   std::vector<shift::gui::FlexUpdate> updates;
   simulation.TakeFlexUpdates(updates, true);
-  ASSERT_EQ(updates.size(), 2u);
+  ASSERT_EQ(updates.size(), 3u);
   const shift::gui::FlexUpdate* of_surface = nullptr;
   const shift::gui::FlexUpdate* of_dress = nullptr;
+  const shift::gui::FlexUpdate* of_hanging = nullptr;
   for(const auto& u : updates) {
-    (u.mesh == dress ? of_dress : of_surface) = &u;
+    (u.mesh == dress ? of_dress : u.mesh == hanging ? of_hanging : of_surface) =
+      &u;
   }
-  ASSERT_TRUE(of_surface && of_dress);
+  ASSERT_TRUE(of_surface && of_dress && of_hanging);
+  EXPECT_EQ(of_hanging->coefficients, of_surface->coefficients);
   EXPECT_EQ(of_dress->coefficients, of_surface->coefficients);
   EXPECT_EQ(of_dress->stress, shift::gui::FlexUpdate::Stress::kNone);
   /* each corner, at a vertex of the surface, moves with it */
