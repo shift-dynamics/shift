@@ -163,14 +163,33 @@ double shift::core::vegetation::Weight(const Member& member,
   const double outer = member.blend_radius;
   const double inner = member.radius < outer ? member.radius : 0.5 * outer;
   const double rho = ksl_vec3_l2norm(&r);
-  if(rho <= inner) {
-    return 1.0;
+  auto falloff = [](double q) {
+    if(q <= 0.0) {
+      return 1.0;
+    }
+    if(q >= 1.0) {
+      return 0.0;
+    }
+    return 1.0 - q * q * q * (10.0 + q * (-15.0 + 6.0 * q));
+  };
+  if(member.lobes.empty()) {
+    return falloff((rho - inner) / (outer - inner));
   }
-  if(rho >= outer) {
-    return 0.0;
+  /* a member with lobes: its foliage is that within them, which moves with
+  it as a whole, falling off over the same width beyond them, so that the
+  foliage of another member near its axis follows that member alone: the
+  union 1 - prod (1 - w) of the lobes' weights, as smooth as each */
+  double still = 1.0;
+  const double width = outer - inner;
+  for(const Lobe& lobe : member.lobes) {
+    ksl_vec3_t d;
+    ksl_subtract_vv(&x, &lobe.center, &d);
+    const double beyond = ksl_vec3_l2norm(&d) - lobe.radius;
+    if(beyond < width) {
+      still *= 1.0 - falloff(beyond / width);
+    }
   }
-  const double q = (rho - inner) / (outer - inner);
-  return 1.0 - q * q * q * (10.0 + q * (-15.0 + 6.0 * q));
+  return 1.0 - still;
 }
 
 void shift::core::vegetation::Deform(const std::vector<Member>& members,
@@ -216,5 +235,134 @@ void shift::core::vegetation::DeformJacobian(
     for(int k = 0; k < 3; k++) {
       jacobian[c].at[k] = (a.at[k] - b.at[k]) / (2.0 * step);
     }
+  }
+}
+
+int shift::core::vegetation::FoliageOwner(const std::vector<Member>& members,
+                                          const ksl_vec3_t& x) {
+  int best = -1;
+  double nearest = HUGE_VAL;
+  for(size_t k = 0; k < members.size(); k++) {
+    const Member& m = members[k];
+    ksl_vec3_t r;
+    ksl_subtract_vv(&x, &m.base, &r);
+    const double along = ksl_dot_vv(&r, &m.axis);
+    if(!(along > 0.0)) {
+      continue;
+    }
+    const double s = std::min(along, m.length);
+    for(int c = 0; c < 3; c++) {
+      r.at[c] -= s * m.axis.at[c];
+    }
+    const double d = ksl_vec3_l2norm(&r);
+    if(d < nearest) {
+      nearest = d;
+      best = static_cast<int>(k);
+    }
+  }
+  return best;
+}
+
+void shift::core::vegetation::FitLobes(const std::vector<ksl_vec3_t>& points,
+                                       const ksl_vec3_t& base, int count,
+                                       int points_per_lobe, double share,
+                                       double min_radius,
+                                       std::vector<Lobe>& lobes) {
+  lobes.clear();
+  if(points.empty() || count < 1) {
+    return;
+  }
+  const size_t n = points.size();
+  const size_t k_count = std::max<size_t>(
+    1, std::min<size_t>(size_t(count),
+                        n / size_t(std::max(points_per_lobe, 1))));
+  auto squared = [](const ksl_vec3_t& a, const ksl_vec3_t& b) {
+    ksl_vec3_t d;
+    ksl_subtract_vv(&a, &b, &d);
+    return ksl_dot_vv(&d, &d);
+  };
+  /* the seeds: the point farthest from the base, then each the point
+  farthest from those chosen (the first of equals) */
+  std::vector<ksl_vec3_t> centers;
+  std::vector<double> to_seed(n, HUGE_VAL);
+  size_t next = 0;
+  double farthest = -1.0;
+  for(size_t i = 0; i < n; i++) {
+    const double d = squared(points[i], base);
+    if(d > farthest) {
+      farthest = d;
+      next = i;
+    }
+  }
+  while(centers.size() < k_count) {
+    centers.push_back(points[next]);
+    farthest = -1.0;
+    for(size_t i = 0; i < n; i++) {
+      to_seed[i] = std::min(to_seed[i], squared(points[i], centers.back()));
+      if(to_seed[i] > farthest) {
+        farthest = to_seed[i];
+        next = i;
+      }
+    }
+    if(!(farthest > 0.0)) {
+      break; // the points left are all seeds
+    }
+  }
+  /* Lloyd's iterations */
+  const size_t k = centers.size();
+  std::vector<size_t> cluster(n, 0);
+  constexpr int kIterations = 50;
+  for(int iteration = 0; iteration < kIterations; iteration++) {
+    bool changed = iteration == 0;
+    for(size_t i = 0; i < n; i++) {
+      size_t best = 0;
+      double nearest = HUGE_VAL;
+      for(size_t c = 0; c < k; c++) {
+        const double d = squared(points[i], centers[c]);
+        if(d < nearest) {
+          nearest = d;
+          best = c;
+        }
+      }
+      if(best != cluster[i]) {
+        cluster[i] = best;
+        changed = true;
+      }
+    }
+    if(!changed) {
+      break;
+    }
+    std::vector<ksl_vec3_t> sums(k, ksl_vec3(0.0, 0.0, 0.0));
+    std::vector<size_t> sizes(k, 0);
+    for(size_t i = 0; i < n; i++) {
+      ksl_vec3_t sum;
+      ksl_add_vv(&sums[cluster[i]], &points[i], &sum);
+      sums[cluster[i]] = sum;
+      sizes[cluster[i]]++;
+    }
+    for(size_t c = 0; c < k; c++) {
+      if(sizes[c] > 0) {
+        ksl_vec3_scale(&sums[c], 1.0 / double(sizes[c]));
+        centers[c] = sums[c];
+      }
+    }
+  }
+  /* each cluster's lobe */
+  std::vector<std::vector<double>> distances(k);
+  for(size_t i = 0; i < n; i++) {
+    distances[cluster[i]].push_back(
+      std::sqrt(squared(points[i], centers[cluster[i]])));
+  }
+  for(size_t c = 0; c < k; c++) {
+    std::vector<double>& d = distances[c];
+    if(d.empty()) {
+      continue;
+    }
+    std::sort(d.begin(), d.end());
+    const double at = std::clamp(share, 0.0, 1.0) * double(d.size() - 1);
+    Lobe lobe;
+    lobe.center = centers[c];
+    lobe.radius = std::max(min_radius, d[size_t(std::ceil(at))]);
+    lobes.push_back(lobe);
   }
 }

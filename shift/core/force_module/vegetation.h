@@ -45,6 +45,26 @@ protected:
   virtual void DeclareParameters() override;
 };
 
+/*! \brief a sphere of a member's foliage, in its mesh's coordinates, see
+ * Vegetation */
+class VegetationLobe : public parameter::List {
+public:
+  VegetationLobe() {
+    DeclareParameters();
+  }
+  virtual ~VegetationLobe() {}
+
+  static const std::string get_array_key() {
+    return "lobes";
+  }
+
+  ksl_vec3_t center = {{0.0, 0.0, 0.0}};
+  double radius = 0.1;
+
+protected:
+  virtual void DeclareParameters() override;
+};
+
 /*! \brief a bending member of a plant: a stem, or a branch of a tree, in
  * its mesh's coordinates, see Vegetation */
 class VegetationMember : public parameter::List {
@@ -68,6 +88,7 @@ public:
   double density = 1000.0;
   double foliage = 1.0;
   double damping_ratio = 0.1;
+  parameter::Array<VegetationLobe> lobes;
 
 protected:
   virtual void DeclareParameters() override;
@@ -143,11 +164,14 @@ draws.
 Bodies push on members by their collision geometry named in bodies, boxes and
 cylinders (as their boxes), whether or not they take part in contact (their
 contact key: false): the member's foliage is four capsules of radius along its
-curve. A capsule a depth d into a box presses on it with a quarter of
-contact_stiffness min(d, radius) plus contact_damping times the speed at
-which they close (the foliage gives way when pressed through), and friction of
-coefficient friction, regularized over 0.05 m/s; the body takes the opposite
-force at the same point. A body's load follows its pose in each evaluation of
+curve, or, for a member given lobes, those spheres (vegetation::Lobe), which
+the bend carries with the member's cross section where their centers lie and
+which follow foliage to one side of it. A capsule or lobe a depth d into a
+box presses on it with a quarter of contact_stiffness min(d, radius) (the
+member's radius) plus contact_damping times the speed at which they close
+(the foliage gives way when pressed through), and friction of coefficient
+friction, regularized over 0.05 m/s; the body takes the opposite force at
+the same point. A body's load follows its pose in each evaluation of
 the equations of motion, against the members as they were at the last
 accepted step; after each accepted step, the members touched advance by
 substeps of a twentieth of their period, or shorter for a stiff contact, to
@@ -155,7 +179,7 @@ its time, with the bodies where they are then.
 
 Only members near a body are simulated: a member becomes active when a body's
 geometry comes within reach of the sphere about its base that holds it (L +
-radius), found on a grid, and goes inactive once it is at rest (its angle
+radius, or the sphere that holds its lobes if larger), found on a grid, and goes inactive once it is at rest (its angle
 under 1e-4 rad and its rate under 1e-3 rad/s) and no body is within reach.
 Inactive members cost nothing.
 
@@ -195,6 +219,10 @@ public:
   void Connect() override {}
   void Service(const double* y, double* dy) override;
   void AcceptStep() override;
+  /*! \brief advance the members to time, with the bodies where they are
+   * now: AcceptStep at the time of the step accepted, and for a replay of
+   * the bodies' motion (as their states are set) */
+  void Advance(double time);
   /*! \brief the active members, their bends and rates, the members settled
    * since the last row logged and the time of the last step */
   virtual void Checkpoint(shift::core::checkpoint::Archive& archive) override;
@@ -209,6 +237,7 @@ public:
     double stiffness = 0.0; /*!< k, N m/rad */
     double inertia = 0.0;   /*!< I, kg m^2 */
     double damping = 0.0;   /*!< c, N m s/rad */
+    double reach = 0.0; /*!< of the sphere about its base that holds it */
   };
 
   /*! \brief the members of the plants, placed (once the scenery is): their

@@ -10,13 +10,26 @@ namespace core {
 namespace vegetation {
 
 /*!
+@brief a sphere of a member's foliage, of center and radius in the member's
+coordinates: the shape bodies touch, which follows foliage to one side of the
+member, as the capsules about its center line cannot; the bend carries its
+center with the member's cross section (Bent)
+*/
+struct Lobe {
+  ksl_vec3_t center = {{0.0, 0.0, 0.0}};
+  double radius = 0.1;
+};
+
+/*!
 @brief a bending member of a plant (a stem, or a branch of a tree), in the
 coordinates of its plant's mesh or in the inertial frame
 
 The member leaves its base along axis, a unit vector, for length. side and
 other are unit vectors normal to axis and to each other: the bend's two
 coordinates are rotations about them. radius is the reach of its foliage
-that bodies touch, blend_radius that of the drawn mesh it bends.
+that bodies touch, blend_radius that of the drawn mesh it bends. lobes, if
+any, are the spheres that hold its foliage, which bodies touch in place of
+the capsules of radius along it (Lobe).
 */
 struct Member {
   ksl_vec3_t base = {{0.0, 0.0, 0.0}};
@@ -26,6 +39,7 @@ struct Member {
   double length = 1.0;
   double radius = 0.5;
   double blend_radius = 1.0;
+  std::vector<Lobe> lobes;
 };
 
 /*! samples of Curve along a member */
@@ -89,7 +103,12 @@ void Bent(const Member& member, const Curve& curve, const ksl_vec3_t& x,
  * the axis: 1 within the foliage's reach (radius; half of blend_radius if
  * that is no more than radius), so that the foliage moves with its branch as a whole, then
  * 1 - (10 q^3 - 15 q^4 + 6 q^5) of q = (rho - radius) / (blend_radius -
- * radius), and 0 beyond blend_radius (C2) */
+ * radius), and 0 beyond blend_radius (C2). For a member with lobes, the
+ * foliage within them instead, which moves with it as a whole, so that the
+ * foliage of another member near its axis follows that member alone: each
+ * lobe weighs x by the same falloff of q = (its distance beyond the lobe) /
+ * (blend_radius - radius), and the weight is their union 1 - prod(1 - w)
+ * (C2) */
 double Weight(const Member& member, const ksl_vec3_t& x);
 
 /*!
@@ -109,6 +128,25 @@ angle is 0 are skipped.
 void Deform(const std::vector<Member>& members,
             const std::vector<Curve>& curves, const ksl_vec3_t& x,
             ksl_vec3_t& moved);
+
+/*! \brief the member of members whose foliage x is: the one whose segment,
+from its base along its axis for its length, is nearest x, of those x lies
+past the base of; -1 if x lies before every base */
+int FoliageOwner(const std::vector<Member>& members, const ksl_vec3_t& x);
+
+/*!
+@brief lobes for foliage, points in a member's coordinates: count clusters
+of them (fewer, one for each points_per_lobe points at least, if there are
+few points), by Lloyd's iterations of k-means (Lloyd 1982, "Least squares
+quantization in PCM", IEEE Trans. Information Theory 28(2):129-137) from
+seeds placed by farthest-point sampling, the first the point farthest from
+base, so that the result depends on the points alone; each lobe centered on
+the mean of its cluster, with the radius that holds share of its points (at
+least min_radius); none for no points
+*/
+void FitLobes(const std::vector<ksl_vec3_t>& points, const ksl_vec3_t& base,
+              int count, int points_per_lobe, double share, double min_radius,
+              std::vector<Lobe>& lobes);
 
 /*! \brief Deform and its Jacobian, by central differences over step, by
  * columns: jacobian[k] = d moved / d x_k */

@@ -6920,6 +6920,16 @@ void shift::gui::Simulation::AddBendMeshes(
     double reach = 0.0;
     for(const auto& member : bend.local) {
       reach = std::max(reach, member.length + member.blend_radius);
+      /* and its lobes, and the falloff beyond them */
+      const double width =
+        member.blend_radius - (member.radius < member.blend_radius
+                                 ? member.radius
+                                 : 0.5 * member.blend_radius);
+      for(const auto& lobe : member.lobes) {
+        ksl_vec3_t from;
+        ksl_subtract_vv(&lobe.center, &member.base, &from);
+        reach = std::max(reach, ksl_vec3_l2norm(&from) + lobe.radius + width);
+      }
     }
     for(int source : variant_meshes[size_t(key.first)][size_t(item.variant)]) {
       SceneMesh mesh = scene_.meshes[size_t(source)];
