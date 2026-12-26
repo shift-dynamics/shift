@@ -50,6 +50,24 @@ float shift::gui::Debris::Diameter(const DebrisSizes& sizes, float u) {
                     sizes.smallest, sizes.largest);
 }
 
+void shift::gui::Debris::Classes(const DebrisSizes& sizes,
+                                 float per_kg[kSizes]) {
+  const float all = Share(sizes, sizes.smallest, sizes.largest);
+  for(int s = 0; s < kSizes; s++) {
+    const float d0 =
+      s == 0 ? sizes.smallest
+             : std::max(sizes.smallest,
+                        std::sqrt(kDiameters[s - 1] * kDiameters[s]));
+    const float d1 =
+      s == kSizes - 1
+        ? sizes.largest
+        : std::min(sizes.largest, std::sqrt(kDiameters[s] * kDiameters[s + 1]));
+    const float d = kDiameters[s];
+    const float mass = kStoneDensity * 3.14159265f / 6.f * d * d * d;
+    per_kg[s] = all > 0.f && d1 > d0 ? Share(sizes, d0, d1) / all / mass : 0.f;
+  }
+}
+
 void shift::gui::Debris::Mesh(int shape, std::vector<float>& vertices,
                               std::vector<int>& triangles) {
   /* an icosahedron, its faces split in four, the corners pushed in and out
@@ -172,27 +190,27 @@ void shift::gui::Debris::Throw(double t, const ksl_vec3f_t& position,
   if(!(sizes.median > 0.f) || !(mass > 0.f)) {
     return;
   }
-  const float median_mass = kStoneDensity * 3.14159265f / 6.f *
-                            sizes.median * sizes.median * sizes.median;
-  const float due = std::min(mass / median_mass, float(kMostPerThrow));
-  int count = int(std::floor(due));
-  if(Random() < due - float(count)) {
-    count++;
+  /* the stones of each class the mass holds, one for one */
+  float per_kg[kSizes];
+  Classes(sizes, per_kg);
+  int sizes_thrown[kMostPerThrow];
+  int count = 0;
+  for(int s = kSizes - 1; s >= 0; s--) {
+    const float due = mass * per_kg[s];
+    int n = int(std::floor(due));
+    if(Random() < due - float(n)) {
+      n++;
+    }
+    for(int k = 0; k < n && count < kMostPerThrow; k++) {
+      sizes_thrown[count++] = s;
+    }
   }
   const float speed = ksl_vec3f_l2norm(&velocity);
   for(int k = 0; k < count; k++) {
     Stone stone{};
     stone.t0 = t;
     stone.up = up;
-    stone.diameter = Diameter(sizes, Random());
-    /* the nearest size drawn, by ratio */
-    int size = 0;
-    for(int s = 1; s < kSizes; s++) {
-      if(std::abs(std::log(stone.diameter / kDiameters[s])) <
-         std::abs(std::log(stone.diameter / kDiameters[size]))) {
-        size = s;
-      }
-    }
+    const int size = sizes_thrown[k];
     stone.diameter = kDiameters[size];
     const int mesh = kShapes * size + int(Random() * float(kShapes)) % kShapes;
     stone.slot = kSlotsPerMesh * mesh + next_[mesh];

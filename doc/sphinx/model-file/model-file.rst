@@ -1532,7 +1532,15 @@ from ``smallest`` to ``largest`` whose shares by mass follow the
 distribution of Rosin and Rammler :cite:`rosin1933`, of median ``median`` and
 exponent ``spread``: they fly with drag, bounce with the ``restitution``,
 lie on the ground a few seconds and sink into it. Their mass is the share of
-the loose layer between those sizes; the finer rest is the dust's grit.
+the loose layer between those sizes; the finer rest is the dust's grit. They
+are drawn one for one, as many of each size as that mass holds, at four
+diameters, 6, 10, 16 and 25 mm, each standing for the sizes nearest it by
+ratio. The forest stage's gravel follows the gravel surfacing of South
+Dakota's standard specifications :cite:`skorseth2000` (table 1: all of it
+passing 19 mm, 50 to 78 % 4.75 mm, 37 to 67 % 2.36 mm, 13 to 35 % 0.425 mm and
+4 to 15 % 0.075 mm): a distribution of median 2.3 mm and exponent 0.54
+passes 64, 50, 24 and 10 % at those sieves, and of it the stones from 6 to
+19 mm are drawn, none larger.
 
 A material wetter than its clay holds (``moisture`` beyond :math:`w'`)
 shows darker: the share of its pores filled by the water beyond :math:`w'`
@@ -1556,8 +1564,8 @@ water's reflectance at normal incidence :cite:`angstrom1925,lekner1988`.
     "stones_layer": {"coverage": 0.35, "size": 0.025, "relief": 0.006,
                      "shade": 0.35},
     "marks": {"darkening": 0.25, "smoothing": 0.6},
-    "thrown_stones": {"median": 0.008, "spread": 1.5, "smallest": 0.003,
-                      "largest": 0.03, "restitution": 0.3}}
+    "thrown_stones": {"median": 0.0023, "spread": 0.54, "smallest": 0.006,
+                      "largest": 0.019, "restitution": 0.3}}
 
 .. shift-parameters:: shift/core/environment/ground_look.cc
    :function: GroundVariation::DeclareParameters

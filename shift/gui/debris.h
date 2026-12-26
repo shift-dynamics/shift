@@ -28,18 +28,21 @@ poses At gives at any time
 
 Dust::AddWheel throws a mass m of stones (the share of the grit, the loose
 layer the tread throws, between the smallest and largest diameters) where
-it throws its grit, at the grit's speeds. Each stone drawn stands for an
-equal share of that mass, so that the sizes drawn follow the distribution by
-mass, Rosin and Rammler's (1933)
+it throws its grit, at the grit's speeds. The stones are drawn one for one:
+the mass of each size class (Classes), between the geometric means of
+neighbouring kDiameters within the smallest and largest, follows the
+distribution by mass of Rosin and Rammler (1933)
 
 \f[
 F(d) = 1 - \exp\left(-\left(\frac{d}{d_{63}}\right)^n\right), \qquad
 d_{63} = \frac{d_{50}}{(\ln 2)^{1/n}}
 \f]
 
-from \f$F(d_{min})\f$ to \f$F(d_{max})\f$, each at the nearest of
-kDiameters; as many as the mass holds of stones of the median size, at most
-kMostPerThrow (a few of the many thrown, enough to be seen). A stone flies
+and the number of a class is its mass over that of a stone of its
+diameter of kDiameters, \f$\rho_s \pi d^3 / 6\f$: a throw holds as many
+stones of each class as its mass does (the fraction left drawn at random),
+at most kMostPerThrow in all, a bound on the memory that a throw of the
+coarse stones of a berm does not reach. A stone flies
 under gravity (against the ground's normal, as the dust) and a drag linear
 in its velocity, of response time \f$\tau = v_s / g\f$, \f$v_s\f$ its
 settling speed (Dust::SettlingSpeed):
@@ -65,12 +68,12 @@ public:
   static constexpr int kShapes = 4;
   static constexpr int kSizes = 4;
   static constexpr int kMeshes = kShapes * kSizes;
-  static constexpr int kSlotsPerMesh = 192;
+  static constexpr int kSlotsPerMesh = 3072;
   static constexpr int kSlots = kMeshes * kSlotsPerMesh;
   /*! m, the diameters of the stones drawn */
-  static constexpr float kDiameters[kSizes] = {0.004f, 0.008f, 0.014f,
+  static constexpr float kDiameters[kSizes] = {0.006f, 0.01f, 0.016f,
                                                0.025f};
-  static constexpr int kMostPerThrow = 3;
+  static constexpr int kMostPerThrow = 64;
   static constexpr int kBounces = 2;
   /*! the share of the speed along the ground a bounce keeps, an estimate */
   static constexpr float kSliding = 0.6f;
@@ -103,6 +106,11 @@ public:
   /*! \brief the diameter (m) by mass at \p u (0 to 1) from the smallest to
    * the largest */
   static float Diameter(const DebrisSizes& sizes, float u);
+  /*! \brief the number of stones of each of the kSizes per kg of those
+   * from the smallest to the largest: the share by mass of each class,
+   * between the geometric means of neighbouring kDiameters within the
+   * smallest and largest, over the mass of a stone of its diameter */
+  static void Classes(const DebrisSizes& sizes, float per_kg[kSizes]);
   /*! \brief the mesh (of kMeshes) of slot \p slot */
   static int SlotMesh(int slot) {
     return slot / kSlotsPerMesh;

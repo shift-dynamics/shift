@@ -181,6 +181,44 @@ TEST(GroundLook, StoneSizesByMass) {
   }
 }
 
+/* the stones are drawn one for one: the classes hold all the mass between
+the smallest and largest, and a throw holds as many stones of each as its
+mass does (the gravel surfacing of Skorseth and Selim's table 1, its finest
+6 mm drawn) */
+TEST(GroundLook, StonesThrownOneForOne) {
+  shift::gui::DebrisSizes sizes;
+  sizes.median = 0.0023f;
+  sizes.spread = 0.54f;
+  sizes.smallest = 0.006f;
+  sizes.largest = 0.019f;
+  float per_kg[shift::gui::Debris::kSizes];
+  shift::gui::Debris::Classes(sizes, per_kg);
+  float mass = 0.f;
+  for(int s = 0; s < shift::gui::Debris::kSizes; s++) {
+    const float d = shift::gui::Debris::kDiameters[s];
+    mass += per_kg[s] * shift::gui::Debris::kStoneDensity * 3.14159265f / 6.f *
+            d * d * d;
+  }
+  EXPECT_NEAR(mass, 1.f, 1e-5f);
+  EXPECT_EQ(per_kg[shift::gui::Debris::kSizes - 1], 0.f); // over 19 mm
+  shift::gui::Debris debris;
+  debris.Clear(9.81f);
+  const float sines[2] = {0.13f, 0.30f};
+  const float kg = 0.01f;
+  int expected = 0;
+  for(int s = 0; s < shift::gui::Debris::kSizes; s++) {
+    expected += int(std::floor(kg * per_kg[s]));
+  }
+  ASSERT_GT(expected, 5);
+  ASSERT_LT(expected + shift::gui::Debris::kSizes,
+            shift::gui::Debris::kMostPerThrow);
+  debris.Throw(0.0, ksl_vec3f(0.f, 0.f, 0.f), ksl_vec3f(0.f, 0.f, -1.f),
+               ksl_vec3f(0.f, 1.f, 0.f), 0.2f, ksl_vec3f(20.f, 0.f, 0.f),
+               ksl_vec3f(-3.f, 0.f, 0.f), 6.f, sines, kg, sizes);
+  EXPECT_GE(int(debris.get_count()), expected);
+  EXPECT_LE(int(debris.get_count()), expected + shift::gui::Debris::kSizes);
+}
+
 /* the dust a moist ground raises never grows with its water */
 TEST(GroundLook, DustFallsWithTheMoisture) {
   shift::gui::DustWheel wheel = GroundLook::Wheel(0, 1.0);
