@@ -40,6 +40,7 @@ std::string shift::core::light::IES::FindFile(const std::string& name) const {
 }
 
 void shift::core::light::IES::Load() {
+  shift::core::light::Base::Load();
   Read(FindFile(filename_));
 }
 

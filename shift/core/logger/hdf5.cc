@@ -14,7 +14,9 @@
 #include "shift/core/factory.h"
 #include "shift/core/force_module/base.h"
 #include "shift/core/force_module/dem.h"
+#include "shift/core/force_module/tire/base.h"
 #include "shift/core/force_module/sph_fluid.h"
+#include "shift/core/force_module/vegetation.h"
 #include "shift/core/logger/base.h"
 #include "shift/core/logger/hdf5.h"
 
@@ -244,13 +246,17 @@ void shift::core::logger::HDF5::WriteStates(const double t,
   if(rows_ == 0) {
     CreateTerrainLogs();
     CreateDemLogs();
+    CreateRingLogs();
     CreateSphFluidLogs();
     CreateWetnessLogs();
+    CreateVegetationLogs();
   }
   AppendTerrainLogs();
   AppendDemLogs();
-  AppendSphFluidLogs();
+  AppendRingLogs();
+  AppendSphFluidLogs(t);
   AppendWetnessLogs();
+  AppendVegetationLogs();
   Append(time_, &t);
   for(size_t k = 0; k < states_.size(); k++) {
     Append(states_[k], y.data() + state_offsets_[k]);
@@ -456,6 +462,22 @@ void shift::core::logger::HDF5::ContinueLog() {
     dem_logs_.push_back(std::move(log));
   }
 
+  /* the ring tires' nodes of the rows kept */
+  ring_logs_.clear();
+  for(auto module : context_->get_active_force_modules()) {
+    auto tire = dynamic_cast<shift::core::force_module::tire::Base*>(module);
+    if(!tire || !tire->get_ring()) {
+      continue;
+    }
+    RingLog log;
+    log.tire = tire;
+    log.nodes = hsize_t(tire->get_ring()->get_node_count());
+    log.displacement = open(
+      "/tire/" + tire->FullyQualifiedName(tire->get_name()) + "/displacement");
+    ShrinkRows(log.displacement, rows_);
+    ring_logs_.push_back(std::move(log));
+  }
+
   /* the length of a list of changes with the first change of each row at
   row_start (int64): that of the rows kept, the list shortened to it */
   auto keep_changes = [&](H5::DataSet& row_start,
@@ -569,6 +591,27 @@ void shift::core::logger::HDF5::ContinueLog() {
     log.clock.columns = hsize_t(wetness->get_grids().size());
     ShrinkRows(log.clock.dataset, rows_);
     wetness_logs_.push_back(std::move(log));
+  }
+
+  /* the vegetation's bends of the rows kept */
+  vegetation_logs_.clear();
+  for(auto module : context_->get_active_force_modules()) {
+    auto vegetation =
+      dynamic_cast<shift::core::force_module::Vegetation*>(module);
+    if(!vegetation) {
+      continue;
+    }
+    const std::string path =
+      "/vegetation/" + vegetation->FullyQualifiedName(vegetation->get_name());
+    VegetationLog log;
+    log.vegetation = vegetation;
+    log.index = open(path + "/index");
+    log.bend_side = open(path + "/bend_side");
+    log.bend_other = open(path + "/bend_other");
+    log.row_start = open(path + "/row_start");
+    log.length = keep_changes(log.row_start,
+                              {&log.index, &log.bend_side, &log.bend_other});
+    vegetation_logs_.push_back(std::move(log));
   }
 
   /* the checkpoints up to the one restarted from, which the continued run
@@ -771,6 +814,68 @@ void shift::core::logger::HDF5::CreateWetnessLogs() {
   }
 }
 
+void shift::core::logger::HDF5::CreateVegetationLogs() {
+  vegetation_logs_.clear();
+  H5::Group group;
+  for(auto module : context_->get_active_force_modules()) {
+    auto vegetation =
+      dynamic_cast<shift::core::force_module::Vegetation*>(module);
+    if(!vegetation) {
+      continue;
+    }
+    if(vegetation_logs_.empty()) {
+      group = hdf5_file_.createGroup("/vegetation");
+    }
+    H5::Group node = group.createGroup(
+      vegetation->FullyQualifiedName(vegetation->get_name()));
+    /* the members: their scenery, item and index of their mesh's */
+    const auto& plants = vegetation->get_plants();
+    std::vector<int32_t> table;
+    for(const auto& plant : plants) {
+      table.push_back(plant.scenery);
+      table.push_back(plant.item);
+      table.push_back(plant.index);
+    }
+    const hsize_t dims[2] = {hsize_t(plants.size()), 3};
+    H5::DataSpace space(2, dims);
+    H5::DataSet members =
+      node.createDataSet("members", H5::PredType::NATIVE_INT32, space);
+    if(!table.empty()) {
+      members.write(table.data(), H5::PredType::NATIVE_INT32);
+    }
+    VegetationLog log;
+    log.vegetation = vegetation;
+    log.index = CreateList(node, "index", H5::PredType::NATIVE_INT32);
+    log.bend_side = CreateList(node, "bend_side", H5::PredType::NATIVE_FLOAT);
+    log.bend_other =
+      CreateList(node, "bend_other", H5::PredType::NATIVE_FLOAT);
+    log.row_start = CreateList(node, "row_start", H5::PredType::NATIVE_INT64);
+    vegetation_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::AppendVegetationLogs() {
+  for(auto& log : vegetation_logs_) {
+    log.vegetation->TakeLogRow(log.indices, log.bends);
+    log.sides.resize(log.indices.size());
+    log.others.resize(log.indices.size());
+    for(size_t k = 0; k < log.indices.size(); k++) {
+      log.sides[k] = log.bends[2 * k];
+      log.others[k] = log.bends[2 * k + 1];
+    }
+    const int64_t start = int64_t(log.length);
+    AppendList(log.row_start, rows_, 1, &start, H5::PredType::NATIVE_INT64);
+    const hsize_t count = log.indices.size();
+    AppendList(log.index, log.length, count, log.indices.data(),
+               H5::PredType::NATIVE_INT32);
+    AppendList(log.bend_side, log.length, count, log.sides.data(),
+               H5::PredType::NATIVE_FLOAT);
+    AppendList(log.bend_other, log.length, count, log.others.data(),
+               H5::PredType::NATIVE_FLOAT);
+    log.length += count;
+  }
+}
+
 void shift::core::logger::HDF5::AppendWetnessLogs() {
   for(auto& log : wetness_logs_) {
     log.indices.clear();
@@ -875,11 +980,37 @@ void shift::core::logger::HDF5::CreateSphFluidLogs() {
     log.marker_row_start =
       CreateList(node, "marker_row_start", H5::PredType::NATIVE_INT64);
     log.node = node;
+    if(const shift::core::sph::StillWaves* waves = fluid->get_still_waves()) {
+      if(waves->get_nx() > 0) {
+        const int64_t dims[2] = {waves->get_nx(), waves->get_ny()};
+        const hsize_t two = 2;
+        node.createAttribute("wave_dims", H5::PredType::NATIVE_INT64,
+                             H5::DataSpace(1, &two))
+          .write(H5::PredType::NATIVE_INT64, dims);
+        const std::array<double, 2> origin = waves->get_origin();
+        node.createAttribute("wave_origin", H5::PredType::NATIVE_DOUBLE,
+                             H5::DataSpace(1, &two))
+          .write(H5::PredType::NATIVE_DOUBLE, origin.data());
+        const double spacing = waves->get_resolution();
+        node.createAttribute("wave_spacing", H5::PredType::NATIVE_DOUBLE,
+                             H5::DataSpace(H5S_SCALAR))
+          .write(H5::PredType::NATIVE_DOUBLE, &spacing);
+        const double level = waves->get_level();
+        node.createAttribute("wave_level", H5::PredType::NATIVE_DOUBLE,
+                             H5::DataSpace(H5S_SCALAR))
+          .write(H5::PredType::NATIVE_DOUBLE, &level);
+        log.has_waves = true;
+        log.wave_cells = hsize_t(dims[0]) * hsize_t(dims[1]);
+        log.wave_elevation =
+          CreateParticleSeries(node, "wave_elevation", log.wave_cells, 1,
+                               H5::PredType::NATIVE_FLOAT);
+      }
+    }
     sph_fluid_logs_.push_back(std::move(log));
   }
 }
 
-void shift::core::logger::HDF5::AppendSphFluidLogs() {
+void shift::core::logger::HDF5::AppendSphFluidLogs(double t) {
   for(auto& log : sph_fluid_logs_) {
     const shift::core::sph::State& s = log.fluid->get_positions();
     /* the particles in the order of their ids, the same particle in each
@@ -1014,6 +1145,12 @@ void shift::core::logger::HDF5::AppendSphFluidLogs() {
     }
     AppendParticleRow(log.position, rows_, log.particles, 3,
                       log.positions.data(), H5::PredType::NATIVE_FLOAT);
+    if(log.has_waves) {
+      log.fluid->get_still_waves()->Elevation(t,
+                                              log.elevation);
+      AppendParticleRow(log.wave_elevation, rows_, log.wave_cells, 1,
+                        log.elevation.data(), H5::PredType::NATIVE_FLOAT);
+    }
     if(log.has_body_markers) {
       AppendParticleRow(log.body_marker_position, rows_, log.body_markers, 3,
                         log.body_marker_positions.data(),
@@ -1108,6 +1245,48 @@ void shift::core::logger::HDF5::AppendDemLogs() {
   }
 }
 
+void shift::core::logger::HDF5::CreateRingLogs() {
+  ring_logs_.clear();
+  H5::Group group;
+  for(auto module : context_->get_active_force_modules()) {
+    auto tire = dynamic_cast<shift::core::force_module::tire::Base*>(module);
+    if(!tire || !tire->get_ring()) {
+      continue;
+    }
+    if(ring_logs_.empty()) {
+      group = hdf5_file_.createGroup("/tire");
+    }
+    H5::Group node =
+      group.createGroup(tire->FullyQualifiedName(tire->get_name()));
+    const auto* ring = tire->get_ring();
+    for(const auto& [name, value] :
+        {std::pair<const char*, int64_t>{"nodes_around", ring->nodes_around},
+         {"nodes_across", ring->nodes_across}}) {
+      H5::Attribute a = node.createAttribute(
+        name, H5::PredType::NATIVE_INT64, H5::DataSpace(H5S_SCALAR));
+      a.write(H5::PredType::NATIVE_INT64, &value);
+    }
+    RingLog log;
+    log.tire = tire;
+    log.nodes = hsize_t(ring->get_node_count());
+    log.displacement = CreateParticleSeries(node, "displacement", log.nodes, 3,
+                                            H5::PredType::NATIVE_FLOAT);
+    ring_logs_.push_back(std::move(log));
+  }
+}
+
+void shift::core::logger::HDF5::AppendRingLogs() {
+  for(auto& log : ring_logs_) {
+    const std::vector<double>& d = log.tire->get_ring()->get_displacements();
+    log.values.assign(3 * log.nodes, 0.f);
+    for(size_t k = 0; k < d.size() && k < log.values.size(); k++) {
+      log.values[k] = float(d[k]);
+    }
+    AppendParticleRow(log.displacement, rows_, log.nodes, 3,
+                      log.values.data(), H5::PredType::NATIVE_FLOAT);
+  }
+}
+
 void shift::core::logger::HDF5::WriteModel() {
   H5::Group model = hdf5_file_.createGroup("/model");
   const std::filesystem::path model_file =
@@ -1129,6 +1308,9 @@ void shift::core::logger::HDF5::WriteModel() {
       model.createDataSet("json", type, H5::DataSpace(H5S_SCALAR));
     json.write(text.c_str(), type);
     write_string(json, "filename", model_file.filename().string());
+    /* the model file itself, where the viewer saves edits made to the model
+    of the log */
+    write_string(json, "path", model_file.string());
     /* where the parts of the model that come from included files come
     from, which the model, its includes expanded, does not hold */
     if(!context_->get_origins().empty()) {

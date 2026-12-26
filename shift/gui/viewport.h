@@ -16,10 +16,12 @@
 #include <QPoint>
 #include <QWindow>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -62,6 +64,21 @@ struct RtDeformableTerrain {
   std::vector<int32_t> position;
 };
 
+/*! the ray tracer's triangles of a bendable mesh (SceneMesh::bendable),
+ * written as its plant bends */
+struct RtBendMesh {
+  int mesh = 0; /*!< in Scene::meshes */
+  int first_triangle = 0;
+  int first_node = 0; /*!< its root */
+  int node_count = 0;
+  /*! the mesh's triangle at each place after first_triangle, as the BVH
+   * ordered them */
+  std::vector<int32_t> order;
+  /*! the first of its triangles' entries in the motion buffer (its
+   * triangles' faces are -2 - the entry) */
+  int motion_base = 0;
+};
+
 
 /*!
 @brief 3D view of a simulation, rendered with Qt RHI (Vulkan)
@@ -90,6 +107,9 @@ class Viewport : public QWindow {
   Q_OBJECT
 
 public:
+  /*! words of the ground buffer kept for the tires' marks: 4 MiB, about
+   * 100,000 pieces (TireMarks), 15 km of the path of a wheel */
+  static constexpr uint32_t kMarkWords = 1u << 20;
   enum class RenderMode { kRaster, kRayTraced };
   /*! The curve that maps the light of the scene to the colors of the
    * screen (shaders/tonemap.glsl): Reinhard's x / (1 + x), or the ACES
@@ -266,6 +286,14 @@ public:
   /*! \brief hold the drone where it is (true) while other times are drawn
    * that are not the playback's, as the video panel's previews are, so that
    * it does not take them for a jump of the playback; false lets it fly on */
+  /*! \brief how the camera drone keeps its distance from the body: the
+   * model's follow_camera drone, or the camera panel's */
+  const Drone::Distances& get_drone_distances() const {
+    return drone_distances_;
+  }
+  void set_drone_distances(const Drone::Distances& distances) {
+    drone_distances_ = distances;
+  }
   void set_drone_held(bool held) {
     drone_held_ = held;
   }
@@ -274,8 +302,20 @@ public:
    * panning and zooming change it. -1 stops following and leaves the camera
    * where it is. */
   void set_follow_body(int body, FollowMode mode = FollowMode::kBody);
+  /*! \brief put the camera at start, its pose in the frame of the body
+   * (index into the poses; z down, its x the direction it looks), looking
+   * along its x, or at the body's origin with look_at_body; the camera has
+   * no roll. Following stops; set_follow_body follows from there. */
+  void PlaceCamera(int body, const ksl_SE3f_t& start, bool look_at_body);
   int get_follow_body() const {
     return follow_body_;
+  }
+  FollowMode get_follow_mode() const {
+    return follow_mode_;
+  }
+  /*! \brief the pose of a body shown, index into the poses */
+  const ksl_SE3f_t& get_body_pose(int body) const {
+    return poses_.bodies[body];
   }
 
   /*! \brief take the shown poses of the simulation, if they changed;
@@ -777,6 +817,9 @@ private:
    * that changed, or all: on the GPU, its coefficients, for FlexGpu::Deform;
    * otherwise the vertices deformed on the CPU */
   void UploadFlexUpdates(QRhiResourceUpdateBatch* batch, bool all);
+  /*! \brief the vertices of the bendable meshes whose plants bent, and
+   * their ray tracer's triangles (Simulation::TakeBendUpdates) */
+  void UploadBendUpdates(QRhiResourceUpdateBatch* batch, bool all);
 
   /*! \brief upload the rectangles of the deformable terrains that changed
    * (Simulation::TakeTerrainUpdates) */
@@ -822,6 +865,18 @@ private:
   /*! \brief uploads the lights of the model in the current poses; false
    * if it has none, and the sun lights the scene */
   bool UpdateLights(QRhiResourceUpdateBatch* batch);
+  /*! \brief the atlas of the shadows of the lamps (LampShadow), its target
+   * and the pipeline drawing it, for the scene's lamps; a placeholder
+   * without any */
+  void CreateLampShadows();
+  /*! \brief the bindings 40 and 41 of the shaders that shade with the
+   * lights (lights.glsl LampShadows) */
+  std::array<QRhiShaderResourceBinding, 2> LampShadowBindings() const;
+  /*! \brief draws the depth about each lamp given a shadow by
+   * UpdateLights, in a pass before the scene's that takes batch; returns
+   * the batch for the uploads after it (batch, without lamps) */
+  QRhiResourceUpdateBatch* RenderLampShadows(QRhiCommandBuffer* cb,
+                                             QRhiResourceUpdateBatch* batch);
   void RenderRaster(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* batch);
   void RenderRayTraced(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* batch);
   /*! \brief the frame the camera holds its transform to */
@@ -836,9 +891,13 @@ private:
   bool BlurCameraViews(const QMatrix4x4& projection, QMatrix4x4& open,
                        QMatrix4x4& close) const;
   /*! \brief the height z (down) of the highest of the terrains at x, y,
-   * and of what is built there (drone_structures_); false where there is
-   * neither */
+   * of what is built there (drone_structures_) and of the water of a
+   * liquid (WaterZ); false where there is none */
   bool GroundZ(float x, float y, float& z) const;
+  /*! \brief the level z (down) of the water of a liquid at x, y: its free
+   * surface where its particles are (LiquidSurface), else the level of its
+   * still water (SceneParticles::still_level); false where there is none */
+  bool WaterZ(float x, float y, float& z) const;
   /*! \brief fly the drone for the time the poses moved on, or put it where
    * the camera is asked to be if they did not (the view changed) or jumped
    * (playback sought), and look from it. Where the camera is asked to be is
@@ -960,6 +1019,10 @@ private:
   Drone::Obstacles drone_obstacles_;
   Drone::Structures drone_structures_;
   bool drone_obstacles_built_ = false;
+  float drone_obstacle_height_ = 0.f; //!< drone_obstacles_ built for it
+  /*! the box of each moving body's meshes in its coordinates, with its
+   * index, that the drone's camera keeps out of (Drone::BodyBox) */
+  std::vector<std::pair<int, Drone::BodyBox>> drone_body_boxes_;
   double drone_time_ = 0.0;  /*!< of the poses it last flew to */
   ksl_vec3f_t drone_goal_ = ksl_vec3f(0.f, 0.f, 0.f);
   ksl_vec3f_t drone_goal_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
@@ -976,8 +1039,15 @@ private:
   bool drone_track_set_ = false;
   bool drone_moving_ = false;
   bool drone_held_ = false; //!< set_drone_held
+  Drone::Distances drone_distances_; //!< set_drone_distances
   /*! where the drone's camera looks (UpdateDrone) */
   ksl_vec3f_t drone_view_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! where the body the drone follows was when the drone last flew
+   * (UpdateDrone) */
+  ksl_vec3f_t drone_body_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! the sub-frames of a shutter are being rendered (RenderOffscreen): the
+   * drone, held, has its camera carried along with the body it follows */
+  bool drone_shutter_ = false;
   /*! the ray traced frame being rendered is another sample of the frame
    * before, nothing changed between them (RenderOffscreen) */
   bool rt_still_ = false;
@@ -1021,6 +1091,16 @@ private:
   bool smooth_terrain_ = true;
   /*! \brief the dust at the time shown, for the frame */
   void UpdateDust(QRhiResourceUpdateBatch* batch);
+  /*! \brief the tires' marks (TireMarks) and the time shown, into the
+   * ground buffer (ground.glsl) */
+  void UpdateMarks(QRhiResourceUpdateBatch* batch);
+  uint32_t marks_word_ = 0; /*!< first word of the marks, 0 if none */
+  uint64_t marks_version_ = 0;
+  double marks_time_ = -1.0;
+  bool marks_warned_ = false;
+  /*! the first 48 bytes of the ground buffer: counts, the marks' grid and
+   * info */
+  uint32_t ground_header_[12] = {};
   /*! \brief the wetness of the bodies at the time shown (WetSurfaces), as
    * the wetness sensors track it (Simulation::TakeWetnessUpdate) */
   void UpdateWetness(QRhiResourceUpdateBatch* batch);
@@ -1111,6 +1191,34 @@ private:
   std::unique_ptr<QRhiBuffer> lights_ubo_; /*!< LightUniforms */
   /*! IES distributions of the lights, R16F: see Scene::ies_profiles */
   std::unique_ptr<QRhiTexture> ies_texture_;
+  /*! the shadows of the lamps (LampShadow): the atlas of their depth (D32F,
+   * a row of six faces for each lamp), its target, the pipeline that draws
+   * it, the clip matrix of each face (at a dynamic offset of
+   * lamp_shadow_face_stride_), LampShadowUniforms, and the instances drawn
+   * into it */
+  std::unique_ptr<QRhiTexture> lamp_shadow_atlas_;
+  std::unique_ptr<QRhiTextureRenderTarget> lamp_shadow_target_;
+  std::unique_ptr<QRhiRenderPassDescriptor> lamp_shadow_pass_;
+  std::unique_ptr<QRhiShaderResourceBindings> lamp_shadow_bindings_;
+  std::unique_ptr<QRhiGraphicsPipeline> lamp_shadow_pipeline_;
+  std::unique_ptr<QRhiBuffer> lamp_shadow_faces_;
+  std::unique_ptr<QRhiBuffer> lamp_shadow_ubo_;
+  std::unique_ptr<QRhiSampler> lamp_shadow_sampler_;
+  std::unique_ptr<QRhiBuffer> lamp_shadow_instances_;
+  quint32 lamp_shadow_face_stride_ = 0;
+  /*! rows of the atlas: lamps it can hold, at most LampShadow::kSlots; 0
+   * for none (a placeholder of one texel) */
+  int lamp_shadow_rows_ = 0;
+  /*! the lamps given a shadow in this frame, by row: where, and how far
+   * their depth is drawn */
+  struct ShadowedLamp {
+    ksl_vec3f_t position;
+    float far;
+    /*! of each face of the cube: how far the lamp lights more than
+     * LampShadow::kLevel in it (0: not at all, the face is not drawn) */
+    float face_far[6];
+  };
+  std::vector<ShadowedLamp> shadowed_lamps_;
   quint32 material_stride_ = 0;
   /*! per instance vertex attributes (poses), in Scene::instances order */
   std::unique_ptr<QRhiBuffer> instance_buffer_;
@@ -1244,6 +1352,25 @@ private:
   std::unique_ptr<QRhiBuffer> liquid_field_buffer_;
   std::unique_ptr<QRhiBuffer> liquid_brick_buffer_;
   std::unique_ptr<QRhiBuffer> caustic_buffer_;
+  /*! the elevations of the waves on the still water around the liquid
+   * (ParticleUpdate::waves, SceneParticles::waves), one float a cell, or a
+   * placeholder; read by the passes that finish the liquid's field, the ray
+   * tracer and the raster surface of the liquid */
+  std::unique_ptr<QRhiBuffer> wave_buffer_;
+  size_t wave_cells_ = 0;
+  float wave_peak_ = 0.f; /*!< the greatest |elevation| uploaded (m) */
+  bool wave_clear_ = false; /*!< the buffer to be set to the level */
+  /*! \brief the buffer of the waves of the scene's first liquid that has
+   * them (a placeholder if none) */
+  void CreateWaveBuffer();
+  /*! \brief the uniforms of the waves: x0, y0, the side of a cell and the
+   * peak elevation; nx, ny, 1 if any; and the rectangle x0, x1, y0, y1 of
+   * the still water whose caustics are traced (all 0 without waves) */
+  void WaveUniforms(float grid[4], float dims[4], float area[4]) const;
+  /*! the bindings of the passes that finish the field (liquid_finalize and
+   * liquid_bricks), with the waves */
+  std::unique_ptr<QRhiShaderResourceBindings> liquid_wave_bindings_;
+  int photon_side_ = 0; /*!< photons along a side of the sun's rectangle */
   std::unique_ptr<QRhiBuffer> liquid_ubo_; /*!< clear, finalize, bricks */
   std::unique_ptr<QRhiBuffer> liquid_no_centers_; /*!< their binding 3 */
   std::unique_ptr<QRhiShaderResourceBindings> liquid_field_bindings_;
@@ -1265,8 +1392,13 @@ private:
   std::unique_ptr<QRhiBuffer> rt_photon_ubo_;
   std::unique_ptr<QRhiShaderResourceBindings> rt_photon_bindings_[2];
   std::vector<ParticleUpdate> particle_updates_; /*!< reused each frame */
+  /*! the free surface of each liquid (BuildLiquidSurface), for WaterZ */
+  std::vector<LiquidSurface> liquid_surfaces_;
   bool gpu_particles_reset_ = false; /*!< all to upload, see UploadScene */
   std::vector<FlexUpdate> flex_updates_; /*!< reused each frame */
+  std::vector<BendUpdate> bend_updates_; /*!< reused each frame */
+  std::vector<float> bend_motion_;       /*!< reused each frame */
+  std::set<int> bend_moved_; /*!< bendable meshes moved in the last frame */
   std::vector<Vertex> flex_vertices_; /*!< deformed on the CPU, reused */
   std::unique_ptr<QRhiGraphicsPipeline> particle_pipeline_;
   // their surface (set_particle_surface): the depth of the spheres in
@@ -1419,6 +1551,7 @@ private:
    * ray tracer moves with their control points (in pick_triangles_ and
    * pick_nodes_, the CPU copies of its arrays) */
   std::vector<RtDeformableTerrain> rt_terrains_;
+  std::vector<RtBendMesh> rt_bend_meshes_;
 
   // picking: the point of the scene meshes under the cursor, found on the
   // CPU with one BVH per mesh (those of ray tracing when it is supported,

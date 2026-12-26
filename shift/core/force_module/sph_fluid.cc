@@ -108,6 +108,11 @@ void shift::core::force_module::SphFluidStillWater::DeclareParameters() {
     .set_row_dim(2);
   DeclareParameter("y", &y, "[first, last] y of the still water (m)", true)
     .set_row_dim(2);
+  DeclareParameter("waves", &waves,
+                   "the waves of the liquid's surface carried out across "
+                   "the still water (sph::StillWaves); default on, every "
+                   "key derived",
+                   false);
 }
 
 void shift::core::force_module::SphFluidFill::DeclareParameters() {
@@ -319,6 +324,7 @@ void shift::core::force_module::SphFluid::Load() {
       throw shift::core::Exception(prefix + "still_water: x and y are "
                                             "[first, last], last greater");
     }
+    still->waves.Check(prefix);
   }
   /* the bodies and their collision geometry */
   bodies_.clear();
@@ -379,6 +385,7 @@ bool shift::core::force_module::SphFluid::get_terrain_box(
 
 void shift::core::force_module::SphFluid::Connect() {
   bounded_ = false;
+  waves_set_up_ = false;
 }
 
 /*!
@@ -817,6 +824,7 @@ void shift::core::force_module::SphFluid::AcceptStep() {
     started_ = true;
     time_ = last_time_ = t;
     solver_->set_time(t);
+    AdvanceWaves(t);
     return;
   }
   /* to t in equal substeps no longer than the stable step; the bodies'
@@ -863,6 +871,7 @@ void shift::core::force_module::SphFluid::AcceptStep() {
     UpdateBodyLoads(duration);
     last_poses_.swap(poses);
   }
+  AdvanceWaves(t);
 }
 
 void shift::core::force_module::SphFluid::ColumnsNear(
@@ -1170,6 +1179,7 @@ void shift::core::force_module::SphFluid::Restart() {
   time_ = last_time_ = 0.0;
   body_loads_.assign(bodies_.size(), ksl_coscrew_t{});
   body_impulses_.assign(bodies_.size(), ksl_coscrew_t{});
+  still_water_.waves.Restart();
 }
 
 void shift::core::force_module::SphFluid::GetParticles(

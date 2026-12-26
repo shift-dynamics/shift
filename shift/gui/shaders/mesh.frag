@@ -18,6 +18,10 @@ layout(binding = 10) uniform sampler2D fluid_depth;
 layout(binding = 12) uniform sampler2D liquid_color;
 layout(binding = 13) uniform sampler2D liquid_distance;
 layout(binding = 14) uniform sampler2D liquid_thickness;
+#define WAVES_BINDING 29
+#define WAVE_GRID fluid.wave_grid
+#define WAVE_DIMS fluid.wave_dims
+#include "still_waves.glsl"
 #endif
 vec3 world_position;
 vec3 world_normal;
@@ -158,6 +162,7 @@ const int kLargeLayer = 65536;
 
 #define LIGHTS_BINDING 8
 #define IES_BINDING 9
+#define LAMP_SHADOWS_BINDING 40
 #include "lights.glsl"
 #include "surfaces.glsl"
 #define GROUND_BINDING 17
@@ -254,7 +259,7 @@ vec4 SampleTriplanar(int layer, vec3 p, vec3 w, vec3 dpx, vec3 dpy,
 }
 
 vec4 HexLookup(int layer, vec2 st, vec2 dx, vec2 dy) {
-  return textureGrad(textures, vec3(st, float(layer)), dx, dy);
+  return SampleLayerGrad(layer, st, dx, dy);
 }
 #include "hex_tiling.glsl"
 
@@ -460,8 +465,25 @@ vec3 LiquidBackground(vec2 q, vec2 size) {
 #endif
 
 #ifdef LIQUID
+// how far q (x, y) is inside the sides of the liquid's box (negative
+// outside it)
+float InsideBox(vec2 q) {
+  return min(min(q.x - fluid.still_box.x, fluid.still_box.y - q.x),
+             min(q.y - fluid.still_box.z, fluid.still_box.w - q.y));
+}
+
+// whether q is in the box deeper than its absorbing zone, where the
+// liquid's own surface is drawn; across the absorbing zone the still
+// water's, whose waves there run on from the liquid's (still_waves.glsl),
+// as the ray tracer fades the liquid's field to the still water's
+// (liquid_field.glsl)
+bool InBoxInterior(vec2 q) {
+  return fluid.still.y > 0.0 && InsideBox(q) >= fluid.still.z;
+}
+
 // the still water around the liquid seen at pixel p: where the line of sight
-// crosses its level within its extent and outside the liquid's box, in
+// crosses its surface (the level less the elevation of its waves,
+// still_waves.glsl) within its extent and outside the box's interior, in
 // front of the opaque scene (the scene under the level there is the bed
 // under the water); the point, and the distance from it to the scene
 bool StillPoint(ivec2 p, vec2 size, out vec3 point, out float inside) {
@@ -472,16 +494,15 @@ bool StillPoint(ivec2 p, vec2 size, out vec3 point, out float inside) {
   }
   vec3 camera = fluid.camera_position.xyz;
   vec3 ray = normalize(FluidPosition(vec2(p) + 0.5, size, 1.0) - camera);
-  if(ray.z <= 1e-6 || camera.z >= fluid.still.x) {
+  float t;
+  if(!WaveCrossing(camera, ray, fluid.still.x, 0.0, 1e6, true, t)) {
     return false;
   }
-  float t = (fluid.still.x - camera.z) / ray.z;
   point = camera + ray * t;
   vec2 q = point.xy;
   if(q.x < fluid.still_extent.x || q.x > fluid.still_extent.y ||
      q.y < fluid.still_extent.z || q.y > fluid.still_extent.w ||
-     (q.x >= fluid.still_box.x && q.x <= fluid.still_box.y &&
-      q.y >= fluid.still_box.z && q.y <= fluid.still_box.w)) {
+     InBoxInterior(q)) {
     return false;
   }
   float behind = texelFetch(liquid_distance, p, 0).r;
@@ -502,6 +523,13 @@ void main() {
     vec3 x;
     bool surface = FluidPoint(p, size, x);
 #ifdef LIQUID
+    // the liquid's own surface in the box's interior, and elsewhere only
+    // where the line of sight meets no still water (the liquid's side at
+    // the box's walls, seen past the still water's surface)
+    bool own = surface;
+    if(surface && fluid.still.y > 0.0 && !InBoxInterior(x.xy)) {
+      surface = false;
+    }
     // the still water, if it is nearer than the liquid's surface
     vec3 level;
     if(StillPoint(p, size, level, still_inside) &&
@@ -511,6 +539,7 @@ void main() {
       x = level;
       surface = true;
     }
+    surface = surface || own;
 #endif
     if(!surface) {
       discard;
@@ -519,7 +548,7 @@ void main() {
     vec3 n = -fluid.camera_forward.xyz;
 #ifdef LIQUID
     if(still) {
-      n = vec3(0.0, 0.0, -1.0);
+      n = WaveNormal(x.xy);
     } else
 #endif
     if(FluidDifference(p, ivec2(1, 0), size, x, dx) &&
@@ -529,6 +558,19 @@ void main() {
         n = normalize(c);
       }
     }
+#ifdef LIQUID
+    // over the generation zone of the waves, as wide as the absorbing zone
+    // inside it, the liquid's normal turns to the waves', which there
+    // follow the liquid's surface: the same at the absorbing zone's edge
+    if(!still && fluid.still.y > 0.0 && fluid.still.z > 0.0 &&
+       HasWaves()) {
+      float s = clamp((InsideBox(x.xy) - fluid.still.z) / fluid.still.z,
+                      0.0, 1.0);
+      vec3 w = WaveNormal(x.xy);
+      w = dot(w, n) < 0.0 ? -w : w;
+      n = normalize(mix(w, n, s * s * (3.0 - 2.0 * s)));
+    }
+#endif
     world_position = x;
     world_normal = n;
     body_position = x;
@@ -570,11 +612,22 @@ void main() {
                                       (vec2(p) + 0.5) / size, 0.0).r;
     float behind = texelFetch(liquid_distance, p, 0).r;
     float front = distance(camera, world_position);
+    vec3 background = camera + ray * min(behind, 1e6);
+    // the scene behind under the still water's level within its extent
+    // (the bed under a liquid with still water around it) lies in the
+    // liquid: the line of sight runs in it to the scene, as through the
+    // still water, however thin the particles' splats make it
+    if(!still && fluid.still.y > 0.0 && background.z > fluid.still.x &&
+       background.x >= fluid.still_extent.x &&
+       background.x <= fluid.still_extent.y &&
+       background.y >= fluid.still_extent.z &&
+       background.y <= fluid.still_extent.w) {
+      inside = max(behind - front, 0.0);
+    }
     // the light leaves the liquid through its far surface before it
     // reaches the scene (a particle's radius between them), or comes from
     // the scene in the liquid
     bool leaves = behind > front + inside + fluid.particles.x;
-    vec3 background = camera + ray * min(behind, 1e6);
     vec3 transmitted;
     vec3 reflectance;
     for(int k = 0; k < 3; k++) {
@@ -627,10 +680,15 @@ void main() {
     vec3 sun = frame.sun_color.rgb * frame.sun_direction.w *
                DustSunlight(world_position);
     reflected += LiquidSpecular(n, v, frame.sun_direction.xyz, roughness, sun);
+    vec3 face_normal = normalize(cross(dFdx(world_position),
+                                       dFdy(world_position)));
     for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
       vec3 l;
       float distance;
       float factor = LightAt(i, world_position, l, distance);
+      if(factor > 0.0) {
+        factor *= LampShadow(i, world_position, face_normal);
+      }
       if(factor > 0.0) {
         reflected += factor * LiquidSpecular(n, v, l, roughness,
                                              lights.light[i].specular.rgb);
@@ -764,8 +822,14 @@ void main() {
       GroundMaterial g = ground_materials[k[e]];
       if(g.layers.w >= 0) {
         float scale = g.scale.x;
-        height[e] = SampleTriplanar(g.layers.w, relief * scale, w,
-                                    dbx * scale, dby * scale, vary).r;
+        if(g.scale.w > 0.5) {
+          HexPlanes hp = HexPlanesSetup(relief * scale, w, dbx * scale,
+                                        dby * scale);
+          height[e] = HexPlanesSample(hp, g.layers.w).r;
+        } else {
+          height[e] = SampleTriplanar(g.layers.w, relief * scale, w,
+                                      dbx * scale, dby * scale, vary).r;
+        }
       }
     }
     weight = GroundHeightBlend(count, k, weight, height);
@@ -774,30 +838,51 @@ void main() {
     float roughness_sum = 0.0;
     float brightness_sum = 0.0;
     vec3 seen = normalize(body_rotation * nb);
+    // the map frame's x, y and its axes in world coordinates, for the
+    // variation and the loose stones
+    mat4 world_to_map = ground_maps[ground_map].world_to_map;
+    vec2 map_xy = (world_to_map * vec4(world_position, 1.0)).xy;
+    mat3 map_to_world = transpose(mat3(world_to_map));
+    vec3 map_x = map_to_world[0], map_y = map_to_world[1];
+    float mark = GroundMarkAt(world_position.xy);
     for(int e = 0; e < count; e++) {
       GroundMaterial g = ground_materials[k[e]];
       float scale = g.scale.x;
       vec3 q = relief * scale;
+      bool hexed = g.scale.w > 0.5;
+      HexPlanes hp;
+      if(hexed) {
+        hp = HexPlanesSetup(q, w, dbx * scale, dby * scale);
+      }
       vec3 c = g.color.rgb;
       float brightness = 0.5;
       if(g.layers.x >= 0) {
-        vec4 t = SampleTriplanar(g.layers.x, q, w, dbx * scale, dby * scale,
-                                 vary);
+        vec4 t = hexed ? HexPlanesColor(hp, g.layers.x)
+                       : SampleTriplanar(g.layers.x, q, w, dbx * scale,
+                                         dby * scale, vary);
         brightness = dot(t.rgb, vec3(0.333));
         c *= SrgbToLinear(t.rgb);
       }
       float r = g.color.w;
       if(g.layers.z >= 0) {
-        r *= SampleTriplanar(g.layers.z, q, w, dbx * scale, dby * scale,
-                             vary).g;
+        r *= (hexed ? HexPlanesSample(hp, g.layers.z)
+                    : SampleTriplanar(g.layers.z, q, w, dbx * scale,
+                                      dby * scale, vary)).g;
       }
       vec3 ng = seen;
       if(g.layers.y >= 0) {
-        ng = side * normalize(body_rotation *
-                              TriplanarNormal(g.layers.y, q, side * nb, w,
-                                              g.scale.y, dbx * scale,
-                                              dby * scale, vary));
+        ng = side * normalize(
+          body_rotation *
+          (hexed ? HexPlanesNormal(hp, g.layers.y, side * nb, g.scale.y)
+                 : TriplanarNormal(g.layers.y, q, side * nb, w, g.scale.y,
+                                   dbx * scale, dby * scale, vary)));
       }
+      GroundSurfaceLook look =
+        GroundLookAt(g, map_xy, footprint, c, r, mark);
+      c = look.color;
+      r = look.roughness;
+      ng = normalize(mix(ng, seen, look.flatten) -
+                     look.slope.x * map_x - look.slope.y * map_y);
       albedo_sum += weight[e] * c;
       roughness_sum += weight[e] * r;
       normal_sum += weight[e] * ng;
@@ -956,10 +1041,16 @@ void main() {
              DustSunlight(world_position);
   vec3 color = DirectLight(n, v, frame.sun_direction.xyz, albedo, metallic,
                            roughness, sun, sun);
+  // the face's own normal, for the shadows of the lamps
+  vec3 face_normal = normalize(cross(dFdx(world_position),
+                                     dFdy(world_position)));
   for(int i = 0; i < min(lights.count.x, kMaxLights); i++) {
     vec3 l;
     float distance;
     float factor = LightAt(i, world_position, l, distance);
+    if(factor > 0.0) {
+      factor *= LampShadow(i, world_position, face_normal);
+    }
     if(factor > 0.0) {
       color += factor * DirectLight(n, v, l, albedo, metallic, roughness,
                                     lights.light[i].diffuse.rgb,
@@ -999,6 +1090,7 @@ void main() {
 #ifdef TERRAIN
         factor *= TerrainLightPassed(world_position, l, distance);
 #endif
+        factor *= LampShadow(i, world_position, face_normal);
         returned += factor * lobe * lights.light[i].diffuse.rgb;
       }
     }

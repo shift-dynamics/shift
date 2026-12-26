@@ -1,6 +1,7 @@
 #include "shift/gui/simulation.h"
 
 #include "shift/core/sensor/wetness.h"
+#include "shift/core/force_module/vegetation.h"
 #include "shift/gui/terrain_tree.h"
 
 #include "shift/core/body/ancf.h"
@@ -56,6 +57,7 @@
 #include <iterator>
 #include <random>
 #include <sstream>
+#include <limits>
 #include <map>
 #include <tuple>
 #include <unordered_map>
@@ -166,7 +168,8 @@ nodes (vertex_point: the point of each vertex) with the same weights, for
 the stress */
 static void FlexSampleBasis(const shift::core::body::Flex& flex,
                             const std::vector<int>& vertex_point,
-                            shift::gui::SceneCad& cad) {
+                            shift::gui::SceneCad& cad,
+                            std::vector<float>* distances = nullptr) {
   const auto& positions = flex.get_positions();
   const auto& shapes = flex.get_shapes();
   const auto& computed_shapes = flex.get_computed_shapes();
@@ -176,6 +179,9 @@ static void FlexSampleBasis(const shift::core::body::Flex& flex,
   const auto& boundary = flex.get_mesh_boundary();
   const size_t samples = cad.sample_points.size() / 4;
   cad.sample_basis.assign(3 * columns * samples, 0.f);
+  if(distances) {
+    distances->assign(samples, std::numeric_limits<float>::max());
+  }
   cad.sample_vertices.clear();
   cad.sample_weights.clear();
   if(boundary.empty() || samples == 0) {
@@ -271,6 +277,9 @@ static void FlexSampleBasis(const shift::core::body::Flex& flex,
         triangle = t;
         std::copy(b, b + 3, l);
       }
+    }
+    if(distances) {
+      (*distances)[k] = float(std::sqrt(best_distance));
     }
     /* quadratic triangle: corners l_i (2 l_i - 1), mid-sides 4 l_i l_j
     (3 between 0 and 1, 4 between 1 and 2, 5 between 2 and 0) */
@@ -835,6 +844,25 @@ static void LoadMapImage(const shift::core::terrain::MapImage& image,
   }
 }
 
+/*! \brief the share of the surface of a ground that shows wet: the share of
+ * its pores the water beyond what its clay holds fills. The water held
+ * w' (Fecan, Marticorena and Bergametti 1999; DustGround::HeldWater) coats
+ * the particles and leaves the surface looking dry; the rest, by volume
+ * (m - w') rho_b / rho_w of the ground, fills the pores, a share
+ * phi = 1 - rho_b / rho_s of it, rho_s = 2650 kg/m^3 of quartz */
+static float WetShare(const shift::core::environment::SurfaceMaterial& m) {
+  shift::gui::DustGround ground;
+  ground.clay = float(100.0 * m.get_clay());
+  const double held = 0.01 * double(ground.HeldWater());
+  const double free = m.get_moisture() - held;
+  const double porosity = 1.0 - m.get_bulk_density() / 2650.0;
+  if(!(free > 0.0) || !(porosity > 0.0)) {
+    return 0.f;
+  }
+  return float(std::min(free * m.get_bulk_density() / (1000.0 * porosity),
+                        1.0));
+}
+
 static int AddTerrain(const shift::core::terrain::Basic& terrain,
                       shift::gui::TextureLoader& textures,
                       shift::gui::Scene& scene) {
@@ -1028,6 +1056,21 @@ static int AddTerrain(const shift::core::terrain::Basic& terrain,
         g.color = ToVec3f(material->get_color());
         g.roughness = float(material->get_roughness());
         g.label = material->get_label();
+        g.hex_tiling = material->get_hex_tiling();
+        const auto& variation = material->get_variation();
+        g.variation_scale = float(variation.get_scale());
+        g.variation_brightness = float(variation.get_brightness());
+        g.variation_hue = float(variation.get_hue());
+        g.variation_fines = float(variation.get_fines());
+        g.variation_fines_scale = float(variation.get_fines_scale());
+        const auto& stones = material->get_stones_layer();
+        g.stones_coverage = float(stones.get_coverage());
+        g.stones_size = float(stones.get_size());
+        g.stones_relief = float(stones.get_relief());
+        g.stones_shade = float(stones.get_shade());
+        g.marks_darkening = float(material->get_marks().get_darkening());
+        g.marks_smoothing = float(material->get_marks().get_smoothing());
+        g.wet = WetShare(*material);
         m.materials.push_back(g);
       }
       if(map->get_image().is_given()) {
@@ -1484,11 +1527,17 @@ MakeEnvironment(const shift::core::environment::Environment* model) {
   e.turbidity = float(sky.get_turbidity());
   e.image_path = sky.get_path();
   e.image_rotation = float(sky.get_rotation() * M_PI / 180.0);
-  e.sky_intensity = float(sky.get_intensity());
+  e.white_lux = float(model->get_white_lux());
+  // the sky and the sun in the units of white_lux: brighter by as much as
+  // white_lux is below its default, the eyes or the camera adapted to the
+  // dark
+  const float adapted =
+    float(shift::core::environment::Environment::kWhiteLux) / e.white_lux;
+  e.sky_intensity = float(sky.get_intensity()) * adapted;
   const auto& sun = model->get_sun();
   e.sun_direction = ToVec3f(sun.Direction());
   ksl_vec3f_normalize(&e.sun_direction);
-  e.sun_intensity = float(sun.get_intensity());
+  e.sun_intensity = float(sun.get_intensity()) * adapted;
   e.sun_color_given = sun.has_color();
   if(e.sun_color_given) {
     e.sun_color = ToVec3f(sun.get_color());
@@ -1575,6 +1624,8 @@ static void AddLight(const shift::core::light::Base& light,
   l.specular = color(light.get_Ks(), 1.0);
   l.intensity = float(light.get_intensity());
   l.attenuation = color(light.get_attenuation(), 1.0);
+  l.luminous_intensity = float(light.get_luminous_intensity());
+  l.glow_luminance = float(light.get_glow_luminance());
   if(auto spot = dynamic_cast<const shift::core::light::Spot*>(&light)) {
     l.cone_angle = float(spot->get_cone_angle());
     l.inner_cone_angle = float(spot->get_inner_cone_angle());
@@ -1608,6 +1659,7 @@ void shift::gui::Simulation::Unload() {
   JoinWorker();
   EndResume();
   log_path_.clear();
+  log_model_file_.clear();
   log_logger_ = Json::Value();
   resume_time_ = std::nan("");
   resume_problem_.clear();
@@ -1615,11 +1667,19 @@ void shift::gui::Simulation::Unload() {
   scm_views_.clear();
   sph_views_.clear();
   wet_views_.clear();
+  bend_modules_.clear();
+  bend_items_.clear();
+  bend_item_of_.clear();
+  member_item_.clear();
+  bend_entries_.clear();
+  knot_bends_.clear();
+  bend_shown_.clear();
   terrain_indices_.clear();
   particles_indices_.clear();
   dem_views_.clear();
   particle_records_ = 0;
   flex_views_.clear();
+  tire_views_.clear();
   preview_view_ = -1;
   context_.reset();
   bodies_.clear();
@@ -1712,6 +1772,10 @@ void shift::gui::Simulation::LoadModel(
     geometry_meshes; // for the lights that geometries glow with
   /* the body and the mesh of each mesh drawn on a flexible body */
   std::vector<std::pair<int, int>> flex_visuals;
+  /* the tire, body and mesh of each mesh of a tire drawn conforming */
+  std::vector<
+    std::tuple<const shift::core::force_module::tire::Base*, int, int>>
+    tire_meshes;
   for(size_t i = 0; i < bodies_.size(); i++) {
     ReportLoad("Preparing the meshes for drawing", int(i), int(bodies_.size()));
     for(auto& geometry : bodies_[i]->get_geometry()) {
@@ -1744,6 +1808,25 @@ void shift::gui::Simulation::LoadModel(
         geometry_meshes[geometry.get()] = own;
         continue;
       }
+      /* a tire drawn conforming to the ground: its own meshes, deformed as
+      its contact says (AddTireViews), not shared */
+      if(const auto* tire = ConformingTire(bodies_[i], mesh->get_name())) {
+        textures.AddEmbedded(mesh->get_asset()->embedded_textures);
+        std::vector<int> own;
+        for(const auto& data : mesh->get_mesh_data()) {
+          if(data.faces.empty()) {
+            continue;
+          }
+          own.push_back(static_cast<int>(scene_.meshes.size()));
+          tire_meshes.emplace_back(tire, static_cast<int>(i), own.back());
+          scene_.meshes.push_back(
+            MakeSceneMesh(data, mesh->get_material_data(), textures));
+          scene_.meshes.back().deformable = true;
+          mesh_bodies.push_back({static_cast<int>(i)});
+        }
+        geometry_meshes[geometry.get()] = own;
+        continue;
+      }
       auto [it, inserted] = asset_meshes.try_emplace(mesh->get_asset());
       if(inserted) {
         textures.AddEmbedded(mesh->get_asset()->embedded_textures);
@@ -1766,9 +1849,15 @@ void shift::gui::Simulation::LoadModel(
   /* the scenery: its meshes placed on the fixed body (bodies_[0]), each
   item an instance of the meshes of its variant */
   std::vector<std::vector<SceneInstance>> mesh_placements(mesh_bodies.size());
+  /* the items whose plants bend are drawn as copies of their meshes */
+  FindBendItems();
+  std::vector<std::vector<std::vector<int>>> scenery_variant_meshes;
   for(auto& scenery : context_->get_scenery()) {
     ReportLoad("Preparing the scenery for drawing");
-    std::vector<std::vector<int>> variant_meshes;
+    const int scenery_index = int(scenery_variant_meshes.size());
+    scenery_variant_meshes.emplace_back();
+    std::vector<std::vector<int>>& variant_meshes =
+      scenery_variant_meshes.back();
     for(auto& geometry : scenery->get_geometry()) {
       variant_meshes.emplace_back();
       auto mesh = dynamic_cast<shift::core::geometry::Mesh*>(geometry.get());
@@ -1793,7 +1882,12 @@ void shift::gui::Simulation::LoadModel(
       }
       variant_meshes.back() = it->second;
     }
-    for(const auto& item : scenery->get_items()) {
+    const auto& items = scenery->get_items();
+    for(size_t it = 0; it < items.size(); it++) {
+      const auto& item = items[it];
+      if(bend_item_of_.count({scenery_index, int(it)})) {
+        continue; // AddBendMeshes
+      }
       SceneInstance placed;
       placed.body_index = 0;
       placed.placement = ToPose(item.pose);
@@ -1804,6 +1898,7 @@ void shift::gui::Simulation::LoadModel(
       }
     }
   }
+  AddBendMeshes(scenery_variant_meshes, mesh_bodies, mesh_placements);
   for(size_t m = 0; m < mesh_bodies.size(); m++) {
     for(int body : mesh_bodies[m]) {
       SceneInstance instance;
@@ -1826,6 +1921,9 @@ void shift::gui::Simulation::LoadModel(
     std::vector<uint8_t> baked(mesh_count, 0);
     auto work = [&]() {
       for(size_t m = next++; m < mesh_count; m = next++) {
+        if(scene_.meshes[m].bendable) {
+          continue; // drawn as it bends, at every distance
+        }
         BuildSceneMeshLods(scene_.meshes[m]);
         baked[m] = BakeSceneMeshImpostor(scene_, scene_.meshes[m],
                                          impostors[m]);
@@ -1862,6 +1960,7 @@ void shift::gui::Simulation::LoadModel(
   AddFlexViews();
   AddFlexVisuals(flex_visuals);
   AddCableViews();
+  AddTireViews(tire_meshes);
   /* CAD geometry: one SceneCad per file read (geometry::Cad::get_asset),
   scale, color and opacity, drawn once per body */
   std::map<std::tuple<const shift::core::geometry::CadAsset*, double,
@@ -1999,8 +2098,19 @@ void shift::gui::Simulation::LoadModel(
           particles.still_box[k] = float(box[size_t(k)]);
         }
         particles.still_blend = float(blend);
+        const shift::core::sph::StillWaves* waves = fluid->get_still_waves();
+        if(waves && waves->get_nx() > 0) {
+          particles.waves = true;
+          particles.wave_origin[0] = float(waves->get_origin()[0]);
+          particles.wave_origin[1] = float(waves->get_origin()[1]);
+          particles.wave_spacing = float(waves->get_resolution());
+          particles.wave_dims[0] = int(waves->get_nx());
+          particles.wave_dims[1] = int(waves->get_ny());
+          particles.caustic_reach = float(waves->caustic_reach);
+        }
       }
       Snapshot(view, view.initial, view.initial_boundary);
+      SnapshotWaves(view, 0.0, view.initial_waves);
       sph_views_.push_back(std::move(view));
     }
   }
@@ -2043,7 +2153,8 @@ void shift::gui::Simulation::LoadModel(
       mesh.terrain >= 0 &&
       mesh.terrain < static_cast<int>(scene_.terrains.size()) &&
       scene_.terrains[mesh.terrain].deformable;
-    mesh_bvhs_[m] = BuildSceneMeshBvh(mesh, deformable || mesh.deformable);
+    mesh_bvhs_[m] =
+      BuildSceneMeshBvh(mesh, deformable || mesh.deformable || mesh.bendable);
   }
   /* the particles, their poses after the bodies' */
   dem_views_.clear();
@@ -2065,6 +2176,7 @@ void shift::gui::Simulation::LoadModel(
   other_dhva_ = context_->get_dhva();
   other_state_.assign(state_size_, 0.0);
   StartDust();
+  AddDebris(textures);
 
   sound_tracks_.Reset(context_.get());
   context_->set_state_observer(
@@ -2199,6 +2311,27 @@ void shift::gui::Simulation::Observe(double time,
         overlay_values_.push_back(source.time ? time : *source.value);
       }
     }
+    /* the tires' outputs and a ring's nodes at this knot: the run's own
+    are of its last step, which runs ahead of the knot shown, and a wheel
+    turned since would carry the patch's shape around it */
+    const size_t knots = times_.size();
+    for(TireView& view : tire_views_) {
+      for(int c = 0; c < 4; c++) {
+        if(view.outputs[c]) {
+          view.recorded[c].resize(knots - 1, *view.outputs[c]);
+          view.recorded[c].push_back(*view.outputs[c]);
+        }
+      }
+      if(view.ring) {
+        const auto* ring = view.tire->get_ring();
+        const size_t values = size_t(3 * ring->get_node_count());
+        const auto& d = ring->get_displacements();
+        view.recorded_nodes.resize((knots - 1) * values, 0.f);
+        for(size_t c = 0; c < values; c++) {
+          view.recorded_nodes.push_back(c < d.size() ? float(d[c]) : 0.f);
+        }
+      }
+    }
   }
   // the particles, at the knot point just recorded (or the last one)
   for(SphView& view : sph_views_) {
@@ -2209,6 +2342,10 @@ void shift::gui::Simulation::Observe(double time,
       view.knot_boundaries.emplace_back();
     }
     Snapshot(view, view.knots.back(), view.knot_boundaries.back());
+    if(view.knot_waves.size() < view.knots.size()) {
+      view.knot_waves.emplace_back();
+    }
+    SnapshotWaves(view, time, view.knot_waves.back());
   }
   // the levels changed, with the knot point just recorded (or the last one,
   // at a repeated time)
@@ -2223,6 +2360,7 @@ void shift::gui::Simulation::Observe(double time,
     }
   }
   RecordWetness(knot);
+  RecordBends(knot);
   if(knot) {
     const size_t k = times_.size() - 1;
     RaiseDust(times_[k > 0 ? k - 1 : 0], time, y.data(), knot_deltas_[k]);
@@ -2261,6 +2399,7 @@ void shift::gui::Simulation::Reset() {
       view.fluid->Restart();
     }
     Snapshot(view, view.initial, view.initial_boundary);
+    SnapshotWaves(view, 0.0, view.initial_waves);
   }
   ClearResults();
   std::memcpy(context_->get_q().data(), initial_state_.data(),
@@ -2283,16 +2422,30 @@ void shift::gui::Simulation::ClearResults() {
   deltas_.clear();
   knot_deltas_.clear();
   particles_.clear();
+  for(TireView& view : tire_views_) {
+    for(auto& recorded : view.recorded) {
+      recorded.clear();
+    }
+    view.recorded_nodes.clear();
+  }
   flames_.Clear();
   if(context_) {
     dust_.Clear(float(ksl_vec3_l2norm(context_->get_model_parameters()
                                         .get_gravity())));
   }
+  marks_.Clear();
   shown_i0_ = 1;
   shown_i1_ = 0;
   base_delta_ = partial_begin_ = partial_end_ = 0;
   for(auto& view : scm_views_) {
     view.base = view.worker = view.shown;
+  }
+  /* the plants at rest */
+  bend_entries_.clear();
+  knot_bends_.clear();
+  std::fill(bend_shown_.begin(), bend_shown_.end(), 0.f);
+  for(auto& item : bend_items_) {
+    item.changed = true;
   }
   /* the wetness from dry */
   wet_deltas_.clear();
@@ -2314,6 +2467,7 @@ void shift::gui::Simulation::ClearResults() {
   for(auto& view : sph_views_) {
     view.knots.clear();
     view.knot_boundaries.clear();
+    view.knot_waves.clear();
     view.shown = -1;
     view.changed = true;
   }
@@ -2400,6 +2554,9 @@ void shift::gui::Simulation::ShowTime(double t) {
     const size_t i0 = i1 > 0 ? i1 - 1 : 0;
     const double span = times_[i1] - times_[i0];
     const double p = span > 0.0 ? (t - times_[i0]) / span : 1.0;
+    tire_i0_ = i0;
+    tire_i1_ = i1;
+    tire_p_ = p;
     const double* y0 = states_.data() + i0 * state_size_;
     const double* y1 = states_.data() + i1 * state_size_;
     for(size_t i = 0; i < state_size_; i++) {
@@ -2444,6 +2601,7 @@ void shift::gui::Simulation::ShowTime(double t) {
     if(!wet_views_.empty()) {
       ShowWetness(p >= 1.0 ? i1 : i0, i0, i1, p);
     }
+    ShowBends(i0, i1, p);
     InterpolateParticles(i0, i1, p);
   }
   shown_time_ = t;
@@ -2454,6 +2612,9 @@ void shift::gui::Simulation::ShowTime(double t) {
                                            context_->get_free_state_offset());
   UpdatePoses(playback_dhva_);
   ShowElastic(interpolated_.data());
+  if(!tire_views_.empty()) {
+    ShowTires(interpolated_.data(), long(tire_i0_), long(tire_i1_), tire_p_);
+  }
 }
 
 bool shift::gui::Simulation::BodyPosesAt(double t,
@@ -2475,6 +2636,9 @@ bool shift::gui::Simulation::BodyPosesAt(double t,
     const size_t i0 = i1 > 0 ? i1 - 1 : 0;
     const double span = times_[i1] - times_[i0];
     const double p = span > 0.0 ? (t - times_[i0]) / span : 1.0;
+    tire_i0_ = i0;
+    tire_i1_ = i1;
+    tire_p_ = p;
     const double* y0 = states_.data() + i0 * state_size_;
     const double* y1 = states_.data() + i1 * state_size_;
     for(size_t i = 0; i < state_size_; i++) {
@@ -2497,6 +2661,248 @@ bool shift::gui::Simulation::BodyPosesAt(double t,
 }
 
 // ---------------------------------------------------------------- dust
+
+const shift::core::force_module::tire::Base*
+shift::gui::Simulation::ConformingTire(const shift::core::body::Base* body,
+                                       const std::string& geometry) const {
+  for(auto module : context_->get_active_force_modules()) {
+    auto tire = dynamic_cast<const shift::core::force_module::tire::Base*>(
+      module);
+    if(!tire || tire->get_wheel_body() != body ||
+       !(tire->get_ring() || (tire->get_conform() && tire->get_model()))) {
+      continue;
+    }
+    const std::string& name =
+      tire->get_conform() ? tire->get_conform()->geometry : std::string();
+    if(name.empty() || name == geometry) {
+      return tire;
+    }
+  }
+  return nullptr;
+}
+
+void shift::gui::Simulation::AddTireViews(
+  const std::vector<std::tuple<const shift::core::force_module::tire::Base*,
+                               int, int>>& meshes) {
+  tire_views_.clear();
+  for(const auto& [tire, body, mesh_index] : meshes) {
+    auto view = std::find_if(
+      tire_views_.begin(), tire_views_.end(),
+      [&, tire = tire](const TireView& v) { return v.tire == tire; });
+    if(view == tire_views_.end()) {
+      TireView added;
+      added.tire = tire;
+      added.body = body;
+      added.load_index = context_->GetBodyLoadIndex(tire->get_wheel_body());
+      const char* names[4] = {"deflection", "slip_angle", "normal_force",
+                              "lateral_force"};
+      for(int c = 0; c < 4; c++) {
+        if(tire->has_output(names[c])) {
+          added.outputs[c] = tire->GetOutputAddress(names[c]);
+        }
+      }
+      tire_views_.push_back(std::move(added));
+      view = tire_views_.end() - 1;
+    }
+    SceneMesh& mesh = scene_.meshes[size_t(mesh_index)];
+    mesh.deformable = true;
+    mesh.flex_direct = true;
+    mesh.flex_columns = uint32_t(3 * mesh.vertices.size());
+    /* no levels of detail: they would show the tire undeformed */
+    mesh.lods.clear();
+    std::vector<ksl_vec3_t> rest(mesh.vertices.size());
+    for(size_t v = 0; v < rest.size(); v++) {
+      rest[v] = ksl_vec3(mesh.vertices[v].position[0],
+                         mesh.vertices[v].position[1],
+                         mesh.vertices[v].position[2]);
+    }
+    view->meshes.push_back(mesh_index);
+    const shift::core::force_module::tire::Conform defaults;
+    const auto& conform =
+      tire->get_conform() ? *tire->get_conform() : defaults;
+    if(const auto* ring = tire->get_ring()) {
+      /* the ring's own nodes, its rim unless conform names another */
+      view->ring = true;
+      view->shapes.push_back(MakeTireConformShape(
+        rest, ring->unloaded_radius,
+        conform.rim_radius > 0.0 ? conform.rim_radius : ring->rim_radius,
+        conform.bulge, ring->nodes_around, ring->nodes_across,
+        conform.bead_margin));
+    } else {
+      view->shapes.push_back(MakeTireConformShape(
+        rest, tire->get_model()->get_unloaded_radius(), conform.rim_radius,
+        conform.bulge, conform.nodes, 3, conform.bead_margin));
+    }
+  }
+  if(!tire_views_.empty()) {
+    tire_dhva_ = context_->get_dhva();
+  }
+}
+
+void shift::gui::Simulation::ShowTires(const double* y, long i0, long i1,
+                                       double p) {
+  context_->UpdateDHVA(tire_dhva_, y, y + context_->get_q_count());
+  context_->UpdateFreeDV(tire_dhva_, y + context_->get_free_state_offset());
+  for(TireView& view : tire_views_) {
+    const auto* tire = view.tire;
+    const auto* model = tire->get_model();
+    const double r0 = tire->get_unloaded_radius();
+    /* the outputs: of the rows shown, or of the run */
+    double out[4];
+    bool known[4];
+    for(int c = 0; c < 4; c++) {
+      const auto& rows = view.recorded[c];
+      if(i0 >= 0 && size_t(std::max(i0, i1)) < rows.size()) {
+        out[c] = rows[size_t(i0)] + p * (rows[size_t(i1)] - rows[size_t(i0)]);
+        known[c] = true;
+      } else if(view.outputs[c] && (i0 < 0 || rows.empty())) {
+        /* the run's last: a running simulation shows its last knot */
+        out[c] = *view.outputs[c];
+        known[c] = true;
+      } else {
+        out[c] = 0.0;
+        known[c] = false;
+      }
+    }
+    const ksl_SE3_t hub = tire_dhva_.d[tire->get_wheel_frame_index()];
+    TireConformContact contact;
+    ksl_vec3_t surface, down;
+    bool found = false;
+    for(auto terrain : context_->get_active_terrain()) {
+      if((found = terrain->Query(hub.t, surface, down))) {
+        break;
+      }
+    }
+    if(!found) {
+      /* flat ground at z = 0, the normal +z (z down) */
+      surface = ksl_vec3(hub.t.x, hub.t.y, 0.0);
+      down = ksl_vec3(0.0, 0.0, 1.0);
+    }
+    ksl_vec3_t to_ground;
+    ksl_subtract_vv(&surface, &hub.t, &to_ground);
+    const double height = ksl_dot_vv(&to_ground, &down);
+    if(view.ring) {
+      /* the ring's nodes, of the rows shown or of the run; the ground under
+      the hub keeps the drawn tread above it */
+      const auto* ring = tire->get_ring();
+      const size_t values = size_t(3 * ring->get_node_count());
+      view.nodes.assign(values, 0.0);
+      const auto& rows = view.recorded_nodes;
+      const size_t knots = rows.size() / std::max<size_t>(values, 1);
+      if(i0 >= 0 && size_t(std::max(i0, i1)) < knots) {
+        const float* a = rows.data() + size_t(i0) * values;
+        const float* b = rows.data() + size_t(i1) * values;
+        for(size_t c = 0; c < values; c++) {
+          view.nodes[c] = a[c] + p * (b[c] - a[c]);
+        }
+      } else if(i0 < 0 || rows.empty()) {
+        const auto& d = ring->get_displacements();
+        std::copy(d.begin(), d.begin() + std::min(d.size(), values),
+                  view.nodes.begin());
+      }
+      contact.in_contact = true; // the ground under the hub, or z = 0
+      contact.ground = height;
+      ksl_product_drinvv(&hub.R, &down, &contact.down);
+      const TireConformShape& shape = view.shapes.front();
+      const int m = shape.across_count;
+      contact.node_ground.assign(size_t(m * shape.nodes), height);
+      for(int i = 0; i < shape.nodes && found; i++) {
+        for(int j = 0; j < m; j++) {
+          const ksl_vec3_t q = TireConformNodePoint(shape, i, j);
+          if(ksl_dot_vv(&q, &contact.down) < 0.05 * r0) {
+            continue;
+          }
+          ksl_vec3_t world, at, normal;
+          ksl_product_dv(&hub, &q, &world);
+          for(auto terrain : context_->get_active_terrain()) {
+            if(terrain->Query(world, at, normal)) {
+              ksl_vec3_t offset;
+              ksl_subtract_vv(&at, &surface, &offset);
+              contact.node_ground[size_t(m * i + j)] +=
+                ksl_dot_vv(&offset, &down);
+              break;
+            }
+          }
+        }
+      }
+      view.contact = contact;
+      view.changed = true;
+      continue;
+    }
+    /* the ground at the deflection the tire reports, where it does: on
+    soft soil the drawn ruts are under the undisturbed surface */
+    const double deflection = known[0] ? out[0] : r0 - height;
+    contact.in_contact =
+      deflection > 0.0 && (!known[2] || out[2] > 0.0) && height > 0.0;
+    if(contact.in_contact) {
+      contact.ground = r0 - deflection;
+      /* the wheel's coordinates: R^T of the fixed frame's vectors */
+      ksl_product_drinvv(&hub.R, &down, &contact.down);
+      const ksl_vec3_t axle = hub.v1;
+      ksl_vec3_t heading;
+      ksl_cross_vv(&axle, &down, &heading);
+      if(ksl_vec3_l2norm(&heading) < 0.01) {
+        contact.in_contact = false;
+      } else {
+        ksl_vec3_normalize(&heading);
+        ksl_vec3_t side;
+        ksl_cross_vv(&down, &heading, &side);
+        ksl_product_drinvv(&hub.R, &side, &contact.lateral);
+        /* the direction of travel: the patch's leading edge */
+        const ksl_screw_t twist =
+          context_->GetBodyVelocity(view.load_index, tire_dhva_);
+        ksl_vec3_t velocity;
+        ksl_cross_vv(&twist.ang, &hub.t, &velocity);
+        ksl_axpy_vv(1.0, &twist.lin, &velocity);
+        if(ksl_dot_vv(&velocity, &heading) < 0.0) {
+          ksl_vec3_scale(&heading, -1.0);
+        }
+        ksl_product_drinvv(&hub.R, &heading, &contact.heading);
+      }
+      contact.normal_force = known[2] ? out[2] : 0.0;
+      contact.lateral_force = known[3] ? out[3] : 0.0;
+      contact.slip_angle = known[1] ? out[1] : 0.0;
+      double c = 0.0, mu = 0.0;
+      if(model &&
+         model->BrushParameters(std::max(contact.normal_force, 1.0), c, mu)) {
+        contact.cornering_stiffness = c;
+        contact.friction = mu;
+      }
+      /* the terrain's shape under the patch: its height at the nodes that
+      face the ground, about that under the hub */
+      const TireConformShape& shape = view.shapes.front();
+      const int n = shape.nodes;
+      contact.node_ground.assign(size_t(3 * n), contact.ground);
+      if(found) {
+        for(int i = 0; i < n; i++) {
+          for(int j = 0; j < 3; j++) {
+            const ksl_vec3_t q = TireConformNodePoint(shape, i, j);
+            if(ksl_dot_vv(&q, &contact.down) < 0.05 * r0) {
+              continue; // side on or away: never lifted onto the ground
+            }
+            ksl_vec3_t world;
+            ksl_product_dv(&hub, &q, &world);
+            ksl_vec3_t at, normal;
+            bool hit = false;
+            for(auto terrain : context_->get_active_terrain()) {
+              if((hit = terrain->Query(world, at, normal))) {
+                break;
+              }
+            }
+            if(hit) {
+              ksl_vec3_t offset;
+              ksl_subtract_vv(&at, &surface, &offset);
+              contact.node_ground[size_t(3 * i + j)] +=
+                ksl_dot_vv(&offset, &down);
+            }
+          }
+        }
+      }
+    }
+    view.contact = contact;
+    view.changed = true;
+  }
+}
 
 void shift::gui::Simulation::StartDust() {
   dust_tires_.clear();
@@ -2557,6 +2963,7 @@ void shift::gui::Simulation::StartDust() {
   }
   dust_dhva_ = context_->get_dhva();
   dust_.Clear(float(gravity));
+  marks_.Clear();
   FindDustShells();
 }
 
@@ -2689,6 +3096,18 @@ void shift::gui::Simulation::DustAt(double t,
   dust_.At(t, parcels);
 }
 
+bool shift::gui::Simulation::TakeMarks(uint64_t& version, uint32_t first,
+                                       std::vector<uint32_t>& words,
+                                       float grid[3], int32_t info[4]) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if(marks_.get_version() == version) {
+    return false;
+  }
+  version = marks_.get_version();
+  marks_.Pack(first, words, grid, info);
+  return true;
+}
+
 void shift::gui::Simulation::SetReflectance(const std::string& texture,
                                             const ksl_vec3_t& color,
                                             DustGround& ground) const {
@@ -2802,6 +3221,13 @@ shift::gui::Simulation::GroundAt(const ksl_vec3_t& point) const {
     ground.density = float(material->get_bulk_density());
     ground.loose = float(material->get_loose_depth());
     ground.diameter = float(material->get_particle_diameter());
+    ground.marks = float(material->get_marks().get_darkening());
+    const auto& thrown = material->get_thrown_stones();
+    ground.thrown_stones.median = float(thrown.get_median());
+    ground.thrown_stones.spread = float(thrown.get_spread());
+    ground.thrown_stones.smallest = float(thrown.get_smallest());
+    ground.thrown_stones.largest = float(thrown.get_largest());
+    ground.thrown_stones.restitution = float(thrown.get_restitution());
     /* the color of the dust: the material's texture, or without one the
     terrain's, times the material's color */
     SetReflectance(material->get_texture_path().empty()
@@ -2904,6 +3330,7 @@ void shift::gui::Simulation::RaiseDust(double t0, double t, const double* y,
       }
     }
     dust_.AddWheel(int(i), t, wheel);
+    marks_.AddWheel(int(i), t, wheel);
   }
   for(size_t i = 0; i < dust_shells_.size(); i++) {
     const DustShell& shell = dust_shells_[i];
@@ -3119,6 +3546,12 @@ void shift::gui::Simulation::ShowContextState() {
   context_->ComputeMobility();
   UpdatePoses(context_->get_dhva());
   ShowElastic(context_->get_q().data());
+  if(!tire_views_.empty()) {
+    std::vector<double> y(context_->get_q());
+    const double* dq = context_->get_dq();
+    y.insert(y.end(), dq, dq + context_->get_dq_count());
+    ShowTires(y.data(), -1, -1, 0.0);
+  }
   /* the state edited is not one recorded: no peak but its own */
   for(auto& view : flex_views_) {
     if(view.peak_count != 0) {
@@ -3142,7 +3575,8 @@ void shift::gui::Simulation::UpdatePoses(
   poses_.lights = shown_lights_;
   poses_.overlay = shown_overlay_;
   // the particles' poses after the bodies' stay as they are
-  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count));
+  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count) +
+                       size_t(scene_.debris_count));
   for(size_t i = 0; i < bodies_.size(); i++) {
     if(bodies_[i] == context_->get_fixed_body()) {
       ksl_SE3f_setIdentity(&poses_.bodies[i]);
@@ -3151,6 +3585,7 @@ void shift::gui::Simulation::UpdatePoses(
         ToPose(context_->get_body_origin_pose(bodies_[i], dhva));
     }
   }
+  ShowDebris();
   poses_changed_ = true;
 }
 
@@ -3486,16 +3921,44 @@ void shift::gui::Simulation::AddFlexVisuals(
                                   {vertex.position[0], vertex.position[1],
                                    vertex.position[2], 0.f});
     }
-    FlexSampleBasis(*view->flex, {}, points);
+    std::vector<float> distances;
+    FlexSampleBasis(*view->flex, {}, points, &distances);
     const SceneMesh& surface = scene_.meshes[size_t(view->mesh)];
     mesh.deformable = true;
-    mesh.flex_visual_body = body;
     mesh.flex_columns = surface.flex_columns;
     mesh.flex_centroid = surface.flex_centroid;
     mesh.flex_basis = std::move(points.sample_basis);
     /* the levels of detail would be drawn undeformed */
     mesh.lods.clear();
     view->visual_meshes.push_back(m);
+    /* the triangles on the body's surface (each vertex within half the
+    spacing of its nodes, at least 2 cm) give way to its stress; the others
+    (what hangs from it: brackets, linkages, lamps) are drawn always */
+    const float near =
+      std::max(0.02f, float(0.5 * FlexNodeSpacing(*view->flex)));
+    std::vector<uint32_t> on, off;
+    for(size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+      const bool covered = distances[mesh.indices[t]] <= near &&
+                           distances[mesh.indices[t + 1]] <= near &&
+                           distances[mesh.indices[t + 2]] <= near;
+      auto& to = covered ? on : off;
+      to.insert(to.end(), mesh.indices.begin() + long(t),
+                mesh.indices.begin() + long(t) + 3);
+    }
+    if(on.empty()) {
+      continue;
+    }
+    if(!off.empty()) {
+      SceneMesh kept = mesh;
+      kept.indices = std::move(off);
+      const int k = static_cast<int>(scene_.meshes.size());
+      scene_.meshes.push_back(std::move(kept));
+      scene_.instances.push_back({k, body});
+      view->visual_meshes.push_back(k);
+    }
+    SceneMesh& covered = scene_.meshes[size_t(m)];
+    covered.indices = std::move(on);
+    covered.flex_visual_body = body;
   }
 }
 
@@ -4203,6 +4666,24 @@ void shift::gui::Simulation::FlexCoefficients(const FlexView& view,
 void shift::gui::Simulation::TakeFlexUpdates(std::vector<FlexUpdate>& updates,
                                              bool all) {
   updates.clear();
+  for(auto& view : tire_views_) {
+    if(!view.changed && !all) {
+      continue;
+    }
+    view.changed = false;
+    for(size_t m = 0; m < view.meshes.size(); m++) {
+      FlexUpdate update;
+      update.mesh = view.meshes[m];
+      if(view.ring) {
+        TireNodeVertices(view.shapes[m], view.contact, view.nodes,
+                         update.coefficients);
+      } else {
+        TireConformVertices(view.shapes[m], view.contact,
+                            update.coefficients);
+      }
+      updates.push_back(std::move(update));
+    }
+  }
   for(auto& view : flex_views_) {
     /* the yield strength is a key that may change as the model runs */
     if(view.flex->get_yield_strength() != view.yield_strength) {
@@ -4310,6 +4791,19 @@ void shift::gui::Simulation::Snapshot(SphView& view,
   }
 }
 
+void shift::gui::Simulation::SnapshotWaves(SphView& view, double t,
+                                           std::vector<qfloat16>& elevation) {
+  elevation.clear();
+  const shift::core::sph::StillWaves* waves =
+    view.fluid ? view.fluid->get_still_waves() : nullptr;
+  if(!waves || waves->get_nx() == 0) {
+    return;
+  }
+  std::vector<float> values;
+  waves->Elevation(t, values);
+  elevation = std::vector<qfloat16>(values.begin(), values.end());
+}
+
 void shift::gui::Simulation::ShowParticles(long knot) {
   // GUI thread, mutex_ held
   for(SphView& view : sph_views_) {
@@ -4357,6 +4851,14 @@ void shift::gui::Simulation::TakeParticleUpdates(
         update.centers[4 * k + c] = world.at[c];
       }
       update.centers[4 * k + 3] = 0.f;
+    }
+    const std::vector<qfloat16>& waves =
+      view.shown >= 0 && size_t(view.shown) < view.knot_waves.size()
+        ? view.knot_waves[size_t(view.shown)]
+        : view.initial_waves;
+    update.waves.resize(waves.size());
+    for(size_t k = 0; k < waves.size(); k++) {
+      update.waves[k] = float(waves[k]);
     }
     update.boundary.resize(boundary.size() / 3 * 4);
     for(size_t k = 0; 3 * k < boundary.size(); k++) {
@@ -4882,6 +5384,11 @@ void shift::gui::Simulation::TakeTerrainUpdates(
 }
 
 bool shift::gui::Simulation::HasShownUpdates() {
+  for(const auto& item : bend_items_) {
+    if(item.changed) {
+      return true;
+    }
+  }
   for(const auto& view : scm_views_) {
     if(view.x_min <= view.x_max) {
       return true;
@@ -4966,9 +5473,92 @@ void shift::gui::Simulation::AddDemView(shift::core::force_module::Dem& dem,
   dem_views_.push_back(view);
 }
 
+void shift::gui::Simulation::AddDebris(TextureLoader& textures) {
+  scene_.debris_count = 0;
+  debris_first_ = 0;
+  /* only if a ground's tires throw stones */
+  bool thrown = false;
+  for(auto* top : context_->get_active_terrain()) {
+    auto terrain = dynamic_cast<const shift::core::terrain::Basic*>(top);
+    const auto* map = terrain ? terrain->get_material_map() : nullptr;
+    if(!map) {
+      continue;
+    }
+    for(const auto* material : map->get_materials()) {
+      thrown = thrown || material->get_thrown_stones().get_median() > 0.0;
+    }
+  }
+  if(!thrown || dust_tires_.empty()) {
+    return;
+  }
+  debris_first_ = bodies_.size() + size_t(scene_.dem_particle_count);
+  /* the stones' meshes, shaded with a photograph of rock as the particles
+  of a DEM, in grays and browns */
+  static constexpr float kTints[Debris::kShapes][3] = {
+    {0.62f, 0.58f, 0.54f}, {0.5f, 0.47f, 0.43f}, {0.7f, 0.64f, 0.56f},
+    {0.45f, 0.43f, 0.42f}};
+  int first_mesh = static_cast<int>(scene_.meshes.size());
+  for(int m = 0; m < Debris::kMeshes; m++) {
+    std::vector<float> vertices;
+    std::vector<int> triangles;
+    Debris::Mesh(m % Debris::kShapes, vertices, triangles);
+    const float d = Debris::kDiameters[Debris::MeshSize(m)];
+    std::vector<std::array<float, 3>> corners;
+    for(size_t v = 0; v + 2 < vertices.size(); v += 3) {
+      corners.push_back(
+        {d * vertices[v], d * vertices[v + 1], d * vertices[v + 2]});
+    }
+    std::vector<std::array<uint32_t, 3>> faces;
+    for(size_t f = 0; f + 2 < triangles.size(); f += 3) {
+      faces.push_back({uint32_t(triangles[f]), uint32_t(triangles[f + 1]),
+                       uint32_t(triangles[f + 2])});
+    }
+    SceneMesh mesh;
+    EmptyBox(mesh.bounds_min, mesh.bounds_max);
+    AddTriangles(corners, faces, mesh);
+    const float* tint = kTints[m % Debris::kShapes];
+    mesh.albedo = ksl_vec3f(tint[0], tint[1], tint[2]);
+    mesh.roughness = 0.85f;
+    mesh.base_color_layer = textures.Load("qrc:/textures/rock.jpg");
+    mesh.normal_layer = textures.Load("qrc:/textures/rock_normal.jpg");
+    mesh.triplanar = true;
+    mesh.texture_scale = d;
+    scene_.meshes.push_back(std::move(mesh));
+  }
+  for(int k = 0; k < Debris::kSlots; k++) {
+    scene_.instances.push_back(
+      {first_mesh + Debris::SlotMesh(k), static_cast<int>(debris_first_) + k});
+  }
+  scene_.debris_count = Debris::kSlots;
+  /* the stones land on the ground the terrains hold */
+  dust_.get_stones().set_ground([this](const ksl_vec3f_t& point,
+                                       ksl_vec3f_t& surface, ksl_vec3f_t& up) {
+    const ksl_vec3_t p = {{point.x, point.y, point.z}};
+    ksl_vec3_t s, down;
+    for(auto terrain : context_->get_active_terrain()) {
+      if(terrain->Query(p, s, down)) {
+        surface = ksl_vec3f(float(s.x), float(s.y), float(s.z));
+        up = ksl_vec3f(float(-down.x), float(-down.y), float(-down.z));
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+void shift::gui::Simulation::ShowDebris() {
+  if(scene_.debris_count == 0) {
+    return;
+  }
+  poses_.bodies.resize(debris_first_ + size_t(scene_.debris_count));
+  std::lock_guard<std::mutex> lock(mutex_);
+  dust_.get_stones().At(shown_time_, &poses_.bodies[debris_first_]);
+}
+
 void shift::gui::Simulation::ShowDemParticles(
   const DemView& view, const shift::core::dem::State& state) {
-  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count));
+  poses_.bodies.resize(bodies_.size() + size_t(scene_.dem_particle_count) +
+                       size_t(scene_.debris_count));
   poses_.particle_speeds.resize(size_t(scene_.dem_particle_count), 0.f);
   const size_t first_particle = view.first - bodies_.size();
   for(size_t g = 0; g < state.size(); g++) {
@@ -5366,6 +5956,24 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     if(model.isMember("model_parameters")) {
       model["model_parameters"].removeMember("loggers");
     }
+    /* the model file the log was written from, if it is still there: by
+    its path, or by its name beside the log (a log older than the path) */
+    {
+      std::error_code ignored;
+      std::filesystem::path source;
+      if(json_dataset.attrExists("path")) {
+        source = ReadStringAttribute(json_dataset, "path");
+      }
+      if(source.empty() || !std::filesystem::is_regular_file(source, ignored)) {
+        source =
+          std::filesystem::absolute(filename).parent_path() /
+          std::filesystem::path(ReadStringAttribute(json_dataset, "filename"))
+            .filename();
+      }
+      log_model_file_ = std::filesystem::is_regular_file(source, ignored)
+                          ? source.lexically_normal().string()
+                          : std::string();
+    }
     std::filesystem::path model_file =
       model_directory /
       std::filesystem::path(ReadStringAttribute(json_dataset, "filename"))
@@ -5661,6 +6269,9 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
     std::vector<H5::DataSet> sph_marker_rows(sph_views_.size());
     std::vector<size_t> sph_markers(sph_views_.size(), 0);
     std::vector<bool> sph_logged(sph_views_.size(), false);
+    /* the waves on their still water, where logged (wave_elevation) */
+    std::vector<H5::DataSet> sph_wave_rows(sph_views_.size());
+    std::vector<size_t> sph_wave_cells(sph_views_.size(), 0);
     /* the fixed markers of each liquid, of its walls and terrains, which
     with the markers on its bodies of a row bound it as the ray tracer draws
     it (SphView::knot_boundaries) */
@@ -5716,6 +6327,22 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         for(int c = 0; c < 3; c++) {
           sph_fixed[v].push_back(qfloat16(p[c]));
         }
+      }
+      const shift::core::sph::StillWaves* waves =
+        view.fluid->get_still_waves();
+      if(waves && waves->get_nx() > 0 && group.nameExists("wave_elevation")) {
+        sph_wave_rows[v] = group.openDataSet("wave_elevation");
+        int64_t dims[2] = {0, 0};
+        group.openAttribute("wave_dims")
+          .read(H5::PredType::NATIVE_INT64, dims);
+        if(dims[0] != waves->get_nx() || dims[1] != waves->get_ny() ||
+           Rows(sph_wave_rows[v]) < rows) {
+          throw shift::core::Exception(error_prefix + path +
+                                       "/wave_elevation does not match the "
+                                       "waves of the model's still water, "
+                                       "or is incomplete");
+        }
+        sph_wave_cells[v] = size_t(dims[0] * dims[1]);
       }
       sph_logged[v] = true;
       /* the fixed markers' changes, for set_liquid_leaks */
@@ -5785,10 +6412,154 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         }
       }
     }
+    /* the bends of the plants, row by row; a log without them shows the
+    plants at rest */
+    struct BendRows {
+      std::vector<int64_t> starts;
+      std::vector<int32_t> indices;
+      std::vector<float> sides, others;
+    };
+    std::vector<BendRows> bend_rows(bend_modules_.size());
+    for(size_t v = 0; v < bend_modules_.size(); v++) {
+      auto* vegetation = bend_modules_[v].vegetation;
+      const std::string path =
+        "/vegetation/" + vegetation->FullyQualifiedName(vegetation->get_name());
+      if(!file.nameExists("/vegetation") || !file.nameExists(path)) {
+        SHIFT_WARNING("Log " + filename + ": it has no " + path +
+                      "; the plants are shown at rest");
+        continue;
+      }
+      BendRows& b = bend_rows[v];
+      H5::DataSet starts = file.openDataSet(path + "/row_start");
+      H5::DataSet indices = file.openDataSet(path + "/index");
+      H5::DataSet sides = file.openDataSet(path + "/bend_side");
+      H5::DataSet others = file.openDataSet(path + "/bend_other");
+      b.starts.resize(Rows(starts));
+      b.indices.resize(Rows(indices));
+      b.sides.resize(Rows(sides));
+      b.others.resize(Rows(others));
+      if(b.starts.size() < rows || b.sides.size() != b.indices.size() ||
+         b.others.size() != b.indices.size()) {
+        throw shift::core::Exception(error_prefix + path + " is incomplete");
+      }
+      starts.read(b.starts.data(), H5::PredType::NATIVE_INT64);
+      if(!b.indices.empty()) {
+        indices.read(b.indices.data(), H5::PredType::NATIVE_INT32);
+        sides.read(b.sides.data(), H5::PredType::NATIVE_FLOAT);
+        others.read(b.others.data(), H5::PredType::NATIVE_FLOAT);
+      }
+    }
+    /* the conforming tires' outputs the recording holds, by its rows */
+    std::vector<std::array<std::vector<double>, 4>> tire_rows(
+      tire_views_.size());
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      const auto* tire = tire_views_[v].tire;
+      const char* names[4] = {"deflection", "slip_angle", "normal_force",
+                              "lateral_force"};
+      const std::string group =
+        "/force_modules/" + tire->FullyQualifiedName(tire->get_name());
+      const bool held =
+        file.nameExists("/force_modules") && file.nameExists(group);
+      for(int c = 0; held && c < 4; c++) {
+        const std::string path = group + "/" + names[c];
+        if(file.nameExists(path)) {
+          H5::DataSet dataset = file.openDataSet(path);
+          tire_rows[v][size_t(c)].resize(Rows(dataset));
+          dataset.read(tire_rows[v][size_t(c)].data(),
+                       H5::PredType::NATIVE_DOUBLE);
+          if(tire_rows[v][size_t(c)].size() < rows) {
+            tire_rows[v][size_t(c)].clear();
+          }
+        }
+      }
+    }
+    /* the ring tires' nodes the recording holds, by its rows */
+    std::vector<std::vector<float>> ring_rows(tire_views_.size());
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      const auto* tire = tire_views_[v].tire;
+      if(!tire_views_[v].ring) {
+        continue;
+      }
+      const std::string path = "/tire/" +
+                               tire->FullyQualifiedName(tire->get_name()) +
+                               "/displacement";
+      if(file.nameExists("/tire") &&
+         file.nameExists(path.substr(0, path.rfind('/'))) &&
+         file.nameExists(path)) {
+        H5::DataSet dataset = file.openDataSet(path);
+        const size_t values = size_t(3 * tire->get_ring()->get_node_count());
+        H5::DataSpace space = dataset.getSpace();
+        if(space.getSimpleExtentNpoints() == hssize_t(Rows(dataset) * values) &&
+           Rows(dataset) >= rows) {
+          ring_rows[v].resize(Rows(dataset) * values);
+          dataset.read(ring_rows[v].data(), H5::PredType::NATIVE_FLOAT);
+        }
+      }
+    }
     std::lock_guard<std::mutex> lock(mutex_);
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      tire_views_[v].recorded_nodes.clear();
+      if(!ring_rows[v].empty()) {
+        tire_views_[v].recorded_nodes.assign(
+          times_.size() * size_t(3 * tire_views_[v].tire->get_ring()->get_node_count()),
+          0.f);
+      }
+    }
+    /* by the knot points: those before the recording's have none */
+    for(size_t v = 0; v < tire_views_.size(); v++) {
+      for(int c = 0; c < 4; c++) {
+        auto& recorded = tire_views_[v].recorded[c];
+        recorded.clear();
+        if(!tire_rows[v][size_t(c)].empty()) {
+          recorded.assign(times_.size(), 0.0);
+        }
+      }
+    }
     for(size_t r = 0; r < rows; r++) {
       if(!times_.empty() && !(times[r] > times_.back())) {
         continue; // a repeated time: Observe keeps the first
+      }
+      if(!bend_modules_.empty()) {
+        knot_bends_.push_back(bend_entries_.size());
+        for(size_t v = 0; v < bend_modules_.size(); v++) {
+          const BendRows& b = bend_rows[v];
+          if(b.starts.empty()) {
+            continue;
+          }
+          const int64_t count =
+            int64_t(bend_modules_[v].vegetation->get_plants().size());
+          const int64_t end = r + 1 < b.starts.size()
+                                ? b.starts[r + 1]
+                                : int64_t(b.indices.size());
+          for(int64_t e = b.starts[r]; e < end; e++) {
+            const int32_t member = b.indices[size_t(e)];
+            if(member < 0 || member >= count) {
+              throw shift::core::Exception(error_prefix +
+                                           "a member of /vegetation is not "
+                                           "the model's");
+            }
+            const float side = b.sides[size_t(e)];
+            const float other = b.others[size_t(e)];
+            if(side != 0.f || other != 0.f) {
+              bend_entries_.push_back(
+                {bend_modules_[v].first + member, {side, other}});
+            }
+          }
+        }
+      }
+      for(size_t v = 0; v < tire_views_.size(); v++) {
+        for(int c = 0; c < 4; c++) {
+          if(!tire_rows[v][size_t(c)].empty()) {
+            tire_views_[v].recorded[c].push_back(tire_rows[v][size_t(c)][r]);
+          }
+        }
+        if(!ring_rows[v].empty()) {
+          const size_t values =
+            size_t(3 * tire_views_[v].tire->get_ring()->get_node_count());
+          const float* row = ring_rows[v].data() + r * values;
+          tire_views_[v].recorded_nodes.insert(
+            tire_views_[v].recorded_nodes.end(), row, row + values);
+        }
       }
       if(logged_particles) {
         const size_t first = particles_.size();
@@ -5841,6 +6612,15 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         }
         view.knot_boundaries.resize(view.knots.size() - 1);
         view.knot_boundaries.push_back(std::move(boundary));
+        view.knot_waves.resize(view.knots.size() - 1);
+        view.knot_waves.emplace_back();
+        if(sph_wave_cells[v] > 0) {
+          sph_positions.resize(sph_wave_cells[v]);
+          read_row(sph_wave_rows[v], r, sph_wave_cells[v], 1,
+                   sph_positions.data(), H5::PredType::NATIVE_FLOAT);
+          view.knot_waves.back() =
+            std::vector<qfloat16>(sph_positions.begin(), sph_positions.end());
+        }
       }
       times_.push_back(times[r]);
       states_.insert(states_.end(), states.begin() + r * state_size_,
@@ -6042,3 +6822,267 @@ void shift::gui::Simulation::EndResume() {
 
 } // namespace gui
 } // namespace shift
+
+void shift::gui::Simulation::FindBendItems() {
+  bend_modules_.clear();
+  bend_items_.clear();
+  bend_item_of_.clear();
+  member_item_.clear();
+  int total = 0;
+  for(auto module : context_->get_active_force_modules()) {
+    auto vegetation =
+      dynamic_cast<shift::core::force_module::Vegetation*>(module);
+    if(!vegetation) {
+      continue;
+    }
+    bend_modules_.push_back({vegetation, total});
+    total += int(vegetation->get_plants().size());
+  }
+  member_item_.assign(size_t(total), -1);
+  bend_shown_.assign(2 * size_t(total), 0.f);
+  if(bend_modules_.empty()) {
+    return;
+  }
+  /* from a log, the members it lists; a module it has no log of bends
+  none */
+  std::vector<uint8_t> listed(size_t(total), log_path_.empty() ? 1 : 0);
+  if(!log_path_.empty()) {
+    try {
+      H5::H5File file(log_path_, H5F_ACC_RDONLY);
+      for(const auto& module : bend_modules_) {
+        const std::string path =
+          "/vegetation/" +
+          module.vegetation->FullyQualifiedName(module.vegetation->get_name());
+        if(!file.nameExists("/vegetation") || !file.nameExists(path)) {
+          continue;
+        }
+        H5::DataSet index = file.openDataSet(path + "/index");
+        std::vector<int32_t> ids(Rows(index));
+        if(!ids.empty()) {
+          index.read(ids.data(), H5::PredType::NATIVE_INT32);
+        }
+        const size_t count = module.vegetation->get_plants().size();
+        for(int32_t id : ids) {
+          if(id >= 0 && size_t(id) < count) {
+            listed[size_t(module.first + id)] = 1;
+          }
+        }
+      }
+    } catch(H5::Exception&) {
+      SHIFT_WARNING("Log " + log_path_ + ": its bends of the plants cannot "
+                    "be read; the plants are drawn at rest");
+    }
+  }
+  /* the items of the members listed, and all of their members */
+  for(const auto& module : bend_modules_) {
+    const auto& plants = module.vegetation->get_plants();
+    for(size_t i = 0; i < plants.size(); i++) {
+      if(listed[size_t(module.first) + i]) {
+        bend_item_of_.try_emplace({plants[i].scenery, plants[i].item},
+                                  int(bend_item_of_.size()));
+      }
+    }
+  }
+  bend_items_.resize(bend_item_of_.size());
+  for(const auto& module : bend_modules_) {
+    const auto& plants = module.vegetation->get_plants();
+    for(size_t i = 0; i < plants.size(); i++) {
+      auto found = bend_item_of_.find({plants[i].scenery, plants[i].item});
+      if(found == bend_item_of_.end()) {
+        continue;
+      }
+      BendItem& item = bend_items_[size_t(found->second)];
+      item.members.push_back(module.first + int(i));
+      item.local.push_back(plants[i].local);
+      member_item_[size_t(module.first) + i] = found->second;
+    }
+  }
+}
+
+void shift::gui::Simulation::AddBendMeshes(
+  const std::vector<std::vector<std::vector<int>>>& variant_meshes,
+  std::vector<std::vector<int>>& mesh_bodies,
+  std::vector<std::vector<SceneInstance>>& mesh_placements) {
+  if(bend_items_.empty()) {
+    return;
+  }
+  auto& sceneries = context_->get_scenery();
+  size_t copied = 0;
+  for(const auto& [key, index] : bend_item_of_) {
+    BendItem& bend = bend_items_[size_t(index)];
+    const auto& scenery = sceneries[size_t(key.first)];
+    const auto& item = scenery->get_items()[size_t(key.second)];
+    if(item.variant < 0 ||
+       size_t(item.variant) >= variant_meshes[size_t(key.first)].size()) {
+      continue;
+    }
+    /* how far a member may carry the mesh: its length and blend */
+    double reach = 0.0;
+    for(const auto& member : bend.local) {
+      reach = std::max(reach, member.length + member.blend_radius);
+    }
+    for(int source : variant_meshes[size_t(key.first)][size_t(item.variant)]) {
+      SceneMesh mesh = scene_.meshes[size_t(source)];
+      mesh.bendable = true;
+      mesh.lods.clear();
+      for(int c = 0; c < 3; c++) {
+        mesh.bounds_min.at[c] -= float(reach);
+        mesh.bounds_max.at[c] += float(reach);
+      }
+      /* the vertices a member moves: within its blend, past its base */
+      std::vector<uint32_t> moving;
+      for(size_t v = 0; v < mesh.vertices.size(); v++) {
+        const float* p = mesh.vertices[v].position;
+        const ksl_vec3_t x = ksl_vec3(p[0], p[1], p[2]);
+        for(const auto& member : bend.local) {
+          ksl_vec3_t r;
+          ksl_subtract_vv(&x, &member.base, &r);
+          if(ksl_dot_vv(&r, &member.axis) > 0.0 &&
+             shift::core::vegetation::Weight(member, x) > 0.0) {
+            moving.push_back(uint32_t(v));
+            break;
+          }
+        }
+      }
+      const int m = int(scene_.meshes.size());
+      scene_.meshes.push_back(std::move(mesh));
+      mesh_bodies.emplace_back();
+      mesh_placements.emplace_back();
+      SceneInstance placed;
+      placed.body_index = 0;
+      placed.placement = ToPose(item.pose);
+      placed.scale = float(item.scale);
+      placed.mesh_index = m;
+      mesh_placements.back().push_back(placed);
+      bend.meshes.push_back(m);
+      bend.moving.push_back(std::move(moving));
+      copied++;
+    }
+  }
+  SHIFT_INFO("Drawing " + std::to_string(bend_items_.size()) +
+             " items of scenery as they bend, as " + std::to_string(copied) +
+             " meshes of their own");
+}
+
+void shift::gui::Simulation::RecordBends(bool knot) {
+  // worker thread, under the lock
+  if(bend_modules_.empty()) {
+    return;
+  }
+  if(knot) {
+    knot_bends_.push_back(bend_entries_.size());
+  } else if(!knot_bends_.empty()) {
+    // the same knot again: its bends as they are now
+    bend_entries_.resize(knot_bends_.back());
+  } else {
+    return;
+  }
+  for(const auto& module : bend_modules_) {
+    const size_t count = module.vegetation->get_plants().size();
+    for(size_t i = 0; i < count; i++) {
+      if(!module.vegetation->is_active(i)) {
+        continue;
+      }
+      const double* bend = module.vegetation->get_bend(i);
+      if(bend[0] == 0.0 && bend[1] == 0.0) {
+        continue;
+      }
+      bend_entries_.push_back(
+        {module.first + int32_t(i), {float(bend[0]), float(bend[1])}});
+    }
+  }
+}
+
+void shift::gui::Simulation::ShowBends(size_t i0, size_t i1, double p) {
+  if(bend_items_.empty() || knot_bends_.empty()) {
+    return;
+  }
+  std::vector<float> shown(bend_shown_.size(), 0.f);
+  const auto add = [&](size_t k, float weight) {
+    if(k >= knot_bends_.size() || weight == 0.f) {
+      return;
+    }
+    const size_t end = k + 1 < knot_bends_.size() ? knot_bends_[k + 1]
+                                                  : bend_entries_.size();
+    for(size_t e = knot_bends_[k]; e < end; e++) {
+      const BendEntry& entry = bend_entries_[e];
+      const size_t m = size_t(entry.member);
+      if(2 * m + 1 < shown.size()) {
+        shown[2 * m] += weight * entry.bend[0];
+        shown[2 * m + 1] += weight * entry.bend[1];
+      }
+    }
+  };
+  if(i1 > i0) {
+    add(i0, float(1.0 - p));
+    add(i1, float(p));
+  } else {
+    add(i1, 1.f);
+  }
+  for(size_t m = 0; m < member_item_.size(); m++) {
+    if(shown[2 * m] != bend_shown_[2 * m] ||
+       shown[2 * m + 1] != bend_shown_[2 * m + 1]) {
+      if(member_item_[m] >= 0) {
+        bend_items_[size_t(member_item_[m])].changed = true;
+      }
+    }
+  }
+  bend_shown_ = std::move(shown);
+}
+
+void shift::gui::Simulation::TakeBendUpdates(std::vector<BendUpdate>& updates,
+                                             bool all) {
+  updates.clear();
+  for(auto& item : bend_items_) {
+    if(!item.changed && !all) {
+      continue;
+    }
+    item.changed = false;
+    /* the members' center lines as shown, in the meshes' coordinates */
+    std::vector<shift::core::vegetation::Curve> curves(item.local.size());
+    bool bent = false;
+    for(size_t k = 0; k < item.local.size(); k++) {
+      const size_t m = size_t(item.members[k]);
+      shift::core::vegetation::MakeCurve(item.local[k], bend_shown_[2 * m],
+                                         bend_shown_[2 * m + 1], curves[k]);
+      bent = bent || curves[k].angle > 0.0;
+    }
+    for(size_t j = 0; j < item.meshes.size(); j++) {
+      const SceneMesh& mesh = scene_.meshes[size_t(item.meshes[j])];
+      BendUpdate update;
+      update.mesh = item.meshes[j];
+      update.vertices = mesh.vertices;
+      const std::vector<uint32_t>& moving = item.moving[j];
+      if(bent) {
+        /* each vertex moved by the smooth field of the bends, and its
+        normal by the field's Jacobian J: J^-T n, as the cofactors of J
+        times n */
+#pragma omp parallel for schedule(static)
+        for(size_t k = 0; k < moving.size(); k++) {
+          Vertex& vertex = update.vertices[moving[k]];
+          const ksl_vec3_t x = ksl_vec3(vertex.position[0], vertex.position[1],
+                                        vertex.position[2]);
+          ksl_vec3_t moved, jacobian[3];
+          shift::core::vegetation::DeformJacobian(item.local, curves, x, 1e-4,
+                                                  moved, jacobian);
+          ksl_vec3_t cofactor[3];
+          ksl_cross_vv(&jacobian[1], &jacobian[2], &cofactor[0]);
+          ksl_cross_vv(&jacobian[2], &jacobian[0], &cofactor[1]);
+          ksl_cross_vv(&jacobian[0], &jacobian[1], &cofactor[2]);
+          ksl_vec3_t normal = ksl_vec3(0.0, 0.0, 0.0);
+          for(int c = 0; c < 3; c++) {
+            ksl_axpy_vv(double(vertex.normal[c]), &cofactor[c], &normal);
+          }
+          const double length = ksl_vec3_l2norm(&normal);
+          for(int c = 0; c < 3; c++) {
+            vertex.position[c] = float(moved.at[c]);
+            if(length > 0.0) {
+              vertex.normal[c] = float(normal.at[c] / length);
+            }
+          }
+        }
+      }
+      updates.push_back(std::move(update));
+    }
+  }
+}

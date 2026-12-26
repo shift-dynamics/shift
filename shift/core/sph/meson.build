@@ -3,6 +3,7 @@ core_src += files(
   'cpu_solver.cc',
   'gpu_solver.cc',
   'sph.cc',
+  'still_waves.cc',
   'surface_markers.cc',
 )
 

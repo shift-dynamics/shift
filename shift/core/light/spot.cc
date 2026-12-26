@@ -26,6 +26,7 @@ void shift::core::light::Spot::DeclareParameters() {
 }
 
 void shift::core::light::Spot::Load() {
+  shift::core::light::Base::Load();
   const std::string prefix = "Light " + get_name() + ": ";
   if(!(cone_angle_ > 0.0) || !(cone_angle_ < M_PI)) {
     throw shift::core::Exception(prefix + "cone_angle must be between 0 "

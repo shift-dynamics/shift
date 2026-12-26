@@ -2,12 +2,15 @@
 #define SHIFT_GUI_SIMULATION_H_
 
 #include "shift/core/dem/dem.h"
+#include "shift/core/force_module/vegetation_shape.h"
 #include "shift/core/parameter/include.h"
 #include "shift/core/topology.h"
 #include "shift/gui/dust.h"
+#include "shift/gui/tire_marks.h"
 #include "shift/gui/flames.h"
 #include "shift/gui/scene.h"
 #include "shift/gui/sound_tracks.h"
+#include "shift/gui/tire_conform.h"
 
 #include <QFloat16>
 
@@ -23,6 +26,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <thread>
 #include <vector>
 
@@ -41,6 +45,7 @@ class Flex;
 namespace force_module {
 class Dem;
 class SphFluid;
+class Vegetation;
 }
 namespace logger {
 class Base;
@@ -156,6 +161,18 @@ public:
     return filename_;
   }
 
+  /*! \brief whether what is loaded is a log (an HDF5 file), not a model */
+  bool is_log() const {
+    return !log_path_.empty();
+  }
+
+  /*! \brief of a log: the model file it was written from, where edits to
+   * its model are saved (the path the log gives, or the name it gives beside
+   * the log); empty for a model, or if that file is not there */
+  const std::string& get_log_model_file() const {
+    return log_model_file_;
+  }
+
   shift::core::Context* get_context() {
     return context_.get();
   }
@@ -259,6 +276,11 @@ public:
   /*! \brief the dust (see Dust) that the tires and the bodies on
    * deformable terrain raised, as it is at time \p t */
   void DustAt(double t, std::vector<DustParcel>& parcels);
+  /*! \brief the tires' marks packed for ground.glsl (TireMarks::Pack) if
+   * they changed since \p version, which is then theirs; false if not */
+  bool TakeMarks(uint64_t& version, uint32_t first,
+                 std::vector<uint32_t>& words, float grid[3],
+                 int32_t info[4]);
   /*! \brief the closed bodies of vehicles, which the dust does not enter,
    * in the poses \p bodies (Poses::bodies) */
   void DustShellsAt(const std::vector<ksl_SE3f_t>& bodies,
@@ -391,6 +413,9 @@ public:
   /*! \brief the vertices of the deformable meshes that changed since the
    * previous call, or all */
   void TakeFlexUpdates(std::vector<FlexUpdate>& updates, bool all = false);
+  /*! \brief the vertices of the bendable meshes (SceneMesh::bendable) whose
+   * plants' bends changed since the previous call, or all of them */
+  void TakeBendUpdates(std::vector<BendUpdate>& updates, bool all = false);
 
 private:
   /*! a flexible body built from a mesh, drawn as Scene::meshes[mesh]: a
@@ -506,6 +531,10 @@ private:
      * boundary) */
     std::vector<qfloat16> initial_boundary;
     std::vector<std::vector<qfloat16>> knot_boundaries;
+    /*! of a liquid with waves on its still water: their elevations at the
+     * start and at each knot point (SnapshotWaves) */
+    std::vector<qfloat16> initial_waves;
+    std::vector<std::vector<qfloat16>> knot_waves;
     long shown = -1;      /*!< the knot shown, -1 for initial (GUI thread) */
     bool changed = true;  /*!< since TakeParticleUpdates */
     /*! of a liquid, from a log that has them: its fixed markers' x and y,
@@ -558,6 +587,10 @@ private:
    * that bound it now, in the inertial frame (none for an SPH soil) */
   static void Snapshot(SphView& view, std::vector<qfloat16>& positions,
                        std::vector<qfloat16>& boundary);
+  /*! \brief and the elevations of the waves on the still water of a
+   * liquid at time t (none without them) */
+  static void SnapshotWaves(SphView& view, double t,
+                            std::vector<qfloat16>& elevation);
   /*! \brief show knot (-1 for the start) of each SPH soil */
   void ShowParticles(long knot);
 
@@ -626,6 +659,12 @@ private:
   void AddDemView(shift::core::force_module::Dem& dem,
                   TextureLoader& textures);
   /*! \brief the particles' poses (in poses_) from their states */
+  /*! \brief the meshes and instances of the stones the tires throw
+   * (Debris), if a ground's tires throw stones; after the DEM's */
+  void AddDebris(TextureLoader& textures);
+  /*! \brief the poses of the stones thrown at the time shown */
+  void ShowDebris();
+  size_t debris_first_ = 0; /*!< the first stone's pose */
   void ShowDemParticles(const DemView& view,
                         const shift::core::dem::State& state);
   /*! \brief the particles shown at knot points i0 and i1 and the fraction p
@@ -668,6 +707,46 @@ private:
     std::string tread_water_path;
     std::vector<double> recorded_tread_water;
   };
+  /*! a tire drawn conforming to the ground
+   * (shift::core::force_module::tire::Conform): its own meshes, of its
+   * wheel body, deformed by the CPU (SceneMesh::flex_direct) as the
+   * tire's contact and outputs at the time shown say (TireConformVertices)
+   */
+  struct TireView {
+    const shift::core::force_module::tire::Base* tire = nullptr;
+    int body = 0;       /*!< in bodies_ */
+    int load_index = -1; /*!< Context::GetBodyLoadIndex of its wheel */
+    std::vector<int> meshes;
+    std::vector<TireConformShape> shapes; /*!< of each of meshes */
+    /*! the tire's outputs deflection, slip_angle, normal_force and
+     * lateral_force: of the run (null for those it has not), and in the
+     * rows of a recording (empty if it has none) */
+    const double* outputs[4] = {nullptr, nullptr, nullptr, nullptr};
+    std::vector<double> recorded[4];
+    /*! a ring tire's: its tread nodes' displacements drawn
+     * (TireNodeVertices), of the run or of the rows of a recording, 3 per
+     * node each */
+    bool ring = false;
+    std::vector<float> recorded_nodes;
+    std::vector<double> nodes;
+    TireConformContact contact;
+    bool changed = true; /*!< since TakeFlexUpdates */
+  };
+  /*! \brief the tire with a conform, or a ring tire, of wheel body body
+   * that draws its mesh geometry geometry (Conform::geometry, or any if it
+   * names none); null if none */
+  const shift::core::force_module::tire::Base*
+  ConformingTire(const shift::core::body::Base* body,
+                 const std::string& geometry) const;
+  /*! \brief the views of the conforming tires, of their meshes (tire, body
+   * and Scene::meshes index of each), as LoadModel made them */
+  void AddTireViews(
+    const std::vector<std::tuple<const shift::core::force_module::tire::Base*,
+                                 int, int>>& meshes);
+  /*! \brief the conforming tires' contacts in the state y (q and dq) shown,
+   * with the outputs of the rows i0 and i1 of a recording, p of the way
+   * from i0 to i1, or with i0 negative those of the run */
+  void ShowTires(const double* y, long i0, long i1, double p);
   /*! \brief the tires of the context, and no dust */
   void StartDust();
   /*! \brief the dust raised up to time \p t by the tires, in the state y (q
@@ -760,6 +839,8 @@ private:
   std::string log_directory_; /*!< files taken out of a log */
   /*! the log loaded, as an absolute path, empty for a model file */
   std::string log_path_;
+  /*! the model file the log was written from (get_log_model_file) */
+  std::string log_model_file_;
   /*! the entry of the log's model's loggers that wrote it, an hdf5 logger
    * with checkpoints, its logfile the log: the logger Resume starts; null
    * if the model has none */
@@ -852,11 +933,64 @@ private:
   std::vector<float> wet_shown_;        /*!< soak, wet time (GUI thread) */
   std::vector<float> wet_clocks_shown_; /*!< of each grid (GUI thread) */
   bool wet_changed_ = true;
+
+  /*! the members of the plants of a vegetation module, from first among
+   * all of the modules' */
+  struct BendModule {
+    shift::core::force_module::Vegetation* vegetation = nullptr;
+    int first = 0;
+  };
+  /*! an item of scenery whose plants bend, drawn as copies of the meshes of
+   * its variant (SceneMesh::bendable) */
+  struct BendItem {
+    std::vector<int> members; /*!< among all of the modules' */
+    /*! the members in the coordinates of the item's meshes */
+    std::vector<shift::core::vegetation::Member> local;
+    std::vector<int> meshes; /*!< in Scene::meshes */
+    /*! of each mesh, the vertices within reach of a member */
+    std::vector<std::vector<uint32_t>> moving;
+    bool changed = true; /*!< since TakeBendUpdates */
+  };
+  /*! a member's bend recorded at a knot point */
+  struct BendEntry {
+    int32_t member; /*!< among all of the modules' */
+    float bend[2];
+  };
+  /*! \brief the vegetation modules and the items of scenery whose members
+   * may bend: those the log lists, when loading one (log_path_), else all
+   * with members */
+  void FindBendItems();
+  /*! \brief copies of the meshes of the variants (variant_meshes, of each
+   * variant of each scenery) of the items FindBendItems found, placed */
+  void AddBendMeshes(
+    const std::vector<std::vector<std::vector<int>>>& variant_meshes,
+    std::vector<std::vector<int>>& mesh_bodies,
+    std::vector<std::vector<SceneInstance>>& mesh_placements);
+  /*! \brief the bends of the members at a knot point, from the modules
+   * (worker thread, under the lock); knot: a new one */
+  void RecordBends(bool knot);
+  /*! \brief the bends shown between knots i0 and i1 at p (GUI thread) */
+  void ShowBends(size_t i0, size_t i1, double p);
+  std::vector<BendModule> bend_modules_;
+  std::vector<BendItem> bend_items_;
+  std::vector<int> member_item_;   /*!< each member's BendItem, -1 none */
+  /*! the BendItem of each item of scenery, by scenery and item */
+  std::map<std::pair<int, int>, int> bend_item_of_;
+  std::vector<BendEntry> bend_entries_; /*!< of each knot in turn */
+  std::vector<size_t> knot_bends_;      /*!< first of each knot's */
+  std::vector<float> bend_shown_;       /*!< 2 a member (GUI thread) */
   Dust dust_; /*!< mutex_ */
+  TireMarks marks_; /*!< mutex_ */
   std::vector<DustTire> dust_tires_;
   /*! the bodies that press on deformable terrain, and their load indices */
   std::vector<std::pair<shift::core::body::Base*, int>> dust_bodies_;
   shift::core::topology::DHVA dust_dhva_; /*!< RaiseDust's */
+  std::vector<TireView> tire_views_;
+  /*! the rows of the recording and the share between them that ShowTime
+   * last showed, for ShowTires */
+  size_t tire_i0_ = 0, tire_i1_ = 0;
+  double tire_p_ = 0.0;
+  shift::core::topology::DHVA tire_dhva_; /*!< ShowTires' */
   std::vector<DustShell> dust_shells_;
   /*! the mean (linear RGB) of each texture of the ground, by path; null
    * where it can't be read */

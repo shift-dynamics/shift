@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "shift/core/environment/ground_look.h"
 #include "shift/core/force_module/soil.h"
 #include "shift/core/parameter/list.h"
 
@@ -30,6 +31,19 @@ explicitly; nothing is taken from the names: a material that sets no silt
 and no loose_depth raises no dust. The moisture is the ground's water
 content by mass, kg of water per kg of dry soil (gravimetric, 0 to 1, dry by
 default); ground wetter than its clay holds raises none and wets the treads.
+The grip of the tires on the ground is their own friction coefficient
+unless the material gives friction, the coefficient on this ground, which
+takes its place (see tire::Contact::GroundFriction). The soil and the
+saturation of a tire model on it (Iowa's loose shape) set the shape of the
+force against the slip and the sinkage and compaction resistance; friction
+sets its size. Without friction, grass and gravel differ in the shape and
+the sinkage only.
+The look of a long gravel road needs more than one tiled texture: hex_tiling
+draws the textures without a grid of repeats, variation varies their
+brightness and hue over the ground and lays patches of fines, stones_layer
+draws loose stones over them, marks the marks the tires leave, and
+thrown_stones the stones the tires throw (see GroundVariation, GroundStones,
+GroundMarks and ThrownStones); all of them only for the viewer.
 
 JSON (SI units):
 \code
@@ -96,6 +110,11 @@ public:
     return soil_;
   }
   /*! \brief kg of water per kg of dry soil */
+  /*! \brief the tires' friction coefficient on this ground, 0 for the
+   * tires' own (see tire::Contact::GroundFriction) */
+  double get_friction() const {
+    return friction_;
+  }
   double get_moisture() const {
     return moisture_;
   }
@@ -122,6 +141,24 @@ public:
   /*! \brief m, the median diameter of the erodible particles */
   double get_particle_diameter() const {
     return particle_diameter_;
+  }
+
+  /*! \brief true: the textures hex-tiled (Mikkelsen 2022), with no grid of
+   * repeats */
+  bool get_hex_tiling() const {
+    return hex_tiling_;
+  }
+  const GroundVariation& get_variation() const {
+    return variation_;
+  }
+  const GroundStones& get_stones_layer() const {
+    return stones_layer_;
+  }
+  const GroundMarks& get_marks() const {
+    return marks_;
+  }
+  const ThrownStones& get_thrown_stones() const {
+    return thrown_stones_;
   }
 
   /*! \brief paths of the images, found by the context (empty if none or
@@ -164,12 +201,18 @@ private:
   double roughness_ = 0.9;
   force_module::Soil soil_;
   double moisture_ = 0.0;
+  double friction_ = 0.0;
   double silt_ = 0.0;
   double clay_ = 0.0;
   double bulk_density_ = 1600.0;
   double loose_depth_ = 0.0;
   double particle_diameter_ = 150e-6;
   double stones_ = 0.0;
+  bool hex_tiling_ = false;
+  GroundVariation variation_;
+  GroundStones stones_layer_;
+  GroundMarks marks_;
+  ThrownStones thrown_stones_;
   std::string texture_path_;
   std::string normal_map_path_;
   std::string roughness_map_path_;

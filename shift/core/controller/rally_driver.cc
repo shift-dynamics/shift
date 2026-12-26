@@ -782,6 +782,17 @@ void shift::core::controller::RallyDriver::PlanMinimumTime() {
       g[2] = kGravity / norm;
     };
   }
+  /* the ground's friction along and across the road, as the tires take it,
+  to the right of the middle along the normal */
+  plan.grip = [this](double station, double e) {
+    double ax, ay, bx, by, px, py;
+    PointAt(station - 0.25, ax, ay);
+    PointAt(station + 0.25, bx, by);
+    PointAt(station, px, py);
+    const double length = std::max(std::hypot(bx - ax, by - ay), 1e-9);
+    const double tx = (bx - ax) / length, ty = (by - ay) / length;
+    return GroundGrip(px - e * ty, py + e * tx);
+  };
   plan.guess_speed = [this](double s) {
     return std::max(0.7 * ProfileSpeed(s), 3.0);
   };
@@ -805,7 +816,10 @@ void shift::core::controller::RallyDriver::PlanMinimumTime() {
   } else {
     /* the states (vx, vy, yaw_rate, lateral, course_error, steering,
     carrier) of each station of the file */
-    std::ifstream in(minimum_time_plan_);
+    /* next to the model file or in its include directories, as the
+    model's other files, or else as given */
+    const std::string found = context_->FindFile(minimum_time_plan_);
+    std::ifstream in(found.empty() ? minimum_time_plan_ : found);
     std::string line;
     if(!std::getline(in, line)) {
       throw shift::core::Exception(get_name() + ": cannot read " +
@@ -1378,6 +1392,25 @@ int shift::core::controller::RallyDriver::SlideGear(double wheel_speed) const {
   return gear;
 }
 
+double shift::core::controller::RallyDriver::GroundGrip(double x,
+                                                         double y) const {
+  const double own = tire_.friction_coefficient;
+  if(!(own > 0.0)) {
+    return 1.0;
+  }
+  const ksl_vec3_t point = {{x, y, 0.0}};
+  for(auto terrain : context_->get_active_terrain()) {
+    double sum = 0.0, share = 0.0;
+    if(terrain->FrictionAt(point, &sum, &share)) {
+      shift::core::force_module::tire::Contact contact;
+      contact.friction_sum = sum;
+      contact.friction_share = share;
+      return share > 0.0 ? contact.GroundFriction(own) / own : 1.0;
+    }
+  }
+  return 1.0;
+}
+
 bool shift::core::controller::RallyDriver::GroundHeight(double x, double y,
                                                         double* z) const {
   const ksl_vec3_t point = {{x, y, 0.0}};
@@ -1518,7 +1551,7 @@ double shift::core::controller::RallyDriver::FullAcceleration(
 }
 
 double shift::core::controller::RallyDriver::FrontFriction() const {
-  return tire_.friction_coefficient * mass_ * kGravity * center_of_mass_ /
+  return Friction() * mass_ * kGravity * center_of_mass_ /
          wheelbase_;
 }
 
@@ -1609,10 +1642,10 @@ void shift::core::controller::RallyDriver::DriveTorque(double vx,
   the bend's share of the friction, the brakes taking what it gives past
   the net torque */
   const double traction =
-    tire_.friction_coefficient * mass_ * kGravity * radius;
+    Friction() * mass_ * kGravity * radius;
   const double lateral =
     std::min(vx * vx * std::fabs(curvature) /
-               (tire_.friction_coefficient * kGravity),
+               (Friction() * kGravity),
              1.0);
   double drive = std::max(net, balance_torque_ * traction * lateral);
   double braking = drive - net;
@@ -1623,7 +1656,7 @@ void shift::core::controller::RallyDriver::DriveTorque(double vx,
   if(grip_traction_ellipse_ > 0.0 && drive > 0.0) {
     const double u_front =
       std::min(std::fabs(wanted_force) / FrontFriction(), 1.0);
-    const double rear_limit = 0.5 * tire_.friction_coefficient * mass_ *
+    const double rear_limit = 0.5 * Friction() * mass_ *
                               kGravity * (wheelbase_ - center_of_mass_) /
                               wheelbase_;
     const bool loose = tire_.is_loose(tire_.is_soft());
@@ -1698,6 +1731,7 @@ void shift::core::controller::RallyDriver::DriveMotion(
   }
   sideslip_ = vx > 0.0 ? std::atan2(vy, vx) : 0.0;
   sideslip_target_ = yaw_rate_target_ = 0.0;
+  grip_ = GroundGrip(pose.t.x, pose.t.y);
   if(!plan_torques_.empty()) {
     /* along the plan: the course's error from the path's direction */
     double ax, ay, bx, by;
@@ -1739,6 +1773,7 @@ void shift::core::controller::RallyDriver::DriveMotion(
     less */
     double beta, speed, steering;
     Slide(curvature, &beta, &speed, &steering);
+    speed *= std::sqrt(grip_);
     slide = vx >= (slide_entry_share_ - (sliding_ ? slide_exit_margin_ : 0.0)) * speed *
                     std::cos(beta);
   }
@@ -1748,14 +1783,20 @@ void shift::core::controller::RallyDriver::DriveMotion(
   if(slide) {
     Slide(curvature, &slide_sideslip, &slide_speed, &slide_steering,
           &slide_spin, &slide_torque, gain, &coupling);
+    /* the table's slides, of the tires' own friction, on the ground under
+    the car: on a circle the speed scales by the root of the friction and
+    the forces, the drive's torque among them, by the friction */
+    const double root = std::sqrt(grip_);
     if(regulator_ && slide_speed_table_ && !table_column_.empty()) {
       /* the slide of the car's speed, of less sideslip if slower than the
       fastest; the fastest's speed along the car kept for the speed's term */
       const double fastest_sideslip = slide_sideslip;
-      SlideAtSpeed(curvature, v, &slide_sideslip, &slide_steering,
+      SlideAtSpeed(curvature, v / root, &slide_sideslip, &slide_steering,
                    &slide_spin, &slide_torque, gain, &coupling);
       slide_speed *= std::cos(fastest_sideslip) / std::cos(slide_sideslip);
     }
+    slide_speed *= root;
+    slide_torque *= grip_;
     if(regulator_ && slide_entry_rate_ > 0.0 && !table_column_.empty()) {
       /* the reference's sideslip into the bend from the car's as the slide
       begins, to the bend's slide at slide_entry_rate, through the steady
@@ -1807,7 +1848,7 @@ void shift::core::controller::RallyDriver::DriveMotion(
   }
   if(regulator_) {
     /* within what the tires give */
-    const double most = tire_.friction_coefficient * kGravity / v;
+    const double most = Friction() * kGravity / v;
     yaw_rate_target_ = std::clamp(yaw_rate_target_, -most, most);
   }
 
@@ -1916,7 +1957,7 @@ void shift::core::controller::RallyDriver::DriveMotion(
       slide, so that the gear does not jump between the two */
       const double radius = tire_.unloaded_radius;
       const double traction =
-        tire_.friction_coefficient * mass_ * kGravity * radius;
+        Friction() * mass_ * kGravity * radius;
       const double torque = throttle_ * traction;
       const double w = 1.05 * vx / radius;
       const int gear = SlideGear(w);
@@ -1943,7 +1984,7 @@ void shift::core::controller::RallyDriver::DriveMotion(
         at the rear axle */
         const double u_front =
           std::min(std::fabs(wanted_force) / FrontFriction(), 1.0);
-        const double rear_limit = 0.5 * tire_.friction_coefficient * mass_ *
+        const double rear_limit = 0.5 * Friction() * mass_ *
                                   kGravity * (wheelbase_ - center_of_mass_) /
                                   wheelbase_;
         const bool loose = tire_.is_loose(tire_.is_soft());

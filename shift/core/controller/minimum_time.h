@@ -40,7 +40,11 @@ rates of the steering and of the carriers' speed along the road,
 state, as the engine and the brakes set it much faster than the car moves,
 and the torque of the drive is that which the tires take,
 \f$\tau = \sum \tau_i\f$, held within what the engine gives at full throttle
-in its best gear (torque_limit) and the brakes (brake_torque). The time is
+in its best gear (torque_limit) and the brakes (brake_torque). On ground of
+other friction than the tires' (grip, at the station and the lateral error),
+the tires' forces scale by it, so that the plan is slower where the ground
+grips less, its limits of the friction ellipse those of the ground under
+it. The time is
 
 \f[
 T = \int_{s_0}^{s_1} \frac{ds}{\dot s} + \int_{s_0}^{s_1} w_\delta
@@ -86,6 +90,11 @@ public:
    * to its right and normal to it, written to the three; without it, a
    * level road */
   std::function<void(double, double*)> slope;
+  /*! the ground's friction at a station and a lateral position from the
+   * middle (m, positive to the right), over the tires' friction_coefficient,
+   * which the tires' forces scale by there (SlideEquilibrium::
+   * PathDerivatives); without it, the tires' own everywhere */
+  std::function<double(double, double)> grip;
   /*! the most torque of the drive at the wheels at full throttle at the
    * carriers' speed (rad/s), in the engine's best gear (N m) */
   std::function<double(double)> torque_limit;
@@ -252,11 +261,19 @@ private:
 
   /*! \brief torque_limit, from its samples */
   double TorqueLimit(double omega) const;
+  /*! \brief grip at a sample (as curvatures_) and the lateral position e,
+   * from its samples across the road, linearly between them */
+  double GripAt(int sample, double e) const;
 
   int n_ = 0; //!< steps
   std::vector<double> curvatures_; //!< at each half substep
   std::vector<double> slopes_;     //!< slope's three at each half substep
   std::vector<double> limits_;     //!< torque_limit every kLimitStep rad/s
+  /*! grip at each half substep, kGripSamples across the road from -kGripReach
+   * to kGripReach, or empty for none */
+  std::vector<double> grips_;
+  static constexpr int kGripSamples = 41;
+  static constexpr double kGripReach = 5.0; //!< m
   static constexpr double kLimitStep = 0.5;
   std::vector<double> states_, inputs_, times_, torques_;
   std::vector<double> constraints_; //!< n_ kConstraints, then the end's

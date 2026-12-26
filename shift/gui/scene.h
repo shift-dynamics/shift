@@ -212,6 +212,17 @@ struct SceneMesh {
    * with the body's surface: the body, by index into the poses; it is not
    * drawn while the body's stresses are. -1 for other meshes */
   int flex_visual_body = -1;
+  /*! a copy of a scenery mesh for one item whose plants bend
+   * (force_module::Vegetation): the CPU writes its vertices as they bend
+   * (BendUpdate), drawn and ray traced bent, with no levels of detail */
+  bool bendable = false;
+};
+
+/*! \brief the vertices of a bendable mesh (SceneMesh::bendable) as its
+ * plant is bent now, positions and normals in its own coordinates */
+struct BendUpdate {
+  int mesh = 0; /*!< in Scene::meshes */
+  std::vector<Vertex> vertices;
 };
 
 /*! \brief an elevation map terrain for the tessellation shaders: its
@@ -309,6 +320,18 @@ struct SceneParticles {
   float still_extent[4] = {0.f, 0.f, 0.f, 0.f};
   float still_box[4] = {0.f, 0.f, 0.f, 0.f};
   float still_blend = 0.f;
+  /*! of a liquid with still water: the waves on it (SphFluid::
+   * get_still_waves), a grid of wave_dims cells of side wave_spacing from
+   * the corner wave_origin (x, y), whose elevations (up from the level)
+   * change with the time shown (ParticleUpdate::waves) */
+  bool waves = false;
+  float wave_origin[2] = {0.f, 0.f};
+  float wave_spacing = 0.f;
+  int wave_dims[2] = {0, 0};
+  /*! how far beyond the sides of still_box the caustics of the still water
+   * are traced (still_water's waves' caustic_reach), negative for all of
+   * the waves' grid */
+  float caustic_reach = -1.f;
 };
 
 /*! \brief a material of the ground (shift::core::environment::
@@ -324,6 +347,27 @@ struct SceneGroundMaterial {
   ksl_vec3f_t color = ksl_vec3f(1.f, 1.f, 1.f); /*!< linear factor of the texture */
   float roughness = 0.9f;         /*!< factor of the roughness map */
   std::string label;              /*!< what cameras label its pixels */
+  bool hex_tiling = false; /*!< textures hex-tiled (hex_tiling.glsl) */
+  /*! the variation of its look over the ground
+   * (core::environment::GroundVariation): size of its patches (m, 0 for
+   * none), brightness, hue and fines shares, size of the fines' patches */
+  float variation_scale = 0.f;
+  float variation_brightness = 0.f;
+  float variation_hue = 0.f;
+  float variation_fines = 0.f;
+  float variation_fines_scale = 5.f;
+  /*! the loose stones drawn over it (core::environment::GroundStones):
+   * coverage (0 for none), median size (m), relief (m) and shade */
+  float stones_coverage = 0.f;
+  float stones_size = 0.02f;
+  float stones_relief = 0.005f;
+  float stones_shade = 0.3f;
+  /*! the tires' marks (core::environment::GroundMarks): darkening (0 for
+   * none) and smoothing of the stones */
+  float marks_darkening = 0.f;
+  float marks_smoothing = 0.5f;
+  /*! share of its surface wet, darkened as wet ground (WetShare) */
+  float wet = 0.f;
 };
 
 /*! \brief the surface materials of a terrain by area
@@ -449,6 +493,27 @@ struct SceneLight {
   float intensity = 1.f; /*!< factor of diffuse and specular at the start;
                           * Poses::lights at the time shown */
   ksl_vec3f_t attenuation = ksl_vec3f(1.f, 0.f, 0.f); /*!< c, l, q */
+  /*! cd at intensity 1, the cast over SceneEnvironment::white_lux; 0: in
+   * the units of Kd (light::Base::get_luminous_intensity) */
+  float luminous_intensity = 0.f;
+  /*! cd/m^2 of the meshes that glow with it at intensity 1; 0: they glow
+   * with Kd times intensity (light::Base::get_glow_luminance) */
+  float glow_luminance = 0.f;
+  /*! \brief the factor of Kd of the light cast at the dimmer (its
+   * intensity at the time shown), white_lux shown as white: the dimmer, or
+   * in photometric units luminous_intensity times it over white_lux */
+  float Cast(float dimmer, float white_lux) const {
+    return luminous_intensity > 0.f ? dimmer * luminous_intensity / white_lux
+                                    : dimmer;
+  }
+  /*! \brief the factor of Kd of the glow of its meshes at the dimmer: the
+   * dimmer, or the lens's luminance over that of white, pi glow_luminance
+   * over white_lux, times it */
+  float Glow(float dimmer, float white_lux) const {
+    return glow_luminance > 0.f
+             ? dimmer * float(M_PI) * glow_luminance / white_lux
+             : dimmer;
+  }
   float cone_angle = 0.f;       /*!< spot: half angle (rad) */
   float inner_cone_angle = 0.f; /*!< spot: half angle of full light */
   int ies_profile = -1;         /*!< IES: index in Scene::ies_profiles */
@@ -537,6 +602,10 @@ struct Scene {
    * follow the bodies' in Poses::bodies, from body_count, and each is drawn
    * as an instance of the mesh of its shape */
   int dem_particle_count = 0;
+  /*! the stones the tires throw (Debris): their poses follow the
+   * particles', each drawn as an instance of the mesh of its shape and
+   * size */
+  int debris_count = 0;
   /*! texture images, all kTextureSize square, RGBA8888 */
   std::vector<QImage> texture_layers;
   /*! the texture images larger than kTextureSize, all kLargeTextureSize
@@ -695,6 +764,9 @@ struct ParticleUpdate {
    * field (liquid_field.glsl), so that the field does not thin out along
    * the walls */
   std::vector<float> boundary;
+  /*! of a liquid with waves on its still water (SceneParticles::waves): the
+   * elevation of each of their cells, i + nx j (m, up from the level) */
+  std::vector<float> waves;
 };
 
 /*! \brief the deformation of a deformable mesh (SceneMesh::deformable)

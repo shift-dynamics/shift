@@ -129,6 +129,9 @@ public:
   const force_module::SoilProperties*
   SoilAt(const ksl_vec3_t& point) const override;
 
+  bool FrictionAt(const ksl_vec3_t& point, double* sum,
+                  double* share) const override;
+
   /*! \brief z of the surface (terrain frame, z down) at x, y of the terrain
    * frame, and its slopes dz/dx and dz/dy, as Query finds it: the elevation
    * map (LocalZ) here, and with its deformation for a deformable terrain */

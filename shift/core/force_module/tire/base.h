@@ -9,10 +9,12 @@
 #include "shift/core/force_module/soil.h"
 #include "shift/core/force_module/tire/ancf.h"
 #include "shift/core/force_module/tire/bekker_wong.h"
+#include "shift/core/force_module/tire/conform.h"
 #include "shift/core/force_module/tire/fiala.h"
 #include "shift/core/force_module/tire/iowa.h"
 #include "shift/core/force_module/tire/model.h"
 #include "shift/core/force_module/tire/pac2002.h"
+#include "shift/core/force_module/tire/ring.h"
 
 namespace shift {
 namespace core {
@@ -115,9 +117,27 @@ public:
     return force_w_;
   }
 
+  /*! \brief how the viewer draws the tire conforming to the ground; null
+   * if the tire has no "conform" (Conform) */
+  const Conform* get_conform() const {
+    return conform_given_ ? &conform_ : nullptr;
+  }
   /*! \brief the ANCF tire (tire_type ancf) */
   const AncfTire& get_ancf() const {
     return ancf_;
+  }
+  /*! \brief the ring tire (tire_type ring); null for the others */
+  const RingTire* get_ring() const {
+    return tire_type_ == "ring" ? &ring_ : nullptr;
+  }
+  RingTire* get_ring() {
+    return tire_type_ == "ring" ? &ring_ : nullptr;
+  }
+  /*! \brief the unloaded radius of the tire of a model or of a ring; 0 for
+   * the others */
+  double get_unloaded_radius() const {
+    return model_ ? model_->get_unloaded_radius()
+                  : tire_type_ == "ring" ? ring_.unloaded_radius : 0.0;
   }
 
   void DeclareParameters() override;
@@ -130,21 +150,35 @@ public:
   void Load() override;
   void Connect() override;
   void Service(const double* y, double* dy) override;
+  /*! \brief whether Evaluate may run beside other tires' at once (on other
+   * threads): the Iowa, Fiala, PAC2002 and ring tires, which read the state
+   * and the terrains and write only their own members and states. The
+   * caller keeps them off deformable terrains, which the ring tire writes */
+  bool Concurrent() const;
+  /*! \brief Service but for the load on the wheel, kept for the next Service,
+   * which applies it alone: of a Concurrent tire, so that the tires of a
+   * model may be evaluated together and their loads summed in the order
+   * of the signal chain, as one at a time */
+  void Evaluate(const double* y, double* dy);
   /*! \brief the derivatives of the load on the wheel and of the rates of
    * the tire's states (the relaxation of the slips, the bristles) with
    * respect to the wheel's displacement and twist, by central differences
    * of the tire's own law (24 evaluations of it, not of the model) */
   bool AddTangents(const double* y, Tangents& tangents) override;
+  /*! \brief the ring tire's nodes advance to the accepted state */
+  void AcceptStep() override;
 
-  /*! \brief Bekker-Wong: sinkage, slip, drawbar_pull (\f$f_x\f$), load (\f$-f_z\f$),
+  /*! \brief the names of the outputs, in the order of outputs_.
+   * Bekker-Wong: sinkage, slip, drawbar_pull (\f$f_x\f$), load (\f$-f_z\f$),
    * shear_torque (BekkerWong::get_shear_torque), camber
    * (BekkerWong::get_camber) and side_force (\f$f_y\f$), of the last force
-   * evaluation; Iowa: deflection, slip, slip_angle, normal_force,
-   * longitudinal_force, lateral_force and aligning_moment; ancf:
-   * contact_force_x, contact_force_y, contact_force_z (the sum of the
-   * contact forces on the tire, in the fixed frame) and contact_nodes; the
-   * other tire models have no outputs */
-  /*! \brief the names of the outputs, in the order of outputs_ */
+   * evaluation; Iowa, Fiala and PAC2002: deflection, slip, slip_angle,
+   * normal_force, longitudinal_force, lateral_force and aligning_moment;
+   * ancf: contact_force_x, contact_force_y, contact_force_z (the sum of the
+   * contact forces on the tire, in the fixed frame) and contact_nodes;
+   * ring: those of Iowa, Fiala and PAC2002, of the last accepted step (the
+   * forces the ground's on the tread and rim, the deflection the deepest
+   * node's radial move), then contact_nodes and pressure */
   std::vector<std::string> OutputNames() const;
   void UpdateOutputs(double t, const double* y) override;
 
@@ -188,12 +222,23 @@ private:
   BekkerWong bekker_wong_;
   Iowa iowa_;
   AncfTire ancf_;
+  RingTire ring_;
+  /* the ring tire's outputs of the hub at pose hub moving at velocity */
+  void RingOutputs(const ksl_SE3_t& hub, const ksl_screw_t& velocity);
+  Conform conform_;
+  bool conform_given_ = false;
   Model* model_ = nullptr; //!< the one of them that tire_type selects, or
                            //!< nullptr for ancf
 
   shift::core::body::Base* wheel_body_ = nullptr;
   shift::core::Frame* wheel_origin_ = nullptr;
   int load_index_ = -2; //!< see Context::GetBodyLoadIndex, -2: unresolved
+  /* Evaluate's load on the wheel, which the next Service applies (if
+  pending_apply_) instead of evaluating the tire again */
+  bool evaluated_ = false;
+  long evaluation_ = -1; //!< Context::get_force_evaluation of Evaluate's
+  bool pending_apply_ = false;
+  ksl_coscrew_t pending_load_ = ksl_coscrew(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
   Contact contact_;
   ksl_coscrew_t force_w_;

@@ -118,6 +118,13 @@ HDF5
        last wet, 1e30 while it is) list the changes, ``row_start`` the
        first of each row, and ``clock`` (rows x bodies) the drying clock of
        each body (see :ref:`sensors`)
+   * - ``/vegetation/<assembly>__<module>``
+     - for each ``vegetation`` module, the bends of its members: ``members``
+       (members x 3: scenery, item and index among the members of its
+       mesh), and, as ``/wetness`` lists its cells, ``index``, ``bend_side``
+       and ``bend_other`` (rad) of the members bent at each output step and
+       of those that came to rest since the step before (with bend 0), and
+       ``row_start`` the first of each row (see :doc:`../force-modules/vegetation`)
 
 The datasets grow as the simulation runs, and the file is flushed after
 every row, so it can be read while the simulation is still running.
@@ -231,6 +238,15 @@ their changes, as the terrain's nodes are.
        last row and its z (m); all of them on the first row that has them
    * - ``marker_row_start``
      - one per row (int64): the first change of the row in ``marker_index``
+   * - attributes ``wave_dims``, ``wave_origin``, ``wave_spacing``,
+       ``wave_level``
+     - with waves on its ``still_water``: the cells of their grid
+       ``nx``, ``ny`` (int64), the corner of the grid of least x and y (m),
+       the side of a cell (m) and the still water's level (z, m)
+   * - ``wave_elevation``
+     - rows x ``nx`` ``ny`` x 1 (float32): the elevation of the still
+       water's surface above its level (m, up, against z) at the centre of
+       each cell, x fastest
 
 .. shift-parameters:: shift/core/logger/hdf5.cc
 

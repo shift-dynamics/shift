@@ -136,15 +136,27 @@ TEST(ShaderLayouts, FramesMatchInTheFragmentShaders) {
 }
 
 /* the material maps of the terrains (GroundBuffer in viewport.cc): their
-records in ground.glsl, 160 and 48 bytes */
+records in ground.glsl, 160 and 96 bytes, after the counts and the tires'
+marks' grid */
 TEST(ShaderLayouts, GroundRecords) {
   const std::vector<std::string> map = {
     "mat4 world_to_map", "vec4 scale", "ivec4 size", "vec4 image_scale",
     "ivec4 image", "vec4 road_grid", "ivec4 roads"};
-  const std::vector<std::string> material = {"vec4 color", "vec4 scale",
-                                             "ivec4 layers"};
+  const std::vector<std::string> material = {
+    "vec4 color", "vec4 scale", "ivec4 layers", "vec4 variation",
+    "vec4 stones", "vec4 marks"};
   EXPECT_EQ(Fields("ground.glsl", "GroundMap"), map);
   EXPECT_EQ(Fields("ground.glsl", "GroundMaterial"), material);
+  std::ifstream in(std::string(SHIFT_ROOT_DIR) +
+                   "/shift/gui/shaders/ground.glsl");
+  std::stringstream text;
+  text << in.rdbuf();
+  const std::string source =
+    std::regex_replace(text.str(), std::regex("//[^\n]*"), "");
+  EXPECT_TRUE(std::regex_search(
+    source, std::regex("buffer Ground \\{\\s*ivec4 ground_counts;\\s*"
+                       "vec4 ground_marks_grid;\\s*ivec4 ground_marks;\\s*"
+                       "GroundMap ground_maps")));
 }
 
 /* the terrain's uniforms (TerrainUniforms in viewport.cc) and its tiles
@@ -201,8 +213,8 @@ TEST(ShaderLayouts, FluidMatchesTheViewport) {
                      (*it)[1].str());
   }
   const auto block = Block("fluid_common.glsl", "Fluid");
-  /* mat4 x 2, vec4 x 11: 304 bytes */
-  ASSERT_EQ(block.size(), 13u);
-  EXPECT_EQ(block.back(), "vec4 still_box");
+  /* mat4 x 2, vec4 x 13: 336 bytes */
+  ASSERT_EQ(block.size(), 15u);
+  EXPECT_EQ(block.back(), "vec4 wave_dims");
   EXPECT_EQ(fields, block);
 }

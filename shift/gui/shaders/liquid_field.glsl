@@ -41,9 +41,11 @@
 //     water, phi_s = 1/2 + (z - level) / (2 dx) clamped to 0 and 1, across
 //     the width w inside the sides of the liquid's box, phi = (1 - s) phi +
 //     s phi_s with s = 1 - d / w at the distance d from the nearest side
-//     (0 deeper in, 1 beyond the box): the waves of the liquid fade to the
-//     level, and past the box the field is the still water's, as liquid.glsl
-//     takes it beyond the grid
+//     (0 deeper in, 1 beyond the box): the waves of the liquid fade to
+//     those of the still water, which carry them on (still_waves.glsl,
+//     the level less their elevation in place of the level), and past the
+//     box the field is the still water's, as liquid.glsl takes it beyond
+//     the grid
 //   3 (liquid_bricks.comp): for each brick of 8^3 voxels, the least and
 //     greatest values that the trilinear field takes in it, and a bound on
 //     the magnitude of its gradient there (a Lipschitz constant), from which
@@ -66,6 +68,8 @@ layout(std140, binding = 0) uniform LiquidUniforms {
                      // the box's sides across which the liquid fades to it
   vec4 still_extent; // x0, x1, y0, y1 of the still water
   vec4 still_box;    // x0, x1, y0, y1 of the liquid's box
+  vec4 wave_grid;    // the waves on the still water (still_waves.glsl)
+  vec4 wave_dims;
 } liquid;
 
 layout(std430, binding = 1) buffer Field {
@@ -101,11 +105,19 @@ float StillShare(vec2 q) {
                               : 0.0;
 }
 
-// the still water's field at p, 1/2 at its level
+#if LIQUID_STAGE == 2 || LIQUID_STAGE == 3
+#define WAVES_BINDING 5
+#define WAVE_GRID liquid.wave_grid
+#define WAVE_DIMS liquid.wave_dims
+#include "still_waves.glsl"
+
+// the still water's field at p, 1/2 at its surface: the level less the
+// elevation of its waves there
 float StillField(vec3 p) {
-  return clamp(0.5 + (p.z - liquid.still.x) / (2.0 * liquid.box_min.w), 0.0,
-               1.0);
+  float surface = liquid.still.x - WaveElevation(p.xy);
+  return clamp(0.5 + (p.z - surface) / (2.0 * liquid.box_min.w), 0.0, 1.0);
 }
+#endif
 
 int VoxelIndex(ivec3 v) {
   return v.x + liquid.dims.x * (v.y + liquid.dims.y * v.z);

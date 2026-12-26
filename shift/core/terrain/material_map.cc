@@ -114,6 +114,7 @@ void shift::core::terrain::MaterialMap::Load(
   /* the materials by value, each once in used_ with its soil */
   used_.clear();
   soil_.clear();
+  has_friction_ = false;
   std::map<long, int> by_value;
   std::map<const environment::SurfaceMaterial*, int> index_of;
   for(auto& mapped : materials_.get_data()) {
@@ -140,6 +141,7 @@ void shift::core::terrain::MaterialMap::Load(
       }
       index_of[material] = int(used_.size());
       used_.push_back(material);
+      has_friction_ = has_friction_ || material->get_friction() > 0.0;
       int soil = base_soil;
       if(material->get_soil().is_given()) {
         soils.push_back(material->get_soil().Resolve(
@@ -207,6 +209,36 @@ int shift::core::terrain::MaterialMap::MaterialIndex(double x,
 int shift::core::terrain::MaterialMap::SoilIndex(double x, double y) const {
   const int material = MaterialIndex(x, y);
   return material < 0 ? -1 : soil_[material];
+}
+
+bool shift::core::terrain::MaterialMap::Friction(double x, double y,
+                                                double* sum,
+                                                double* share) const {
+  *sum = *share = 0.0;
+  if(material_.empty() || !has_friction_) {
+    return false;
+  }
+  const double u = std::clamp(x / x_scale_, 0.0, double(nx_ - 1));
+  const double v = std::clamp(y / y_scale_, 0.0, double(ny_ - 1));
+  const long i = std::min(long(u), std::max(long(nx_) - 2, 0L));
+  const long j = std::min(long(v), std::max(long(ny_) - 2, 0L));
+  const double f_u = u - double(i), f_v = v - double(j);
+  for(int k = 0; k < 4; k++) {
+    const long a = std::min(i + (k & 1), long(nx_) - 1);
+    const long b = std::min(j + (k >> 1), long(ny_) - 1);
+    const uint8_t index = material_.At(a, b);
+    if(index == kMissing) {
+      continue;
+    }
+    const double friction = used_[index]->get_friction();
+    if(!(friction > 0.0)) {
+      continue;
+    }
+    const double w = ((k & 1) ? f_u : 1.0 - f_u) * ((k >> 1) ? f_v : 1.0 - f_v);
+    *sum += w * friction;
+    *share += w;
+  }
+  return *share > 0.0;
 }
 
 double shift::core::terrain::MaterialMap::MarkerHeight(double x, double y,

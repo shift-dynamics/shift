@@ -13,12 +13,18 @@
 
 namespace shift {
 namespace core {
+namespace force_module {
+namespace tire {
+class Base;
+}
+} // namespace force_module
 namespace terrain {
 class Scm;
 }
 namespace force_module {
 class Dem;
 class SphFluid;
+class Vegetation;
 }
 namespace sensor {
 class Wetness;
@@ -66,6 +72,11 @@ At each output time step the logger appends a row to each of:
   velocity (float32, rows x n x 3, m/s) and angular_velocity (float32, rows x
   n x 3, rad/s, in the particle's principal axes) are the particles' states
   (Dem::GetParticles), as a file of Dem's save holds them.
+- /tire/\<assembly\>__\<name\>, for each ring tire
+  (force_module::tire::RingTire): displacement (float32, rows x nodes x 3,
+  m), each tread node's displacement from rest in the wheel's coordinates
+  (RingTire::get_displacements), node (i, j) at i nodes_across + j; its
+  attributes nodes_around and nodes_across
 - /sph_fluid/\<assembly\>__\<name\>, for each SPH liquid
   (force_module::SphFluid): its particles at each row, not its markers, so
   that the liquid can be drawn again without simulating it. Its attribute
@@ -80,7 +91,13 @@ At each output time step the logger appends a row to each of:
   them when it starts, its earlier rows as that one; absent for a liquid
   without bodies), with which the viewer draws the liquid up to the bodies; the
   liquid's fixed markers, of its walls and terrains, are those of the
-  model.
+  model. With waves on its still water (SphFluid::get_still_waves,
+  sph::StillWaves), wave_elevation (float32, rows x nx ny x 1, m, up from
+  the still water's level) holds their elevation at the centre of cell (i,
+  j), at i + nx j, at each row, with the attributes wave_dims ([nx, ny]),
+  wave_origin ([x0, y0], the corner of cell 0, inertial frame), wave_spacing
+  (the side of a cell) and wave_level (z, down, of the level), so that the
+  viewer draws them at any time of the run.
 - /wetness/\<assembly\>__\<name\>, for each wetness sensor
   (sensor::Wetness): the changes of its surface cells at each output time,
   as /terrain's of its nodes. Its attributes cell_count, cell_size,
@@ -92,6 +109,15 @@ At each output time step the logger appends a row to each of:
   the changes of rows 0 to r applied in order to dry cells (soak 0,
   wet_time -1e30). clock (float64, rows x bodies) is the drying clock of
   each of its bodies at each row.
+- /vegetation/\<assembly\>__\<name\>, for each vegetation module
+  (force_module::Vegetation): the bends of its members. members (int32,
+  members x 3) gives each member's scenery (in the model's order), item of
+  the scenery and index among the members of its mesh. index (int32, the
+  member), bend_side and bend_other (float32, its bend about its side and
+  other, rad) list the members of every row in turn, and row_start (int64,
+  one per row) is the first of them for each row: a row lists the members
+  bent then and those that came to rest since the row before (with bend
+  0); a member a row does not list is at rest.
 
 The log also holds the model, so that it can be played back without the
 files it came from (the viewer opens it as it opens a model file):
@@ -243,6 +269,19 @@ private:
   void AppendDemLogs();
   std::vector<DemLog> dem_logs_;
 
+  /*! \brief the tread nodes of a ring tire */
+  struct RingLog {
+    shift::core::force_module::tire::Base* tire = nullptr;
+    hsize_t nodes = 0;
+    H5::DataSet displacement; //!< float32, rows x nodes x 3
+    std::vector<float> values;
+  };
+  /*! \brief /tire/\<assembly\>__\<name\> for each ring tire, on the first
+   * row */
+  void CreateRingLogs();
+  void AppendRingLogs();
+  std::vector<RingLog> ring_logs_;
+
   /*! \brief the particles of an SPH liquid */
   struct SphFluidLog {
     shift::core::force_module::SphFluid* fluid = nullptr;
@@ -267,6 +306,12 @@ private:
     std::vector<float> marker_zs; //!< of the last row, by index
     std::vector<int32_t> marker_indices;
     std::vector<float> marker_changes;
+    /*! the waves on its still water (SphFluid::get_still_waves), if any:
+     * wave_elevation, float32, rows x cells x 1 */
+    bool has_waves = false;
+    hsize_t wave_cells = 0;
+    H5::DataSet wave_elevation;
+    std::vector<float> elevation;
   };
   /*! \brief /sph_fluid/\<assembly\>__\<name\> for each SPH liquid, on
    * the first row */
@@ -290,10 +335,30 @@ private:
   void AppendWetnessLogs();
   std::vector<WetnessLog> wetness_logs_;
 
+  /*! \brief the bends of the members of a vegetation module */
+  struct VegetationLog {
+    shift::core::force_module::Vegetation* vegetation = nullptr;
+    H5::DataSet index;      //!< int32
+    H5::DataSet bend_side;  //!< float32
+    H5::DataSet bend_other; //!< float32
+    H5::DataSet row_start;  //!< int64
+    hsize_t length = 0;     //!< entries written
+    std::vector<int32_t> indices;
+    std::vector<float> bends;
+    std::vector<float> sides;
+    std::vector<float> others;
+  };
+  /*! \brief /vegetation/\<assembly\>__\<name\> for each vegetation module,
+   * on the first row */
+  void CreateVegetationLogs();
+  void AppendVegetationLogs();
+  std::vector<VegetationLog> vegetation_logs_;
+
   /*! \brief whether a particle of kind (sph::State::kind) is a marker on
    * a body */
   static bool IsBodyMarker(uint32_t kind);
-  void AppendSphFluidLogs();
+  /*! \brief a row of each SPH liquid at time t */
+  void AppendSphFluidLogs(double t);
   std::vector<SphFluidLog> sph_fluid_logs_;
 };
 

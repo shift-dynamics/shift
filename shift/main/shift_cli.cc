@@ -122,6 +122,12 @@ int main(int argc, char* argv[]) {
       "first whose name contains this, e.g. llvmpipe (default: a discrete "
       "GPU, else an integrated one, else any)",
       1},
+     {"tire_threads",
+      {"--tire-threads"},
+      "the threads that evaluate the tires (Iowa, Fiala, PAC2002, ring) at "
+      "once, on rigid terrains: 1 one at a time, 0 as many as save time "
+      "(default 0); the results are the same for any count",
+      1},
      {"restart",
       {"-r", "--restart"},
       "restart the simulation from a checkpoint of this HDF5 log (a log of "
@@ -202,7 +208,8 @@ int main(int argc, char* argv[]) {
                                {"restart_time", "<seconds>"},
                                {"migrate_checkpoint", "<log.h5>"},
                                {"migrate_output", "<copy.h5>"},
-                               {"gpu_device", "<name>"}});
+                               {"gpu_device", "<name>"},
+                               {"tire_threads", "<count>"}});
     return EXIT_SUCCESS;
   }
 
@@ -277,6 +284,10 @@ int main(int argc, char* argv[]) {
 #endif
 
   shift::core::gpu::Device::set_validation(bool(args["vulkan_validation"]));
+  if(args["tire_threads"]) {
+    shift::core::Context::set_tire_threads(
+      std::max(0, args["tire_threads"].as<int>()));
+  }
   if(args["gpu_device"]) {
     shift::core::gpu::Device::set_default_name(
       args["gpu_device"].as<std::string>());
