@@ -2018,7 +2018,7 @@ void shift::gui::Viewport::UpdateDrone() {
   ksl_product_dvf(&frame, &target_local, &look_at);
   // the camera looks ahead of the body, to show the road coming up; the
   // drone keeps the body itself in sight (look_at)
-  const ksl_vec3f_t ahead_local = Drone::LookAhead(eye_local, target_local);
+  const ksl_vec3f_t ahead_local = Drone::LookAhead(eye_local, target_local, drone_distances_.look_ahead);
   ksl_vec3f_t view_at;
   ksl_product_dvf(&frame, &ahead_local, &view_at);
   const double dt = poses_.time - drone_time_;

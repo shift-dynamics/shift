@@ -78,6 +78,11 @@ void shift::core::FollowCameraDrone::DeclareParameters() {
                    "on the body, level: closing in, as on a body that slows, "
                    "it brakes and stops short of it; defaults to none",
                    false);
+  DeclareParameter("look_ahead", &look_ahead_,
+                   "how far ahead of the body the camera looks, times how "
+                   "far behind it the drone is; less shows more of the "
+                   "ground behind and beside the body; defaults to 0.6",
+                   false);
   DeclareParameter("tree_profile", &tree_profile_,
                    "true: the drone takes each tree as wide as its mesh is "
                    "at each height, its crown up there and its trunk under "
@@ -150,6 +155,10 @@ void shift::core::FollowCameraDrone::Check() const {
     throw shift::core::Exception("model_parameters: follow_camera: drone: "
                                  "nearest must be positive and farthest no "
                                  "less than it");
+  }
+  if(!(look_ahead_ >= 0.0)) {
+    throw shift::core::Exception("model_parameters: follow_camera: drone: "
+                                 "look_ahead must not be negative");
   }
   if((is_given("greatest_height") && !(greatest_height_ > 0.0)) ||
      (is_given("least_distance") && !(least_distance_ > 0.0))) {

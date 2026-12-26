@@ -42,6 +42,9 @@ struct DroneDistances {
   /*! m, the least the drone comes to the point it looks at, level
    * (Command: braked before it, pushed out where nearer); 0 for no limit */
   float least_distance = 0.f;
+  /*! how far ahead of the body the drone looks, times how far behind it
+   * the drone is (LookAhead); negative for Drone::kLead */
+  float look_ahead = -1.f;
   /*! m, how near the ground and what stands on it the drone comes: the
    * height it keeps over the ground (Drone::kClearance by default), the
    * least it comes down to (Drone::kFloor), how far it keeps from the trees
@@ -287,10 +290,11 @@ public:
 
   /*! \brief the point the drone looks at, from eye, in the frame followed,
    * to show the road ahead with the body (at target): ahead of it by kLead
-   * times how far behind it eye is, so that the body stands
-   * in the lower part of the view and what is coming up above it */
+   * times how far behind it eye is (lead times as far, given lead >= 0), so
+   * that the body stands in the lower part of the view and what is coming
+   * up above it */
   static ksl_vec3f_t LookAhead(const ksl_vec3f_t& eye,
-                               const ksl_vec3f_t& target);
+                               const ksl_vec3f_t& target, float lead = -1.f);
 
   /*! \brief the heading (rad) of the frame the drone flies in, after time
    * (s) from heading, turned toward the body's, wanted: a first order lag

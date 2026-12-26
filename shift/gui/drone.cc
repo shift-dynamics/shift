@@ -346,10 +346,11 @@ ksl_vec3f_t shift::gui::Drone::Start(const ksl_vec3f_t& eye,
 }
 
 ksl_vec3f_t shift::gui::Drone::LookAhead(const ksl_vec3f_t& eye,
-                                         const ksl_vec3f_t& target) {
+                                         const ksl_vec3f_t& target,
+                                         float lead) {
   const float behind = std::max(target.x - eye.x, 0.f);
   ksl_vec3f_t ahead = target;
-  ahead.x += kLead * behind;
+  ahead.x += (lead >= 0.f ? lead : kLead) * behind;
   return ahead;
 }
 

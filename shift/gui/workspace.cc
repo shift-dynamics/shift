@@ -1240,7 +1240,7 @@ void shift::gui::Workspace::UpdateDroneDistances() {
     }
   }
   // what the panel does not show (establishing_shot, greatest_height,
-  // tree_profile, least_distance) as it was
+  // tree_profile, least_distance, look_ahead) as it was
   Drone::Distances distances = viewport_->get_drone_distances();
   distances.nearest = float(camera.nearest->value());
   distances.farthest =
@@ -1321,6 +1321,7 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
     distances.greatest_height = float(drone.get_greatest_height());
     distances.tree_profile = drone.get_tree_profile();
     distances.least_distance = float(drone.get_least_distance());
+    distances.look_ahead = float(drone.get_look_ahead());
     distances.ground_clearance = float(drone.get_ground_clearance());
     distances.least_height = float(drone.get_least_height());
     distances.tree_clearance = float(drone.get_tree_clearance());

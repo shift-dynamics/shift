@@ -88,7 +88,9 @@ up, as before the key. least_distance (m), given, is the least the drone
 comes to the body, level: flying after a body that slows, it brakes and
 stops short of that distance, and is pushed back out to it where it is
 nearer; not given, it may come as near as its flight takes it, as before
-the key.
+the key. look_ahead is how far ahead of the body the camera looks, times
+how far behind it the drone is: 0.6 not given; less shows more of the
+ground behind and beside the body.
 
 JSON:
 \code
@@ -139,6 +141,11 @@ public:
   double get_least_distance() const {
     return least_distance_;
   }
+  /*! \brief how far ahead of the body the camera looks, times how far
+   * behind it the drone is */
+  double get_look_ahead() const {
+    return look_ahead_;
+  }
   /*! \brief the clearances, as given or else as near as nearest asks
    * (Scaled) */
   double get_ground_clearance() const;
@@ -174,6 +181,7 @@ private:
   double greatest_height_ = 0.0;
   bool tree_profile_ = false;
   double least_distance_ = 0.0;
+  double look_ahead_ = 0.6;
 };
 
 /*!

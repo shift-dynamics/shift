@@ -210,7 +210,7 @@ TEST(Drone, TurnsSlowlyAfterTheHeading) {
 }
 
 /* behind the body, the drone looks ahead of it by more the farther behind
-it is, the body staying in view */
+it is, the body staying in view; by the lead given, where it is given */
 TEST(Drone, LooksAheadOfTheBody) {
   const ksl_vec3f_t right = ksl_vec3f(-34.f, 13.f, -17.f);
   const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
@@ -230,6 +230,11 @@ TEST(Drone, LooksAheadOfTheBody) {
   // in front of the body, the drone looks at it
   const ksl_vec3f_t front = ksl_vec3f(30.f, 0.f, -10.f);
   EXPECT_EQ(shift::gui::Drone::LookAhead(front, target).x, target.x);
+  // a lead given: that many times as far ahead; 0, at the body
+  EXPECT_NEAR(shift::gui::Drone::LookAhead(right, target, 0.25f).x,
+              -0.25f * right.x, 1e-4f);
+  EXPECT_EQ(shift::gui::Drone::LookAhead(right, target, 0.f).x, target.x);
+  EXPECT_EQ(shift::gui::Drone::LookAhead(right, target, -1.f).x, ahead.x);
 }
 
 TEST(Drone, WandersAndPullsBack) {

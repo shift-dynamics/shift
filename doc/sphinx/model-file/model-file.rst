@@ -349,7 +349,11 @@ drone flies under crowns that hang over a track rather than round or over
 them. ``least_distance`` is the least the drone comes to the body, level:
 flying after a body that slows, as a vehicle entering water, or flying in
 from the establishing shot, it brakes and stops short of that distance. Not
-given, it comes as near as its flight takes it.
+given, it comes as near as its flight takes it. The camera looks ahead of
+the body by ``look_ahead`` times the drone's distance behind it (0.6 not
+given), so that the body stands low in the view and the way ahead above
+it; less shows more of the ground behind and beside the body, as the ruts
+a vehicle leaves.
 
 .. shift-parameters:: shift/core/follow_camera.cc
    :function: FollowCameraDrone::DeclareParameters
