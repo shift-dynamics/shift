@@ -98,7 +98,8 @@ public:
   }
 
   /*! \brief the share by mass of the stones of \p sizes from \p d0 to \p
-   * d1 (m) */
+   * d1 (m), of the distribution truncated at the largest, its top size:
+   * F(d) / F(d_max), none larger */
   static float Share(const DebrisSizes& sizes, float d0, float d1);
   /*! \brief the settling speed (m/s) in air of a stone of the diameter \p
    * d (m) */

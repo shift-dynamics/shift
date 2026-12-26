@@ -1530,7 +1530,8 @@ path in the results: the marks shown are those laid by the time shown, also
 after a seek. ``thrown_stones`` draws stones the tires throw, of diameters
 from ``smallest`` to ``largest`` whose shares by mass follow the
 distribution of Rosin and Rammler :cite:`rosin1933`, of median ``median`` and
-exponent ``spread``: they fly with drag, bounce with the ``restitution``,
+exponent ``spread``, truncated at ``largest``, the top size, which all of the
+material passes: they fly with drag, bounce with the ``restitution``,
 lie on the ground a few seconds and sink into it. Their mass is the share of
 the loose layer between those sizes; the finer rest is the dust's grit. They
 are drawn one for one, as many of each size as that mass holds, at four
@@ -1538,9 +1539,9 @@ diameters, 6, 10, 16 and 25 mm, each standing for the sizes nearest it by
 ratio. The forest stage's gravel follows the gravel surfacing of South
 Dakota's standard specifications :cite:`skorseth2000` (table 1: all of it
 passing 19 mm, 50 to 78 % 4.75 mm, 37 to 67 % 2.36 mm, 13 to 35 % 0.425 mm and
-4 to 15 % 0.075 mm): a distribution of median 2.3 mm and exponent 0.54
-passes 64, 50, 24 and 10 % at those sieves, and of it the stones from 6 to
-19 mm are drawn, none larger. The grit under the smallest stone is its sand
+4 to 15 % 0.075 mm): a distribution of median 2.3 mm and exponent 0.54,
+truncated at its top size ``largest`` of 19 mm, passes 72, 57, 27 and 12 % at
+those sieves, and of it the stones from 6 to 19 mm are drawn, none larger. The grit under the smallest stone is its sand
 and fine gravel from 75 µm, in three classes by the sieves: fine sand to
 0.425 mm, coarse sand to 2 mm and gravel above, each thrown with the share of
 the distribution between its bounds and flying with the settling speed of

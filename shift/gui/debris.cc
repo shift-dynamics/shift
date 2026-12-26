@@ -32,10 +32,14 @@ float shift::gui::Debris::Share(const DebrisSizes& sizes, float d0,
   }
   const float n = sizes.spread;
   const float d63 = sizes.median / std::pow(std::log(2.f), 1.f / n);
+  // the distribution truncated at the largest, the top size: all of it
+  // passes the largest, none is larger
   const auto passing = [&](float d) {
-    return 1.f - std::exp(-std::pow(std::max(d, 0.f) / d63, n));
+    return 1.f -
+           std::exp(-std::pow(std::clamp(d, 0.f, sizes.largest) / d63, n));
   };
-  return std::max(passing(d1) - passing(d0), 0.f);
+  const float all = passing(sizes.largest);
+  return all > 0.f ? std::max(passing(d1) - passing(d0), 0.f) / all : 0.f;
 }
 
 float shift::gui::Debris::Diameter(const DebrisSizes& sizes, float u) {
