@@ -150,7 +150,28 @@ if not is_disabler(shift_gui_dep)
                    'test_liquid_field.cc', 'test_wetness.cc', 'test_vegetation.cc',
                    'fluid/test_sph_fluid_playback.cc',
                    'fluid/test_still_waves_playback.cc',
-                   'test_resume_playback.cc']
+                   'test_resume_playback.cc', 'test_liquid_crossing.cc']
+  # shaders of the tests alone, beside the viewer's (shift/gui/shaders), whose
+  # files they include; packed into a resource as the viewer's are
+  test_shader_bundles = [custom_target(
+    'test_liquid_crossing_qsb',
+    input: '../shift/gui/shaders/test_liquid_crossing.comp',
+    output: 'test_liquid_crossing.comp.qsb',
+    command: [qsb, '--glsl', '310 es,430', '-o', '@OUTPUT@', '@INPUT@'],
+    depend_files: files('../shift/gui/shaders/liquid.glsl',
+                        '../shift/gui/shaders/still_waves.glsl'),
+  )]
+  test_shader_qrc = configure_file(
+    input: '../shift/gui/shaders/shaders.qrc.in',
+    output: 'test_shaders.qrc',
+    configuration: {'FILES': '    <file>test_liquid_crossing.comp.qsb</file>\n'})
+  test_sources += custom_target(
+    'test_shader_resources',
+    input: test_shader_qrc,
+    output: 'qrc_test_shaders.cc',
+    command: [rcc, '--name', 'test_shaders', '-o', '@OUTPUT@', '@INPUT@'],
+    depends: test_shader_bundles,
+  )
   test_deps += [shift_gui_dep]
 endif
 
