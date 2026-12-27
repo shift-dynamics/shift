@@ -1745,7 +1745,11 @@ bool shift::gui::Viewport::UpdatePoses() {
     LowerFloorBelowModel();
     if(follow_body_ >= 0 && follow_mode_ != FollowMode::kDrone &&
        follow_body_ < static_cast<int>(poses_.bodies.size())) {
-      const ksl_SE3f_t frame = FollowFrame(follow_body_, follow_mode_);
+      ksl_SE3f_t frame = FollowFrame(follow_body_, follow_mode_);
+      if(follow_mode_ == FollowMode::kGround && follow_frame_.get_lag() > 0.f) {
+        // a sub-frame of the shutter a moment back holds the frame taken
+        follow_frame_.Apply(poses_.time, frame, Drone::kLongestFlight);
+      }
       ksl_SE3f_t follow;
       ksl_product_ddf(&frame, &follow_offset_, &follow);
       camera_.set_follow(follow);
@@ -2106,7 +2110,12 @@ bool shift::gui::Viewport::BlurCameraViews(const QMatrix4x4& projection,
       ksl_add_vvf(&drone_view_at_, &moved, &look_at);
       camera.set_follow_looking(eye, look_at);
     } else {
-      const ksl_SE3f_t frame = FollowFrameOf(pose, follow_mode_);
+      ksl_SE3f_t frame = FollowFrameOf(pose, follow_mode_);
+      if(follow_mode_ == FollowMode::kGround && follow_frame_.get_lag() > 0.f) {
+        // the smoothed heading and height of the frame, at the body's place
+        // then
+        follow_frame_.Hold(frame);
+      }
       ksl_SE3f_t follow;
       ksl_product_ddf(&frame, &follow_offset_, &follow);
       camera.set_follow(follow);
@@ -2146,6 +2155,7 @@ ksl_SE3f_t shift::gui::Viewport::FollowFrameOf(const ksl_SE3f_t& pose,
 }
 
 void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
+  follow_frame_.Reset();
   const bool was_flying = is_drone_flying();
   if(body < 0 || body >= static_cast<int>(poses_.bodies.size())) {
     follow_body_ = -1;

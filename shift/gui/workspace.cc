@@ -1240,7 +1240,8 @@ void shift::gui::Workspace::UpdateDroneDistances() {
     }
   }
   // what the panel does not show (establishing_shot, greatest_height,
-  // tree_profile, least_distance, look_ahead) as it was
+  // tree_profile, least_distance, look_ahead, pull_out_time, pull_out) as it
+  // was
   Drone::Distances distances = viewport_->get_drone_distances();
   distances.nearest = float(camera.nearest->value());
   distances.farthest =
@@ -1322,6 +1323,8 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
     distances.tree_profile = drone.get_tree_profile();
     distances.least_distance = float(drone.get_least_distance());
     distances.look_ahead = float(drone.get_look_ahead());
+    distances.pull_out_time = float(drone.get_pull_out_time());
+    distances.pull_out = float(drone.get_pull_out());
     distances.ground_clearance = float(drone.get_ground_clearance());
     distances.least_height = float(drone.get_least_height());
     distances.tree_clearance = float(drone.get_tree_clearance());
@@ -1334,6 +1337,7 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
       follow && follow->get_drone().is_given(clearance_keys[k]);
   }
   viewport_->set_drone_distances(distances);
+  viewport_->set_follow_frame_lag(follow ? float(follow->get_frame_lag()) : 0.f);
   ShowDroneDistances();
   {
     // the model's shutter angle, under the command line's

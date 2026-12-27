@@ -297,6 +297,12 @@ public:
   void set_drone_held(bool held) {
     drone_held_ = held;
   }
+  /*! \brief s, how slowly the frame of FollowMode::kGround takes the
+   * body's heading and the ground's height (GroundFrameSmoother); 0 for at
+   * once, as before (the model's follow_camera frame_lag) */
+  void set_follow_frame_lag(float lag) {
+    follow_frame_ = GroundFrameSmoother(lag);
+  }
   /*! \brief follow a body, index into the poses: from now on the transform
    * from the camera to the body stays as it is at this moment, and orbiting,
    * panning and zooming change it. -1 stops following and leaves the camera
@@ -1021,6 +1027,7 @@ private:
   bool drone_obstacles_built_ = false;
   float drone_obstacle_height_ = 0.f; //!< drone_obstacles_ built for it
   bool drone_obstacle_profile_ = false; //!< drone_obstacles_ built for it
+  GroundFrameSmoother follow_frame_; //!< the frame of FollowMode::kGround
   /*! m, how far the frame followed is raised to the water's surface,
    * smoothed (UpdateDrone) */
   float drone_water_raise_ = 0.f;

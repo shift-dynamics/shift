@@ -78,6 +78,15 @@ void shift::core::FollowCameraDrone::DeclareParameters() {
                    "on the body, level: closing in, as on a body that slows, "
                    "it brakes and stops short of it; defaults to none",
                    false);
+  DeclareParameter("pull_out_time", &pull_out_time_,
+                   "when (s) the drone starts to pull out, easing out over "
+                   "10 s to pull_out times its distance and staying there; "
+                   "defaults to none",
+                   false);
+  DeclareParameter("pull_out", &pull_out_,
+                   "how far the drone pulls out from pull_out_time on, times "
+                   "its distance, at least 1; defaults to 1",
+                   false);
   DeclareParameter("look_ahead", &look_ahead_,
                    "how far ahead of the body the camera looks, times how "
                    "far behind it the drone is; less shows more of the "
@@ -156,6 +165,11 @@ void shift::core::FollowCameraDrone::Check() const {
                                  "nearest must be positive and farthest no "
                                  "less than it");
   }
+  if(!(pull_out_time_ >= 0.0) || !(pull_out_ >= 1.0)) {
+    throw shift::core::Exception("model_parameters: follow_camera: drone: "
+                                 "pull_out_time must not be negative and "
+                                 "pull_out must be at least 1");
+  }
   if(!(look_ahead_ >= 0.0)) {
     throw shift::core::Exception("model_parameters: follow_camera: drone: "
                                  "look_ahead must not be negative");
@@ -205,6 +219,12 @@ void shift::core::FollowCamera::DeclareParameters() {
                    "1 to 360; defaults to the viewer's setting, 180 unless "
                    "changed; the viewer's --shutter-angle overrides it",
                    false);
+  DeclareParameter("frame_lag", &frame_lag_,
+                   "with mode \"ground\": the time (s) over which the frame "
+                   "the camera follows takes the body's heading and the "
+                   "ground's height, so that it does not sway with them; "
+                   "defaults to 0, at once",
+                   false);
 }
 
 bool shift::core::FollowCamera::is_given(const char* key) const {
@@ -226,6 +246,10 @@ void shift::core::FollowCamera::Check() const {
     throw shift::core::Exception("model_parameters: follow_camera: mode \"" +
                                  mode_ +
                                  "\" is not \"body\", \"ground\" or \"drone\"");
+  }
+  if(!(frame_lag_ >= 0.0)) {
+    throw shift::core::Exception("model_parameters: follow_camera: "
+                                 "frame_lag must not be negative");
   }
   if(!(shutter_angle_ >= 1.0 && shutter_angle_ <= 360.0)) {
     throw shift::core::Exception("model_parameters: follow_camera: "

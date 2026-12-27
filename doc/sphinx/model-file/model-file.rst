@@ -353,7 +353,16 @@ given, it comes as near as its flight takes it. The camera looks ahead of
 the body by ``look_ahead`` times the drone's distance behind it (0.6 not
 given), so that the body stands low in the view and the way ahead above
 it; less shows more of the ground behind and beside the body, as the ruts
-a vehicle leaves.
+a vehicle leaves. ``pull_out_time`` and ``pull_out`` pull the drone out
+once late in the run: from ``pull_out_time`` it eases out over 10 s to
+``pull_out`` times its distance, higher in proportion, and stays there.
+
+A ``"ground"`` camera follows the body at a fixed place in the level frame
+under it, turned with the body's heading, as for a view from above and
+ahead of a vehicle looking back at it. ``frame_lag`` (s) takes the frame's
+heading and height over that time, so that the camera does not sway with
+the body's yaw or the ground under it; not given, the frame follows at
+once.
 
 .. shift-parameters:: shift/core/follow_camera.cc
    :function: FollowCameraDrone::DeclareParameters

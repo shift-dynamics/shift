@@ -797,6 +797,49 @@ TEST(Drone, KeepsTheLeastDistance) {
   EXPECT_GT(least, 4.95f);
 }
 
+/* pull_out from pull_out_time: none before, eased out over kEstablishingEase
+to pull_out times the distance (along the line from the target, so higher
+too), smoothly, and held there; the same as before the keys without them */
+TEST(Drone, PullsOutLateInTheRun) {
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t eye = ksl_vec3f(-9.f, -2.f, -5.f);
+  shift::gui::Drone::Distances base;
+  base.establishing_shot = 2.f;
+  base.pull_back = 4.f;
+  shift::gui::Drone::Distances out = base;
+  out.pull_out_time = 30.f;
+  out.pull_out = 1.3f;
+  const double ease = double(shift::gui::Drone::kEstablishingEase);
+  for(const double time : {0.0, 15.0, 29.9, 30.0}) {
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, out);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, base);
+    EXPECT_EQ(p.x, q.x) << time;
+    EXPECT_EQ(p.y, q.y) << time;
+    EXPECT_EQ(p.z, q.z) << time;
+  }
+  float last = 0.f, fastest = 0.f;
+  for(int k = 0; k <= 100; k++) {
+    const double time = 30.0 + ease * k / 100.0;
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, out);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, base);
+    const float x = (p.x - target.x) / (q.x - target.x);
+    EXPECT_GE(x, last - 1e-6f) << k;
+    if(k > 0) {
+      fastest = std::max(fastest, (x - last) / float(ease / 100.0));
+    }
+    last = x;
+    EXPECT_NEAR((p.y - target.y) / (q.y - target.y), x, 1e-4f);
+  }
+  EXPECT_NEAR(last, 1.3f, 1e-5f);
+  // a smootherstep: its steepest 15/8 of the mean
+  EXPECT_LT(fastest, 1.9f * 0.3f / float(ease));
+  for(const double time : {45.0, 100.0}) {
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, out);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, base);
+    EXPECT_NEAR((p.x - target.x) / (q.x - target.x), 1.3f, 1e-5f);
+  }
+}
+
 /* the distances given (the model's follow_camera drone, or the camera panel):
 a nearer start, and pulls back to pull_back times the distance, timed by the
 periods; pull_back 1 holds the drone at its distance */

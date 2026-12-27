@@ -320,7 +320,17 @@ ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
   ksl_vec3f_t away;
   ksl_subtract_vvf(&eye, &target, &away);
   ksl_vec3f_t moved = target;
-  ksl_axpy_vvf(1.f + (distances.pull_back - 1.f) * pull, &away, &moved);
+  float out = 1.f;
+  if(distances.pull_out_time > 0.f && distances.pull_out > 1.f) {
+    // pulled out once, late in the run: eased out as the establishing shot
+    // is eased in, along the line from the target (so higher as farther)
+    const float u = std::clamp(
+      float(time - double(distances.pull_out_time)) / kEstablishingEase, 0.f,
+      1.f);
+    out += (distances.pull_out - 1.f) * u * u * u * (u * (6.f * u - 15.f) + 10.f);
+  }
+  ksl_axpy_vvf(out * (1.f + (distances.pull_back - 1.f) * pull), &away,
+               &moved);
   const float distance = ksl_vec3f_l2norm(&away);
   moved.z -= (distances.pull_rise * pull + kBobHeight * bob) * distance;
   return moved;

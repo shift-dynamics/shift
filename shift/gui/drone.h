@@ -45,6 +45,10 @@ struct DroneDistances {
   /*! how far ahead of the body the drone looks, times how far behind it
    * the drone is (LookAhead); negative for Drone::kLead */
   float look_ahead = -1.f;
+  /*! s, when the drone starts to pull out (Wander), over kEstablishingEase,
+   * to pull_out times its distance; 0 for never */
+  float pull_out_time = 0.f;
+  float pull_out = 1.f;
   /*! m, how near the ground and what stands on it the drone comes: the
    * height it keeps over the ground (Drone::kClearance by default), the
    * least it comes down to (Drone::kFloor), how far it keeps from the trees

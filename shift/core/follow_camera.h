@@ -88,7 +88,11 @@ up, as before the key. least_distance (m), given, is the least the drone
 comes to the body, level: flying after a body that slows, it brakes and
 stops short of that distance, and is pushed back out to it where it is
 nearer; not given, it may come as near as its flight takes it, as before
-the key. look_ahead is how far ahead of the body the camera looks, times
+the key. pull_out_time (s), given, starts a pull out after the run's
+opening: from then the drone eases out over 10 s to pull_out times its
+distance (and as much higher, along the line from the body), and stays
+there, for a view of the way the body has come at the end of a run.
+look_ahead is how far ahead of the body the camera looks, times
 how far behind it the drone is: 0.6 not given; less shows more of the
 ground behind and beside the body.
 
@@ -146,6 +150,14 @@ public:
   double get_look_ahead() const {
     return look_ahead_;
   }
+  /*! \brief s, when the drone starts to pull out (0, not given: never), and
+   * how far, times its distance */
+  double get_pull_out_time() const {
+    return pull_out_time_;
+  }
+  double get_pull_out() const {
+    return pull_out_;
+  }
   /*! \brief the clearances, as given or else as near as nearest asks
    * (Scaled) */
   double get_ground_clearance() const;
@@ -182,6 +194,8 @@ private:
   bool tree_profile_ = false;
   double least_distance_ = 0.0;
   double look_ahead_ = 0.6;
+  double pull_out_time_ = 0.0;
+  double pull_out_ = 1.0;
 };
 
 /*!
@@ -200,7 +214,11 @@ command-line options --follow, --follow-ground, --follow-drone, --view and
 frame's time, of 360 degrees, that the camera's shutter is open in the
 viewer's shutter motion blur (--motion-blur shutter): not given, the
 viewer's own setting (180 degrees unless changed); --shutter-angle, given,
-takes its place. None of it acts on the dynamics.
+takes its place. frame_lag (s), given, smooths the frame a "ground" camera
+follows: its heading and height follow the body's over that time (first
+order), so that the camera does not sway with the body's yaw and the ground
+under it; not given (0), the frame follows at once. None of it acts on the
+dynamics.
 
 JSON:
 \code
@@ -242,6 +260,11 @@ public:
   double get_shutter_angle() const {
     return shutter_angle_;
   }
+  /*! \brief s, how slowly the frame of a "ground" camera follows the
+   * body's heading and the ground's height; 0 for at once */
+  double get_frame_lag() const {
+    return frame_lag_;
+  }
   bool is_given(const char* key) const;
 
 protected:
@@ -251,6 +274,7 @@ private:
   std::string body_;
   std::string mode_ = "body";
   double shutter_angle_ = 180.0;
+  double frame_lag_ = 0.0;
   FollowCameraStart start_;
   FollowCameraDrone drone_;
 };
