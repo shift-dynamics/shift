@@ -312,8 +312,15 @@ public:
   /*! \brief put the camera at start, its pose in the frame of the body
    * (index into the poses; z down, its x the direction it looks), looking
    * along its x, or at the body's origin with look_at_body; the camera has
-   * no roll. Following stops; set_follow_body follows from there. */
-  void PlaceCamera(int body, const ksl_SE3f_t& start, bool look_at_body);
+   * no roll. Following stops; set_follow_body follows from there. With
+   * level, start is in the level frame through the body's origin, turned
+   * with its heading (LevelPose), as a "ground" camera holds it: the same
+   * place whether the body pitches or rolls when the camera is placed */
+  void PlaceCamera(int body, const ksl_SE3f_t& start, bool look_at_body,
+                   bool level = false);
+  /*! \brief pose with its pitch and roll taken away: its origin, turned
+   * about the vertical by its heading only */
+  static ksl_SE3f_t LevelPose(const ksl_SE3f_t& pose);
   int get_follow_body() const {
     return follow_body_;
   }

@@ -20,7 +20,8 @@ T is the camera's position in the body's frame (z down, as the model's
 frames). R turns the body's frame into the camera's, whose x is the
 direction it looks, y its right and z down; the camera has no roll, so only
 the direction of its x counts. Without R the camera looks at the body's
-origin.
+origin. With mode "ground", the start is in the level frame through the
+body's origin, turned with its heading only.
 
 JSON:
 \code

@@ -1745,7 +1745,8 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
     return true;
   }
   if(given) {
-    viewport_->PlaceCamera(body, StartPose(*given), !given->has_orientation());
+    viewport_->PlaceCamera(body, StartPose(*given), !given->has_orientation(),
+                           follow->get_mode() == "ground");
   }
   {
     const QSignalBlocker block(camera.follow);
@@ -1797,7 +1798,12 @@ void shift::gui::Workspace::SetFollowCameraStart() {
   if(body < 0 || body >= static_cast<int>(bodies.size())) {
     return;
   }
-  const ksl_SE3f_t& pose = viewport_->get_body_pose(body);
+  // in ground mode, relative to the level frame through the body (as
+  // PlaceCamera takes it)
+  const ksl_SE3f_t pose =
+    camera_panel_.mode->currentText() == "ground"
+      ? Viewport::LevelPose(viewport_->get_body_pose(body))
+      : viewport_->get_body_pose(body);
   const Camera& view = viewport_->get_camera();
   // the camera's axes: x the direction it looks, y its right, z down
   ksl_SE3f_t camera;
@@ -3169,7 +3175,8 @@ bool shift::gui::Workspace::AdvanceImage() {
   if(!request.set_view && !request.set_frame && start_body >= 0) {
     const shift::core::FollowCameraStart& start = *model_follow->get_start();
     viewport_->PlaceCamera(start_body, StartPose(start),
-                           !start.has_orientation());
+                           !start.has_orientation(),
+                           model_follow->get_mode() == "ground");
   }
   if(!follow_name.isEmpty()) {
     viewport_->set_follow_body(follow, follow_mode);

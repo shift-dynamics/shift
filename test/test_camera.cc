@@ -10,6 +10,7 @@
 #include "ksl/SE3.h"
 #include "ksl/vec3.h"
 #include "shift/gui/camera.h"
+#include "shift/gui/viewport.h"
 
 /* the point a + k b */
 static ksl_vec3f_t Along(const ksl_vec3f_t& a, float k, const ksl_vec3f_t& b) {
@@ -306,4 +307,44 @@ TEST(Camera, GroundFrameSmootherTakesTheHeadingOverItsLag) {
   none.Apply(0.1, frame);
   EXPECT_NEAR(heading_of(frame), 0.7f, 1e-6f);
   EXPECT_EQ(frame.t.z, -2.f);
+}
+
+/* the level pose of a body (a "ground" camera's start is in it): its origin
+and heading, without its pitch and roll; a level body's own pose */
+TEST(Camera, LevelPoseKeepsTheHeadingOnly) {
+  const float yaw = 0.7f, pitch = 0.3f;
+  // yawed about z, then pitched about its y (z down)
+  ksl_SE3f_t pose;
+  ksl_SE3f_setIdentity(&pose);
+  const float cy = std::cos(yaw), sy = std::sin(yaw);
+  const float cp = std::cos(pitch), sp = std::sin(pitch);
+  // columns: the body's axes in the world
+  pose.v[0] = ksl_vec3f(cy * cp, sy * cp, -sp);
+  pose.v[1] = ksl_vec3f(-sy, cy, 0.f);
+  pose.v[2] = ksl_vec3f(cy * sp, sy * sp, cp);
+  pose.t = ksl_vec3f(3.f, -2.f, -1.f);
+  const ksl_SE3f_t level = shift::gui::Viewport::LevelPose(pose);
+  EXPECT_EQ(level.t.x, 3.f);
+  EXPECT_EQ(level.t.z, -1.f);
+  EXPECT_NEAR(level.v[0].x, cy, 1e-6f);
+  EXPECT_NEAR(level.v[0].y, sy, 1e-6f);
+  EXPECT_NEAR(level.v[0].z, 0.f, 1e-6f);
+  EXPECT_NEAR(level.v[2].z, 1.f, 1e-6f);
+  // a start ahead and up of the body: as high over the origin however the
+  // body pitches
+  const ksl_vec3f_t start = ksl_vec3f(10.f, 0.f, -5.f);
+  ksl_vec3f_t world;
+  ksl_product_dvf(&level, &start, &world);
+  EXPECT_NEAR(world.z, -6.f, 1e-5f);
+  // a level body: its own pose
+  ksl_SE3f_t flat;
+  ksl_SE3f_setIdentity(&flat);
+  flat.v[0] = ksl_vec3f(cy, sy, 0.f);
+  flat.v[1] = ksl_vec3f(-sy, cy, 0.f);
+  const ksl_SE3f_t same = shift::gui::Viewport::LevelPose(flat);
+  for(int c = 0; c < 4; c++) {
+    EXPECT_NEAR(same.v[c].x, flat.v[c].x, 1e-6f);
+    EXPECT_NEAR(same.v[c].y, flat.v[c].y, 1e-6f);
+    EXPECT_NEAR(same.v[c].z, flat.v[c].z, 1e-6f);
+  }
 }

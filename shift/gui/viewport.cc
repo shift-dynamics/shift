@@ -2240,13 +2240,30 @@ void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
   update();
 }
 
+ksl_SE3f_t shift::gui::Viewport::LevelPose(const ksl_SE3f_t& pose) {
+  const float heading = std::atan2(pose.R.at[0][1], pose.R.at[0][0]);
+  const float c = std::cos(heading), s = std::sin(heading);
+  ksl_SE3f_t level = pose;
+  level.R.at[0][0] = c;
+  level.R.at[0][1] = s;
+  level.R.at[0][2] = 0.f;
+  level.R.at[1][0] = -s;
+  level.R.at[1][1] = c;
+  level.R.at[1][2] = 0.f;
+  level.R.at[2][0] = 0.f;
+  level.R.at[2][1] = 0.f;
+  level.R.at[2][2] = 1.f;
+  return level;
+}
+
 void shift::gui::Viewport::PlaceCamera(int body, const ksl_SE3f_t& start,
-                                       bool look_at_body) {
+                                       bool look_at_body, bool level) {
   if(body < 0 || body >= static_cast<int>(poses_.bodies.size())) {
     return;
   }
   // the camera's pose in the world: its x the direction it looks
-  const ksl_SE3f_t& pose = poses_.bodies[body];
+  const ksl_SE3f_t pose =
+    level ? LevelPose(poses_.bodies[body]) : poses_.bodies[body];
   ksl_SE3f_t camera;
   ksl_product_ddf(&pose, &start, &camera);
   ksl_vec3f_t target = pose.t;

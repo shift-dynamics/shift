@@ -305,6 +305,10 @@ the file with File > Save. None of it acts on the dynamics.
 model's other poses, with +z down. The camera looks along the x axis of
 ``R`` (its y is the camera's right); a camera has no roll, so only that
 direction counts. Without ``R`` the camera looks at the body's origin. In
+ground mode the start is in the level frame through the body's origin,
+turned with its heading only, so that the camera starts at the same place
+however the body pitches or rolls when the model opens or the video starts.
+In
 drone mode the drone takes the start's bearing from the body, within its
 ``nearest`` and ``farthest`` distances.
 
