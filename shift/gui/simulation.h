@@ -531,6 +531,14 @@ private:
      * boundary) */
     std::vector<qfloat16> initial_boundary;
     std::vector<std::vector<qfloat16>> knot_boundaries;
+    /*! of a liquid played from a log: its fixed markers, of its walls and
+     * terrains, x, y, z each, which come before those of knot_boundaries
+     * at each of the first fixed_knots knot points, the log's rows; kept
+     * once, as they do not move (a long log would otherwise hold a copy of
+     * them for each of its rows). The knot points simulated after them
+     * hold all their markers in knot_boundaries */
+    std::vector<qfloat16> fixed_boundary;
+    size_t fixed_knots = 0;
     /*! of a liquid with waves on its still water: their elevations at the
      * start and at each knot point (SnapshotWaves) */
     std::vector<qfloat16> initial_waves;

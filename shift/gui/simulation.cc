@@ -2467,6 +2467,8 @@ void shift::gui::Simulation::ClearResults() {
   for(auto& view : sph_views_) {
     view.knots.clear();
     view.knot_boundaries.clear();
+    view.fixed_boundary.clear();
+    view.fixed_knots = 0;
     view.knot_waves.clear();
     view.shown = -1;
     view.changed = true;
@@ -4826,10 +4828,15 @@ void shift::gui::Simulation::TakeParticleUpdates(
     view.changed = false;
     const std::vector<qfloat16>& positions =
       view.shown >= 0 ? view.knots[size_t(view.shown)] : view.initial;
-    const std::vector<qfloat16>& boundary =
-      view.shown >= 0 && size_t(view.shown) < view.knot_boundaries.size()
-        ? view.knot_boundaries[size_t(view.shown)]
-        : view.initial_boundary;
+    const bool knot =
+      view.shown >= 0 && size_t(view.shown) < view.knot_boundaries.size();
+    const std::vector<qfloat16>& moving =
+      knot ? view.knot_boundaries[size_t(view.shown)] : view.initial_boundary;
+    /* a log's fixed markers, then those that move with the bodies */
+    const std::vector<qfloat16> none;
+    const std::vector<qfloat16>& fixed =
+      knot && size_t(view.shown) < view.fixed_knots ? view.fixed_boundary
+                                                     : none;
     const ksl_SE3f_t frame =
       view.sph ? ToPose(view.sph->get_particle_frame()) : Identity();
     ParticleUpdate update;
@@ -4860,12 +4867,16 @@ void shift::gui::Simulation::TakeParticleUpdates(
     for(size_t k = 0; k < waves.size(); k++) {
       update.waves[k] = float(waves[k]);
     }
-    update.boundary.resize(boundary.size() / 3 * 4);
-    for(size_t k = 0; 3 * k < boundary.size(); k++) {
-      for(int c = 0; c < 3; c++) {
-        update.boundary[4 * k + size_t(c)] = float(boundary[3 * k + size_t(c)]);
+    update.boundary.resize((fixed.size() + moving.size()) / 3 * 4);
+    size_t marker = 0;
+    for(const std::vector<qfloat16>* boundary : {&fixed, &moving}) {
+      for(size_t k = 0; 3 * k < boundary->size(); k++, marker++) {
+        for(int c = 0; c < 3; c++) {
+          update.boundary[4 * marker + size_t(c)] =
+            float((*boundary)[3 * k + size_t(c)]);
+        }
+        update.boundary[4 * marker + 3] = 0.f;
       }
-      update.boundary[4 * k + 3] = 0.f;
     }
     updates.push_back(std::move(update));
   }
@@ -6600,7 +6611,8 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
                  H5::PredType::NATIVE_FLOAT);
         view.knots.emplace_back(sph_positions.begin(), sph_positions.end());
         view.knot_rows.push_back(r);
-        std::vector<qfloat16> boundary = sph_fixed[v];
+        view.fixed_boundary = sph_fixed[v];
+        std::vector<qfloat16> boundary;
         const size_t m = sph_markers[v];
         if(m > 0) {
           sph_positions.resize(3 * m);
@@ -6612,6 +6624,7 @@ void shift::gui::Simulation::LoadLog(const std::string& filename) {
         }
         view.knot_boundaries.resize(view.knots.size() - 1);
         view.knot_boundaries.push_back(std::move(boundary));
+        view.fixed_knots = view.knots.size();
         view.knot_waves.resize(view.knots.size() - 1);
         view.knot_waves.emplace_back();
         if(sph_wave_cells[v] > 0) {
