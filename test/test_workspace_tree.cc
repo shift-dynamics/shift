@@ -1,6 +1,7 @@
 /* the model tree of the viewer follows the nesting of the model file, and the
 parameters panel lists every parameter of the selected object */
 #include "shift/config.h"
+#include "shift/core/follow_camera.h"
 #include "shift/gui/camera.h"
 #include "shift/gui/drone.h"
 #include "shift/gui/settings.h"
@@ -19,6 +20,7 @@ parameters panel lists every parameter of the selected object */
 #include <QStatusBar>
 #include <QColor>
 #include <QDoubleSpinBox>
+#include <QSpinBox>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -1646,6 +1648,182 @@ TEST(WorkspaceTree, FollowCameraSavedFromThePanel) {
   EXPECT_EQ(box.nearest->value(), 7.0);
   // the camera where it was when the start was taken, to the file's 0.1 mm
   ExpectNear(viewport->get_camera().get_position(), start_world, 2e-3f);
+}
+
+/* every key of follow_camera's drone and its groups, given another value
+than its default, comes to the viewport and the camera panel; saved after
+an edit and opened again, the model holds and gives them all; a group
+setting changed in the panel is live and is the only key the file gains */
+TEST(WorkspaceTree, FollowCameraEveryDroneKeyRoundTrips) {
+  EnsureWorkspaceApplication();
+  InBuildDirectory directory;
+  // the groups' keys from the table: a number 1.5 times its default (a
+  // share half way to 1, a key in proportion 0.25 m), a count one more, a
+  // switch turned, a list 0.5 more each
+  Json::Value drone(Json::objectValue);
+  drone["nearest"] = 6.0;
+  drone["establishing_shot"] = 2.0;
+  drone["greatest_height"] = 3.0;
+  drone["least_distance"] = 7.5;
+  drone["look_ahead"] = 0.25;
+  drone["pull_out_time"] = 30.0;
+  drone["pull_out"] = 1.3;
+  drone["tree_profile"] = true;
+  for(const shift::core::FollowCameraSetting& setting :
+      shift::core::FollowCameraSettings()) {
+    Json::Value& value = drone[setting.group][setting.key];
+    switch(setting.kind) {
+    case shift::core::FollowCameraSetting::Kind::kSwitch:
+      value = setting.value == 0.0;
+      break;
+    case shift::core::FollowCameraSetting::Kind::kCount:
+      value = int(setting.value) + 1;
+      break;
+    case shift::core::FollowCameraSetting::Kind::kList:
+      value = Json::Value(Json::arrayValue);
+      for(const double number : setting.list) {
+        value.append(number + 0.5);
+      }
+      break;
+    case shift::core::FollowCameraSetting::Kind::kNumber:
+      value = setting.proportional ? 0.25
+              : setting.most <= 1.0 ? 0.5 * (setting.value + setting.most) -
+                                        0.01
+                                    : 1.5 * setting.value;
+      break;
+    }
+  }
+  Json::StreamWriterBuilder writer;
+  writer["indentation"] = "";
+  const std::string keys =
+    R"("follow_camera": {"body": "bob", "mode": "drone", "frame_lag": 0.5,
+      "frame_jump": 2.0, "drone": )" +
+    Json::writeString(writer, drone) + "},";
+  WriteFollowModel("follow_every.json", keys);
+  const auto expect_given = [&](const shift::gui::Workspace& workspace) {
+    const shift::gui::Viewport* viewport = workspace.get_viewport();
+    const shift::gui::Drone::Distances& d = viewport->get_drone_distances();
+    EXPECT_EQ(d.nearest, 6.f);
+    EXPECT_EQ(d.establishing_shot, 2.f);
+    EXPECT_EQ(d.greatest_height, 3.f);
+    EXPECT_EQ(d.least_distance, 7.5f);
+    EXPECT_EQ(d.look_ahead, 0.25f);
+    EXPECT_EQ(d.pull_out_time, 30.f);
+    EXPECT_EQ(d.pull_out, 1.3f);
+    EXPECT_TRUE(d.tree_profile);
+    for(const shift::core::FollowCameraSetting& setting :
+        shift::core::FollowCameraSettings()) {
+      SCOPED_TRACE(std::string(setting.group) + "." + setting.key);
+      const shift::gui::Drone::SettingField* field =
+        shift::gui::Drone::FindSettingField(setting.group, setting.key);
+      ASSERT_NE(field, nullptr);
+      const Json::Value& value = drone[setting.group][setting.key];
+      if(field->number) {
+        EXPECT_EQ(d.*field->number, float(value.asDouble()));
+      } else if(field->count) {
+        EXPECT_EQ(d.*field->count, value.asInt());
+      } else if(field->flag) {
+        EXPECT_EQ(d.*field->flag, value.asBool());
+      } else {
+        const std::vector<float>& list = d.*field->list;
+        ASSERT_EQ(list.size(), value.size());
+        for(Json::ArrayIndex i = 0; i < value.size(); i++) {
+          EXPECT_EQ(list[i], float(value[i].asDouble()));
+        }
+      }
+      // and in the panel
+      const QString name =
+        QString("drone.%1.%2").arg(setting.group, setting.key);
+      if(field->number) {
+        const auto* box = workspace.findChild<QDoubleSpinBox*>(name);
+        ASSERT_NE(box, nullptr);
+        EXPECT_NEAR(box->value(), value.asDouble(), 1e-4);
+      } else if(field->count) {
+        const auto* box = workspace.findChild<QSpinBox*>(name);
+        ASSERT_NE(box, nullptr);
+        EXPECT_EQ(box->value(), value.asInt());
+      } else if(field->flag) {
+        const auto* box = workspace.findChild<QCheckBox*>(name);
+        ASSERT_NE(box, nullptr);
+        EXPECT_EQ(box->isChecked(), value.asBool());
+      } else {
+        EXPECT_NE(workspace.findChild<QLineEdit*>(name), nullptr);
+      }
+    }
+    const auto* lag = workspace.findChild<QDoubleSpinBox*>("frame_lag");
+    const auto* jump = workspace.findChild<QDoubleSpinBox*>("frame_jump");
+    ASSERT_TRUE(lag && jump);
+    EXPECT_EQ(lag->value(), 0.5);
+    EXPECT_EQ(jump->value(), 2.0);
+    const auto* shot = workspace.findChild<QDoubleSpinBox*>("drone.pull_out");
+    ASSERT_NE(shot, nullptr);
+    EXPECT_NEAR(shot->value(), 1.3, 1e-9);
+  };
+  {
+    shift::gui::Workspace workspace;
+    QString error;
+    ASSERT_TRUE(workspace.Open("follow_every.json", &error))
+      << error.toStdString();
+    expect_given(workspace);
+    // an edit, and saved
+    auto* speed =
+      workspace.findChild<QDoubleSpinBox*>("drone.flight.max_speed");
+    ASSERT_NE(speed, nullptr);
+    speed->setValue(33.0);
+    EXPECT_EQ(workspace.get_viewport()->get_drone_distances().max_speed,
+              33.f);
+    ASSERT_TRUE(workspace.SaveModel(&error)) << error.toStdString();
+  }
+  drone["flight"]["max_speed"] = 33.0;
+  const Json::Value saved = ReadJson("follow_every.json");
+  EXPECT_EQ(saved["model_parameters"]["follow_camera"]["drone"], drone);
+  {
+    shift::gui::Workspace workspace;
+    QString error;
+    ASSERT_TRUE(workspace.Open("follow_every.json", &error))
+      << error.toStdString();
+    expect_given(workspace);
+  }
+
+  // none given: one changed in the panel is the only key written; a key in
+  // proportion set back to "in proportion" leaves the file again
+  WriteFollowModel("follow_one.json",
+                   R"("follow_camera": {"body": "bob", "mode": "drone"},)");
+  {
+    shift::gui::Workspace workspace;
+    QString error;
+    ASSERT_TRUE(workspace.Open("follow_one.json", &error))
+      << error.toStdString();
+    auto* lag = workspace.findChild<QDoubleSpinBox*>("drone.water.lag");
+    auto* margin =
+      workspace.findChild<QDoubleSpinBox*>("drone.trees.camera_margin");
+    auto* reach = workspace.findChild<QLineEdit*>("drone.framing.side_reach");
+    ASSERT_TRUE(lag && margin && reach);
+    EXPECT_EQ(lag->value(), 1.0);
+    EXPECT_EQ(reach->text(), "8, 16, 24");
+    lag->setValue(2.5);
+    margin->setValue(0.4);
+    margin->setValue(-1.0);
+    reach->setText("5, 10, 15");
+    emit reach->editingFinished();
+    reach->setText("5, 10"); // not three: refused, the list as it was
+    emit reach->editingFinished();
+    EXPECT_EQ(reach->text(), "5, 10, 15");
+    const shift::gui::Drone::Distances& d =
+      workspace.get_viewport()->get_drone_distances();
+    EXPECT_EQ(d.water_lag, 2.5f);
+    EXPECT_EQ(d.tree_camera_margin, -1.f);
+    EXPECT_EQ(d.side_reach, (std::vector<float>{5.f, 10.f, 15.f}));
+    ASSERT_TRUE(workspace.SaveModel(&error)) << error.toStdString();
+  }
+  const Json::Value one = ReadJson("follow_one.json");
+  const Json::Value& written = one["model_parameters"]["follow_camera"]["drone"];
+  EXPECT_EQ(written.getMemberNames(),
+            (std::vector<std::string>{"framing", "water"}));
+  EXPECT_EQ(written["water"].getMemberNames(),
+            std::vector<std::string>{"lag"});
+  EXPECT_EQ(written["water"]["lag"].asDouble(), 2.5);
+  EXPECT_EQ(written["framing"]["side_reach"].size(), 3u);
 }
 
 /* the shutter angle the viewer takes: the command line's over the model's

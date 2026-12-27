@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ksl/vec3.h"
+#include "shift/core/follow_camera.h"
 #include "shift/gui/camera.h"
 #include "shift/gui/drone.h"
 
@@ -1090,4 +1091,135 @@ TEST(Drone, DefaultsFlyAsBeforeTheClearances) {
     ASSERT_EQ(a.y, b.y) << t;
     ASSERT_EQ(a.z, b.z) << t;
   }
+}
+
+/* every setting of the model's drone groups (core::FollowCameraSettings) is
+held in a field of Drone::Distances, and every field is one of them; each
+field's default is the setting's, so that a model without the keys flies as
+before them */
+TEST(Drone, SettingFieldsCoverTheKeys) {
+  const auto& settings = shift::core::FollowCameraSettings();
+  const auto& fields = shift::gui::Drone::SettingFields();
+  ASSERT_EQ(settings.size(), fields.size());
+  const shift::gui::Drone::Distances defaults;
+  for(size_t k = 0; k < settings.size(); k++) {
+    const shift::core::FollowCameraSetting& setting = settings[k];
+    SCOPED_TRACE(std::string(setting.group) + "." + setting.key);
+    const shift::gui::Drone::SettingField* field =
+      shift::gui::Drone::FindSettingField(setting.group, setting.key);
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field, &fields[k]); // in the same order
+    const int held = (field->number ? 1 : 0) + (field->count ? 1 : 0) +
+                     (field->flag ? 1 : 0) + (field->list ? 1 : 0);
+    EXPECT_EQ(held, 1);
+    switch(setting.kind) {
+    case shift::core::FollowCameraSetting::Kind::kNumber:
+      ASSERT_TRUE(field->number);
+      EXPECT_EQ(defaults.*field->number, float(setting.value));
+      break;
+    case shift::core::FollowCameraSetting::Kind::kCount:
+      ASSERT_TRUE(field->count);
+      EXPECT_EQ(defaults.*field->count, int(setting.value));
+      break;
+    case shift::core::FollowCameraSetting::Kind::kSwitch:
+      ASSERT_TRUE(field->flag);
+      EXPECT_EQ(defaults.*field->flag, setting.value != 0.0);
+      break;
+    case shift::core::FollowCameraSetting::Kind::kList: {
+      ASSERT_TRUE(field->list);
+      const std::vector<float>& list = defaults.*field->list;
+      ASSERT_EQ(list.size(), setting.list.size());
+      for(size_t i = 0; i < list.size(); i++) {
+        EXPECT_EQ(list[i], float(setting.list[i]));
+      }
+      break;
+    }
+    }
+    // the default in its range, unless taken in proportion
+    if(!setting.proportional &&
+       setting.kind != shift::core::FollowCameraSetting::Kind::kList) {
+      EXPECT_GE(setting.value, setting.least);
+      EXPECT_LE(setting.value, setting.most);
+    }
+  }
+  // the constants the defaults are
+  EXPECT_EQ(defaults.natural_frequency, shift::gui::Drone::kNaturalFrequency);
+  EXPECT_EQ(defaults.step, shift::gui::Drone::kStep);
+  EXPECT_EQ(defaults.water_cell, shift::gui::kLiquidSurfaceCell);
+}
+
+/* a former constant given another value flies the drone another way: a
+softer spring trails a moving goal farther; the same values given as the
+defaults fly it bit for bit as the defaults */
+TEST(Drone, SettingsChangeThePath) {
+  shift::gui::Drone::Obstacles none;
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  const auto fly = [&](const shift::gui::Drone::Distances& distances) {
+    shift::gui::Drone drone;
+    drone.set_distances(distances);
+    drone.Reset(ksl_vec3f(-10.f, 0.f, -4.f));
+    std::vector<ksl_vec3f_t> path;
+    for(int k = 0; k < 120; k++) {
+      const float t = 0.05f * float(k + 1);
+      const ksl_vec3f_t goal = ksl_vec3f(-10.f + 5.f * t, 0.f, -4.f);
+      const ksl_vec3f_t velocity = ksl_vec3f(5.f, 0.f, 0.f);
+      drone.Fly(0.05f, goal, velocity, still, ksl_vec3f(5.f * t, 0.f, -1.f),
+                Flat, none);
+      path.push_back(drone.get_position());
+    }
+    return path;
+  };
+  const shift::gui::Drone::Distances defaults;
+  const std::vector<ksl_vec3f_t> before = fly(defaults);
+  // each setting of the table set to its default, as a model gives it
+  shift::gui::Drone::Distances given;
+  for(const shift::core::FollowCameraSetting& setting :
+      shift::core::FollowCameraSettings()) {
+    const shift::gui::Drone::SettingField* field =
+      shift::gui::Drone::FindSettingField(setting.group, setting.key);
+    ASSERT_NE(field, nullptr);
+    if(field->number) {
+      given.*field->number = float(setting.value);
+    } else if(field->count) {
+      given.*field->count = int(setting.value);
+    } else if(field->flag) {
+      given.*field->flag = setting.value != 0.0;
+    } else {
+      (given.*field->list).assign(setting.list.begin(), setting.list.end());
+    }
+  }
+  const std::vector<ksl_vec3f_t> same = fly(given);
+  ASSERT_EQ(same.size(), before.size());
+  for(size_t k = 0; k < same.size(); k++) {
+    EXPECT_EQ(same[k].x, before[k].x);
+    EXPECT_EQ(same[k].z, before[k].z);
+  }
+  // a softer spring: farther behind the goal at the end
+  shift::gui::Drone::Distances soft;
+  soft.natural_frequency = 0.5f;
+  const std::vector<ksl_vec3f_t> trailing = fly(soft);
+  const float goal_x = -10.f + 5.f * 0.05f * 120.f;
+  EXPECT_GT(goal_x - trailing.back().x, goal_x - before.back().x + 0.5f);
+  // slower: no faster than max_speed
+  shift::gui::Drone::Distances slow;
+  slow.max_speed = 2.f;
+  const std::vector<ksl_vec3f_t> held = fly(slow);
+  for(size_t k = 1; k < held.size(); k++) {
+    ksl_vec3f_t step;
+    ksl_subtract_vvf(&held[k], &held[k - 1], &step);
+    EXPECT_LE(ksl_vec3f_l2norm(&step), 2.f * 0.05f + 1e-4f);
+  }
+  // the bob and the pull waves of Wander, and the turn of the frame
+  shift::gui::Drone::Distances still_bob;
+  still_bob.bob_height = 0.f;
+  const ksl_vec3f_t eye = ksl_vec3f(-9.f, 0.f, -4.f);
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t bobbed = shift::gui::Drone::Wander(eye, target, 3.0);
+  const ksl_vec3f_t level =
+    shift::gui::Drone::Wander(eye, target, 3.0, still_bob);
+  EXPECT_NE(bobbed.z, level.z);
+  shift::gui::Drone::Distances quick;
+  quick.turn_rate = 0.1f;
+  EXPECT_NEAR(shift::gui::Drone::TurnHeading(0.f, 1.f, 0.1f, 5.f, quick),
+              0.01f, 1e-6f);
 }

@@ -1,6 +1,7 @@
 #ifndef SHIFT_CORE_FOLLOW_CAMERA_H_
 #define SHIFT_CORE_FOLLOW_CAMERA_H_
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,87 @@ protected:
 
 private:
   ksl_SE3_t pose_;
+};
+
+/*!
+@brief One setting of how the camera drone flies, in a group of
+FollowCameraDrone ("flight", "clearances", "preview", "sight", "trees",
+"framing", "water"), as FollowCameraSettings lists them
+
+kind says what the key takes: a number, a count (a whole number), a switch
+(true or false) or a list of numbers (list_size of them). value is its
+default (for a switch, 1 true and 0 false; for a list, list). A number given
+must lie in [least, most] (above least where least_open, below most where
+most_open). A number whose default is negative (proportional) is not a
+value of its own until given: the drone then takes it in proportion to
+another key, as its description says. unit is for the documentation and the
+viewer's camera panel.
+*/
+struct FollowCameraSetting {
+  enum class Kind { kNumber, kCount, kSwitch, kList };
+  const char* group;
+  const char* key;
+  Kind kind;
+  double value;
+  std::vector<double> list;
+  double least;
+  double most;
+  bool least_open;
+  bool most_open;
+  bool proportional;
+  const char* unit;
+  const char* description;
+};
+
+/*! \brief every setting of the drone's groups, group by group, in the order
+ * the documentation and the camera panel show them */
+const std::vector<FollowCameraSetting>& FollowCameraSettings();
+
+/*!
+@brief A group of the settings of the camera drone (FollowCameraDrone's
+"flight", "clearances", ...): the keys FollowCameraSettings lists for it,
+each defaulting to its value
+
+JSON:
+\code
+"drone": {"flight": {"natural_frequency": 0.8, "max_speed": 30.0}}
+\endcode
+*/
+class FollowCameraDroneGroup : public parameter::List {
+public:
+  explicit FollowCameraDroneGroup(const std::string& group);
+  virtual ~FollowCameraDroneGroup() override {}
+  FollowCameraDroneGroup(const FollowCameraDroneGroup&) = delete;
+  FollowCameraDroneGroup& operator=(const FollowCameraDroneGroup&) = delete;
+
+  const std::string& get_group() const {
+    return group_;
+  }
+  /*! \brief the value of a number, count or switch (1 or 0) of the group;
+   * its default unless given */
+  double get_value(const std::string& key) const;
+  /*! \brief the numbers of a list of the group */
+  const std::vector<double>& get_list(const std::string& key) const;
+  /*! \brief whether key is given in the model file */
+  bool is_given(const std::string& key) const;
+  /*! \brief throws if a value given is out of its range */
+  void Check() const;
+
+protected:
+  void DeclareParameters() override;
+
+private:
+  struct Slot {
+    const FollowCameraSetting* setting = nullptr;
+    double number = 0.0;
+    int count = 0;
+    bool flag = false;
+    std::vector<double> list;
+  };
+  const Slot& Find(const std::string& key) const;
+
+  std::string group_;
+  std::vector<Slot> slots_;
 };
 
 /*!
@@ -96,16 +178,30 @@ look_ahead is how far ahead of the body the camera looks, times
 how far behind it the drone is: 0.6 not given; less shows more of the
 ground behind and beside the body.
 
+How it flies, groups of keys of their own, each defaulting to how the drone
+flew before them: "flight" (its spring, acceleration, speed and smoothing),
+"clearances" (the ground and the walls beside it), "preview" (the way ahead),
+"sight" (the line to the body), "trees", "framing" (the frame it flies in,
+its side, the bob, the pulls and their easing) and "water" (the frame on
+the water and the drone over it). FollowCameraSettings lists their keys.
+
 JSON:
 \code
-"drone": {"nearest": 8.0, "pull_back": 2.0}
+"drone": {"nearest": 8.0, "pull_back": 2.0,
+          "flight": {"max_speed": 30.0}, "water": {"lag": 2.0}}
 \endcode
 */
 class FollowCameraDrone : public parameter::List {
 public:
-  FollowCameraDrone() {
-    DeclareParameters();
-  }
+  FollowCameraDrone();
+  FollowCameraDrone(const FollowCameraDrone&) = delete;
+  FollowCameraDrone& operator=(const FollowCameraDrone&) = delete;
+
+  /*! \brief a group of its settings ("flight", ...); nullptr if none is
+   * named so */
+  const FollowCameraDroneGroup* get_group(const std::string& group) const;
+  /*! \brief the names of the groups, in the order of FollowCameraSettings */
+  static const std::vector<std::string>& GroupNames();
   virtual ~FollowCameraDrone() override {}
 
   void Check() const;
@@ -196,6 +292,7 @@ private:
   double look_ahead_ = 0.6;
   double pull_out_time_ = 0.0;
   double pull_out_ = 1.0;
+  std::vector<std::unique_ptr<FollowCameraDroneGroup>> groups_;
 };
 
 /*!
@@ -217,8 +314,9 @@ viewer's own setting (180 degrees unless changed); --shutter-angle, given,
 takes its place. frame_lag (s), given, smooths the frame a "ground" camera
 follows: its heading and height follow the body's over that time (first
 order), so that the camera does not sway with the body's yaw and the ground
-under it; not given (0), the frame follows at once. None of it acts on the
-dynamics.
+under it; not given (0), the frame follows at once. frame_jump (s, default
+5): a jump of the playback that long or longer takes the frame at once.
+None of it acts on the dynamics.
 
 JSON:
 \code
@@ -265,6 +363,11 @@ public:
   double get_frame_lag() const {
     return frame_lag_;
   }
+  /*! \brief s, the jump of the playback after which the frame of a
+   * "ground" camera is taken at once (default 5) */
+  double get_frame_jump() const {
+    return frame_jump_;
+  }
   bool is_given(const char* key) const;
 
 protected:
@@ -275,6 +378,7 @@ private:
   std::string mode_ = "body";
   double shutter_angle_ = 180.0;
   double frame_lag_ = 0.0;
+  double frame_jump_ = 5.0;
   FollowCameraStart start_;
   FollowCameraDrone drone_;
 };

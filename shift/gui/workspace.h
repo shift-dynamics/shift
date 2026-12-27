@@ -26,6 +26,7 @@ class QDial;
 class QDoubleSpinBox;
 class QAbstractSpinBox;
 class QHBoxLayout;
+class QGridLayout;
 class QGroupBox;
 class QLabel;
 class QLineEdit;
@@ -33,6 +34,8 @@ class QPushButton;
 class QSlider;
 class QSpinBox;
 class QTabWidget;
+class QToolButton;
+class QVBoxLayout;
 class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -299,6 +302,21 @@ private:
   /*! \brief the viewport's drone distances (the model's) shown in the
    * camera panel */
   void ShowDroneDistances();
+  /*! the control of one of the drone's group settings in the camera panel */
+  struct DroneSettingControl {
+    const core::FollowCameraSetting* setting = nullptr;
+    const Drone::SettingField* field = nullptr;
+    QDoubleSpinBox* number = nullptr; /*!< a number or */
+    QSpinBox* count = nullptr;        /*!< a count or */
+    QCheckBox* flag = nullptr;        /*!< a switch or */
+    QLineEdit* list = nullptr;        /*!< a list, comma separated */
+  };
+  /*! \brief the drone's settings: the panel's Advanced controls (the
+   * shot's and the groups') and the ground frame's, built into rows */
+  void AddDroneSettings(QGridLayout* drone_grid, QVBoxLayout* rows);
+  /*! \brief one of the groups' settings changed in the panel: into the
+   * viewport's distances and the model's follow_camera drone */
+  void SetDroneSetting(const DroneSettingControl& control);
   /*! \brief the model's follow_camera (model_parameters) in the camera
    * panel and the viewport: the drone's distances, and the body and mode.
    * With start, the camera is placed at its start and follows the body
@@ -710,6 +728,25 @@ private:
     QDoubleSpinBox* tree_clearance = nullptr;
     QDoubleSpinBox* body_clearance = nullptr;
     bool clearance_given[3] = {false, false, false};
+    /*! the drone's other keys, under Advanced (folded until opened): the
+     * shot's (establishing_shot, greatest_height, least_distance,
+     * look_ahead, pull_out_time, pull_out, tree_profile) and those of its
+     * groups (core::FollowCameraSettings), one control each */
+    QToolButton* advanced = nullptr;
+    QWidget* advanced_box = nullptr;
+    QDoubleSpinBox* establishing_shot = nullptr;
+    QDoubleSpinBox* greatest_height = nullptr;
+    QDoubleSpinBox* least_distance = nullptr;
+    QDoubleSpinBox* look_ahead = nullptr;
+    QDoubleSpinBox* pull_out_time = nullptr;
+    QDoubleSpinBox* pull_out = nullptr;
+    QCheckBox* tree_profile = nullptr;
+    std::vector<DroneSettingControl> drone_settings;
+    /*! the frame of a "ground" camera (follow_camera frame_lag and
+     * frame_jump), shown in ground mode */
+    QWidget* ground = nullptr;
+    QDoubleSpinBox* frame_lag = nullptr;
+    QDoubleSpinBox* frame_jump = nullptr;
     /*! the camera's pose relative to the body taken as follow_camera's
      * start (SetFollowCameraStart), and the start shown */
     QPushButton* set_start = nullptr;

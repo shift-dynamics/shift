@@ -104,8 +104,8 @@ ksl_SE3f_t shift::gui::Camera::GroundFrame(const ksl_SE3f_t& pose,
   return frame;
 }
 
-void shift::gui::GroundFrameSmoother::Apply(double time, ksl_SE3f_t& frame,
-                                            double longest) {
+void shift::gui::GroundFrameSmoother::Apply(double time, ksl_SE3f_t& frame) {
+  const double longest = double(jump_);
   const float heading = std::atan2(frame.R.at[0][1], frame.R.at[0][0]);
   const double dt = time - time_;
   if(set_ && dt > 0.0 && dt < longest) {

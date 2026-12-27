@@ -362,13 +362,397 @@ under it, turned with the body's heading, as for a view from above and
 ahead of a vehicle looking back at it. ``frame_lag`` (s) takes the frame's
 heading and height over that time, so that the camera does not sway with
 the body's yaw or the ground under it; not given, the frame follows at
-once.
+once. ``frame_jump`` (s, 5 not given): a jump of the playback that long or
+longer takes the frame at once.
 
 .. shift-parameters:: shift/core/follow_camera.cc
    :function: FollowCameraDrone::DeclareParameters
 
+The drone's flight is set by groups of keys inside ``drone``, each key
+defaulting to how the drone flew before it, so that a model without them
+flies as before: ``flight`` (its spring, acceleration, speed, integration
+and smoothing), ``clearances`` (the ground and hillsides beside it, and
+what the model fixes in place), ``preview`` (the way ahead it climbs
+for), ``sight`` (the line to the body), ``trees``, ``framing`` (the frame
+it flies in, the side it keeps to, the bob, the pulls and their easing)
+and ``water`` (the frame on the water and the drone over it). A key "in
+proportion" is not a value of its own until given; the drone then takes
+it in proportion to another key, as the description says. A value out of
+its range stops the model from loading.
+
+.. code-block:: json
+
+   {"drone": {"nearest": 9.0,
+              "flight": {"natural_frequency": 0.8, "max_speed": 30.0},
+              "water": {"follow": true, "lag": 2.0}}}
+
+.. list-table:: ``drone`` ``flight``
+   :header-rows: 1
+   :widths: 18 12 8 12 50
+
+   * - Key
+     - Default
+     - Unit
+     - Range
+     - What it does
+   * - ``natural_frequency``
+     - 1.2
+     - rad/s
+     - (0.0, 100.0]
+     - the natural frequency of the critically damped spring that flies the drone to where it is asked to be: higher follows more tightly
+   * - ``max_acceleration``
+     - 20.0
+     - m/s^2
+     - (0.0, 1000.0]
+     - the most the drone accelerates
+   * - ``max_speed``
+     - 70.0
+     - m/s
+     - (0.0, 1000.0]
+     - the most the drone flies at
+   * - ``step``
+     - 1/120
+     - s
+     - (0.0, 1.0]
+     - the longest step of the drone's integration
+   * - ``longest_flight``
+     - 5.0
+     - s
+     - (0.0, 1e6]
+     - the longest the playback may move on between two frames for the drone to fly the time; a longer jump (the playback sought) puts it where it is asked to be
+   * - ``look_at_lag``
+     - 0.3
+     - s
+     - (0.0, 100.0]
+     - the smoothing of the velocity of the point the drone looks at, which least_distance holds the drone's speed to
+   * - ``goal_velocity_lag``
+     - 0.3
+     - s
+     - (0.0, 100.0]
+     - the smoothing of the velocity of where the drone is asked to be, which is fed forward
+   * - ``goal_acceleration_lag``
+     - 0.4
+     - s
+     - (0.0, 100.0]
+     - the smoothing of the acceleration of where the drone is asked to be, which is fed forward
+   * - ``max_turn_rate``
+     - 1.5
+     - rad/s
+     - [0.0, 100.0]
+     - the fastest turn of where the drone is asked to be that it carries on when it previews its way
+   * - ``gimbal``
+     - 0.09
+     - m
+     - [0.0, 10.0]
+     - how far below the drone's middle its camera hangs
+   * - ``start_elevation``
+     - 0.44
+     - rad
+     - [0.0, π/2]
+     - the most the drone starts above the level of the body, however high the camera starts
+   * - ``keep_braking``
+     - 5.0
+     - m/s^2
+     - (0.0, 1000.0]
+     - least_distance: the braking the drone allows for as it closes in, so that it stops short of the distance
+   * - ``keep_gain``
+     - 20.0
+     - 1/s
+     - [0.0, 1e4]
+     - least_distance: how hard the drone's speed toward the body is held to what it can shed before the distance
+   * - ``keep_frequency``
+     - 3.0
+     - rad/s
+     - [0.0, 100.0]
+     - least_distance: the spring that pushes the drone back out where it is nearer
+
+.. list-table:: ``drone`` ``clearances``
+   :header-rows: 1
+   :widths: 18 12 8 12 50
+
+   * - Key
+     - Default
+     - Unit
+     - Range
+     - What it does
+   * - ``camera_floor``
+     - 0.05
+     - m
+     - [0.0, 100.0]
+     - the least the camera comes over the ground, however low the drone is asked to fly
+   * - ``step_up``
+     - 1.0
+     - m
+     - (0.0, 1000.0]
+     - the rise of the ground from one step to the next that the drone takes as a wall and stops at, rather than jumping up it
+   * - ``floor_frequency``
+     - 4.0
+     - rad/s
+     - [0.0, 100.0]
+     - how hard the drone is pushed up where it is lower over the ground under it than ground_clearance
+   * - ``wall_gain``
+     - 8.0
+     - 1/s^2
+     - [0.0, 1000.0]
+     - how hard the drone is pushed away from and up off a hillside beside it, for each metre the ground there stands over its floor
+   * - ``wall_reach``
+     - [3.0, 6.0]
+     - m
+     - each (0.0, 1000.0]
+     - the distances out from the drone at which it looks for a hillside beside it, in eight directions; the push of each falls off as the first over it
+   * - ``structure_grid``
+     - 1.0
+     - m
+     - (0.0, 100.0]
+     - the squares of the grid of the tops of what the model fixes in place, which the drone flies over as over the ground
+   * - ``structure_margin``
+     - 1.0
+     - m
+     - [0.0, 100.0]
+     - how much wider than what stands each square counts it
+
+.. list-table:: ``drone`` ``preview``
+   :header-rows: 1
+   :widths: 18 12 8 12 50
+
+   * - Key
+     - Default
+     - Unit
+     - Range
+     - What it does
+   * - ``time``
+     - 3.0
+     - s
+     - [0.0, 100.0]
+     - how far ahead the drone previews the way it will fly, for what it must climb over
+   * - ``spacing``
+     - 0.75
+     - m
+     - (0.0, 100.0]
+     - how far apart the points of the preview are along the way
+   * - ``samples``
+     - 320
+     - —
+     - 1 to 100000
+     - the most points of the preview
+   * - ``corridor``
+     - 1.0
+     - m
+     - [0.0, 100.0]
+     - how far to each side of the way the preview looks
+   * - ``pass_clearance``
+     - in proportion
+     - m
+     - ≥ 0
+     - how high the drone passes over what it previews; not given, 2 m times ground_clearance / 3 m
+   * - ``brake_share``
+     - 0.6
+     - —
+     - [0.0, 1.0]
+     - the share of max_acceleration the drone brakes with where it cannot climb over what it previews in time
+   * - ``ground_time``
+     - 2.0
+     - s
+     - [0.0, 100.0]
+     - how far ahead along the preview the drone is raised to ground_clearance over the ground
+   * - ``least_speed``
+     - 0.5
+     - m/s
+     - [0.0, 1000.0]
+     - the least speed, of the drone or of where it is asked to be, at which it previews its way
+   * - ``path_spacing``
+     - 2.0
+     - m
+     - (0.0, 1000.0]
+     - how far apart the ground is sampled along the straight way to where the drone is asked to be
+   * - ``path_samples``
+     - 40
+     - —
+     - 1 to 100000
+     - the most samples of the straight way to where the drone is asked to be
+
+.. list-table:: ``drone`` ``sight``
+   :header-rows: 1
+   :widths: 18 12 8 12 50
+
+   * - Key
+     - Default
+     - Unit
+     - Range
+     - What it does
+   * - ``clearance``
+     - in proportion
+     - m
+     - ≥ 0
+     - how high over the ground and the trees the line from the drone to the point it looks at is kept; not given, 1 m times ground_clearance / 3 m
+   * - ``share``
+     - 0.8
+     - —
+     - (0.0, 1.0)
+     - how much of the line to the point looked at, from the drone, is kept clear
+   * - ``samples``
+     - 8
+     - —
+     - 1 to 10000
+     - the points along the line at which the ground is tested
+
+.. list-table:: ``drone`` ``trees``
+   :header-rows: 1
+   :widths: 18 12 8 12 50
+
+   * - Key
+     - Default
+     - Unit
+     - Range
+     - What it does
+   * - ``camera_margin``
+     - in proportion
+     - m
+     - ≥ 0
+     - the least the camera keeps from a tree, to its side or over its top; not given, 1 m times tree_clearance / 2.5 m
+   * - ``height``
+     - in proportion
+     - m
+     - ≥ 0
+     - the least height of the scenery that counts as a tree to keep clear of; not given, 1.5 m times least_height / 1.2 m
+   * - ``push``
+     - 25.0
+     - m/s^2
+     - [0.0, 1000.0]
+     - how hard the drone is pushed away from a tree it is within tree_clearance of, at the most
+   * - ``climb``
+     - 15.0
+     - m/s^2
+     - [0.0, 1000.0]
+     - how hard the drone is pushed up over such a tree, at the most
+   * - ``times``
+     - [0.0, 0.25, 0.5, 1.0]
+     - s
+     - each [0.0, 100.0]
+     - the times ahead, along its velocity, at which the drone looks for the trees about it
+
+.. list-table:: ``drone`` ``framing``
+   :header-rows: 1
+   :widths: 18 12 8 12 50
+
+   * - Key
+     - Default
+     - Unit
+     - Range
+     - What it does
+   * - ``heading_lag``
+     - 1.0
+     - s
+     - (0.0, 100.0]
+     - the time constant with which the frame the drone flies in turns after the body's heading
+   * - ``turn_rate``
+     - 0.8
+     - rad/s
+     - (0.0, 100.0]
+     - the fastest the frame turns
+   * - ``swing_speed``
+     - 30.0
+     - m/s
+     - (0.0, 1000.0]
+     - the fastest the place asked for swings around the body as the frame turns
+   * - ``motion_step``
+     - 1.0
+     - m
+     - (0.0, 100.0]
+     - how far the body moves between the samples of the direction it moves in, which heads the frame: behind is where it has come from
+   * - ``side_reach``
+     - [8.0, 16.0, 24.0]
+     - m
+     - each (0.0, 1e4]
+     - the distances out to each side of the body at which the ground is compared, to keep the drone on the side that faces down a hill
+   * - ``side_along``
+     - 10.0
+     - m
+     - [0.0, 1e4]
+     - how far ahead and behind the body the ground to each side is compared too
+   * - ``side_drop``
+     - 2.0
+     - m
+     - [0.0, 1e4]
+     - how much lower the ground on the other side must be for the drone to cross to it
+   * - ``side_dwell``
+     - 4.0
+     - s
+     - [0.0, 1e4]
+     - the least time the drone stays on a side
+   * - ``bob_period``
+     - 17.0
+     - s
+     - (0.0, 1e4]
+     - the period of the slow wave that bobs the drone up and down
+   * - ``bob_height``
+     - 0.045
+     - —
+     - [0.0, 10.0]
+     - how far the drone bobs, times its distance from the body; 0 for not at all
+   * - ``pull_threshold``
+     - 0.55
+     - —
+     - [0.0, 1.0)
+     - the level of the two pull waves (0 to 1) above which the drone pulls back
+   * - ``pull_width``
+     - 0.35
+     - —
+     - (0.0, 1.0]
+     - over how much more of the waves' level the pull back grows to pull_back
+   * - ``establishing_ease``
+     - 10.0
+     - s
+     - (0.0, 1e4]
+     - how long the drone takes to fly in after the establishing shot
+   * - ``pull_out_ease``
+     - 10.0
+     - s
+     - (0.0, 1e4]
+     - how long the drone takes to pull out from pull_out_time
+
+.. list-table:: ``drone`` ``water``
+   :header-rows: 1
+   :widths: 18 12 8 12 50
+
+   * - Key
+     - Default
+     - Unit
+     - Range
+     - What it does
+   * - ``follow``
+     - true
+     - —
+     - true, false
+     - the frame the drone flies in is raised to the surface of the water under the body, so that the drone keeps its height over the water; false: over the ground under the water
+   * - ``lag``
+     - 1.0
+     - s
+     - [0.0, 1e4]
+     - the time constant over which the frame rises and falls with the water, which the body stirs; 0 for at once
+   * - ``over``
+     - true
+     - —
+     - true, false
+     - the drone flies over the water as over the ground; false: through it, kept only over the ground under it
+   * - ``cell``
+     - 0.5
+     - m
+     - (0.0, 100.0]
+     - the cells of the water's free surface the drone flies over
+   * - ``particles``
+     - 4
+     - —
+     - 1 to 1000
+     - the particles a cell holds for its surface to count, so that fewer drops flying over the water do not raise it
+
+
 The *Camera* box shows the body, the mode and the drone's distances, and
-changes them at once; *Start here* takes the camera's present pose relative
+changes them at once. Under its *Advanced* fold it shows every other key of
+``drone``: the shot's (``establishing_shot``, ``greatest_height``,
+``least_distance``, ``look_ahead``, ``pull_out_time``, ``pull_out``,
+``tree_profile``) and each group's in a box of its own; in ground mode it
+shows ``frame_lag`` and ``frame_jump``; *Start here* takes the camera's present pose relative
 to the body as the start. *File > Save* writes what the box changed to
 ``follow_camera`` (a ``follow_camera`` it makes holds the box's ``body`` and
 ``mode``), in the file the model parameters came from. Images and videos

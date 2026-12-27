@@ -299,9 +299,10 @@ public:
   }
   /*! \brief s, how slowly the frame of FollowMode::kGround takes the
    * body's heading and the ground's height (GroundFrameSmoother); 0 for at
-   * once, as before (the model's follow_camera frame_lag) */
-  void set_follow_frame_lag(float lag) {
-    follow_frame_ = GroundFrameSmoother(lag);
+   * once, as before; after a jump of the playback of jump seconds or more,
+   * taken at once (the model's follow_camera frame_lag and frame_jump) */
+  void set_follow_frame(float lag, float jump) {
+    follow_frame_ = GroundFrameSmoother(lag, jump);
   }
   /*! \brief follow a body, index into the poses: from now on the transform
    * from the camera to the body stays as it is at this moment, and orbiting,
@@ -1027,6 +1028,9 @@ private:
   bool drone_obstacles_built_ = false;
   float drone_obstacle_height_ = 0.f; //!< drone_obstacles_ built for it
   bool drone_obstacle_profile_ = false; //!< drone_obstacles_ built for it
+  /*! m, the grid and margin drone_structures_ was built with */
+  float drone_structure_grid_ = 0.f;
+  float drone_structure_margin_ = 0.f;
   GroundFrameSmoother follow_frame_; //!< the frame of FollowMode::kGround
   /*! m, how far the frame followed is raised to the water's surface,
    * smoothed (UpdateDrone) */

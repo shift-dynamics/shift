@@ -179,11 +179,13 @@ static float TriangleDistance(const float p[2], const float a[2],
 }
 
 void shift::gui::Drone::Structures::Build(
-  const Scene& scene, const std::vector<ksl_SE3f_t>& poses) {
+  const Scene& scene, const std::vector<ksl_SE3f_t>& poses, float grid,
+  float margin) {
   tiles_.clear();
+  grid_ = grid;
   // a square counts what reaches within the margin of its middle and half
   // its diagonal
-  const float reach = kMargin + 0.5f * float(M_SQRT2) * kGrid;
+  const float reach = margin + 0.5f * float(M_SQRT2) * grid;
   for(const SceneInstance& instance : scene.instances) {
     if(instance.body_index != 0 || instance.is_placed() ||
        instance.body_index >= int(poses.size()) ||
@@ -208,17 +210,17 @@ void shift::gui::Drone::Structures::Build(
       const float top = std::min({a.z, b.z, c.z});
       const float pa[2] = {a.x, a.y}, pb[2] = {b.x, b.y}, pc[2] = {c.x, c.y};
       const int i0 = int(std::floor((std::min({a.x, b.x, c.x}) - reach) /
-                                    kGrid));
+                                    grid));
       const int i1 = int(std::floor((std::max({a.x, b.x, c.x}) + reach) /
-                                    kGrid));
+                                    grid));
       const int j0 = int(std::floor((std::min({a.y, b.y, c.y}) - reach) /
-                                    kGrid));
+                                    grid));
       const int j1 = int(std::floor((std::max({a.y, b.y, c.y}) + reach) /
-                                    kGrid));
+                                    grid));
       for(int i = i0; i <= i1; i++) {
         for(int j = j0; j <= j1; j++) {
-          const float p[2] = {(float(i) + 0.5f) * kGrid,
-                              (float(j) + 0.5f) * kGrid};
+          const float p[2] = {(float(i) + 0.5f) * grid,
+                              (float(j) + 0.5f) * grid};
           if(TriangleDistance(p, pa, pb, pc) > reach) {
             continue;
           }
@@ -241,7 +243,7 @@ bool shift::gui::Drone::Structures::Top(float x, float y, float& z) const {
   if(tiles_.empty()) {
     return false;
   }
-  const int i = int(std::floor(x / kGrid)), j = int(std::floor(y / kGrid));
+  const int i = int(std::floor(x / grid_)), j = int(std::floor(y / grid_));
   const int ti = int(std::floor(float(i) / float(kTile)));
   const int tj = int(std::floor(float(j) / float(kTile)));
   const auto it = tiles_.find(Key(ti, tj));
@@ -257,8 +259,90 @@ bool shift::gui::Drone::Structures::Top(float x, float y, float& z) const {
   return true;
 }
 
+const std::vector<shift::gui::Drone::SettingField>&
+shift::gui::Drone::SettingFields() {
+  static const std::vector<SettingField> fields = {
+    {"flight", "natural_frequency", &Distances::natural_frequency, nullptr, nullptr, nullptr},
+    {"flight", "max_acceleration", &Distances::max_acceleration, nullptr, nullptr, nullptr},
+    {"flight", "max_speed", &Distances::max_speed, nullptr, nullptr, nullptr},
+    {"flight", "step", &Distances::step, nullptr, nullptr, nullptr},
+    {"flight", "longest_flight", &Distances::longest_flight, nullptr, nullptr, nullptr},
+    {"flight", "look_at_lag", &Distances::look_at_lag, nullptr, nullptr, nullptr},
+    {"flight", "goal_velocity_lag", &Distances::goal_velocity_lag, nullptr, nullptr, nullptr},
+    {"flight", "goal_acceleration_lag", &Distances::goal_acceleration_lag, nullptr, nullptr, nullptr},
+    {"flight", "max_turn_rate", &Distances::max_turn_rate, nullptr, nullptr, nullptr},
+    {"flight", "gimbal", &Distances::gimbal, nullptr, nullptr, nullptr},
+    {"flight", "start_elevation", &Distances::start_elevation, nullptr, nullptr, nullptr},
+    {"flight", "keep_braking", &Distances::keep_braking, nullptr, nullptr, nullptr},
+    {"flight", "keep_gain", &Distances::keep_gain, nullptr, nullptr, nullptr},
+    {"flight", "keep_frequency", &Distances::keep_frequency, nullptr, nullptr, nullptr},
+    {"clearances", "camera_floor", &Distances::camera_floor, nullptr, nullptr, nullptr},
+    {"clearances", "step_up", &Distances::step_up, nullptr, nullptr, nullptr},
+    {"clearances", "floor_frequency", &Distances::floor_frequency, nullptr, nullptr, nullptr},
+    {"clearances", "wall_gain", &Distances::wall_gain, nullptr, nullptr, nullptr},
+    {"clearances", "wall_reach", nullptr, nullptr, nullptr, &Distances::wall_reach},
+    {"clearances", "structure_grid", &Distances::structure_grid, nullptr, nullptr, nullptr},
+    {"clearances", "structure_margin", &Distances::structure_margin, nullptr, nullptr, nullptr},
+    {"preview", "time", &Distances::preview, nullptr, nullptr, nullptr},
+    {"preview", "spacing", &Distances::preview_spacing, nullptr, nullptr, nullptr},
+    {"preview", "samples", nullptr, &Distances::preview_samples, nullptr, nullptr},
+    {"preview", "corridor", &Distances::corridor, nullptr, nullptr, nullptr},
+    {"preview", "pass_clearance", &Distances::pass_clearance, nullptr, nullptr, nullptr},
+    {"preview", "brake_share", &Distances::brake_share, nullptr, nullptr, nullptr},
+    {"preview", "ground_time", &Distances::ground_preview, nullptr, nullptr, nullptr},
+    {"preview", "least_speed", &Distances::preview_speed, nullptr, nullptr, nullptr},
+    {"preview", "path_spacing", &Distances::path_spacing, nullptr, nullptr, nullptr},
+    {"preview", "path_samples", nullptr, &Distances::path_samples, nullptr, nullptr},
+    {"sight", "clearance", &Distances::sight_clearance, nullptr, nullptr, nullptr},
+    {"sight", "share", &Distances::sight_share, nullptr, nullptr, nullptr},
+    {"sight", "samples", nullptr, &Distances::sight_samples, nullptr, nullptr},
+    {"trees", "camera_margin", &Distances::tree_camera_margin, nullptr, nullptr, nullptr},
+    {"trees", "height", &Distances::tree_height, nullptr, nullptr, nullptr},
+    {"trees", "push", &Distances::tree_push, nullptr, nullptr, nullptr},
+    {"trees", "climb", &Distances::tree_climb, nullptr, nullptr, nullptr},
+    {"trees", "times", nullptr, nullptr, nullptr, &Distances::tree_times},
+    {"framing", "heading_lag", &Distances::heading_lag, nullptr, nullptr, nullptr},
+    {"framing", "turn_rate", &Distances::turn_rate, nullptr, nullptr, nullptr},
+    {"framing", "swing_speed", &Distances::swing_speed, nullptr, nullptr, nullptr},
+    {"framing", "motion_step", &Distances::motion_step, nullptr, nullptr, nullptr},
+    {"framing", "side_reach", nullptr, nullptr, nullptr, &Distances::side_reach},
+    {"framing", "side_along", &Distances::side_along, nullptr, nullptr, nullptr},
+    {"framing", "side_drop", &Distances::side_drop, nullptr, nullptr, nullptr},
+    {"framing", "side_dwell", &Distances::side_dwell, nullptr, nullptr, nullptr},
+    {"framing", "bob_period", &Distances::bob_period, nullptr, nullptr, nullptr},
+    {"framing", "bob_height", &Distances::bob_height, nullptr, nullptr, nullptr},
+    {"framing", "pull_threshold", &Distances::pull_threshold, nullptr, nullptr, nullptr},
+    {"framing", "pull_width", &Distances::pull_width, nullptr, nullptr, nullptr},
+    {"framing", "establishing_ease", &Distances::establishing_ease, nullptr, nullptr, nullptr},
+    {"framing", "pull_out_ease", &Distances::pull_out_ease, nullptr, nullptr, nullptr},
+    {"water", "follow", nullptr, nullptr, &Distances::water_follow, nullptr},
+    {"water", "lag", &Distances::water_lag, nullptr, nullptr, nullptr},
+    {"water", "over", nullptr, nullptr, &Distances::water_over, nullptr},
+    {"water", "cell", &Distances::water_cell, nullptr, nullptr, nullptr},
+    {"water", "particles", nullptr, &Distances::water_particles, nullptr, nullptr},
+  };
+  return fields;
+}
+
+const shift::gui::Drone::SettingField*
+shift::gui::Drone::FindSettingField(const std::string& group,
+                                    const std::string& key) {
+  for(const SettingField& field : SettingFields()) {
+    if(group == field.group && key == field.key) {
+      return &field;
+    }
+  }
+  return nullptr;
+}
+
 float shift::gui::Drone::DownhillSide(const ksl_SE3f_t& frame,
                                       const GroundQuery& ground) {
+  return DownhillSide(frame, ground, Distances());
+}
+
+float shift::gui::Drone::DownhillSide(const ksl_SE3f_t& frame,
+                                      const GroundQuery& ground,
+                                      const Distances& distances) {
   // the frame's level axes in the world
   float ax = frame.R.at[0][0], ay = frame.R.at[0][1];
   float sx = frame.R.at[1][0], sy = frame.R.at[1][1];
@@ -270,8 +354,9 @@ float shift::gui::Drone::DownhillSide(const ksl_SE3f_t& frame,
   sy /= s;
   float sum[2] = {0.f, 0.f};
   int count[2] = {0, 0};
-  for(const float along : {-10.f, 0.f, 10.f}) {
-    for(const float reach : kSideReach) {
+  const float side_along = distances.side_along;
+  for(const float along : {-side_along, 0.f, side_along}) {
+    for(const float reach : distances.side_reach) {
       for(int side = 0; side < 2; side++) {
         const float r = side == 0 ? reach : -reach;
         float z;
@@ -291,6 +376,12 @@ float shift::gui::Drone::DownhillSide(const ksl_SE3f_t& frame,
 }
 
 ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
+                                      const ksl_vec3f_t& target,
+                                      double time) {
+  return Wander(eye, target, time, Distances());
+}
+
+ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
                                       const ksl_vec3f_t& target, double time,
                                       const Distances& distances) {
   const double two_pi = 2.0 * M_PI;
@@ -302,7 +393,7 @@ ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
     // acceleration eases in and out too, so that the drone does not fly on
     // past it when it stops)
     t = std::clamp(1.f - float(time - double(distances.establishing_shot)) /
-                           kEstablishingEase,
+                           distances.establishing_ease,
                    0.f, 1.f);
     pull = t * t * t * (t * (6.f * t - 15.f) + 10.f);
   } else {
@@ -313,10 +404,12 @@ ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
               std::sin(two_pi * time / double(distances.pull_periods[1]) +
                        1.0)));
     // pulled back above the middle of the waves' range, smoothly
-    t = std::clamp((wave - 0.55f) / 0.35f, 0.f, 1.f);
+    t = std::clamp((wave - distances.pull_threshold) / distances.pull_width,
+                   0.f, 1.f);
     pull = t * t * (3.f - 2.f * t);
   }
-  const float bob = float(std::sin(two_pi * time / kBobPeriod + 2.0));
+  const float bob =
+    float(std::sin(two_pi * time / double(distances.bob_period) + 2.0));
   ksl_vec3f_t away;
   ksl_subtract_vvf(&eye, &target, &away);
   ksl_vec3f_t moved = target;
@@ -325,15 +418,21 @@ ksl_vec3f_t shift::gui::Drone::Wander(const ksl_vec3f_t& eye,
     // pulled out once, late in the run: eased out as the establishing shot
     // is eased in, along the line from the target (so higher as farther)
     const float u = std::clamp(
-      float(time - double(distances.pull_out_time)) / kEstablishingEase, 0.f,
-      1.f);
+      float(time - double(distances.pull_out_time)) / distances.pull_out_ease,
+      0.f, 1.f);
     out += (distances.pull_out - 1.f) * u * u * u * (u * (6.f * u - 15.f) + 10.f);
   }
   ksl_axpy_vvf(out * (1.f + (distances.pull_back - 1.f) * pull), &away,
                &moved);
   const float distance = ksl_vec3f_l2norm(&away);
-  moved.z -= (distances.pull_rise * pull + kBobHeight * bob) * distance;
+  moved.z -=
+    (distances.pull_rise * pull + distances.bob_height * bob) * distance;
   return moved;
+}
+
+ksl_vec3f_t shift::gui::Drone::Start(const ksl_vec3f_t& eye,
+                                     const ksl_vec3f_t& target) {
+  return Start(eye, target, Distances());
 }
 
 ksl_vec3f_t shift::gui::Drone::Start(const ksl_vec3f_t& eye,
@@ -346,7 +445,8 @@ ksl_vec3f_t shift::gui::Drone::Start(const ksl_vec3f_t& eye,
   const float distance = std::clamp(std::sqrt(level * level + z * z),
                                     distances.nearest, distances.farthest);
   const float elevation =
-    std::clamp(std::atan2(-z, std::max(level, 1e-3f)), 0.f, kStartElevation);
+    std::clamp(std::atan2(-z, std::max(level, 1e-3f)), 0.f,
+               distances.start_elevation);
   // the camera's bearing, or behind the body when it is right over it
   const float bearing = level > 1e-3f ? std::atan2(y, x) : float(M_PI);
   const float along = distance * std::cos(elevation);
@@ -366,11 +466,18 @@ ksl_vec3f_t shift::gui::Drone::LookAhead(const ksl_vec3f_t& eye,
 
 float shift::gui::Drone::TurnHeading(float heading, float wanted,
                                      float time, float reach) {
+  return TurnHeading(heading, wanted, time, reach, Distances());
+}
+
+float shift::gui::Drone::TurnHeading(float heading, float wanted,
+                                     float time, float reach,
+                                     const Distances& distances) {
   const float two_pi = 2.f * float(M_PI);
   float turn = std::remainder(wanted - heading, two_pi);
-  turn *= 1.f - std::exp(-time / kHeadingLag);
-  const float most =
-    std::min(kTurnRate, kSwingSpeed / std::max(reach, 1.f)) * time;
+  turn *= 1.f - std::exp(-time / distances.heading_lag);
+  const float most = std::min(distances.turn_rate,
+                              distances.swing_speed / std::max(reach, 1.f)) *
+                     time;
   turn = std::clamp(turn, -most, most);
   return std::remainder(heading + turn, two_pi);
 }
@@ -380,23 +487,34 @@ void shift::gui::Drone::set_distances(const Distances& distances) {
   // the clearances asked of the way ahead and the line of sight in
   // proportion to that over the ground, the camera's from the trees to the
   // drone's, and what counts as a tree to how low it flies
+  // unless given (not negative)
   clearance_ = distances.ground_clearance;
-  floor_ = std::max(distances.least_height, kGimbal + kCameraFloor);
-  pass_clearance_ = kPassClearance * clearance_ / kClearance;
-  sight_clearance_ = kSightClearance * clearance_ / kClearance;
+  floor_ = std::max(distances.least_height,
+                    distances.gimbal + distances.camera_floor);
+  pass_clearance_ = distances.pass_clearance >= 0.f
+                      ? distances.pass_clearance
+                      : kPassClearance * clearance_ / kClearance;
+  sight_clearance_ = distances.sight_clearance >= 0.f
+                       ? distances.sight_clearance
+                       : kSightClearance * clearance_ / kClearance;
   tree_margin_ = distances.tree_clearance;
-  tree_camera_margin_ = kTreeCameraMargin * tree_margin_ / kTreeMargin;
-  tree_height_ = kLeastHeight * distances.least_height / kFloor;
+  tree_camera_margin_ = distances.tree_camera_margin >= 0.f
+                          ? distances.tree_camera_margin
+                          : kTreeCameraMargin * tree_margin_ / kTreeMargin;
+  tree_height_ = distances.tree_height >= 0.f
+                   ? distances.tree_height
+                   : kLeastHeight * distances.least_height / kFloor;
 }
 
 float shift::gui::Drone::get_obstacle_height() const {
-  // the camera, at its lowest floor_ - kGimbal over the ground, reaches what
+  // the camera, at its lowest floor_ - gimbal over the ground, reaches what
   // stands that high; and the trees, which it keeps clear of. Flying no
   // lower than kFloor, the trees only, as the drone always kept from
   if(floor_ >= kFloor) {
     return tree_height_;
   }
-  return std::min(tree_height_, std::max(floor_ - kGimbal, kCameraFloor));
+  return std::min(tree_height_, std::max(floor_ - distances_.gimbal,
+                                         distances_.camera_floor));
 }
 
 bool shift::gui::Drone::OutOfBox(const BodyBox& box, float clearance,
@@ -497,9 +615,9 @@ ksl_vec3f_t shift::gui::Drone::Clear(const ksl_vec3f_t& goal,
       },
       tree_height_, clear.z - tree_margin_, clear.z + tree_margin_);
     // and out of the bodies, its camera clear of them
-    ksl_vec3f_t camera = ksl_vec3f(clear.x, clear.y, clear.z + kGimbal);
+    ksl_vec3f_t camera = ksl_vec3f(clear.x, clear.y, clear.z + distances_.gimbal);
     if(OutOfBodies(camera)) {
-      clear = ksl_vec3f(camera.x, camera.y, camera.z - kGimbal);
+      clear = ksl_vec3f(camera.x, camera.y, camera.z - distances_.gimbal);
     }
   }
   return clear;
@@ -516,7 +634,7 @@ ksl_vec3f_t shift::gui::Drone::Predict(
   if(speed_squared > 1e-6f) {
     const float rate = std::clamp(
       (vx * goal_acceleration.y - vy * goal_acceleration.x) / speed_squared,
-      -kMaxTurnRate, kMaxTurnRate);
+      -distances_.max_turn_rate, distances_.max_turn_rate);
     if(std::fabs(rate * t) > 1e-4f) {
       along = std::sin(rate * t) / rate;
       across = (1.f - std::cos(rate * t)) / rate;
@@ -527,7 +645,7 @@ ksl_vec3f_t shift::gui::Drone::Predict(
   const float gz = goal.z + t * goal_velocity.z;
   // the drone's miss of the goal closed as the critically damped spring
   // closes it: e(t) = (e(0) (1 + w t) + e'(0) t) exp(-w t)
-  const float w = kNaturalFrequency;
+  const float w = distances_.natural_frequency;
   const float decay = std::exp(-w * t);
   ksl_vec3f_t at = ksl_vec3f(gx, gy, gz);
   for(int k = 0; k < 3; k++) {
@@ -553,7 +671,8 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   ksl_vec3f_t way;
   ksl_subtract_vvf(&goal, &p, &way);
   const float length = ksl_vec3f_l2norm(&way);
-  const int samples = std::min(int(length / 2.f) + 1, 40);
+  const int samples = std::min(int(length / distances_.path_spacing) + 1,
+                               distances_.path_samples);
   for(int k = 1; k <= samples; k++) {
     const float f = float(k) / float(samples);
     if(ground(p.x + f * way.x, p.y + f * way.y, z)) {
@@ -569,10 +688,11 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   float climb = 0.f;
   const float speed = std::hypot(v.x, v.y);
   const float goal_speed = std::hypot(goal_velocity.x, goal_velocity.y);
-  if(std::max(speed, goal_speed) > 0.5f) {
-    const float step = kPreviewSpacing / std::max(speed, goal_speed);
-    const int count =
-      std::min(int(kPreview / step) + 1, kPreviewSamples);
+  if(std::max(speed, goal_speed) > distances_.preview_speed) {
+    const float step =
+      distances_.preview_spacing / std::max(speed, goal_speed);
+    const int count = std::min(int(distances_.preview / step) + 1,
+                               distances_.preview_samples);
     float last_x = p.x, last_y = p.y;
     float ux = speed > 0.f ? v.x / speed : goal_velocity.x / goal_speed;
     float uy = speed > 0.f ? v.y / speed : goal_velocity.y / goal_speed;
@@ -588,13 +708,14 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
       }
       last_x = cx;
       last_y = cy;
-      for(const float lateral : {0.f, -kCorridor, kCorridor}) {
+      const float corridor = distances_.corridor;
+      for(const float lateral : {0.f, -corridor, corridor}) {
         const float qx = cx - lateral * uy;
         const float qy = cy + lateral * ux;
         if(!ground(qx, qy, z)) {
           continue;
         }
-        if(t <= kLookAhead) {
+        if(t <= distances_.ground_preview) {
           target.z = std::min(target.z, z - clearance_);
         }
         const float pass = z - pass_clearance_;
@@ -617,8 +738,10 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   if(ground(look_at.x, look_at.y, z)) {
     seen.z = std::min(seen.z, z - sight_clearance_);
   }
-  for(int k = 1; k <= kSightSamples; k++) {
-    const float f = kSightShare * float(k) / float(kSightSamples);
+  const float sight_share = distances_.sight_share;
+  for(int k = 1; k <= distances_.sight_samples; k++) {
+    const float f =
+      sight_share * float(k) / float(distances_.sight_samples);
     if(ground(p.x + f * (seen.x - p.x), p.y + f * (seen.y - p.y), z)) {
       const float limit =
         (z - sight_clearance_ * (1.f - f) - f * seen.z) / (1.f - f);
@@ -646,10 +769,10 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
         const float root = std::sqrt(discriminant);
         const float enters = (-b - root) / (2.f * a);
         const float leaves = (-b + root) / (2.f * a);
-        if(leaves <= 0.f || enters >= kSightShare) {
+        if(leaves <= 0.f || enters >= sight_share) {
           return;
         }
-        const float f = std::min(leaves, kSightShare);
+        const float f = std::min(leaves, sight_share);
         const float limit =
           (top - sight_clearance_ * (1.f - f) - f * seen.z) / (1.f - f);
         target.z = std::min(target.z, limit);
@@ -666,7 +789,7 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   }
   // the spring toward the target, the goal's velocity and acceleration fed
   // forward
-  const float w = kNaturalFrequency;
+  const float w = distances_.natural_frequency;
   ksl_vec3f_t a;
   for(int k = 0; k < 3; k++) {
     a.at[k] = w * w * (target.at[k] - p.at[k]) +
@@ -674,14 +797,15 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
               goal_acceleration.at[k];
   }
   // the ground right under it: up, harder the closer
-  constexpr float kFloorFrequency = 4.f;
+  const float floor_frequency = distances_.floor_frequency;
   if(ground(p.x, p.y, z) && p.z > z - clearance_) {
-    a.z -= kFloorFrequency * kFloorFrequency * (p.z - (z - clearance_)) +
-           2.f * kFloorFrequency * std::max(v.z, 0.f);
+    a.z -= floor_frequency * floor_frequency * (p.z - (z - clearance_)) +
+           2.f * floor_frequency * std::max(v.z, 0.f);
   }
   // a hillside beside it: away from it, and up
-  constexpr float kWallGain = 8.f;
-  for(const float r : {3.f, 6.f}) {
+  const float nearest_wall =
+    distances_.wall_reach.empty() ? 1.f : distances_.wall_reach.front();
+  for(const float r : distances_.wall_reach) {
     for(int k = 0; k < 8; k++) {
       const float angle = float(M_PI) * 0.25f * float(k);
       const float cx = std::cos(angle), cy = std::sin(angle);
@@ -690,7 +814,7 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
       }
       const float above = p.z + floor_ - z; // ground over the drone's level
       if(above > 0.f) {
-        const float push = kWallGain * above * (3.f / r);
+        const float push = distances_.wall_gain * above * (nearest_wall / r);
         a.x -= push * cx;
         a.y -= push * cy;
         a.z -= 0.5f * push;
@@ -698,8 +822,7 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
     }
   }
   // the trees about it now and in half a second: away, and up over them
-  constexpr float kTreePush = 25.f, kTreeClimb = 15.f;
-  for(const float t : {0.f, 0.25f, 0.5f, 1.f}) {
+  for(const float t : distances_.tree_times) {
     const float qx = p.x + t * v.x, qy = p.y + t * v.y, qz = p.z + t * v.z;
     obstacles.Visit(qx, qy, tree_margin_,
                     [&](float x, float y, float radius, float top) {
@@ -715,9 +838,9 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
                       const float s = std::min(
                         (tree_margin_ - gap) / std::max(tree_margin_, 1e-3f),
                         2.f);
-                      a.x += kTreePush * s * dx / d;
-                      a.y += kTreePush * s * dy / d;
-                      a.z -= kTreeClimb * s;
+                      a.x += distances_.tree_push * s * dx / d;
+                      a.y += distances_.tree_push * s * dy / d;
+                      a.z -= distances_.tree_climb * s;
                     },
                     tree_height_, qz - tree_margin_, qz + tree_margin_);
   }
@@ -730,9 +853,7 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   // carrying on into it; and pushed back out by a stiff spring where it is
   // nearer still
   if(distances_.least_distance > 0.f) {
-    constexpr float kKeepBraking = 5.f;   // m/s^2
-    constexpr float kKeepGain = 20.f;     // 1/s
-    constexpr float kKeepFrequency = 3.f; // rad/s
+    const float keep_frequency = distances_.keep_frequency;
     const float dx = p.x - look_at.x, dy = p.y - look_at.y;
     const float d = std::hypot(dx, dy);
     if(d > 1e-3f) {
@@ -741,10 +862,10 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
       const float outward = (v.x - look_at_velocity_.x) * ux +
                             (v.y - look_at_velocity_.y) * uy;
       const float allowed =
-        gap > 0.f ? std::sqrt(2.f * kKeepBraking * gap) : 0.f;
-      float least = kKeepGain * (-allowed - outward);
+        gap > 0.f ? std::sqrt(2.f * distances_.keep_braking * gap) : 0.f;
+      float least = distances_.keep_gain * (-allowed - outward);
       if(gap < 0.f) {
-        least -= kKeepFrequency * kKeepFrequency * gap;
+        least -= keep_frequency * keep_frequency * gap;
       }
       const float along = a.x * ux + a.y * uy;
       if(along < least) {
@@ -757,16 +878,17 @@ ksl_vec3f_t shift::gui::Drone::Command(const ksl_vec3f_t& goal,
   // acceleration across; where it cannot climb in time, it also brakes, to
   // reach the obstacle later
   a.z += climb;
-  if(a.z < -kMaxAcceleration) {
-    const float brake = std::min(speed, kMaxAcceleration * kBrakeShare);
-    a.z = -std::sqrt(kMaxAcceleration * kMaxAcceleration - brake * brake);
+  const float most = distances_.max_acceleration;
+  if(a.z < -most) {
+    const float brake = std::min(speed, most * distances_.brake_share);
+    a.z = -std::sqrt(most * most - brake * brake);
     a.x = speed > 0.f ? -brake * v.x / speed : 0.f;
     a.y = speed > 0.f ? -brake * v.y / speed : 0.f;
     return a;
   }
   const float across = std::hypot(a.x, a.y);
   const float budget =
-    std::sqrt(std::max(kMaxAcceleration * kMaxAcceleration - a.z * a.z, 0.f));
+    std::sqrt(std::max(most * most - a.z * a.z, 0.f));
   if(across > budget) {
     a.x *= budget / across;
     a.y *= budget / across;
@@ -784,7 +906,7 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
     return;
   }
   if(look_at_set_) {
-    const float blend = 1.f - std::exp(-time / kLookAtLag);
+    const float blend = 1.f - std::exp(-time / distances_.look_at_lag);
     for(int k = 0; k < 3; k++) {
       look_at_velocity_.at[k] +=
         blend * ((look_at.at[k] - look_at_.at[k]) / time -
@@ -796,7 +918,7 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
     look_at_set_ = true;
   }
   look_at_ = look_at;
-  const int steps = std::max(int(std::ceil(time / kStep)), 1);
+  const int steps = std::max(int(std::ceil(time / distances_.step)), 1);
   const float h = time / float(steps);
   for(int n = 1; n <= steps; n++) {
     const ksl_vec3f_t before = position_;
@@ -813,15 +935,15 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
                                   ground, obstacles);
     ksl_axpy_vvf(h, &a, &velocity_);
     const float speed = ksl_vec3f_l2norm(&velocity_);
-    if(speed > kMaxSpeed) {
-      ksl_vec3f_scale(&velocity_, kMaxSpeed / speed);
+    if(speed > distances_.max_speed) {
+      ksl_vec3f_scale(&velocity_, distances_.max_speed / speed);
     }
     ksl_axpy_vvf(h, &velocity_, &position_);
     // never into the ground: up over it where it rises gradually, and
     // stopped at it where it rises as a wall
     float z, z_before;
     if(ground(position_.x, position_.y, z) && position_.z > z - floor_) {
-      if(ground(before.x, before.y, z_before) && z < z_before - kStepUp) {
+      if(ground(before.x, before.y, z_before) && z < z_before - distances_.step_up) {
         position_.x = before.x;
         position_.y = before.y;
         velocity_.x = 0.f;
@@ -839,7 +961,7 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
       position_.x, position_.y, tree_camera_margin_,
       [&](float x, float y, float radius, float top) {
         const float over =
-          position_.z + kGimbal - (top - tree_camera_margin_);
+          position_.z + distances_.gimbal - (top - tree_camera_margin_);
         const float dx = position_.x - x, dy = position_.y - y;
         const float d = std::max(std::hypot(dx, dy), 1e-3f);
         const float side = radius + tree_camera_margin_ - d;
@@ -860,8 +982,8 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
           }
         }
       },
-      0.f, position_.z + kGimbal - tree_camera_margin_,
-      position_.z + kGimbal + tree_camera_margin_);
+      0.f, position_.z + distances_.gimbal - tree_camera_margin_,
+      position_.z + distances_.gimbal + tree_camera_margin_);
     // nor its camera into a moving body: out of its box, the velocity into
     // it, relative to the goal's (that of the body followed, which it moves
     // with), taken away
@@ -871,7 +993,7 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
       ksl_vec3f_t out;
       ksl_subtract_vvf(&camera, &was, &out);
       const float length = ksl_vec3f_l2norm(&out);
-      position_ = ksl_vec3f(camera.x, camera.y, camera.z - kGimbal);
+      position_ = ksl_vec3f(camera.x, camera.y, camera.z - distances_.gimbal);
       if(length > 1e-6f) {
         ksl_vec3f_scale(&out, 1.f / length);
         ksl_vec3f_t relative;
@@ -890,8 +1012,11 @@ void shift::gui::Drone::Fly(float time, const ksl_vec3f_t& goal,
 
 void shift::gui::BuildLiquidSurface(const std::vector<float>& centers,
                                     float radius, const float* domain,
-                                    LiquidSurface& out) {
+                                    LiquidSurface& out, float cell_size,
+                                    int particles) {
   out.nx = out.ny = 0;
+  out.cell = cell_size;
+  out.least = std::max(particles, 1);
   out.z.clear();
   out.count.clear();
   const auto inside = [domain](const float* p) {
@@ -915,10 +1040,10 @@ void shift::gui::BuildLiquidSurface(const std::vector<float>& centers,
   }
   out.x0 = lo[0];
   out.y0 = lo[1];
-  out.nx = int((hi[0] - lo[0]) / kLiquidSurfaceCell) + 1;
-  out.ny = int((hi[1] - lo[1]) / kLiquidSurfaceCell) + 1;
+  out.nx = int((hi[0] - lo[0]) / out.cell) + 1;
+  out.ny = int((hi[1] - lo[1]) / out.cell) + 1;
   const size_t cells = size_t(out.nx) * size_t(out.ny);
-  const size_t n = size_t(kLiquidSurfaceParticles);
+  const size_t n = size_t(out.least);
   // the n highest tops in each cell, highest first: the surface is the
   // lowest of them, so that fewer than n drops over the water do not
   // raise it
@@ -930,9 +1055,9 @@ void shift::gui::BuildLiquidSurface(const std::vector<float>& centers,
       continue;
     }
     const int i =
-      std::min(int((p[0] - out.x0) / kLiquidSurfaceCell), out.nx - 1);
+      std::min(int((p[0] - out.x0) / out.cell), out.nx - 1);
     const int j =
-      std::min(int((p[1] - out.y0) / kLiquidSurfaceCell), out.ny - 1);
+      std::min(int((p[1] - out.y0) / out.cell), out.ny - 1);
     const size_t cell = size_t(j) * size_t(out.nx) + size_t(i);
     float top = p[2] - radius;
     float* kept = &tops[cell * n];
@@ -954,13 +1079,13 @@ bool shift::gui::LiquidSurfaceZ(const LiquidSurface& surface, float x,
   if(surface.nx == 0) {
     return false;
   }
-  const int i = int(std::floor((x - surface.x0) / kLiquidSurfaceCell));
-  const int j = int(std::floor((y - surface.y0) / kLiquidSurfaceCell));
+  const int i = int(std::floor((x - surface.x0) / surface.cell));
+  const int j = int(std::floor((y - surface.y0) / surface.cell));
   if(i < 0 || j < 0 || i >= surface.nx || j >= surface.ny) {
     return false;
   }
   const size_t cell = size_t(j) * size_t(surface.nx) + size_t(i);
-  if(surface.count[cell] < kLiquidSurfaceParticles) {
+  if(surface.count[cell] < surface.least) {
     return false;
   }
   z = surface.z[cell];
