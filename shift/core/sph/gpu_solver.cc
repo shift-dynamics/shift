@@ -732,6 +732,12 @@ void shift::core::sph::GpuSolver::Checkpoint(
       std::memcpy(e + 8, &way.t0, 4);
       std::memcpy(e + 9, &way.duration, 4);
     }
+    /* the commands recorded before, the constructor's clearing of the
+    table among them, run first: an upload is written at once, a recorded
+    command at the next submission, which would clear the ways restored
+    here, and the markers whose ways end at the checkpoint would keep their
+    speed rather than come to rest on the next substep */
+    commands_->Submit();
     targets_->Upload(table.data(), table.size() * 4);
     move_stamp_ = stamp;
     travel_until_ = until;
