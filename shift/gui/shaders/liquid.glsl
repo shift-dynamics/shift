@@ -223,20 +223,28 @@ bool LiquidCrossing(vec3 o, vec3 d, float t0, float t1, bool inside,
     // phi - level is positive inside; the ray looks for it to change sign
     float before_t = a;
     float x = a;
+    // the bricks are found from the ray in the grid's own coordinates,
+    // where a float resolves the step past a brick's side; in world
+    // coordinates, hundreds of metres out, it may not
+    vec3 o_grid = o - u.liquid_box.xyz;
     for(int i = 0; i < 512 && x <= b; i++) {
       vec3 p = o + d * x;
-      ivec3 brick = clamp(
-        ivec3(floor((p - u.liquid_box.xyz) / brick_size)), ivec3(0),
-        u.liquid_bricks.xyz - 1);
+      vec3 p_grid = o_grid + d * x;
+      ivec3 brick = clamp(ivec3(floor(p_grid / brick_size)), ivec3(0),
+                          u.liquid_bricks.xyz - 1);
       vec4 bounds = liquid_bricks[brick.x + u.liquid_bricks.x *
                                               (brick.y + u.liquid_bricks.y *
                                                            brick.z)];
       // where the ray leaves the brick
-      vec3 lo = u.liquid_box.xyz + vec3(brick) * brick_size;
+      vec3 lo = vec3(brick) * brick_size;
       float e0 = x;
       float e1 = b;
-      RayBox(o, d, lo, lo + brick_size, e0, e1);
-      float exit = max(e1, x) + 1e-4 * dx;
+      RayBox(o_grid, d, lo, lo + brick_size, e0, e1);
+      // just past the side, by more than the precision of a float at the
+      // distance along the ray (about 1.2e-7 x): a nudge below it leaves x
+      // on the side, in the same brick, and the ray runs out of steps
+      // there and misses the surface
+      float exit = max(e1, x) + max(1e-3 * dx, 1e-6 * abs(x));
       bool no_crossing = inside ? bounds.x > kLiquidLevel
                                 : bounds.y < kLiquidLevel;
       if(no_crossing) {

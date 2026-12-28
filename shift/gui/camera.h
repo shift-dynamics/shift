@@ -145,6 +145,47 @@ private:
   float scene_radius_ = 0.f;
 };
 
+/*! \brief the frame on the ground under a body (Camera::GroundFrame) with
+ * its heading and height taken over lag seconds (first order), so that a
+ * camera following it does not sway with the body's yaw and the ground
+ * under it; its x and y the body's, at once */
+class GroundFrameSmoother {
+public:
+  /*! the default jump (s) of the playback after which the frame is taken
+   * at once */
+  static constexpr float kJump = 5.f;
+  explicit GroundFrameSmoother(float lag = 0.f, float jump = kJump)
+    : lag_(lag), jump_(jump) {}
+  float get_lag() const {
+    return lag_;
+  }
+  float get_jump() const {
+    return jump_;
+  }
+  /*! \brief starts again: the next frame taken at once */
+  void Reset() {
+    set_ = false;
+  }
+  /*! \brief frame at time smoothed: taken toward from the last time on, at
+   * once the first time or after a jump of the playback of get_jump()
+   * seconds or more, held
+   * at the same time again or a moment back */
+  void Apply(double time, ksl_SE3f_t& frame);
+  /*! \brief frame given the heading and height last taken */
+  void Hold(ksl_SE3f_t& frame) const;
+  bool is_set() const {
+    return set_;
+  }
+
+private:
+  float lag_;
+  float jump_;
+  bool set_ = false;
+  float heading_ = 0.f;
+  float z_ = 0.f;
+  double time_ = 0.0;
+};
+
 /*! \brief a rigid transform as a 4 by 4 matrix, to combine with a
  * projection */
 QMatrix4x4 ToQMatrix4x4(const ksl_SE3f_t& d);

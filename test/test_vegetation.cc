@@ -31,11 +31,13 @@ class VegetationModel {
 public:
   /* a flat terrain 20 m square, a stand of saplings 1.5 m tall on it, and
   a box of half size 0.3 m, its center 1 m above the ground at path_y,
-  driven along x from start at speed; logged to logfile every output step */
+  driven along x from start at speed; logged to logfile every output step;
+  the saplings' members those given (JSON), or one stem 1.5 m long */
   static std::string Write(const std::string& directory, double speed,
                            double time_span, double output_step,
                            const std::string& logfile, double start = 2.0,
-                           double path_y = 10.0, bool mesh = false) {
+                           double path_y = 10.0, bool mesh = false,
+                           const std::string& members = "") {
     std::filesystem::create_directories(directory);
     const std::string tiff = directory + "/flat.tiff";
     TIFF* file = TIFFOpen(tiff.c_str(), "w");
@@ -109,9 +111,12 @@ public:
   "force_modules": [{"type": "vegetation", "name": "plants",
     "bodies": [{"body": "cart", "geometry": ["box"]}],
     "plants": [{"scenery": "saplings",
-      "variants": [{"members": [{"base": [0, 0, 0],
+      "variants": [{"members": )"
+                        << (members.empty() ? R"([{"base": [0, 0, 0],
         "direction": [0, 0, -1], "length": 1.5, "radius": 0.3,
-        "diameter": 0.02, "damping_ratio": 0.03}]}]}]}]}]})";
+        "diameter": 0.02, "damping_ratio": 0.03}])"
+                                            : members)
+                        << R"(}]}]}]}]})";
     return path;
   }
 
@@ -355,6 +360,147 @@ TEST(Vegetation, ReactionIsOpposite) {
               -moments[2 * nearest], 1e-9 * scale);
   EXPECT_NEAR(ksl_dot_vv(&about_base, &plants[nearest].member.other),
               -moments[2 * nearest + 1], 1e-9 * scale);
+}
+
+/* lobes fitted to foliage to one side of a member hold all of it (share 1)
+and lie on that side; the same points give the same lobes; fewer for few
+points */
+TEST(Vegetation, LobesFollowFoliageToOneSide) {
+  /* a ball of leaves 0.25 m across, 0.5 m to the +x side of a stem along
+  -z, on a lattice */
+  std::vector<ksl_vec3_t> points;
+  for(int i = -5; i <= 5; i++) {
+    for(int j = -5; j <= 5; j++) {
+      for(int k = -5; k <= 5; k++) {
+        const ksl_vec3_t r = ksl_vec3(0.05 * i, 0.05 * j, 0.05 * k);
+        if(ksl_vec3_l2norm(&r) <= 0.25) {
+          points.push_back(ksl_vec3(0.5 + r.x, r.y, -1.0 + r.z));
+        }
+      }
+    }
+  }
+  const ksl_vec3_t base = ksl_vec3(0.0, 0.0, 0.0);
+  std::vector<shift::core::vegetation::Lobe> lobes, again;
+  shift::core::vegetation::FitLobes(points, base, 4, 10, 1.0, 0.02, lobes);
+  ASSERT_EQ(lobes.size(), 4u);
+  for(const auto& lobe : lobes) {
+    EXPECT_GT(lobe.center.x - lobe.radius, 0.1) << "a lobe reaches the stem";
+  }
+  for(const auto& x : points) {
+    double least = HUGE_VAL;
+    for(const auto& lobe : lobes) {
+      ksl_vec3_t d;
+      ksl_subtract_vv(&x, &lobe.center, &d);
+      least = std::min(least, ksl_vec3_l2norm(&d) - lobe.radius);
+    }
+    EXPECT_LE(least, 1e-12);
+  }
+  shift::core::vegetation::FitLobes(points, base, 4, 10, 1.0, 0.02, again);
+  ASSERT_EQ(again.size(), lobes.size());
+  for(size_t l = 0; l < lobes.size(); l++) {
+    for(int c = 0; c < 3; c++) {
+      EXPECT_EQ(again[l].center.at[c], lobes[l].center.at[c]);
+    }
+    EXPECT_EQ(again[l].radius, lobes[l].radius);
+  }
+  /* the drawn foliage within the lobes moves with the member as a whole,
+  that beyond them by the blend less and less, and none on the stem's other
+  side */
+  shift::core::vegetation::Member lobed;
+  lobed.radius = 0.3;
+  lobed.blend_radius = 0.5;
+  lobed.lobes = lobes;
+  for(const auto& x : points) {
+    EXPECT_EQ(shift::core::vegetation::Weight(lobed, x), 1.0);
+  }
+  const double beside =
+    shift::core::vegetation::Weight(lobed, ksl_vec3(0.85, 0.0, -1.0));
+  EXPECT_GT(beside, 0.0);
+  EXPECT_LT(beside, 1.0);
+  EXPECT_EQ(shift::core::vegetation::Weight(lobed, ksl_vec3(-0.2, 0.0, -1.0)),
+            0.0);
+  /* one lobe per 1000 points at least: one */
+  shift::core::vegetation::FitLobes(points, base, 4, 1000, 1.0, 0.02, again);
+  EXPECT_EQ(again.size(), 1u);
+  /* the stem and the foliage beside it: the second member owns the leaves
+  nearer its segment, and no member those before every base */
+  shift::core::vegetation::Member stem, branch;
+  branch.base = ksl_vec3(0.0, 0.0, -0.5);
+  branch.axis = ksl_vec3(1.0, 0.0, 0.0);
+  branch.length = 1.0;
+  std::vector<shift::core::vegetation::Member> members = {stem, branch};
+  EXPECT_EQ(shift::core::vegetation::FoliageOwner(members,
+                                                  ksl_vec3(0.05, 0.0, -0.9)),
+            0);
+  EXPECT_EQ(shift::core::vegetation::FoliageOwner(members,
+                                                  ksl_vec3(0.8, 0.0, -0.6)),
+            1);
+  EXPECT_EQ(shift::core::vegetation::FoliageOwner(members,
+                                                  ksl_vec3(-0.5, 0.0, 0.5)),
+            -1);
+}
+
+/* a member with lobes to one side: a box against its stem on the other
+side, which the capsules of its radius touch, does not touch it; a box on
+its lobe does, and is pushed back */
+TEST(Vegetation, LobesTouchInPlaceOfTheCapsules) {
+  const std::string directory = testing::TempDir() + "/vegetation_lobes";
+  const std::string lobed = R"([{"base": [0, 0, 0],
+        "direction": [0, 0, -1], "length": 1.5, "radius": 0.3,
+        "diameter": 0.02, "damping_ratio": 0.03,
+        "lobes": [{"center": [0.8, 0, -1.0], "radius": 0.2}]}])";
+  /* the sapling nearest the box's path, and where its lobe lies */
+  size_t nearest = 0;
+  ksl_vec3_t base, lobe;
+  {
+    const std::string path =
+      VegetationModel::Write(directory, 0.0, 0.0, 0.01,
+                             directory + "/unused.h5", 2.0, 10.0, false,
+                             lobed);
+    shift::core::Context context;
+    context.LoadJSON(path);
+    auto vegetation = VegetationModel::Find(context);
+    ASSERT_NE(vegetation, nullptr);
+    const auto& plants = vegetation->get_plants();
+    double least = HUGE_VAL;
+    for(size_t i = 0; i < plants.size(); i++) {
+      const double d = std::fabs(plants[i].member.base.y - 10.0);
+      if(d < least && plants[i].member.base.x > 3.0) {
+        least = d;
+        nearest = i;
+      }
+    }
+    ASSERT_LT(least, 1.0) << "no sapling near the box's path";
+    base = plants[nearest].member.base;
+    ASSERT_EQ(plants[nearest].member.lobes.size(), 1u);
+    lobe = plants[nearest].member.lobes[0].center;
+    EXPECT_NEAR(plants[nearest].member.lobes[0].radius, 0.2, 1e-12);
+    EXPECT_NEAR(plants[nearest].reach, 1.5 + 0.3, 1e-12);
+  }
+  /* the moment on the member of the box centered at (x, y) and 1 m up */
+  auto moment = [&](const std::string& members, double x, double y) {
+    const std::string path =
+      VegetationModel::Write(directory, 0.0, 0.0, 0.01,
+                             directory + "/unused.h5", x, y, false, members);
+    shift::core::Context context;
+    context.LoadJSON(path);
+    auto vegetation = VegetationModel::Find(context);
+    vegetation->SetBend(nearest, 0.0, 0.0);
+    std::vector<ksl_coscrew_t> loads;
+    std::vector<double> moments;
+    vegetation->ContactLoads(loads, moments);
+    return std::hypot(moments[2 * nearest], moments[2 * nearest + 1]);
+  };
+  /* the box's center 0.1 m from the stem, away from the lobe: the stem
+  within the box */
+  ksl_vec3_t away = ksl_vec3(base.x - lobe.x, base.y - lobe.y, 0.0);
+  ksl_vec3_normalize(&away);
+  const double x = base.x + 0.1 * away.x, y = base.y + 0.1 * away.y;
+  EXPECT_GT(moment("", x, y), 1.0) << "the capsules do not touch the box";
+  EXPECT_EQ(moment(lobed, x, y), 0.0);
+  /* on the lobe: it pushes the member away from the box, toward the stem's
+  far side */
+  EXPECT_GT(moment(lobed, lobe.x, lobe.y), 1.0);
 }
 
 /* the box at 3 m/s through the stand: the saplings on its path bend away

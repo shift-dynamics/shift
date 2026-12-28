@@ -297,6 +297,13 @@ public:
   void set_drone_held(bool held) {
     drone_held_ = held;
   }
+  /*! \brief s, how slowly the frame of FollowMode::kGround takes the
+   * body's heading and the ground's height (GroundFrameSmoother); 0 for at
+   * once, as before; after a jump of the playback of jump seconds or more,
+   * taken at once (the model's follow_camera frame_lag and frame_jump) */
+  void set_follow_frame(float lag, float jump) {
+    follow_frame_ = GroundFrameSmoother(lag, jump);
+  }
   /*! \brief follow a body, index into the poses: from now on the transform
    * from the camera to the body stays as it is at this moment, and orbiting,
    * panning and zooming change it. -1 stops following and leaves the camera
@@ -305,8 +312,15 @@ public:
   /*! \brief put the camera at start, its pose in the frame of the body
    * (index into the poses; z down, its x the direction it looks), looking
    * along its x, or at the body's origin with look_at_body; the camera has
-   * no roll. Following stops; set_follow_body follows from there. */
-  void PlaceCamera(int body, const ksl_SE3f_t& start, bool look_at_body);
+   * no roll. Following stops; set_follow_body follows from there. With
+   * level, start is in the level frame through the body's origin, turned
+   * with its heading (LevelPose), as a "ground" camera holds it: the same
+   * place whether the body pitches or rolls when the camera is placed */
+  void PlaceCamera(int body, const ksl_SE3f_t& start, bool look_at_body,
+                   bool level = false);
+  /*! \brief pose with its pitch and roll taken away: its origin, turned
+   * about the vertical by its heading only */
+  static ksl_SE3f_t LevelPose(const ksl_SE3f_t& pose);
   int get_follow_body() const {
     return follow_body_;
   }
@@ -1020,6 +1034,15 @@ private:
   Drone::Structures drone_structures_;
   bool drone_obstacles_built_ = false;
   float drone_obstacle_height_ = 0.f; //!< drone_obstacles_ built for it
+  bool drone_obstacle_profile_ = false; //!< drone_obstacles_ built for it
+  /*! m, the grid and margin drone_structures_ was built with */
+  float drone_structure_grid_ = 0.f;
+  float drone_structure_margin_ = 0.f;
+  GroundFrameSmoother follow_frame_; //!< the frame of FollowMode::kGround
+  /*! m, how far the frame followed is raised to the water's surface,
+   * smoothed (UpdateDrone) */
+  float drone_water_raise_ = 0.f;
+  bool drone_water_set_ = false;
   /*! the box of each moving body's meshes in its coordinates, with its
    * index, that the drone's camera keeps out of (Drone::BodyBox) */
   std::vector<std::pair<int, Drone::BodyBox>> drone_body_boxes_;

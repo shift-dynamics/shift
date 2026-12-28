@@ -1,8 +1,10 @@
 #ifndef SHIFT_GUI_DRONE_H_
 #define SHIFT_GUI_DRONE_H_
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -14,33 +16,10 @@
 namespace shift {
 namespace gui {
 
-/*! \brief how the camera drone (Drone) keeps its distance from the body:
- * the model's follow_camera drone (core::FollowCameraDrone, whose defaults
- * these are), or the viewer's camera panel */
-struct DroneDistances {
-  /*! m, the nearest and the farthest it starts from the body (Start) */
-  float nearest = 15.f;
-  float farthest = 80.f;
-  /*! how far it pulls back at most (Wander): out to pull_back times its
-   * distance from the point it looks at, and higher by pull_rise times
-   * that distance */
-  float pull_back = 2.5f;
-  float pull_rise = 0.22f;
-  /*! s, the periods of the two slow waves that time the pulls */
-  float pull_periods[2] = {29.f, 47.f};
-  /*! m, how near the ground and what stands on it the drone comes: the
-   * height it keeps over the ground (Drone::kClearance by default), the
-   * least it comes down to (Drone::kFloor), how far it keeps from the trees
-   * (Drone::kTreeMargin) and how far its camera keeps from the boxes of the
-   * moving bodies, the one it follows too (Drone::kBodyClearance; negative,
-   * the default, not kept from them, as the drone flew before). The
-   * clearances over the ground and the trees asked of the line of sight and
-   * of the way ahead, and the camera's from the trees, are in proportion. */
-  float ground_clearance = 3.f;
-  float least_height = 1.2f;
-  float tree_clearance = 2.5f;
-  float body_clearance = -1.f;
-};
+/*! the cells (m) of a LiquidSurface */
+constexpr float kLiquidSurfaceCell = 0.5f;
+/*! the particles a cell of a LiquidSurface holds for its top to count */
+constexpr int kLiquidSurfaceParticles = 4;
 
 /*!
 @brief A camera drone that flies after a point, clear of the ground and the
@@ -112,24 +91,36 @@ public:
    * vertical cylinders, found by a grid of kCell m squares */
   class Obstacles {
   public:
+    /*! the bands of a profile (Build), from the top down */
+    static constexpr int kProfileBands = 16;
+
     /*! the scenery of the scene, its placed instances standing at least
      * least_height high, as cylinders about their meshes' boxes; poses the
-     * bodies' (those of the fixed bodies the scenery is placed on) */
+     * bodies' (those of the fixed bodies the scenery is placed on). With
+     * profile, each also as wide as its mesh is at each height, in
+     * kProfileBands bands from its top down: a tree as wide as its crown up
+     * there and as its trunk under it */
     void Build(const Scene& scene, const std::vector<ksl_SE3f_t>& poses,
-               float least_height = kLeastHeight);
+               float least_height = kLeastHeight, bool profile = false);
     bool empty() const {
       return cylinders_.empty();
     }
     /*! \brief calls visit(x, y, radius, top) for each cylinder at least
      * least high whose axis is within reach of x, y (top: the z of its top,
-     * up being -z) */
+     * up being -z); radius the cylinder's, or, built with profile and
+     * given lowest >= highest (z, down), the most it is wide from highest
+     * down to lowest */
     void Visit(float x, float y, float reach,
                const std::function<void(float, float, float, float)>& visit,
-               float least = 0.f) const;
+               float least = 0.f, float highest = 0.f,
+               float lowest = -1.f) const;
 
   private:
     struct Cylinder {
       float x, y, radius, top, height;
+      /*! the radius in each band from the top down (Build with profile) */
+      std::array<float, kProfileBands> profile;
+      bool shaped = false;
     };
     static int64_t Key(int i, int j) {
       return (int64_t(i) << 32) ^ int64_t(uint32_t(j));
@@ -150,7 +141,9 @@ public:
     static constexpr float kMargin = 1.f; /*!< m */
     static constexpr int kTile = 64;
 
-    void Build(const Scene& scene, const std::vector<ksl_SE3f_t>& poses);
+    /*! the tops in squares of grid m, margin wider than what stands */
+    void Build(const Scene& scene, const std::vector<ksl_SE3f_t>& poses,
+               float grid = kGrid, float margin = kMargin);
     bool empty() const {
       return tiles_.empty();
     }
@@ -163,6 +156,7 @@ public:
     }
     /*! kTile by kTile tops, i fastest, +infinity where nothing stands */
     std::unordered_map<int64_t, std::vector<float>> tiles_;
+    float grid_ = kGrid;
   };
 
   /*! \brief a box of a moving body, in its coordinates (min, max), at its
@@ -245,9 +239,232 @@ public:
   static constexpr float kLead = 0.6f;
   /*! rad, the most the drone starts above the body's level (Start) */
   static constexpr float kStartElevation = 0.44f;
+  /*! s, the smoothing of the goal's velocity and of its acceleration
+   * (Viewport) */
+  static constexpr float kGoalVelocityLag = 0.3f;
+  static constexpr float kGoalAccelerationLag = 0.4f;
+  /*! least_distance: m/s^2, the braking it allows for; 1/s, how hard the
+   * speed toward the point is held to that; rad/s, the spring that pushes
+   * it back out */
+  static constexpr float kKeepBraking = 5.f;
+  static constexpr float kKeepGain = 20.f;
+  static constexpr float kKeepFrequency = 3.f;
+  /*! rad/s, the push up off the ground under it; 1/s^2, away from a
+   * hillside beside it */
+  static constexpr float kFloorFrequency = 4.f;
+  static constexpr float kWallGain = 8.f;
+  /*! m/s^2, the push away from a tree and up over it */
+  static constexpr float kTreePush = 25.f;
+  static constexpr float kTreeClimb = 15.f;
+  /*! m/s, the least speed at which it previews its way; m and points, the
+   * samples of the straight way to its goal */
+  static constexpr float kPreviewSpeed = 0.5f;
+  static constexpr float kPathSpacing = 2.f;
+  static constexpr int kPathSamples = 40;
+  /*! m, how far ahead and behind of the frame DownhillSide compares the
+   * ground */
+  static constexpr float kSideAlong = 10.f;
+  /*! the level of the pull waves (0 to 1) at which the pull back starts,
+   * and over how much of it the pull grows to its whole */
+  static constexpr float kPullThreshold = 0.55f;
+  static constexpr float kPullWidth = 0.35f;
+  /*! s, how slowly the frame rises to the water under the body; m and
+   * particles, the cells of the water's surface (LiquidSurface) */
+  static constexpr float kWaterLag = 1.f;
+  static constexpr float kWaterCell = kLiquidSurfaceCell;
+  static constexpr int kWaterParticles = kLiquidSurfaceParticles;
 
-  /*! how the drone keeps its distance from the body (DroneDistances) */
-  typedef DroneDistances Distances;
+  /*! s, the period of the slow wave that bobs the drone up and down
+   * (Wander), and how far, kBobHeight times its distance. The pull back and
+   * the bob are in proportion to the distance, so that zooming (the
+   * distance asked for) does not turn the view up or down. */
+  static constexpr float kBobPeriod = 17.f;
+  static constexpr float kBobHeight = 0.045f;
+  /*! s, how long the drone takes to fly in from the establishing shot
+   * (Distances::establishing_shot) */
+  static constexpr float kEstablishingEase = 10.f;
+  /*! rad/s, the fastest turn of the goal that Predict carries on */
+  static constexpr float kMaxTurnRate = 1.5f;
+  /*! s, the smoothing of the velocity of the point looked at (Fly) */
+  static constexpr float kLookAtLag = 0.3f;
+
+  /*!
+  @brief how the drone flies: the model's follow_camera drone
+  (core::FollowCameraDrone and its groups, whose defaults these are), or the
+  viewer's camera panel. Each default is the constant of the same name
+  (kNaturalFrequency for natural_frequency, ...); a clearance given as
+  negative is in proportion to the one it follows, as the constant is.
+  */
+  struct Distances {
+    /*! m, the nearest and the farthest it starts from the body (Start) */
+    float nearest = 15.f;
+    float farthest = 80.f;
+    /*! how far it pulls back at most (Wander): out to pull_back times its
+     * distance from the point it looks at, and higher by pull_rise times
+     * that distance */
+    float pull_back = 2.5f;
+    float pull_rise = 0.22f;
+    /*! s, the periods of the two slow waves that time the pulls */
+    float pull_periods[2] = {29.f, 47.f};
+    /*! s, how long the drone opens the run pulled back all the way, before
+     * it flies in (over establishing_ease) and stays at its distance,
+     * without the pulls of pull_periods; 0 for those */
+    float establishing_shot = 0.f;
+    /*! m, the most the drone climbs over the point it looks at to keep it
+     * in sight (Command), no higher than its goal either; 0 for no limit */
+    float greatest_height = 0.f;
+    /*! the trees as wide as their meshes are at each height
+     * (Obstacles::Build with profile), not as wide as their crowns from
+     * the ground up */
+    bool tree_profile = false;
+    /*! m, the least the drone comes to the point it looks at, level
+     * (Command: braked before it, pushed out where nearer); 0 for no
+     * limit */
+    float least_distance = 0.f;
+    /*! how far ahead of the body the drone looks, times how far behind it
+     * the drone is (LookAhead); negative for kLead */
+    float look_ahead = -1.f;
+    /*! s, when the drone starts to pull out (Wander), over pull_out_ease,
+     * to pull_out times its distance; 0 for never */
+    float pull_out_time = 0.f;
+    float pull_out = 1.f;
+    /*! m, how near the ground and what stands on it the drone comes: the
+     * height it keeps over the ground (kClearance by default), the least it
+     * comes down to (kFloor), how far it keeps from the trees (kTreeMargin)
+     * and how far its camera keeps from the boxes of the moving bodies, the
+     * one it follows too (kBodyClearance; negative, the default, not kept
+     * from them, as the drone flew before). The clearances over the ground
+     * and the trees asked of the line of sight and of the way ahead, and
+     * the camera's from the trees, are in proportion unless given. */
+    float ground_clearance = kClearance;
+    float least_height = kFloor;
+    float tree_clearance = kTreeMargin;
+    float body_clearance = -1.f;
+
+    /*! flight (core: drone "flight"): the spring (rad/s), the most
+     * acceleration (m/s^2) and speed (m/s), the integration step (s), the
+     * longest the playback may move on and be flown (s), the smoothing of
+     * the point looked at and of the goal's velocity and acceleration (s),
+     * the fastest turn Predict carries on (rad/s), the camera's drop on its
+     * gimbal (m), the most the drone starts above the body (rad), and how
+     * least_distance holds it: braking (m/s^2), gain (1/s) and the spring
+     * that pushes it out (rad/s) */
+    float natural_frequency = kNaturalFrequency;
+    float max_acceleration = kMaxAcceleration;
+    float max_speed = kMaxSpeed;
+    float step = kStep;
+    float longest_flight = kLongestFlight;
+    float look_at_lag = kLookAtLag;
+    float goal_velocity_lag = kGoalVelocityLag;
+    float goal_acceleration_lag = kGoalAccelerationLag;
+    float max_turn_rate = kMaxTurnRate;
+    float gimbal = kGimbal;
+    float start_elevation = kStartElevation;
+    float keep_braking = kKeepBraking;
+    float keep_gain = kKeepGain;
+    float keep_frequency = kKeepFrequency;
+
+    /*! clearances (core: drone "clearances"): the camera's least over the
+     * ground (m), the rise taken as a wall (m), the push up off the ground
+     * under it (rad/s), the push away from a hillside beside it (1/s^2) and
+     * the distances it looks for one (m), and the grid of Structures (m) */
+    float camera_floor = kCameraFloor;
+    float step_up = kStepUp;
+    float floor_frequency = kFloorFrequency;
+    float wall_gain = kWallGain;
+    std::vector<float> wall_reach = {3.f, 6.f};
+    float structure_grid = Structures::kGrid;
+    float structure_margin = Structures::kMargin;
+
+    /*! preview (core: drone "preview"): how far ahead it previews its way
+     * (s), every so far along it (m), at most so many points, so far to
+     * each side (m), how high it passes over what it previews (m; negative:
+     * kPassClearance in proportion to ground_clearance), the share of
+     * kMaxAcceleration it brakes with, how far ahead it keeps clear of the
+     * ground (s), the least speed it previews at (m/s), and the samples of
+     * the straight way to its goal (every so many m, at most so many) */
+    float preview = kPreview;
+    float preview_spacing = kPreviewSpacing;
+    int preview_samples = kPreviewSamples;
+    float corridor = kCorridor;
+    float pass_clearance = -1.f;
+    float brake_share = kBrakeShare;
+    float ground_preview = kLookAhead;
+    float preview_speed = kPreviewSpeed;
+    float path_spacing = kPathSpacing;
+    int path_samples = kPathSamples;
+
+    /*! sight (core: drone "sight"): the line to the point looked at kept
+     * so high over the ground and the trees (m; negative: kSightClearance
+     * in proportion to ground_clearance), over so much of its length, in so
+     * many points */
+    float sight_clearance = -1.f;
+    float sight_share = kSightShare;
+    int sight_samples = kSightSamples;
+
+    /*! trees (core: drone "trees"): the camera's least from a tree (m;
+     * negative: kTreeCameraMargin in proportion to tree_clearance), the
+     * least height of what counts as a tree (m; negative: kLeastHeight in
+     * proportion to least_height), the push away from and up over them
+     * (m/s^2), and the times ahead (s) at which they are looked for */
+    float tree_camera_margin = -1.f;
+    float tree_height = -1.f;
+    float tree_push = kTreePush;
+    float tree_climb = kTreeClimb;
+    std::vector<float> tree_times = {0.f, 0.25f, 0.5f, 1.f};
+
+    /*! framing (core: drone "framing"): how the frame flown in turns after
+     * the body's heading (s, rad/s, m/s) and how far the body moves between
+     * the samples of its heading (m); the ground compared to each side
+     * (DownhillSide: m out, m ahead and behind), how much lower it must be
+     * to cross (m) and the least time on a side (s); the bob (s, times the
+     * distance); the waves' level at which the pull starts and over which
+     * it grows; and the time the establishing shot and the pull out take
+     * (s) */
+    float heading_lag = kHeadingLag;
+    float turn_rate = kTurnRate;
+    float swing_speed = kSwingSpeed;
+    float motion_step = kMotionStep;
+    std::vector<float> side_reach = {8.f, 16.f, 24.f};
+    float side_along = kSideAlong;
+    float side_drop = kSideDrop;
+    float side_dwell = kSideDwell;
+    float bob_period = kBobPeriod;
+    float bob_height = kBobHeight;
+    float pull_threshold = kPullThreshold;
+    float pull_width = kPullWidth;
+    float establishing_ease = kEstablishingEase;
+    float pull_out_ease = kEstablishingEase;
+
+    /*! water (core: drone "water"): the frame raised to the water's
+     * surface under the body (water_follow), over water_lag (s, 0 at once);
+     * the drone flying over the water as over the ground (water_over); the
+     * cells (m) of the surface and the particles a cell holds for it to
+     * count (LiquidSurface) */
+    bool water_follow = true;
+    float water_lag = kWaterLag;
+    bool water_over = true;
+    float water_cell = kWaterCell;
+    int water_particles = kWaterParticles;
+  };
+
+  /*! \brief where a setting of the drone's groups (core::FollowCameraSettings,
+   * by group and key) is held in Distances: one of number, count, flag and
+   * list, the others null */
+  struct SettingField {
+    const char* group;
+    const char* key;
+    float Distances::*number;
+    int Distances::*count;
+    bool Distances::*flag;
+    std::vector<float> Distances::*list;
+  };
+  /*! \brief the fields of every setting, in the order of
+   * core::FollowCameraSettings */
+  static const std::vector<SettingField>& SettingFields();
+  /*! \brief the field of group's key; nullptr if none */
+  static const SettingField* FindSettingField(const std::string& group,
+                                              const std::string& key);
 
 
   /*! \brief where the drone starts, from where the camera is (eye, in the
@@ -257,14 +474,17 @@ public:
    * no more than kStartElevation above the body, so that a camera placed
    * high over the body still starts the drone where it sees the road ahead */
   static ksl_vec3f_t Start(const ksl_vec3f_t& eye, const ksl_vec3f_t& target,
-                           const Distances& distances = Distances());
+                           const Distances& distances);
+  /*! \brief the same with the default distances */
+  static ksl_vec3f_t Start(const ksl_vec3f_t& eye, const ksl_vec3f_t& target);
 
   /*! \brief the point the drone looks at, from eye, in the frame followed,
    * to show the road ahead with the body (at target): ahead of it by kLead
-   * times how far behind it eye is, so that the body stands
-   * in the lower part of the view and what is coming up above it */
+   * times how far behind it eye is (lead times as far, given lead >= 0), so
+   * that the body stands in the lower part of the view and what is coming
+   * up above it */
   static ksl_vec3f_t LookAhead(const ksl_vec3f_t& eye,
-                               const ksl_vec3f_t& target);
+                               const ksl_vec3f_t& target, float lead = -1.f);
 
   /*! \brief the heading (rad) of the frame the drone flies in, after time
    * (s) from heading, turned toward the body's, wanted: a first order lag
@@ -272,6 +492,9 @@ public:
    * than swings the place asked for, reach (m) from the body, around it at
    * kSwingSpeed: far from the body, the place asked for would otherwise
    * swing around it faster than the drone can fly */
+  static float TurnHeading(float heading, float wanted, float time,
+                           float reach, const Distances& distances);
+  /*! \brief the same with the default distances */
   static float TurnHeading(float heading, float wanted, float time,
                            float reach);
 
@@ -281,14 +504,10 @@ public:
    * faces down the mountain. The drone keeps to that side
    * (Viewport::FollowMode::kDrone) so that the hill does not stand between
    * it and the body. */
+  static float DownhillSide(const ksl_SE3f_t& frame, const GroundQuery& ground,
+                            const Distances& distances);
+  /*! \brief the same with the default distances */
   static float DownhillSide(const ksl_SE3f_t& frame, const GroundQuery& ground);
-
-  /*! s, the period of the slow wave that bobs the drone up and down
-   * (Wander), and how far, kBobHeight times its distance. The pull back and
-   * the bob are in proportion to the distance, so that zooming (the
-   * distance asked for) does not turn the view up or down. */
-  static constexpr float kBobPeriod = 17.f;
-  static constexpr float kBobHeight = 0.045f;
 
   /*! \brief the place eye asked for, looking at target, moved as a camera
    * operator would over the time of the run: up and down a little, and now
@@ -296,11 +515,16 @@ public:
    * Two slow waves of incommensurate periods (distances.pull_periods) make
    * the pull, out to distances.pull_back times the distance,
    * so that it comes at uneven times and lasts a few seconds to some tens of
-   * seconds; a third (kBobPeriod) the bob. The same time gives the same
-   * place, so that playback and rendering repeat it. z down. */
+   * seconds; a third (kBobPeriod) the bob. With
+   * distances.establishing_shot given, the pull is made once instead: all
+   * the way from the start of the run to that time, then eased off over
+   * kEstablishingEase. The same time gives the same place, so that
+   * playback and rendering repeat it. z down. */
   static ksl_vec3f_t Wander(const ksl_vec3f_t& eye, const ksl_vec3f_t& target,
-                            double time,
-                            const Distances& distances = Distances());
+                            double time, const Distances& distances);
+  /*! \brief the same with the default distances */
+  static ksl_vec3f_t Wander(const ksl_vec3f_t& eye, const ksl_vec3f_t& target,
+                            double time);
 
   /*! \brief how near the ground, the trees and the bodies it flies
    * (Distances' clearances; the defaults those of the constants) */
@@ -338,13 +562,11 @@ public:
   }
   /*! the camera on its gimbal under the drone */
   ksl_vec3f_t get_camera() const {
-    return ksl_vec3f(position_.x, position_.y, position_.z + kGimbal);
+    return ksl_vec3f(position_.x, position_.y,
+                     position_.z + distances_.gimbal);
   }
 
 private:
-  /*! rad/s, the fastest turn of the goal that Predict carries on */
-  static constexpr float kMaxTurnRate = 1.5f;
-
   /*! where the drone will be t seconds on: the goal carried on at
    * its speed, turning at the rate its acceleration across its velocity
    * turns it (at most kMaxTurnRate), rising or falling as it does now,
@@ -370,6 +592,12 @@ private:
 
   ksl_vec3f_t position_ = ksl_vec3f(0.f, 0.f, 0.f);
   ksl_vec3f_t velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+  /*! the point looked at in the last Fly, and its velocity from one Fly to
+   * the next, smoothed over look_at_lag (least_distance keeps the drone's
+   * speed toward the point relative to it) */
+  ksl_vec3f_t look_at_ = ksl_vec3f(0.f, 0.f, 0.f);
+  ksl_vec3f_t look_at_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
+  bool look_at_set_ = false;
   Distances distances_;
   /*! from distances_ (set_distances): over the ground, the least over it
    * (no less than the camera's kCameraFloor), on the way ahead, of the line
@@ -385,6 +613,9 @@ private:
   std::vector<BodyBox> bodies_;
 };
 
+/*! the drone's settings (Drone::Distances) */
+typedef Drone::Distances DroneDistances;
+
 /*! \brief the free surface of a liquid at the time shown, for the drone
  * to fly over: on a grid of cells of kLiquidSurfaceCell, the top of a
  * particle (its centre less its radius) in each cell that only
@@ -397,19 +628,20 @@ struct LiquidSurface {
   int nx = 0, ny = 0;
   std::vector<float> z;   /*!< nx * ny, x fastest */
   std::vector<int> count; /*!< particles in each cell */
+  float cell = kLiquidSurfaceCell; /*!< m, as built */
+  /*! the particles a cell holds for its top to count, as built */
+  int least = kLiquidSurfaceParticles;
 };
 
-/*! the cells (m) of a LiquidSurface */
-constexpr float kLiquidSurfaceCell = 0.5f;
-/*! the particles a cell of a LiquidSurface holds for its top to count */
-constexpr int kLiquidSurfaceParticles = 4;
 
 /*! \brief builds the free surface of the particles of a liquid at centers
  * (x, y, z, 0 each, as ParticleUpdate::centers) of radius, of those in
  * domain (x0, x1, y0, y1 and the deepest z, as SceneParticles::domain)
  * where it is not null */
 void BuildLiquidSurface(const std::vector<float>& centers, float radius,
-                        const float* domain, LiquidSurface& out);
+                        const float* domain, LiquidSurface& out,
+                        float cell = kLiquidSurfaceCell,
+                        int particles = kLiquidSurfaceParticles);
 
 /*! \brief the free surface z (down) of surface at x, y; false where it has
  * none (outside its grid, or a cell of fewer than kLiquidSurfaceParticles)

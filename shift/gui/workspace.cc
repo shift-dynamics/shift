@@ -987,6 +987,7 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
   drone_layout->addWidget(new QLabel("From bodies"), 4, 2);
   drone_layout->addWidget(camera.body_clearance, 4, 3);
   camera_rows->addWidget(camera.drone);
+  AddDroneSettings(drone_layout, camera_rows);
   // the shutter angle of the motion blur: the model's, saved with File >
   // Save
   camera.shutter_angle = new QDoubleSpinBox;
@@ -1011,6 +1012,7 @@ QWidget* shift::gui::Workspace::AddCameraBox() {
             SetFollowCameraKey({"shutter_angle"}, degrees);
           });
   camera.drone->setVisible(false);
+  camera.ground->setVisible(false);
   // a clearance set here is given from now on (before the
   // distances are taken from the boxes)
   QDoubleSpinBox* const clearances[3] = {
@@ -1239,7 +1241,8 @@ void shift::gui::Workspace::UpdateDroneDistances() {
       }
     }
   }
-  Drone::Distances distances;
+  // the rest (the Advanced keys, set where they change) as it was
+  Drone::Distances distances = viewport_->get_drone_distances();
   distances.nearest = float(camera.nearest->value());
   distances.farthest =
     float(std::max(camera.farthest->value(), camera.nearest->value()));
@@ -1252,6 +1255,31 @@ void shift::gui::Workspace::UpdateDroneDistances() {
   distances.tree_clearance = float(camera.tree_clearance->value());
   distances.body_clearance = float(camera.body_clearance->value());
   viewport_->set_drone_distances(distances);
+}
+
+/* a list of the drone's settings as the camera panel shows it */
+static QString ListText(const std::vector<float>& list) {
+  QStringList parts;
+  for(const float value : list) {
+    parts << QString::number(double(value), 'g', 6);
+  }
+  return parts.join(", ");
+}
+
+/* a setting of the model's drone group into distances, through its field */
+static void ApplyDroneSetting(const shift::core::FollowCameraDroneGroup& group,
+                              const shift::gui::Drone::SettingField& field,
+                              shift::gui::Drone::Distances& distances) {
+  if(field.number) {
+    distances.*field.number = float(group.get_value(field.key));
+  } else if(field.count) {
+    distances.*field.count = int(group.get_value(field.key));
+  } else if(field.flag) {
+    distances.*field.flag = group.get_value(field.key) != 0.0;
+  } else if(field.list) {
+    const std::vector<double>& list = group.get_list(field.key);
+    (distances.*field.list).assign(list.begin(), list.end());
+  }
 }
 
 void shift::gui::Workspace::ShowDroneDistances() {
@@ -1272,6 +1300,334 @@ void shift::gui::Workspace::ShowDroneDistances() {
     const QSignalBlocker blocker(box);
     box->setValue(double(value));
   }
+  const std::pair<QDoubleSpinBox*, float> shot[] = {
+    {camera.establishing_shot, distances.establishing_shot},
+    {camera.greatest_height, distances.greatest_height},
+    {camera.least_distance, distances.least_distance},
+    {camera.look_ahead,
+     distances.look_ahead >= 0.f ? distances.look_ahead : Drone::kLead},
+    {camera.pull_out_time, distances.pull_out_time},
+    {camera.pull_out, distances.pull_out}};
+  for(const auto& [box, value] : shot) {
+    const QSignalBlocker blocker(box);
+    box->setValue(double(value));
+  }
+  {
+    const QSignalBlocker blocker(camera.tree_profile);
+    camera.tree_profile->setChecked(distances.tree_profile);
+  }
+  for(const DroneSettingControl& control : camera.drone_settings) {
+    const Drone::SettingField& field = *control.field;
+    if(control.number) {
+      const QSignalBlocker blocker(control.number);
+      control.number->setValue(double(distances.*field.number));
+    } else if(control.count) {
+      const QSignalBlocker blocker(control.count);
+      control.count->setValue(distances.*field.count);
+    } else if(control.flag) {
+      const QSignalBlocker blocker(control.flag);
+      control.flag->setChecked(distances.*field.flag);
+    } else if(control.list) {
+      const QSignalBlocker blocker(control.list);
+      control.list->setText(ListText(distances.*field.list));
+    }
+  }
+}
+
+void shift::gui::Workspace::AddDroneSettings(QGridLayout* drone_grid,
+                                             QVBoxLayout* rows) {
+  auto& camera = camera_panel_;
+  // folded until opened, under the drone's distances
+  camera.advanced = new QToolButton;
+  camera.advanced->setText("Advanced");
+  camera.advanced->setCheckable(true);
+  camera.advanced->setAutoRaise(true);
+  camera.advanced->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  camera.advanced->setArrowType(Qt::RightArrow);
+  camera.advanced->setToolTip(
+    "every other key of the model's model_parameters follow_camera drone: "
+    "the shot and how the drone flies, in groups; a value changed here is "
+    "saved with File > Save, the others stay out of the file");
+  camera.advanced_box = new QWidget;
+  auto* advanced_rows = new QVBoxLayout(camera.advanced_box);
+  advanced_rows->setContentsMargins(0, 0, 0, 0);
+  camera.advanced_box->setVisible(false);
+  connect(camera.advanced, &QToolButton::toggled, this, [this](bool open) {
+    camera_panel_.advanced_box->setVisible(open);
+    camera_panel_.advanced->setArrowType(open ? Qt::DownArrow
+                                              : Qt::RightArrow);
+  });
+  const int row = drone_grid->rowCount();
+  drone_grid->addWidget(camera.advanced, row, 0, 1, 4);
+  drone_grid->addWidget(camera.advanced_box, row + 1, 0, 1, 4);
+  // the shot: the drone's own keys the boxes above do not show
+  struct ShotKey {
+    QDoubleSpinBox** box;
+    const char* key;
+    const char* label;
+    float Drone::Distances::*field;
+    double low, high, step;
+    int decimals;
+    const char* suffix;
+    const char* special; /*!< the text at low, or nullptr */
+    const char* tip;
+  };
+  const ShotKey shot_keys[] = {
+    {&camera.establishing_shot, "establishing_shot", "Establishing shot",
+     &Drone::Distances::establishing_shot, 0.0, 1e4, 0.5, 1, " s", "none",
+     "how long the drone opens the run pulled back as far as pull back and "
+     "rise take it, before it flies in to its distance and stays there; "
+     "none: the periodic pulls back"},
+    {&camera.greatest_height, "greatest_height", "Greatest height",
+     &Drone::Distances::greatest_height, 0.0, 1e4, 0.5, 2, " m", "none",
+     "the most the drone climbs over the point it looks at to keep it in "
+     "sight; none: as high as the line of sight asks"},
+    {&camera.least_distance, "least_distance", "Least distance",
+     &Drone::Distances::least_distance, 0.0, 1e4, 0.5, 2, " m", "none",
+     "the least the drone comes to the point it looks at, level; none: as "
+     "near as its flight takes it"},
+    {&camera.look_ahead, "look_ahead", "Look ahead",
+     &Drone::Distances::look_ahead, 0.0, 10.0, 0.05, 2, " ×", nullptr,
+     "how far ahead of the body the camera looks, times how far behind it "
+     "the drone is"},
+    {&camera.pull_out_time, "pull_out_time", "Pull out at",
+     &Drone::Distances::pull_out_time, 0.0, 1e5, 1.0, 1, " s", "never",
+     "when the drone starts to pull out to pull out times its distance; "
+     "never: it does not"},
+    {&camera.pull_out, "pull_out", "Pull out", &Drone::Distances::pull_out,
+     1.0, 10.0, 0.05, 2, " ×", nullptr,
+     "how far the drone pulls out from then, times its distance"}};
+  auto* shot = new QGroupBox("Shot");
+  auto* shot_grid = new QGridLayout(shot);
+  int index = 0;
+  for(const ShotKey& entry : shot_keys) {
+    auto* box = new QDoubleSpinBox;
+    box->setRange(entry.low, entry.high);
+    box->setSingleStep(entry.step);
+    box->setDecimals(entry.decimals);
+    box->setSuffix(entry.suffix);
+    box->setToolTip(entry.tip);
+    if(entry.special) {
+      box->setSpecialValueText(entry.special);
+    }
+    *entry.box = box;
+    box->setObjectName(QString("drone.%1").arg(entry.key));
+    shot_grid->addWidget(new QLabel(entry.label), index / 2, 2 * (index % 2));
+    shot_grid->addWidget(box, index / 2, 2 * (index % 2) + 1);
+    index++;
+    const std::string key = entry.key;
+    float Drone::Distances::*const field = entry.field;
+    connect(box, &QDoubleSpinBox::valueChanged, this,
+            [this, key, field](double value) {
+              Drone::Distances distances = viewport_->get_drone_distances();
+              distances.*field = float(value);
+              viewport_->set_drone_distances(distances);
+              SetFollowCameraKey({"drone", key}, value);
+            });
+  }
+  camera.tree_profile = new QCheckBox("Tree profiles");
+  camera.tree_profile->setObjectName("drone.tree_profile");
+  camera.tree_profile->setToolTip(
+    "the drone takes each tree as wide as its mesh is at each height, its "
+    "crown up there and its trunk under it, and flies under the crowns; "
+    "off: each tree a cylinder as wide as its crown from the ground up");
+  shot_grid->addWidget(camera.tree_profile, (index + 1) / 2, 0, 1, 4);
+  connect(camera.tree_profile, &QCheckBox::toggled, this, [this](bool on) {
+    Drone::Distances distances = viewport_->get_drone_distances();
+    distances.tree_profile = on;
+    viewport_->set_drone_distances(distances);
+    SetFollowCameraKey({"drone", "tree_profile"}, on);
+  });
+  advanced_rows->addWidget(shot);
+  // the groups, a box each, their keys two to a row
+  for(const std::string& group : core::FollowCameraDrone::GroupNames()) {
+    QString title = QString::fromStdString(group);
+    title[0] = title[0].toUpper();
+    auto* box = new QGroupBox(title);
+    box->setToolTip(QString("model_parameters follow_camera drone %1")
+                      .arg(QString::fromStdString(group)));
+    auto* grid = new QGridLayout(box);
+    int k = 0;
+    for(const core::FollowCameraSetting& setting :
+        core::FollowCameraSettings()) {
+      if(group != setting.group) {
+        continue;
+      }
+      DroneSettingControl control;
+      control.setting = &setting;
+      control.field = Drone::FindSettingField(setting.group, setting.key);
+      if(!control.field) {
+        continue; // every setting has one (Drone.SettingFieldsCoverTheKeys)
+      }
+      QString tip = QString::fromUtf8(setting.description);
+      if(*setting.unit) {
+        tip += QString(" (%1)").arg(setting.unit);
+      }
+      QWidget* widget = nullptr;
+      switch(setting.kind) {
+      case core::FollowCameraSetting::Kind::kNumber: {
+        auto* number = new QDoubleSpinBox;
+        const int decimals = 4;
+        const double tick = std::pow(10.0, -decimals);
+        number->setDecimals(decimals);
+        number->setRange(setting.proportional
+                           ? -1.0
+                           : setting.least + (setting.least_open ? tick : 0.0),
+                         setting.most - (setting.most_open ? tick : 0.0));
+        const double size =
+          std::fabs(setting.proportional ? 1.0 : setting.value);
+        number->setSingleStep(size >= 10.0  ? 1.0
+                              : size >= 1.0 ? 0.1
+                              : size >= 0.1 ? 0.01
+                                            : 0.001);
+        if(*setting.unit) {
+          number->setSuffix(QString(" %1").arg(setting.unit));
+        }
+        if(setting.proportional) {
+          number->setSpecialValueText("in proportion");
+        }
+        control.number = number;
+        widget = number;
+        break;
+      }
+      case core::FollowCameraSetting::Kind::kCount:
+        control.count = new QSpinBox;
+        control.count->setRange(int(setting.least), int(setting.most));
+        widget = control.count;
+        break;
+      case core::FollowCameraSetting::Kind::kSwitch:
+        control.flag = new QCheckBox;
+        widget = control.flag;
+        break;
+      case core::FollowCameraSetting::Kind::kList:
+        control.list = new QLineEdit;
+        tip += QString("; %1 numbers, comma separated")
+                 .arg(int(setting.list.size()));
+        widget = control.list;
+        break;
+      }
+      widget->setToolTip(tip);
+      // drone.<group>.<key>, as the model file nests it
+      widget->setObjectName(
+        QString("drone.%1.%2").arg(setting.group, setting.key));
+      QString label = QString::fromStdString(setting.key);
+      label.replace('_', ' ');
+      label[0] = label[0].toUpper();
+      auto* name = new QLabel(label);
+      name->setToolTip(tip);
+      grid->addWidget(name, k / 2, 2 * (k % 2));
+      grid->addWidget(widget, k / 2, 2 * (k % 2) + 1);
+      k++;
+      const size_t at = camera.drone_settings.size();
+      camera.drone_settings.push_back(control);
+      const auto changed = [this, at] {
+        SetDroneSetting(camera_panel_.drone_settings[at]);
+      };
+      if(control.number) {
+        connect(control.number, &QDoubleSpinBox::valueChanged, this, changed);
+      } else if(control.count) {
+        connect(control.count, &QSpinBox::valueChanged, this, changed);
+      } else if(control.flag) {
+        connect(control.flag, &QCheckBox::toggled, this, changed);
+      } else {
+        connect(control.list, &QLineEdit::editingFinished, this, changed);
+      }
+    }
+    advanced_rows->addWidget(box);
+  }
+  // the frame of a "ground" camera, shown in ground mode
+  camera.ground = new QWidget;
+  auto* ground_layout = new QHBoxLayout(camera.ground);
+  ground_layout->setContentsMargins(0, 0, 0, 0);
+  camera.frame_lag = new QDoubleSpinBox;
+  camera.frame_lag->setRange(0.0, 100.0);
+  camera.frame_lag->setDecimals(2);
+  camera.frame_lag->setSingleStep(0.1);
+  camera.frame_lag->setSuffix(" s");
+  camera.frame_lag->setSpecialValueText("none");
+  camera.frame_lag->setToolTip(
+    "the time over which the frame the camera follows takes the body's "
+    "heading and the ground's height, so that it does not sway with them "
+    "(the model's model_parameters follow_camera frame_lag); none: at once");
+  camera.frame_lag->setObjectName("frame_lag");
+  camera.frame_jump = new QDoubleSpinBox;
+  camera.frame_jump->setObjectName("frame_jump");
+  camera.frame_jump->setRange(0.01, 1e4);
+  camera.frame_jump->setDecimals(2);
+  camera.frame_jump->setSingleStep(0.5);
+  camera.frame_jump->setSuffix(" s");
+  camera.frame_jump->setToolTip(
+    "a jump of the playback this long or longer takes the frame at once "
+    "(the model's model_parameters follow_camera frame_jump)");
+  ground_layout->addWidget(new QLabel("Frame lag"));
+  ground_layout->addWidget(camera.frame_lag);
+  ground_layout->addWidget(new QLabel("Jump"));
+  ground_layout->addWidget(camera.frame_jump);
+  ground_layout->addStretch(1);
+  rows->addWidget(camera.ground);
+  const auto frame_changed = [this] {
+    viewport_->set_follow_frame(float(camera_panel_.frame_lag->value()),
+                                float(camera_panel_.frame_jump->value()));
+  };
+  connect(camera.frame_lag, &QDoubleSpinBox::valueChanged, this,
+          [this, frame_changed](double value) {
+            frame_changed();
+            SetFollowCameraKey({"frame_lag"}, value);
+          });
+  connect(camera.frame_jump, &QDoubleSpinBox::valueChanged, this,
+          [this, frame_changed](double value) {
+            frame_changed();
+            SetFollowCameraKey({"frame_jump"}, value);
+          });
+}
+
+void shift::gui::Workspace::SetDroneSetting(
+  const DroneSettingControl& control) {
+  const core::FollowCameraSetting& setting = *control.setting;
+  const Drone::SettingField& field = *control.field;
+  Drone::Distances distances = viewport_->get_drone_distances();
+  Json::Value value;
+  if(control.number) {
+    const double number = control.number->value();
+    distances.*field.number = float(number);
+    // in proportion again: the key out of the file
+    value = setting.proportional && number < 0.0 ? Json::Value()
+                                                 : Json::Value(number);
+  } else if(control.count) {
+    distances.*field.count = control.count->value();
+    value = control.count->value();
+  } else if(control.flag) {
+    distances.*field.flag = control.flag->isChecked();
+    value = control.flag->isChecked();
+  } else if(control.list) {
+    const QStringList parts =
+      control.list->text().split(',', Qt::SkipEmptyParts);
+    std::vector<float> list;
+    bool ok = parts.size() == int(setting.list.size());
+    for(const QString& part : parts) {
+      bool read = false;
+      const double number = part.trimmed().toDouble(&read);
+      ok = ok && read && number >= setting.least && number <= setting.most &&
+           (!setting.least_open || number > setting.least);
+      list.push_back(float(number));
+    }
+    if(!ok) {
+      // not a list it takes: the one it has
+      const QSignalBlocker blocker(control.list);
+      control.list->setText(ListText(distances.*field.list));
+      return;
+    }
+    if(list == distances.*field.list) {
+      return; // as it was: nothing to save
+    }
+    distances.*field.list = list;
+    value = Json::Value(Json::arrayValue);
+    for(const float number : list) {
+      value.append(double(number));
+    }
+  }
+  viewport_->set_drone_distances(distances);
+  SetFollowCameraKey({"drone", setting.group, setting.key}, value);
 }
 
 /* a double of a pose as it is written to the model file: to 0.1 mm or
@@ -1315,10 +1671,22 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
     distances.pull_rise = float(drone.get_pull_rise());
     distances.pull_periods[0] = float(drone.get_pull_periods()[0]);
     distances.pull_periods[1] = float(drone.get_pull_periods()[1]);
+    distances.establishing_shot = float(drone.get_establishing_shot());
+    distances.greatest_height = float(drone.get_greatest_height());
+    distances.tree_profile = drone.get_tree_profile();
+    distances.least_distance = float(drone.get_least_distance());
+    distances.look_ahead = float(drone.get_look_ahead());
+    distances.pull_out_time = float(drone.get_pull_out_time());
+    distances.pull_out = float(drone.get_pull_out());
     distances.ground_clearance = float(drone.get_ground_clearance());
     distances.least_height = float(drone.get_least_height());
     distances.tree_clearance = float(drone.get_tree_clearance());
     distances.body_clearance = float(drone.get_body_clearance());
+    for(const Drone::SettingField& field : Drone::SettingFields()) {
+      if(const auto* group = drone.get_group(field.group)) {
+        ApplyDroneSetting(*group, field, distances);
+      }
+    }
   }
   const char* const clearance_keys[3] = {"ground_clearance", "least_height",
                                          "tree_clearance"};
@@ -1327,6 +1695,16 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
       follow && follow->get_drone().is_given(clearance_keys[k]);
   }
   viewport_->set_drone_distances(distances);
+  {
+    const float lag = follow ? float(follow->get_frame_lag()) : 0.f;
+    const float jump =
+      follow ? float(follow->get_frame_jump()) : GroundFrameSmoother::kJump;
+    viewport_->set_follow_frame(lag, jump);
+    const QSignalBlocker block_lag(camera.frame_lag);
+    const QSignalBlocker block_jump(camera.frame_jump);
+    camera.frame_lag->setValue(double(lag));
+    camera.frame_jump->setValue(double(jump));
+  }
   ShowDroneDistances();
   {
     // the model's shutter angle, under the command line's
@@ -1362,10 +1740,13 @@ bool shift::gui::Workspace::ShowFollowCamera(bool start, QString* error) {
   }
   if(!start) {
     camera.drone->setVisible(camera.mode->currentIndex() == 2);
+  camera.ground->setVisible(camera.mode->currentIndex() == 1);
+    camera.ground->setVisible(camera.mode->currentIndex() == 1);
     return true;
   }
   if(given) {
-    viewport_->PlaceCamera(body, StartPose(*given), !given->has_orientation());
+    viewport_->PlaceCamera(body, StartPose(*given), !given->has_orientation(),
+                           follow->get_mode() == "ground");
   }
   {
     const QSignalBlocker block(camera.follow);
@@ -1389,10 +1770,24 @@ void shift::gui::Workspace::SetFollowCameraKey(
     parameters["follow_camera"] = follow;
   }
   Json::Value* object = &parameters["follow_camera"];
+  std::vector<Json::Value*> parents;
   for(std::size_t i = 0; i + 1 < path.size(); i++) {
+    parents.push_back(object);
     object = &(*object)[path[i]];
   }
-  (*object)[path.back()] = value;
+  if(value.isNull()) {
+    // back to its default: out of the file, and the groups it leaves empty
+    object->removeMember(path.back());
+    for(std::size_t i = parents.size(); i-- > 0;) {
+      Json::Value& inner = (*parents[i])[path[i]];
+      if(!inner.isObject() || !inner.empty()) {
+        break;
+      }
+      parents[i]->removeMember(path[i]);
+    }
+  } else {
+    (*object)[path.back()] = value;
+  }
   model_edited_ = true;
   UpdateWindowTitle();
 }
@@ -1403,7 +1798,12 @@ void shift::gui::Workspace::SetFollowCameraStart() {
   if(body < 0 || body >= static_cast<int>(bodies.size())) {
     return;
   }
-  const ksl_SE3f_t& pose = viewport_->get_body_pose(body);
+  // in ground mode, relative to the level frame through the body (as
+  // PlaceCamera takes it)
+  const ksl_SE3f_t pose =
+    camera_panel_.mode->currentText() == "ground"
+      ? Viewport::LevelPose(viewport_->get_body_pose(body))
+      : viewport_->get_body_pose(body);
   const Camera& view = viewport_->get_camera();
   // the camera's axes: x the direction it looks, y its right, z down
   ksl_SE3f_t camera;
@@ -1439,6 +1839,7 @@ void shift::gui::Workspace::SetFollowCameraStart() {
 void shift::gui::Workspace::UpdateFollow() {
   const auto& camera = camera_panel_;
   camera.drone->setVisible(camera.mode->currentIndex() == 2);
+  camera.ground->setVisible(camera.mode->currentIndex() == 1);
   if(!camera.follow->isChecked()) {
     if(viewport_->get_follow_body() >= 0) {
       viewport_->set_follow_body(-1);
@@ -2774,7 +3175,8 @@ bool shift::gui::Workspace::AdvanceImage() {
   if(!request.set_view && !request.set_frame && start_body >= 0) {
     const shift::core::FollowCameraStart& start = *model_follow->get_start();
     viewport_->PlaceCamera(start_body, StartPose(start),
-                           !start.has_orientation());
+                           !start.has_orientation(),
+                           model_follow->get_mode() == "ground");
   }
   if(!follow_name.isEmpty()) {
     viewport_->set_follow_body(follow, follow_mode);

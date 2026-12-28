@@ -1,0 +1,101 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// for shift-test only (test/test_liquid_crossing.cc): LiquidCrossing of
+// liquid.glsl along rays from outside the liquid, with no surfaces in the
+// scene; the rest of what liquid.glsl needs of raytrace.comp is stood in
+// for here
+layout(local_size_x = 64) in;
+
+layout(std140, binding = 0) uniform Uniforms {
+  vec4 section;
+  vec4 liquid_box;
+  ivec4 liquid_dims;
+  ivec4 liquid_bricks;
+  vec4 liquid_optics;
+  vec4 liquid_absorption;
+  vec4 caustic_grid;
+  ivec4 liquid_control;
+  vec4 still_water;
+  vec4 still_extent;
+  vec4 still_box;
+  vec4 wave_grid;
+  vec4 wave_dims;
+  vec4 caustic_area;
+  vec4 sun_direction;
+  vec4 sun_color;
+  ivec4 rays; // x: their count
+} u;
+
+// three per ray: its origin and the end of its search t1 (w), its unit
+// direction, and on return x 1 if it crossed the surface, y where
+layout(std430, binding = 1) buffer Rays {
+  vec4 rays[];
+};
+
+const float kInfinity = 1e30;
+const float PI = 3.14159265358979;
+const float kSunRadius = 0.00465;
+const int kMostBounceLayers = 1;
+float ray_footprint;
+float ray_spread;
+
+struct Hit {
+  float t;
+  int instance;
+  int triangle;
+  vec2 bary;
+  bool coarse;
+};
+
+struct Surface {
+  vec3 position;
+  vec3 normal;
+};
+
+uint Hash(uint x) {
+  return x;
+}
+
+float Random() {
+  return 0.5;
+}
+
+float Luminance(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+bool Trace(vec3 o, vec3 d, float t_max, bool any_hit, bool coarse,
+           out Hit hit) {
+  hit.t = kInfinity;
+  return false;
+}
+
+float Opacity(Hit hit) {
+  return 1.0;
+}
+
+vec3 PastSurface(vec3 o, vec3 d, float t) {
+  return o + d * t;
+}
+
+Surface GetSurface(vec3 o, vec3 d, Hit hit) {
+  Surface s;
+  s.position = o + d * hit.t;
+  s.normal = -d;
+  return s;
+}
+
+#include "liquid.glsl"
+
+void main() {
+  uint k = gl_GlobalInvocationID.x;
+  if(k >= uint(u.rays.x)) {
+    return;
+  }
+  vec4 origin = rays[3u * k];
+  vec3 d = rays[3u * k + 1u].xyz;
+  float t;
+  vec3 n;
+  bool crossed = LiquidCrossing(origin.xyz, d, 0.0, origin.w, false, t, n);
+  rays[3u * k + 2u] = vec4(crossed ? 1.0 : 0.0, t, 0.0, 0.0);
+}

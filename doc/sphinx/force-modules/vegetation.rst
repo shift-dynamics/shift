@@ -57,11 +57,16 @@ Contact
 -------
 
 The foliage of a member is four capsules of its ``radius`` along its center
-line. A body pushes on members with its collision geometry named in
+line, or, for a member given ``lobes``, those spheres: foliage seldom lies
+evenly about its branch, and capsules about the center line wide enough to
+hold it stand clear of it on the side it does not grow to, where a body
+would bend the member before it reaches the leaves. The bend carries each
+lobe's center with the member's cross section where it lies, as it carries
+the drawn mesh there. A body pushes on members with its collision geometry named in
 ``bodies``, boxes and cylinders (as their boxes), whether or not the
 geometry takes part in contact: a box with ``"contact": false`` can stand
-for a cab that nothing else touches. A capsule a depth :math:`\delta` into a
-box presses on it with
+for a cab that nothing else touches. A capsule or lobe a depth :math:`\delta`
+into a box presses on it with
 
 .. math::
    :label: vegetation-contact
@@ -69,8 +74,9 @@ box presses on it with
    p = \tfrac{1}{4} \left( k_c \min(\delta, r) - c_c \, \dot{\delta}
    \right)
 
-(``contact_stiffness`` :math:`k_c`, ``contact_damping`` :math:`c_c`, the
-foliage giving way once pressed through), with Coulomb friction of
+(``contact_stiffness`` :math:`k_c`, ``contact_damping`` :math:`c_c`, and
+:math:`r` the member's ``radius``, the foliage giving way once pressed
+through), each lobe as one of the capsules, with Coulomb friction of
 ``friction``, regularized over 0.05 m/s. The body takes the opposite
 force at the same point.
 
@@ -155,11 +161,54 @@ The keys of a member:
    * - ``foliage``
      - :math:`f`, the mass of its twigs and leaves as a share of its wood's,
        default 1, an assumption of the model rather than a measured value
+   * - ``lobes``
+     - spheres that hold its foliage, each of ``center`` (mesh coordinates)
+       and ``radius`` (m), which bodies touch in place of the capsules of
+       ``radius``; none by default. The drawn foliage within them moves
+       with the member as a whole, in place of that within ``radius``;
+       ``radius`` still sets the depth at which the foliage gives way, and
+       ``blend_radius`` less ``radius`` the width over which the drawn
+       mesh beyond the lobes follows less and less
    * - ``damping_ratio``
      - :math:`\zeta`, default 0.1: about 0.05 to 0.15 for most trees with
        foliage (Moore and Maguire, "Natural sway frequencies and damping
        ratios of trees: concepts, review and synthesis of previous
        studies", *Trees* 18:195–203, 2004)
+
+Fitting lobes
+-------------
+
+``vegetation-fit-lobes`` (``examples/vegetation/fit_lobes.cc``, built with
+shift as ``build/examples/vegetation/vegetation-fit-lobes``) fits the lobes
+of the members of a model's ``vegetation`` module to the meshes of its
+scenery. Each vertex of a mesh is foliage of the member whose segment is
+nearest it, of those it lies past the base of. A member's foliage is split
+into clusters by Lloyd's iterations of k-means (Lloyd, "Least squares
+quantization in PCM", *IEEE Transactions on Information Theory*
+28(2):129–137, 1982) from seeds chosen by farthest-point sampling, the
+first the vertex farthest from the base, so the same mesh always gives the
+same lobes. Each lobe is centered on its cluster's mean, with the radius
+that holds ``--share`` of its vertices. The program reads the members from
+a file of members by mesh file name, ``{"bush_a.glb": [members]}``, and
+writes it again with their ``lobes``::
+
+  build/examples/vegetation/vegetation-fit-lobes model.json members.json \
+      members_with_lobes.json --lobes 16 --share 0.9
+
+.. list-table::
+   :header-rows: 1
+
+   * - option
+     - meaning
+   * - ``--lobes``
+     - the most lobes of a member, default 16
+   * - ``--points-per-lobe``
+     - the fewest vertices a lobe takes, default 200: fewer lobes for a
+       member of little foliage
+   * - ``--share``
+     - the share of its cluster's vertices a lobe holds, default 0.9
+   * - ``--min-radius``
+     - the least radius of a lobe (m), default 0.05
 
 Log and viewer
 --------------
@@ -171,6 +220,10 @@ scenery whose members the log lists as a mesh of its own, moved by the bends
 interpolated between output steps: a smooth field that falls off with
 distance from each member's center line: the whole bend within
 ``radius``, falling off by a quintic smoothstep to none at
-``blend_radius``, with normals from the field's Jacobian, in the raster and
+``blend_radius``; for a member with ``lobes``, the whole bend within them,
+falling off by the same smoothstep over the width ``blend_radius`` less
+``radius`` beyond each, the lobes' weights :math:`w_k` combined as
+:math:`1 - \prod_k (1 - w_k)`, so that the foliage near one member's
+center line that is another's follows that other alone; with normals from the field's Jacobian, in the raster and
 the ray traced views alike. In a run in the viewer, every item with members
 is drawn so.

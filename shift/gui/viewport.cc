@@ -1745,7 +1745,11 @@ bool shift::gui::Viewport::UpdatePoses() {
     LowerFloorBelowModel();
     if(follow_body_ >= 0 && follow_mode_ != FollowMode::kDrone &&
        follow_body_ < static_cast<int>(poses_.bodies.size())) {
-      const ksl_SE3f_t frame = FollowFrame(follow_body_, follow_mode_);
+      ksl_SE3f_t frame = FollowFrame(follow_body_, follow_mode_);
+      if(follow_mode_ == FollowMode::kGround && follow_frame_.get_lag() > 0.f) {
+        // a sub-frame of the shutter a moment back holds the frame taken
+        follow_frame_.Apply(poses_.time, frame);
+      }
       ksl_SE3f_t follow;
       ksl_product_ddf(&frame, &follow_offset_, &follow);
       camera_.set_follow(follow);
@@ -1794,9 +1798,9 @@ bool shift::gui::Viewport::GroundZ(float x, float y, float& z) const {
     z = found ? std::min(z, top) : top;
     found = true;
   }
-  // the drone flies over the water, not in it
+  // the drone flies over the water, not in it (water_over)
   float water;
-  if(WaterZ(x, y, water)) {
+  if(drone_distances_.water_over && WaterZ(x, y, water)) {
     z = found ? std::min(z, water) : water;
     found = true;
   }
@@ -1848,16 +1852,36 @@ void shift::gui::Viewport::UpdateDrone() {
   ksl_SE3f_t frame = FollowFrame(follow_body_, FollowMode::kGround);
   {
     // a body in water: the frame on the water, so that the drone holds its
-    // height over the water as over the ground
-    float water;
-    if(WaterZ(frame.t.x, frame.t.y, water) && water < frame.t.z) {
-      frame.t.z = water;
+    // height over the water as over the ground. The water's free surface
+    // under the body, which the body stirs, rises and falls by tenths of a
+    // metre from frame to frame: the frame raised by it smoothly, over
+    // water_lag, so that the camera and the point it looks at do not bob;
+    // with water_follow false, the frame stays on the ground under the water
+    const Drone::Distances& settings = drone_distances_;
+    float water, raise = 0.f;
+    if(settings.water_follow && WaterZ(frame.t.x, frame.t.y, water) &&
+       water < frame.t.z) {
+      raise = frame.t.z - water;
     }
+    const double since = poses_.time - drone_time_;
+    if(since > 0.0 && since < double(settings.longest_flight) &&
+       drone_water_set_) {
+      const float blend =
+        settings.water_lag > 0.f
+          ? float(1.0 - std::exp(-since / double(settings.water_lag)))
+          : 1.f;
+      drone_water_raise_ += blend * (raise - drone_water_raise_);
+    } else if(since != 0.0 || !drone_water_set_) {
+      drone_water_raise_ = raise;
+      drone_water_set_ = true;
+    }
+    frame.t.z -= drone_water_raise_;
   }
   {
     const ksl_vec3f_t& at = poses_.bodies[follow_body_].t;
     const double since_flown = poses_.time - drone_time_;
-    const bool flown = since_flown > 0.0 && since_flown < Drone::kLongestFlight;
+    const bool flown =
+      since_flown > 0.0 && since_flown < double(drone_distances_.longest_flight);
     if(!drone_track_set_ || (since_flown != 0.0 && !flown)) {
       // from here on: the playback jumped, which is no motion
       drone_moving_ = false;
@@ -1865,7 +1889,7 @@ void shift::gui::Viewport::UpdateDrone() {
       drone_track_set_ = true;
     }
     const float dx = at.x - drone_track_.x, dy = at.y - drone_track_.y;
-    if(std::hypot(dx, dy) >= Drone::kMotionStep) {
+    if(std::hypot(dx, dy) >= drone_distances_.motion_step) {
       drone_motion_heading_ = std::atan2(dy, dx);
       drone_moving_ = true;
       drone_track_ = at;
@@ -1877,7 +1901,8 @@ void shift::gui::Viewport::UpdateDrone() {
       // as far from the body as the place last asked for
       const float reach = std::hypot(drone_goal_.x - at.x, drone_goal_.y - at.y);
       drone_heading_ = Drone::TurnHeading(drone_heading_, heading,
-                                          float(since_flown), reach);
+                                          float(since_flown), reach,
+                                          drone_distances_);
     } else if(since_flown != 0.0 || !drone_heading_set_) {
       drone_heading_ = heading;
       drone_heading_set_ = true;
@@ -1890,14 +1915,29 @@ void shift::gui::Viewport::UpdateDrone() {
   }
   drone_.set_distances(drone_distances_);
   if(!drone_obstacles_built_ ||
-     drone_obstacle_height_ != drone_.get_obstacle_height()) {
+     drone_obstacle_height_ != drone_.get_obstacle_height() ||
+     drone_obstacle_profile_ != drone_distances_.tree_profile) {
     // what stands as high as the drone's camera may come down to
     drone_obstacle_height_ = drone_.get_obstacle_height();
+    drone_obstacle_profile_ = drone_distances_.tree_profile;
     drone_obstacles_.Build(simulation_->get_scene(), poses_.bodies,
-                           drone_obstacle_height_);
+                           drone_obstacle_height_, drone_obstacle_profile_);
+  }
+  if(drone_obstacles_built_ &&
+     (drone_structure_grid_ != drone_distances_.structure_grid ||
+      drone_structure_margin_ != drone_distances_.structure_margin)) {
+    drone_structures_.Build(simulation_->get_scene(), poses_.bodies,
+                            drone_distances_.structure_grid,
+                            drone_distances_.structure_margin);
+    drone_structure_grid_ = drone_distances_.structure_grid;
+    drone_structure_margin_ = drone_distances_.structure_margin;
   }
   if(!drone_obstacles_built_) {
-    drone_structures_.Build(simulation_->get_scene(), poses_.bodies);
+    drone_structures_.Build(simulation_->get_scene(), poses_.bodies,
+                            drone_distances_.structure_grid,
+                            drone_distances_.structure_margin);
+    drone_structure_grid_ = drone_distances_.structure_grid;
+    drone_structure_margin_ = drone_distances_.structure_margin;
     // the boxes of the moving bodies' meshes, in their coordinates: the
     // corners of each mesh's box, scaled and placed on the body. The
     // model's bodies only: not the particles of a DEM nor the stones the
@@ -1970,7 +2010,7 @@ void shift::gui::Viewport::UpdateDrone() {
   // is the one the view is steered to, and stays a while
   const bool steered = drone_steered_;
   drone_steered_ = false;
-  const float drop = Drone::DownhillSide(frame, ground);
+  const float drop = Drone::DownhillSide(frame, ground, drone_distances_);
   const double since = std::fabs(poses_.time - drone_side_time_);
   if(drone_side_ == 0.f || steered) {
     if(steered && (eye_local.y < 0.f ? -1.f : 1.f) != drone_side_) {
@@ -1979,8 +2019,8 @@ void shift::gui::Viewport::UpdateDrone() {
     drone_side_ = eye_local.y < 0.f ? -1.f : 1.f;
   }
   bool crossed = false;
-  if(!steered && drop * drone_side_ < -Drone::kSideDrop &&
-     since >= Drone::kSideDwell) {
+  if(!steered && drop * drone_side_ < -drone_distances_.side_drop &&
+     since >= double(drone_distances_.side_dwell)) {
     drone_side_ = -drone_side_;
     drone_side_time_ = poses_.time;
     crossed = true;
@@ -2003,20 +2043,25 @@ void shift::gui::Viewport::UpdateDrone() {
   ksl_product_dvf(&frame, &target_local, &look_at);
   // the camera looks ahead of the body, to show the road coming up; the
   // drone keeps the body itself in sight (look_at)
-  const ksl_vec3f_t ahead_local = Drone::LookAhead(eye_local, target_local);
+  const ksl_vec3f_t ahead_local = Drone::LookAhead(eye_local, target_local, drone_distances_.look_ahead);
   ksl_vec3f_t view_at;
   ksl_product_dvf(&frame, &ahead_local, &view_at);
   const double dt = poses_.time - drone_time_;
   ksl_vec3f_t moved;
   ksl_subtract_vvf(&goal, &drone_goal_, &moved);
-  if(!steered && dt > 0.0 && dt < Drone::kLongestFlight) {
+  const double longest = double(drone_distances_.longest_flight);
+  if(!steered && dt > 0.0 && dt < longest) {
     // the goal's velocity, smoothed over a few tenths of a second
     // (not the jump of the goal across the body to the other side), and
     // its acceleration, the change of that velocity smoothed again, no more
     // than the drone has
-    const float blend = crossed ? 0.f : std::min(float(dt) / 0.3f, 1.f);
+    const float blend =
+      crossed ? 0.f
+              : std::min(float(dt) / drone_distances_.goal_velocity_lag, 1.f);
     const float blend_acceleration =
-      crossed ? 0.f : std::min(float(dt) / 0.4f, 1.f);
+      crossed
+        ? 0.f
+        : std::min(float(dt) / drone_distances_.goal_acceleration_lag, 1.f);
     for(int k = 0; k < 3; k++) {
       const float before = drone_goal_velocity_.at[k];
       drone_goal_velocity_.at[k] +=
@@ -2027,9 +2072,9 @@ void shift::gui::Viewport::UpdateDrone() {
          drone_goal_acceleration_.at[k]);
     }
     const float acceleration = ksl_vec3f_l2norm(&drone_goal_acceleration_);
-    if(acceleration > Drone::kMaxAcceleration) {
+    if(acceleration > drone_distances_.max_acceleration) {
       ksl_vec3f_scale(&drone_goal_acceleration_,
-                      Drone::kMaxAcceleration / acceleration);
+                      drone_distances_.max_acceleration / acceleration);
     }
     drone_.Fly(float(dt), goal, drone_goal_velocity_,
                drone_goal_acceleration_, look_at, ground, drone_obstacles_);
@@ -2040,7 +2085,7 @@ void shift::gui::Viewport::UpdateDrone() {
     // view not steered (another update in the same frame), the drone stays
     // where it is: a goal moved then (to the other side) is flown to with
     // the poses that follow, not jumped to
-    if(steered && dt > 0.0 && dt < Drone::kLongestFlight) {
+    if(steered && dt > 0.0 && dt < longest) {
       // steered while playing: moving on with the body, as it was
       drone_.Reset(drone_.Clear(goal, ground, drone_obstacles_),
                    drone_goal_velocity_);
@@ -2091,7 +2136,12 @@ bool shift::gui::Viewport::BlurCameraViews(const QMatrix4x4& projection,
       ksl_add_vvf(&drone_view_at_, &moved, &look_at);
       camera.set_follow_looking(eye, look_at);
     } else {
-      const ksl_SE3f_t frame = FollowFrameOf(pose, follow_mode_);
+      ksl_SE3f_t frame = FollowFrameOf(pose, follow_mode_);
+      if(follow_mode_ == FollowMode::kGround && follow_frame_.get_lag() > 0.f) {
+        // the smoothed heading and height of the frame, at the body's place
+        // then
+        follow_frame_.Hold(frame);
+      }
       ksl_SE3f_t follow;
       ksl_product_ddf(&frame, &follow_offset_, &follow);
       camera.set_follow(follow);
@@ -2131,6 +2181,7 @@ ksl_SE3f_t shift::gui::Viewport::FollowFrameOf(const ksl_SE3f_t& pose,
 }
 
 void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
+  follow_frame_.Reset();
   const bool was_flying = is_drone_flying();
   if(body < 0 || body >= static_cast<int>(poses_.bodies.size())) {
     follow_body_ = -1;
@@ -2160,7 +2211,19 @@ void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
       FollowFrame(body, drone ? FollowMode::kGround : mode);
     ksl_product_dinvdf(&frame, &camera_.get_follow(), &follow_offset_);
     if(drone && !was_flying) {
-      drone_.Reset(position);
+      // a run opened with an establishing shot starts pulled back, where
+      // the shot is asked for, not at the camera's place
+      ksl_vec3f_t start = position;
+      if(drone_distances_.establishing_shot > 0.f) {
+        const ksl_SE3f_t ground = FollowFrame(body, FollowMode::kGround);
+        ksl_vec3f_t eye_local, target_local, wandered;
+        ksl_product_dinvvf(&ground, &position, &eye_local);
+        ksl_product_dinvvf(&ground, &poses_.bodies[body].t, &target_local);
+        wandered = Drone::Wander(eye_local, target_local, poses_.time,
+                                 drone_distances_);
+        ksl_product_dvf(&ground, &wandered, &start);
+      }
+      drone_.Reset(start);
       drone_goal_ = position;
       drone_goal_velocity_ = ksl_vec3f(0.f, 0.f, 0.f);
       drone_goal_acceleration_ = ksl_vec3f(0.f, 0.f, 0.f);
@@ -2168,6 +2231,7 @@ void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
       drone_side_ = 0.f; // the side the camera is on
       drone_side_time_ = poses_.time;
       drone_heading_set_ = false; // the heading taken at once
+      drone_water_set_ = false;   // the water under it taken at once
       drone_track_set_ = false;   // the motion taken from here on
       drone_moving_ = false;
     }
@@ -2176,13 +2240,30 @@ void shift::gui::Viewport::set_follow_body(int body, FollowMode mode) {
   update();
 }
 
+ksl_SE3f_t shift::gui::Viewport::LevelPose(const ksl_SE3f_t& pose) {
+  const float heading = std::atan2(pose.R.at[0][1], pose.R.at[0][0]);
+  const float c = std::cos(heading), s = std::sin(heading);
+  ksl_SE3f_t level = pose;
+  level.R.at[0][0] = c;
+  level.R.at[0][1] = s;
+  level.R.at[0][2] = 0.f;
+  level.R.at[1][0] = -s;
+  level.R.at[1][1] = c;
+  level.R.at[1][2] = 0.f;
+  level.R.at[2][0] = 0.f;
+  level.R.at[2][1] = 0.f;
+  level.R.at[2][2] = 1.f;
+  return level;
+}
+
 void shift::gui::Viewport::PlaceCamera(int body, const ksl_SE3f_t& start,
-                                       bool look_at_body) {
+                                       bool look_at_body, bool level) {
   if(body < 0 || body >= static_cast<int>(poses_.bodies.size())) {
     return;
   }
   // the camera's pose in the world: its x the direction it looks
-  const ksl_SE3f_t& pose = poses_.bodies[body];
+  const ksl_SE3f_t pose =
+    level ? LevelPose(poses_.bodies[body]) : poses_.bodies[body];
   ksl_SE3f_t camera;
   ksl_product_ddf(&pose, &start, &camera);
   ksl_vec3f_t target = pose.t;
@@ -5175,7 +5256,8 @@ void shift::gui::Viewport::UploadParticleUpdates(
           }
           BuildLiquidSurface(update.centers, liquid.radius,
                              liquid.bounded ? liquid.domain : nullptr,
-                             *surface);
+                             *surface, drone_distances_.water_cell,
+                             drone_distances_.water_particles);
         }
         ksl_vec3f_t lo = ksl_vec3f(1e30f, 1e30f, 1e30f);
         ksl_vec3f_t hi = ksl_vec3f(-1e30f, -1e30f, -1e30f);

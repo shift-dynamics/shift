@@ -1,6 +1,7 @@
 /* the camera the viewer follows a body with when a model opens
 ("follow_camera" in model_parameters): its keys, defaults and checks */
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -80,6 +81,14 @@ TEST(FollowCamera, Defaults) {
   EXPECT_EQ(drone.get_pull_back(), 2.5);
   EXPECT_EQ(drone.get_pull_rise(), 0.22);
   EXPECT_EQ(drone.get_pull_periods(), (std::vector<double>{29.0, 47.0}));
+  EXPECT_EQ(drone.get_establishing_shot(), 0.0);
+  EXPECT_EQ(drone.get_greatest_height(), 0.0);
+  EXPECT_FALSE(drone.get_tree_profile());
+  EXPECT_EQ(drone.get_least_distance(), 0.0);
+  EXPECT_EQ(drone.get_look_ahead(), 0.6);
+  EXPECT_EQ(drone.get_pull_out_time(), 0.0);
+  EXPECT_EQ(drone.get_pull_out(), 1.0);
+  EXPECT_EQ(follow->get_frame_lag(), 0.0);
 }
 
 TEST(FollowCamera, Values) {
@@ -89,7 +98,11 @@ TEST(FollowCamera, Values) {
     "start": {"T": [-9.0, 1.0, -4.0],
               "R": [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]},
     "drone": {"nearest": 8.0, "pull_back": 2.0,
-              "pull_periods": [20.0, 33.0]}},)");
+              "pull_periods": [20.0, 33.0], "establishing_shot": 4.5,
+              "greatest_height": 3.0, "tree_profile": true,
+              "least_distance": 5.0, "look_ahead": 0.25,
+              "pull_out_time": 30.0, "pull_out": 1.3},
+    "frame_lag": 0.8},)");
   const auto* follow = context.get_model_parameters().get_follow_camera();
   ASSERT_NE(follow, nullptr);
   EXPECT_EQ(follow->get_mode(), "drone");
@@ -109,6 +122,14 @@ TEST(FollowCamera, Values) {
   EXPECT_EQ(drone.get_farthest(), 80.0);
   EXPECT_EQ(drone.get_pull_back(), 2.0);
   EXPECT_EQ(drone.get_pull_periods(), (std::vector<double>{20.0, 33.0}));
+  EXPECT_EQ(drone.get_establishing_shot(), 4.5);
+  EXPECT_EQ(drone.get_greatest_height(), 3.0);
+  EXPECT_TRUE(drone.get_tree_profile());
+  EXPECT_EQ(drone.get_least_distance(), 5.0);
+  EXPECT_EQ(drone.get_look_ahead(), 0.25);
+  EXPECT_EQ(drone.get_pull_out_time(), 30.0);
+  EXPECT_EQ(drone.get_pull_out(), 1.3);
+  EXPECT_EQ(follow->get_frame_lag(), 0.8);
 
   // a start without R looks at the body
   shift::core::Context position_only;
@@ -139,6 +160,30 @@ TEST(FollowCamera, Checks) {
   EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
                              "drone": {"pull_periods": [10.0, 0.0]}},)")
               .find("pull_periods"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"establishing_shot": -1.0}},)")
+              .find("establishing_shot"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"greatest_height": 0.0}},)")
+              .find("greatest_height"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"least_distance": -1.0}},)")
+              .find("least_distance"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"look_ahead": -0.5}},)")
+              .find("look_ahead"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"pull_out": 0.5}},)")
+              .find("pull_out"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "frame_lag": -1.0},)")
+              .find("frame_lag"),
             std::string::npos);
 }
 
@@ -194,4 +239,117 @@ TEST(FollowCamera, ShutterAngle) {
               std::string::npos)
       << angle;
   }
+}
+
+/* the drone's groups: each key as given, its default otherwise, and a
+value out of its range refused */
+TEST(FollowCamera, DroneGroupsTakeEveryKey) {
+  // every key of every group, given another value in its range
+  std::string groups;
+  std::vector<std::pair<const shift::core::FollowCameraSetting*, double>>
+    expected;
+  for(const std::string& group :
+      shift::core::FollowCameraDrone::GroupNames()) {
+    groups += ", \"" + group + "\": {";
+    bool first = true;
+    for(const shift::core::FollowCameraSetting& setting :
+        shift::core::FollowCameraSettings()) {
+      if(group != setting.group) {
+        continue;
+      }
+      std::string value;
+      double number = 0.0;
+      switch(setting.kind) {
+      case shift::core::FollowCameraSetting::Kind::kSwitch:
+        value = setting.value != 0.0 ? "false" : "true";
+        number = setting.value != 0.0 ? 0.0 : 1.0;
+        break;
+      case shift::core::FollowCameraSetting::Kind::kList:
+        value = "[";
+        for(size_t i = 0; i < setting.list.size(); i++) {
+          value += (i ? ", " : "") + std::to_string(setting.list[i] + 0.5);
+        }
+        value += "]";
+        break;
+      case shift::core::FollowCameraSetting::Kind::kCount:
+        number = setting.value + 1.0;
+        value = std::to_string(int(number));
+        break;
+      case shift::core::FollowCameraSetting::Kind::kNumber:
+        // halfway to the bound above for a share, else 0.75 of it again
+        number = setting.proportional ? 0.25
+                 : setting.most <= 1.0
+                   ? 0.5 * (setting.value + setting.most) - 0.01
+                   : 1.75 * setting.value + 0.125;
+        number = std::min(number, setting.most - 1e-3);
+        value = std::to_string(number);
+        break;
+      }
+      groups += std::string(first ? "" : ", ") + "\"" + setting.key +
+                "\": " + value;
+      first = false;
+      expected.push_back({&setting, number});
+    }
+    groups += "}";
+  }
+  shift::core::Context context;
+  LoadFollow(context, "follow_camera_groups",
+             R"("follow_camera": {"body": "bob", "frame_jump": 2.5,
+                 "drone": {"nearest": 8.0)" +
+               groups + "}},");
+  const auto* follow = context.get_model_parameters().get_follow_camera();
+  ASSERT_NE(follow, nullptr);
+  EXPECT_EQ(follow->get_frame_jump(), 2.5);
+  const shift::core::FollowCameraDrone& drone = follow->get_drone();
+  for(const auto& [setting, number] : expected) {
+    SCOPED_TRACE(std::string(setting->group) + "." + setting->key);
+    const shift::core::FollowCameraDroneGroup* group =
+      drone.get_group(setting->group);
+    ASSERT_NE(group, nullptr);
+    EXPECT_TRUE(group->is_given(setting->key));
+    if(setting->kind == shift::core::FollowCameraSetting::Kind::kList) {
+      const std::vector<double>& list = group->get_list(setting->key);
+      ASSERT_EQ(list.size(), setting->list.size());
+      for(size_t i = 0; i < list.size(); i++) {
+        EXPECT_NEAR(list[i], setting->list[i] + 0.5, 1e-9);
+      }
+    } else {
+      EXPECT_NEAR(group->get_value(setting->key), number, 1e-6);
+    }
+  }
+  // not given: the defaults
+  shift::core::Context plain;
+  LoadFollow(plain, "follow_camera_groups_plain",
+             R"("follow_camera": {"body": "bob"},)");
+  const shift::core::FollowCameraDrone& defaults =
+    plain.get_model_parameters().get_follow_camera()->get_drone();
+  EXPECT_EQ(plain.get_model_parameters().get_follow_camera()->get_frame_jump(),
+            5.0);
+  for(const shift::core::FollowCameraSetting& setting :
+      shift::core::FollowCameraSettings()) {
+    const shift::core::FollowCameraDroneGroup* group =
+      defaults.get_group(setting.group);
+    ASSERT_NE(group, nullptr);
+    EXPECT_FALSE(group->is_given(setting.key));
+    if(setting.kind != shift::core::FollowCameraSetting::Kind::kList) {
+      EXPECT_EQ(group->get_value(setting.key), setting.value) << setting.key;
+    }
+  }
+  // out of range: refused, naming the key
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"flight": {"max_speed": -1.0}}},)")
+              .find("max_speed"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"sight": {"share": 1.0}}},)")
+              .find("share"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "drone": {"framing": {"side_reach": [8.0, -1.0, 3.0]}}},)")
+              .find("side_reach"),
+            std::string::npos);
+  EXPECT_NE(FollowError(R"("follow_camera": {"body": "bob",
+                             "frame_jump": 0.0},)")
+              .find("frame_jump"),
+            std::string::npos);
 }

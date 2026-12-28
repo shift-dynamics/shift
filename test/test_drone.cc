@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ksl/vec3.h"
+#include "shift/core/follow_camera.h"
 #include "shift/gui/camera.h"
 #include "shift/gui/drone.h"
 
@@ -210,7 +211,7 @@ TEST(Drone, TurnsSlowlyAfterTheHeading) {
 }
 
 /* behind the body, the drone looks ahead of it by more the farther behind
-it is, the body staying in view */
+it is, the body staying in view; by the lead given, where it is given */
 TEST(Drone, LooksAheadOfTheBody) {
   const ksl_vec3f_t right = ksl_vec3f(-34.f, 13.f, -17.f);
   const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
@@ -230,6 +231,11 @@ TEST(Drone, LooksAheadOfTheBody) {
   // in front of the body, the drone looks at it
   const ksl_vec3f_t front = ksl_vec3f(30.f, 0.f, -10.f);
   EXPECT_EQ(shift::gui::Drone::LookAhead(front, target).x, target.x);
+  // a lead given: that many times as far ahead; 0, at the body
+  EXPECT_NEAR(shift::gui::Drone::LookAhead(right, target, 0.25f).x,
+              -0.25f * right.x, 1e-4f);
+  EXPECT_EQ(shift::gui::Drone::LookAhead(right, target, 0.f).x, target.x);
+  EXPECT_EQ(shift::gui::Drone::LookAhead(right, target, -1.f).x, ahead.x);
 }
 
 TEST(Drone, WandersAndPullsBack) {
@@ -262,6 +268,49 @@ TEST(Drone, WandersAndPullsBack) {
   const ksl_vec3f_t b = shift::gui::Drone::Wander(eye, target, 12.3);
   EXPECT_EQ(a.x, b.x);
   EXPECT_EQ(a.z, b.z);
+}
+
+/* with establishing_shot, the drone pulls back once: all the way from the
+start to that time, flying in over Drone::kEstablishingEase, nearer each
+moment, and from then on where asked, with the bob only: the periodic pulls
+are not made */
+TEST(Drone, PullsBackOnceForTheEstablishingShot) {
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t eye = ksl_vec3f(-4.f, 0.f, -2.f);
+  shift::gui::Drone::Distances once;
+  once.pull_back = 6.f;
+  once.pull_rise = 2.f;
+  once.establishing_shot = 3.f;
+  shift::gui::Drone::Distances none;
+  none.pull_back = 1.f;
+  none.pull_rise = 0.f;
+  const float distance = std::sqrt(4.f * 4.f + 1.f);
+  auto level = [&](const ksl_vec3f_t& p) {
+    return std::hypot(p.x - target.x, p.y - target.y);
+  };
+  for(const double time : {0.0, 1.5, 3.0}) {
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, once);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, none);
+    EXPECT_NEAR(level(p), 6.f * 4.f, 1e-3f) << time;
+    // out 6 times as far along the line to the target (1 m up), and up
+    EXPECT_NEAR(p.z - q.z, -(6.f - 1.f) * 1.f - 2.f * distance, 1e-3f) << time;
+  }
+  float last = 1e30f;
+  const double ease = double(shift::gui::Drone::kEstablishingEase);
+  for(int k = 1; k < 40; k++) {
+    const ksl_vec3f_t p =
+      shift::gui::Drone::Wander(eye, target, 3.0 + ease * k / 40.0, once);
+    EXPECT_LT(level(p), last) << k;
+    last = level(p);
+  }
+  for(int k = 0; k <= 400; k++) {
+    const double time = 3.0 + ease + 0.5 * double(k);
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, once);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, none);
+    ASSERT_EQ(p.x, q.x) << time;
+    ASSERT_EQ(p.y, q.y) << time;
+    ASSERT_EQ(p.z, q.z) << time;
+  }
 }
 
 /* a box mesh from x0, y0, z0 to x1, y1, z1 (z down: z1 its top) */
@@ -567,6 +616,231 @@ TEST(Drone, SeesTheBodyOverATree) {
   EXPECT_LT(fastest, 15.f);
 }
 
+/* a tree whose crown stands 20 m high between the drone and the body it
+follows, 12 m behind and 3 m over it: without greatest_height the drone
+climbs to see the body over the crown; with it, it climbs no more than
+greatest_height over the body, smoothly, looking through the crown, and
+holds the goal where that is higher still */
+TEST(Drone, ClimbsNoHigherThanTheGreatestHeight) {
+  shift::gui::Scene scene;
+  shift::gui::SceneMesh tree;
+  tree.bounds_min = ksl_vec3f(-2.f, -2.f, -20.f);
+  tree.bounds_max = ksl_vec3f(2.f, 2.f, 0.f);
+  scene.meshes.push_back(tree);
+  shift::gui::SceneInstance instance;
+  instance.mesh_index = 0;
+  instance.body_index = 0;
+  instance.placement.t = ksl_vec3f(-6.f, 0.f, 0.f);
+  scene.instances.push_back(instance);
+  shift::gui::Drone::Obstacles trees;
+  trees.Build(scene, {shift::gui::Identity()});
+  ASSERT_FALSE(trees.empty());
+
+  const ksl_vec3f_t body = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  // the highest it flies over 10 s, and its fastest climb
+  const auto fly = [&](float greatest_height, const ksl_vec3f_t& goal,
+                       float& fastest) {
+    shift::gui::Drone drone;
+    shift::gui::Drone::Distances distances;
+    distances.greatest_height = greatest_height;
+    drone.set_distances(distances);
+    drone.Reset(goal);
+    float highest = drone.get_position().z, last_z = highest;
+    fastest = 0.f;
+    for(int k = 0; k < 200; k++) {
+      drone.Fly(0.05f, goal, still, still, body, Flat, trees);
+      const float z = drone.get_position().z;
+      highest = std::min(highest, z);
+      fastest = std::max(fastest, std::fabs(z - last_z) / 0.05f);
+      last_z = z;
+    }
+    return highest;
+  };
+  const ksl_vec3f_t low = ksl_vec3f(-12.f, 0.f, -4.f);
+  float fastest;
+  EXPECT_LT(fly(0.f, low, fastest), -20.f); // over the crown, as before
+  const float capped = fly(4.f, low, fastest);
+  EXPECT_GE(capped, body.z - 4.f - 1e-3f);
+  EXPECT_LT(capped, low.z + 1e-3f);
+  EXPECT_LT(fastest, 15.f);
+  // a goal higher than the cap (an establishing shot): held there
+  const ksl_vec3f_t high = ksl_vec3f(-12.f, 0.f, -12.f);
+  const float held = fly(4.f, high, fastest);
+  EXPECT_NEAR(held, high.z, 0.05f);
+  // deterministic
+  EXPECT_EQ(fly(4.f, low, fastest), capped);
+}
+
+/* a tree with a crown 6 m wide from 4 m to 12 m up on a trunk 0.3 m wide,
+2 m to the side of a goal 2 m up, the body seen under the crown: as a
+cylinder (as before tree_profile) the drone is pushed out of the crown's
+width or over it; with tree_profile it flies under the crown to the goal,
+clear of the trunk */
+TEST(Drone, FliesUnderTheCrownsWithTreeProfiles) {
+  shift::gui::Scene scene;
+  shift::gui::SceneMesh tree;
+  const auto vertex = [&](float x, float y, float z) {
+    shift::gui::Vertex v = {};
+    v.position[0] = x;
+    v.position[1] = y;
+    v.position[2] = z;
+    tree.vertices.push_back(v);
+  };
+  for(int k = 0; k < 8; k++) {
+    const float angle = float(M_PI) * 0.25f * float(k);
+    const float c = std::cos(angle), s = std::sin(angle);
+    vertex(0.15f * c, 0.15f * s, 0.f);   // the trunk
+    vertex(0.15f * c, 0.15f * s, -4.f);
+    vertex(3.f * c, 3.f * s, -5.f);      // the crown
+    vertex(3.f * c, 3.f * s, -11.f);
+  }
+  vertex(0.f, 0.f, -12.f);
+  tree.bounds_min = ksl_vec3f(-3.f, -3.f, -12.f);
+  tree.bounds_max = ksl_vec3f(3.f, 3.f, 0.f);
+  scene.meshes.push_back(tree);
+  shift::gui::SceneInstance instance;
+  instance.mesh_index = 0;
+  instance.body_index = 0;
+  instance.placement.t = ksl_vec3f(0.f, 2.f, 0.f);
+  scene.instances.push_back(instance);
+
+  const ksl_vec3f_t goal = ksl_vec3f(0.f, 0.f, -2.f);
+  // the body ahead, the line of sight to it under the crown
+  const ksl_vec3f_t body = ksl_vec3f(6.f, 1.f, -1.f);
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  const auto fly = [&](bool profile, float& nearest_trunk) {
+    shift::gui::Drone::Obstacles trees;
+    trees.Build(scene, {shift::gui::Identity()},
+                shift::gui::Drone::kLeastHeight, profile);
+    shift::gui::Drone drone;
+    shift::gui::Drone::Distances distances;
+    distances.tree_profile = profile;
+    distances.greatest_height = 3.f;
+    distances.ground_clearance = 1.5f;
+    distances.tree_clearance = 1.f;
+    drone.set_distances(distances);
+    drone.Reset(goal);
+    nearest_trunk = 1e30f;
+    for(int k = 0; k < 200; k++) {
+      drone.Fly(0.05f, goal, still, still, body, Flat, trees);
+      const ksl_vec3f_t c = drone.get_camera();
+      nearest_trunk = std::min(nearest_trunk, std::hypot(c.x, c.y - 2.f));
+    }
+    return drone.get_position();
+  };
+  float nearest_trunk;
+  const ksl_vec3f_t pushed = fly(false, nearest_trunk);
+  EXPECT_GT(std::hypot(pushed.x - goal.x, pushed.y - goal.y) +
+              std::fabs(pushed.z - goal.z),
+            1.f);
+  const ksl_vec3f_t under = fly(true, nearest_trunk);
+  EXPECT_LT(std::hypot(under.x - goal.x, under.y - goal.y), 0.05f);
+  EXPECT_NEAR(under.z, goal.z, 0.05f);
+  EXPECT_GT(nearest_trunk, 1.f);
+}
+
+/* a drone flying at 8 m/s toward a body that has stopped, its goal 7 m
+behind the body: the spring alone carries it on past the goal to about 4.6 m
+from the body; with least_distance 5 m it brakes before it gets there,
+smoothly, and stops short of it, also with the goal's velocity fed forward
+toward the body */
+TEST(Drone, KeepsTheLeastDistance) {
+  shift::gui::Drone::Obstacles none;
+  const ksl_vec3f_t body = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t goal = ksl_vec3f(-7.f, 0.f, -4.f);
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  const auto nearest = [&](float least_distance, float& hardest) {
+    shift::gui::Drone drone;
+    shift::gui::Drone::Distances distances;
+    distances.least_distance = least_distance;
+    distances.ground_clearance = 1.5f;
+    drone.set_distances(distances);
+    drone.Reset(goal, ksl_vec3f(8.f, 0.f, 0.f));
+    float least = 1e30f;
+    hardest = 0.f;
+    ksl_vec3f_t last = drone.get_velocity();
+    for(int k = 0; k < 200; k++) {
+      drone.Fly(0.05f, goal, still, still, body, Flat, none);
+      const ksl_vec3f_t p = drone.get_position();
+      least = std::min(least, std::hypot(p.x - body.x, p.y - body.y));
+      const ksl_vec3f_t v = drone.get_velocity();
+      ksl_vec3f_t change;
+      ksl_subtract_vvf(&v, &last, &change);
+      hardest = std::max(hardest, ksl_vec3f_l2norm(&change) / 0.05f);
+      last = v;
+    }
+    return least;
+  };
+  float hardest;
+  EXPECT_LT(nearest(0.f, hardest), 4.8f);
+  const float kept = nearest(5.f, hardest);
+  EXPECT_GT(kept, 4.95f);
+  EXPECT_LE(hardest, shift::gui::Drone::kMaxAcceleration + 1e-3f);
+  EXPECT_EQ(nearest(5.f, hardest), kept); // deterministic
+  // the goal's velocity fed forward toward the body as it stops (as at the
+  // end of the flight in from the establishing shot, the goal's velocity
+  // smoothed): braked relative to the body, which is still, all the same
+  shift::gui::Drone drone;
+  shift::gui::Drone::Distances distances;
+  distances.least_distance = 5.f;
+  distances.ground_clearance = 1.5f;
+  drone.set_distances(distances);
+  drone.Reset(goal, ksl_vec3f(8.f, 0.f, 0.f));
+  float least = 1e30f;
+  for(int k = 0; k < 200; k++) {
+    const ksl_vec3f_t fed =
+      ksl_vec3f(k < 10 ? 8.f * (1.f - 0.1f * float(k)) : 0.f, 0.f, 0.f);
+    drone.Fly(0.05f, goal, fed, still, body, Flat, none);
+    const ksl_vec3f_t p = drone.get_position();
+    least = std::min(least, std::hypot(p.x - body.x, p.y - body.y));
+  }
+  EXPECT_GT(least, 4.95f);
+}
+
+/* pull_out from pull_out_time: none before, eased out over kEstablishingEase
+to pull_out times the distance (along the line from the target, so higher
+too), smoothly, and held there; the same as before the keys without them */
+TEST(Drone, PullsOutLateInTheRun) {
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t eye = ksl_vec3f(-9.f, -2.f, -5.f);
+  shift::gui::Drone::Distances base;
+  base.establishing_shot = 2.f;
+  base.pull_back = 4.f;
+  shift::gui::Drone::Distances out = base;
+  out.pull_out_time = 30.f;
+  out.pull_out = 1.3f;
+  const double ease = double(shift::gui::Drone::kEstablishingEase);
+  for(const double time : {0.0, 15.0, 29.9, 30.0}) {
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, out);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, base);
+    EXPECT_EQ(p.x, q.x) << time;
+    EXPECT_EQ(p.y, q.y) << time;
+    EXPECT_EQ(p.z, q.z) << time;
+  }
+  float last = 0.f, fastest = 0.f;
+  for(int k = 0; k <= 100; k++) {
+    const double time = 30.0 + ease * k / 100.0;
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, out);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, base);
+    const float x = (p.x - target.x) / (q.x - target.x);
+    EXPECT_GE(x, last - 1e-6f) << k;
+    if(k > 0) {
+      fastest = std::max(fastest, (x - last) / float(ease / 100.0));
+    }
+    last = x;
+    EXPECT_NEAR((p.y - target.y) / (q.y - target.y), x, 1e-4f);
+  }
+  EXPECT_NEAR(last, 1.3f, 1e-5f);
+  // a smootherstep: its steepest 15/8 of the mean
+  EXPECT_LT(fastest, 1.9f * 0.3f / float(ease));
+  for(const double time : {45.0, 100.0}) {
+    const ksl_vec3f_t p = shift::gui::Drone::Wander(eye, target, time, out);
+    const ksl_vec3f_t q = shift::gui::Drone::Wander(eye, target, time, base);
+    EXPECT_NEAR((p.x - target.x) / (q.x - target.x), 1.3f, 1e-5f);
+  }
+}
+
 /* the distances given (the model's follow_camera drone, or the camera panel):
 a nearer start, and pulls back to pull_back times the distance, timed by the
 periods; pull_back 1 holds the drone at its distance */
@@ -817,4 +1091,135 @@ TEST(Drone, DefaultsFlyAsBeforeTheClearances) {
     ASSERT_EQ(a.y, b.y) << t;
     ASSERT_EQ(a.z, b.z) << t;
   }
+}
+
+/* every setting of the model's drone groups (core::FollowCameraSettings) is
+held in a field of Drone::Distances, and every field is one of them; each
+field's default is the setting's, so that a model without the keys flies as
+before them */
+TEST(Drone, SettingFieldsCoverTheKeys) {
+  const auto& settings = shift::core::FollowCameraSettings();
+  const auto& fields = shift::gui::Drone::SettingFields();
+  ASSERT_EQ(settings.size(), fields.size());
+  const shift::gui::Drone::Distances defaults;
+  for(size_t k = 0; k < settings.size(); k++) {
+    const shift::core::FollowCameraSetting& setting = settings[k];
+    SCOPED_TRACE(std::string(setting.group) + "." + setting.key);
+    const shift::gui::Drone::SettingField* field =
+      shift::gui::Drone::FindSettingField(setting.group, setting.key);
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field, &fields[k]); // in the same order
+    const int held = (field->number ? 1 : 0) + (field->count ? 1 : 0) +
+                     (field->flag ? 1 : 0) + (field->list ? 1 : 0);
+    EXPECT_EQ(held, 1);
+    switch(setting.kind) {
+    case shift::core::FollowCameraSetting::Kind::kNumber:
+      ASSERT_TRUE(field->number);
+      EXPECT_EQ(defaults.*field->number, float(setting.value));
+      break;
+    case shift::core::FollowCameraSetting::Kind::kCount:
+      ASSERT_TRUE(field->count);
+      EXPECT_EQ(defaults.*field->count, int(setting.value));
+      break;
+    case shift::core::FollowCameraSetting::Kind::kSwitch:
+      ASSERT_TRUE(field->flag);
+      EXPECT_EQ(defaults.*field->flag, setting.value != 0.0);
+      break;
+    case shift::core::FollowCameraSetting::Kind::kList: {
+      ASSERT_TRUE(field->list);
+      const std::vector<float>& list = defaults.*field->list;
+      ASSERT_EQ(list.size(), setting.list.size());
+      for(size_t i = 0; i < list.size(); i++) {
+        EXPECT_EQ(list[i], float(setting.list[i]));
+      }
+      break;
+    }
+    }
+    // the default in its range, unless taken in proportion
+    if(!setting.proportional &&
+       setting.kind != shift::core::FollowCameraSetting::Kind::kList) {
+      EXPECT_GE(setting.value, setting.least);
+      EXPECT_LE(setting.value, setting.most);
+    }
+  }
+  // the constants the defaults are
+  EXPECT_EQ(defaults.natural_frequency, shift::gui::Drone::kNaturalFrequency);
+  EXPECT_EQ(defaults.step, shift::gui::Drone::kStep);
+  EXPECT_EQ(defaults.water_cell, shift::gui::kLiquidSurfaceCell);
+}
+
+/* a former constant given another value flies the drone another way: a
+softer spring trails a moving goal farther; the same values given as the
+defaults fly it bit for bit as the defaults */
+TEST(Drone, SettingsChangeThePath) {
+  shift::gui::Drone::Obstacles none;
+  const ksl_vec3f_t still = ksl_vec3f(0.f, 0.f, 0.f);
+  const auto fly = [&](const shift::gui::Drone::Distances& distances) {
+    shift::gui::Drone drone;
+    drone.set_distances(distances);
+    drone.Reset(ksl_vec3f(-10.f, 0.f, -4.f));
+    std::vector<ksl_vec3f_t> path;
+    for(int k = 0; k < 120; k++) {
+      const float t = 0.05f * float(k + 1);
+      const ksl_vec3f_t goal = ksl_vec3f(-10.f + 5.f * t, 0.f, -4.f);
+      const ksl_vec3f_t velocity = ksl_vec3f(5.f, 0.f, 0.f);
+      drone.Fly(0.05f, goal, velocity, still, ksl_vec3f(5.f * t, 0.f, -1.f),
+                Flat, none);
+      path.push_back(drone.get_position());
+    }
+    return path;
+  };
+  const shift::gui::Drone::Distances defaults;
+  const std::vector<ksl_vec3f_t> before = fly(defaults);
+  // each setting of the table set to its default, as a model gives it
+  shift::gui::Drone::Distances given;
+  for(const shift::core::FollowCameraSetting& setting :
+      shift::core::FollowCameraSettings()) {
+    const shift::gui::Drone::SettingField* field =
+      shift::gui::Drone::FindSettingField(setting.group, setting.key);
+    ASSERT_NE(field, nullptr);
+    if(field->number) {
+      given.*field->number = float(setting.value);
+    } else if(field->count) {
+      given.*field->count = int(setting.value);
+    } else if(field->flag) {
+      given.*field->flag = setting.value != 0.0;
+    } else {
+      (given.*field->list).assign(setting.list.begin(), setting.list.end());
+    }
+  }
+  const std::vector<ksl_vec3f_t> same = fly(given);
+  ASSERT_EQ(same.size(), before.size());
+  for(size_t k = 0; k < same.size(); k++) {
+    EXPECT_EQ(same[k].x, before[k].x);
+    EXPECT_EQ(same[k].z, before[k].z);
+  }
+  // a softer spring: farther behind the goal at the end
+  shift::gui::Drone::Distances soft;
+  soft.natural_frequency = 0.5f;
+  const std::vector<ksl_vec3f_t> trailing = fly(soft);
+  const float goal_x = -10.f + 5.f * 0.05f * 120.f;
+  EXPECT_GT(goal_x - trailing.back().x, goal_x - before.back().x + 0.5f);
+  // slower: no faster than max_speed
+  shift::gui::Drone::Distances slow;
+  slow.max_speed = 2.f;
+  const std::vector<ksl_vec3f_t> held = fly(slow);
+  for(size_t k = 1; k < held.size(); k++) {
+    ksl_vec3f_t step;
+    ksl_subtract_vvf(&held[k], &held[k - 1], &step);
+    EXPECT_LE(ksl_vec3f_l2norm(&step), 2.f * 0.05f + 1e-4f);
+  }
+  // the bob and the pull waves of Wander, and the turn of the frame
+  shift::gui::Drone::Distances still_bob;
+  still_bob.bob_height = 0.f;
+  const ksl_vec3f_t eye = ksl_vec3f(-9.f, 0.f, -4.f);
+  const ksl_vec3f_t target = ksl_vec3f(0.f, 0.f, -1.f);
+  const ksl_vec3f_t bobbed = shift::gui::Drone::Wander(eye, target, 3.0);
+  const ksl_vec3f_t level =
+    shift::gui::Drone::Wander(eye, target, 3.0, still_bob);
+  EXPECT_NE(bobbed.z, level.z);
+  shift::gui::Drone::Distances quick;
+  quick.turn_rate = 0.1f;
+  EXPECT_NEAR(shift::gui::Drone::TurnHeading(0.f, 1.f, 0.1f, 5.f, quick),
+              0.01f, 1e-6f);
 }

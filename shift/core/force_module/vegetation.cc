@@ -46,7 +46,9 @@ void shift::core::force_module::VegetationMember::DeclareParameters() {
   DeclareParameter("radius", &radius,
                    "reach of the member's foliage about its center line (m): "
                    "bodies touch it within, and the drawn mesh within moves "
-                   "with the member as a whole",
+                   "with the member as a whole (for a member with lobes, "
+                   "those instead; then the depth at which its foliage gives "
+                   "way)",
                    true);
   DeclareParameter("blend_radius", &blend_radius,
                    "reach about the center line of the drawn mesh that bends "
@@ -81,6 +83,19 @@ void shift::core::force_module::VegetationMember::DeclareParameters() {
                    "18:195-203, 2004 (about 0.05 to 0.15 for most trees "
                    "with foliage)",
                    false);
+  DeclareParameter("lobes", &lobes,
+                   "spheres that hold the member's foliage, which bodies "
+                   "touch in place of the capsules of radius along it, to "
+                   "follow foliage to one side of the member; none, the "
+                   "default, for the capsules",
+                   false);
+}
+
+void shift::core::force_module::VegetationLobe::DeclareParameters() {
+  DeclareParameter("center", &center,
+                   "center of the sphere, in the mesh's coordinates (m)",
+                   true);
+  DeclareParameter("radius", &radius, "radius of the sphere (m)", true);
 }
 
 void shift::core::force_module::VegetationVariant::DeclareParameters() {
@@ -151,6 +166,13 @@ void shift::core::force_module::Vegetation::Load() {
             " needs a positive length, radius, diameter, youngs_modulus and "
             "density, a direction, and blend_radius, foliage and "
             "damping_ratio not negative");
+        }
+        for(const auto& lobe : m->lobes.get_data()) {
+          if(!(lobe->radius > 0.0)) {
+            throw shift::core::Exception(
+              prefix + "a lobe of a member of the plants of " +
+              plants->scenery + " needs a positive radius");
+          }
         }
       }
     }
@@ -270,6 +292,22 @@ void shift::core::force_module::Vegetation::Setup() {
         world.length = local.length * scale;
         world.radius = local.radius * scale;
         world.blend_radius = local.blend_radius * scale;
+        plant.reach = world.length + world.radius;
+        for(const auto& l : m.lobes.get_data()) {
+          vegetation::Lobe lobe;
+          lobe.center = l->center;
+          lobe.radius = l->radius;
+          local.lobes.push_back(lobe);
+          ksl_vec3_t at = lobe.center;
+          ksl_vec3_scale(&at, scale);
+          ksl_product_dv(&item.pose, &at, &lobe.center);
+          lobe.radius *= scale;
+          world.lobes.push_back(lobe);
+          ksl_vec3_t from;
+          ksl_subtract_vv(&lobe.center, &world.base, &from);
+          plant.reach =
+            std::max(plant.reach, ksl_vec3_l2norm(&from) + lobe.radius);
+        }
         /* a rod pinned at its base: the cantilever's tip stiffness 3EI/L^3
         times L^2, the inertia of a rod about its end */
         const double d = m.diameter * scale, L = world.length;
@@ -288,8 +326,7 @@ void shift::core::force_module::Vegetation::Setup() {
   grid_.clear();
   largest_reach_ = 0.0;
   for(size_t i = 0; i < plants_.size(); i++) {
-    const vegetation::Member& m = plants_[i].member;
-    largest_reach_ = std::max(largest_reach_, m.length + m.radius);
+    largest_reach_ = std::max(largest_reach_, plants_[i].reach);
   }
   cell_ = std::max(4.0, largest_reach_);
   for(size_t i = 0; i < plants_.size(); i++) {
@@ -345,10 +382,10 @@ void shift::core::force_module::Vegetation::Near(
           continue;
         }
         for(int m : it->second) {
-          const vegetation::Member& member = plants_[size_t(m)].member;
+          const Plant& plant = plants_[size_t(m)];
           ksl_vec3_t d;
-          ksl_subtract_vv(&c, &member.base, &d);
-          const double within = r + member.length + member.radius;
+          ksl_subtract_vv(&c, &plant.member.base, &d);
+          const double within = r + plant.reach;
           if(ksl_dot_vv(&d, &d) < within * within) {
             near.push_back(m);
           }
@@ -406,13 +443,22 @@ void shift::core::force_module::Vegetation::Touch(
   const vegetation::Member& member = plant.member;
   vegetation::Curve curve;
   vegetation::MakeCurve(member, theta[0], theta[1], curve);
-  /* the foliage: capsules on the center line */
+  /* the foliage: capsules on the center line, or the lobes where the bend
+  carries them */
   constexpr int kSegments = 4;
   ksl_vec3_t points[kSegments + 1];
-  for(int k = 0; k <= kSegments; k++) {
-    double turn = 0.0;
-    vegetation::CurvePoint(member, curve, double(k) / kSegments, points[k],
-                           turn);
+  std::vector<ksl_vec3_t> lobe_centers;
+  if(member.lobes.empty()) {
+    for(int k = 0; k <= kSegments; k++) {
+      double turn = 0.0;
+      vegetation::CurvePoint(member, curve, double(k) / kSegments, points[k],
+                             turn);
+    }
+  } else {
+    lobe_centers.resize(member.lobes.size());
+    for(size_t l = 0; l < member.lobes.size(); l++) {
+      vegetation::Bent(member, curve, member.lobes[l].center, lobe_centers[l]);
+    }
   }
   ksl_vec3_t rate;
   for(int k = 0; k < 3; k++) {
@@ -424,8 +470,93 @@ void shift::core::force_module::Vegetation::Touch(
     const ksl_SE3_t& pose = poses[j];
     ksl_vec3_t gap;
     ksl_subtract_vv(&pose.t, &member.base, &gap);
-    const double within = box.radius + member.length + member.radius;
+    const double within = box.radius + plant.reach;
     if(ksl_dot_vv(&gap, &gap) > within * within) {
+      continue;
+    }
+    /* the press of a piece of the foliage depth into the box, at the point
+    of the box's surface nearest it, of outward normal there (both in the
+    box's frame) */
+    auto press = [&](const ksl_vec3_t& surface_local,
+                     const ksl_vec3_t& normal_local, double depth) {
+      /* in the inertial frame: the normal out of the box toward the member,
+      the contact halfway into the overlap */
+      ksl_vec3_t normal, surface, x;
+      ksl_product_drv(&pose.R, &normal_local, &normal);
+      ksl_product_dv(&pose, &surface_local, &surface);
+      for(int c = 0; c < 3; c++) {
+        x.at[c] = surface.at[c] + 0.5 * depth * normal.at[c];
+      }
+      /* the member's velocity relative to the body's there */
+      ksl_vec3_t arm, member_velocity, relative;
+      ksl_subtract_vv(&x, &member.base, &arm);
+      ksl_cross_vv(&rate, &arm, &member_velocity);
+      size_t body = box.body;
+      if(load_indices_[body] == -2) {
+        load_indices_[body] = context_->GetBodyLoadIndex(bodies_[body]);
+      }
+      const ksl_screw_t v = context_->GetBodyVelocity(load_indices_[body]);
+      ksl_vec3_t body_velocity;
+      ksl_cross_vv(&v.ang, &x, &body_velocity);
+      for(int c = 0; c < 3; c++) {
+        body_velocity.at[c] += v.lin.at[c];
+        relative.at[c] = member_velocity.at[c] - body_velocity.at[c];
+      }
+      const double normal_speed = ksl_dot_vv(&relative, &normal);
+      /* the stiffness and damping are the whole member's, shared by its
+      capsules (each lobe presses as one of them); the foliage gives way once
+      pressed through (deeper than its radius), so that a member pressed flat
+      pushes no harder */
+      const double pressed = std::min(depth, member.radius);
+      const double pressure =
+        std::max(0.0, (contact_stiffness_ * pressed -
+                       contact_damping_ * normal_speed) /
+                        kSegments);
+      if(pressure <= 0.0) {
+        return;
+      }
+      ksl_vec3_t tangential;
+      for(int c = 0; c < 3; c++) {
+        tangential.at[c] = relative.at[c] - normal_speed * normal.at[c];
+      }
+      constexpr double kSlip = 0.05; // m/s
+      const double slip = std::sqrt(ksl_dot_vv(&tangential, &tangential) +
+                                    kSlip * kSlip);
+      ksl_vec3_t force; // on the member
+      for(int c = 0; c < 3; c++) {
+        force.at[c] = pressure * normal.at[c] -
+                      friction_ * pressure * tangential.at[c] / slip;
+      }
+      ksl_vec3_t m, sum;
+      ksl_cross_vv(&arm, &force, &m);
+      ksl_add_vv(&total_moment, &m, &sum);
+      total_moment = sum;
+      if(body_loads) {
+        /* the opposite force on the body, about the fixed origin */
+        ksl_coscrew_t& load = (*body_loads)[body];
+        ksl_vec3_t opposite, about;
+        for(int c = 0; c < 3; c++) {
+          opposite.at[c] = -force.at[c];
+        }
+        ksl_cross_vv(&x, &opposite, &about);
+        for(int c = 0; c < 3; c++) {
+          load.lin.at[c] += opposite.at[c];
+          load.ang.at[c] += about.at[c];
+        }
+      }
+    };
+    if(!member.lobes.empty()) {
+      for(size_t l = 0; l < member.lobes.size(); l++) {
+        ksl_vec3_t from, q;
+        ksl_subtract_vv(&lobe_centers[l], &pose.t, &from);
+        ksl_product_drinvv(&pose.R, &from, &q);
+        ksl_vec3_t surface_local, normal_local;
+        const double d = BoxDistance(q, box.half, surface_local, normal_local);
+        const double depth = member.lobes[l].radius - d;
+        if(depth > 0.0) {
+          press(surface_local, normal_local, depth);
+        }
+      }
       continue;
     }
     for(int k = 0; k < kSegments; k++) {
@@ -463,69 +594,7 @@ void shift::core::force_module::Vegetation::Touch(
       if(depth <= 0.0) {
         continue;
       }
-      /* in the inertial frame: the normal out of the box toward the member,
-      the contact halfway into the overlap */
-      ksl_vec3_t normal, surface, x;
-      ksl_product_drv(&pose.R, &normal_local, &normal);
-      ksl_product_dv(&pose, &surface_local, &surface);
-      for(int c = 0; c < 3; c++) {
-        x.at[c] = surface.at[c] + 0.5 * depth * normal.at[c];
-      }
-      /* the member's velocity relative to the body's there */
-      ksl_vec3_t arm, member_velocity, relative;
-      ksl_subtract_vv(&x, &member.base, &arm);
-      ksl_cross_vv(&rate, &arm, &member_velocity);
-      size_t body = box.body;
-      if(load_indices_[body] == -2) {
-        load_indices_[body] = context_->GetBodyLoadIndex(bodies_[body]);
-      }
-      const ksl_screw_t v = context_->GetBodyVelocity(load_indices_[body]);
-      ksl_vec3_t body_velocity;
-      ksl_cross_vv(&v.ang, &x, &body_velocity);
-      for(int c = 0; c < 3; c++) {
-        body_velocity.at[c] += v.lin.at[c];
-        relative.at[c] = member_velocity.at[c] - body_velocity.at[c];
-      }
-      const double normal_speed = ksl_dot_vv(&relative, &normal);
-      /* the stiffness and damping are the whole member's, shared by its
-      capsules; the foliage gives way once pressed through (deeper than its
-      radius), so that a member pressed flat pushes no harder */
-      const double pressed = std::min(depth, member.radius);
-      const double pressure =
-        std::max(0.0, (contact_stiffness_ * pressed -
-                       contact_damping_ * normal_speed) /
-                        kSegments);
-      if(pressure <= 0.0) {
-        continue;
-      }
-      ksl_vec3_t tangential;
-      for(int c = 0; c < 3; c++) {
-        tangential.at[c] = relative.at[c] - normal_speed * normal.at[c];
-      }
-      constexpr double kSlip = 0.05; // m/s
-      const double slip = std::sqrt(ksl_dot_vv(&tangential, &tangential) +
-                                    kSlip * kSlip);
-      ksl_vec3_t force; // on the member
-      for(int c = 0; c < 3; c++) {
-        force.at[c] = pressure * normal.at[c] -
-                      friction_ * pressure * tangential.at[c] / slip;
-      }
-      ksl_vec3_t m;
-      ksl_cross_vv(&arm, &force, &m);
-      ksl_add_vv(&total_moment, &m, &total_moment);
-      if(body_loads) {
-        /* the opposite force on the body, about the fixed origin */
-        ksl_coscrew_t& load = (*body_loads)[body];
-        ksl_vec3_t opposite, about;
-        for(int c = 0; c < 3; c++) {
-          opposite.at[c] = -force.at[c];
-        }
-        ksl_cross_vv(&x, &opposite, &about);
-        for(int c = 0; c < 3; c++) {
-          load.lin.at[c] += opposite.at[c];
-          load.ang.at[c] += about.at[c];
-        }
-      }
+      press(surface_local, normal_local, depth);
     }
   }
   moment[0] = ksl_dot_vv(&total_moment, &member.side);
@@ -581,8 +650,11 @@ void shift::core::force_module::Vegetation::SetBend(size_t i, double theta_1,
 }
 
 void shift::core::force_module::Vegetation::AcceptStep() {
+  Advance(context_->get_force_time());
+}
+
+void shift::core::force_module::Vegetation::Advance(double t) {
   Setup();
-  const double t = context_->get_force_time();
   if(!started_) {
     started_ = true;
     last_time_ = t;

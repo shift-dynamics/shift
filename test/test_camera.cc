@@ -10,6 +10,7 @@
 #include "ksl/SE3.h"
 #include "ksl/vec3.h"
 #include "shift/gui/camera.h"
+#include "shift/gui/viewport.h"
 
 /* the point a + k b */
 static ksl_vec3f_t Along(const ksl_vec3f_t& a, float k, const ksl_vec3f_t& b) {
@@ -246,4 +247,104 @@ TEST(Camera, GroundFrameFollowsTheHeading) {
     Pose(0.f, 0.f, 0.f, 90.f, 0.f, 0.f), 0.f);
   ExpectNear(Direction(frame, ksl_vec3f(1.f, 0.f, 0.f)),
              ksl_vec3f(0.f, 1.f, 0.f), 1e-5f);
+}
+
+/* a ground frame smoothed over 1 s: a step of the heading and of the ground's
+height taken as 1 - exp(-t), the body's x and y at once; held at the same
+time again and a moment back (a sub-frame of the shutter); taken at once
+after a jump of the playback; and at once with no lag */
+TEST(Camera, GroundFrameSmootherTakesTheHeadingOverItsLag) {
+  const auto frame_at = [](float heading, float x, float z) {
+    ksl_SE3f_t frame;
+    ksl_SE3f_setIdentity(&frame);
+    frame.R.at[0][0] = std::cos(heading);
+    frame.R.at[0][1] = std::sin(heading);
+    frame.R.at[1][0] = -std::sin(heading);
+    frame.R.at[1][1] = std::cos(heading);
+    frame.t = ksl_vec3f(x, 2.f, z);
+    return frame;
+  };
+  const auto heading_of = [](const ksl_SE3f_t& frame) {
+    return std::atan2(frame.R.at[0][1], frame.R.at[0][0]);
+  };
+  shift::gui::GroundFrameSmoother smoother(1.f);
+  ksl_SE3f_t frame = frame_at(0.f, 0.f, 0.f);
+  smoother.Apply(0.0, frame);
+  EXPECT_EQ(heading_of(frame), 0.f);
+  for(int k = 1; k <= 10; k++) {
+    frame = frame_at(0.5f, float(k), -1.f);
+    smoother.Apply(0.1 * k, frame);
+    const float share = 1.f - std::exp(-0.1f * float(k));
+    EXPECT_NEAR(heading_of(frame), 0.5f * share, 1e-5f) << k;
+    EXPECT_NEAR(frame.t.z, -share, 1e-5f) << k;
+    EXPECT_EQ(frame.t.x, float(k));
+    EXPECT_EQ(frame.t.y, 2.f);
+  }
+  const float held = heading_of(frame);
+  frame = frame_at(0.5f, 10.f, -1.f);
+  smoother.Apply(1.0, frame);
+  EXPECT_EQ(heading_of(frame), held);
+  frame = frame_at(0.5f, 10.f, -1.f);
+  smoother.Apply(0.99, frame);
+  EXPECT_EQ(heading_of(frame), held);
+  // across the turn from pi to -pi, the shorter way
+  shift::gui::GroundFrameSmoother across(1.f);
+  frame = frame_at(3.1f, 0.f, 0.f);
+  across.Apply(0.0, frame);
+  frame = frame_at(-3.1f, 0.f, 0.f);
+  across.Apply(0.1, frame);
+  EXPECT_GT(std::fabs(heading_of(frame)), 3.1f);
+  // a jump of the playback: at once
+  frame = frame_at(1.f, 0.f, -3.f);
+  smoother.Apply(20.0, frame);
+  EXPECT_NEAR(heading_of(frame), 1.f, 1e-6f);
+  EXPECT_EQ(frame.t.z, -3.f);
+  // no lag: at once
+  shift::gui::GroundFrameSmoother none;
+  frame = frame_at(0.f, 0.f, 0.f);
+  none.Apply(0.0, frame);
+  frame = frame_at(0.7f, 0.f, -2.f);
+  none.Apply(0.1, frame);
+  EXPECT_NEAR(heading_of(frame), 0.7f, 1e-6f);
+  EXPECT_EQ(frame.t.z, -2.f);
+}
+
+/* the level pose of a body (a "ground" camera's start is in it): its origin
+and heading, without its pitch and roll; a level body's own pose */
+TEST(Camera, LevelPoseKeepsTheHeadingOnly) {
+  const float yaw = 0.7f, pitch = 0.3f;
+  // yawed about z, then pitched about its y (z down)
+  ksl_SE3f_t pose;
+  ksl_SE3f_setIdentity(&pose);
+  const float cy = std::cos(yaw), sy = std::sin(yaw);
+  const float cp = std::cos(pitch), sp = std::sin(pitch);
+  // columns: the body's axes in the world
+  pose.v[0] = ksl_vec3f(cy * cp, sy * cp, -sp);
+  pose.v[1] = ksl_vec3f(-sy, cy, 0.f);
+  pose.v[2] = ksl_vec3f(cy * sp, sy * sp, cp);
+  pose.t = ksl_vec3f(3.f, -2.f, -1.f);
+  const ksl_SE3f_t level = shift::gui::Viewport::LevelPose(pose);
+  EXPECT_EQ(level.t.x, 3.f);
+  EXPECT_EQ(level.t.z, -1.f);
+  EXPECT_NEAR(level.v[0].x, cy, 1e-6f);
+  EXPECT_NEAR(level.v[0].y, sy, 1e-6f);
+  EXPECT_NEAR(level.v[0].z, 0.f, 1e-6f);
+  EXPECT_NEAR(level.v[2].z, 1.f, 1e-6f);
+  // a start ahead and up of the body: as high over the origin however the
+  // body pitches
+  const ksl_vec3f_t start = ksl_vec3f(10.f, 0.f, -5.f);
+  ksl_vec3f_t world;
+  ksl_product_dvf(&level, &start, &world);
+  EXPECT_NEAR(world.z, -6.f, 1e-5f);
+  // a level body: its own pose
+  ksl_SE3f_t flat;
+  ksl_SE3f_setIdentity(&flat);
+  flat.v[0] = ksl_vec3f(cy, sy, 0.f);
+  flat.v[1] = ksl_vec3f(-sy, cy, 0.f);
+  const ksl_SE3f_t same = shift::gui::Viewport::LevelPose(flat);
+  for(int c = 0; c < 4; c++) {
+    EXPECT_NEAR(same.v[c].x, flat.v[c].x, 1e-6f);
+    EXPECT_NEAR(same.v[c].y, flat.v[c].y, 1e-6f);
+    EXPECT_NEAR(same.v[c].z, flat.v[c].z, 1e-6f);
+  }
 }

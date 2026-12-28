@@ -104,6 +104,44 @@ ksl_SE3f_t shift::gui::Camera::GroundFrame(const ksl_SE3f_t& pose,
   return frame;
 }
 
+void shift::gui::GroundFrameSmoother::Apply(double time, ksl_SE3f_t& frame) {
+  const double longest = double(jump_);
+  const float heading = std::atan2(frame.R.at[0][1], frame.R.at[0][0]);
+  const double dt = time - time_;
+  if(set_ && dt > 0.0 && dt < longest) {
+    const float blend =
+      lag_ > 0.f ? float(1.0 - std::exp(-dt / double(lag_))) : 1.f;
+    const float two_pi = 2.f * float(M_PI);
+    heading_ = std::remainder(
+      heading_ + blend * std::remainder(heading - heading_, two_pi), two_pi);
+    z_ += blend * (frame.t.z - z_);
+    time_ = time;
+  } else if(!set_ || std::fabs(dt) >= longest) {
+    heading_ = heading;
+    z_ = frame.t.z;
+    time_ = time;
+    set_ = true;
+  }
+  Hold(frame);
+}
+
+void shift::gui::GroundFrameSmoother::Hold(ksl_SE3f_t& frame) const {
+  if(!set_) {
+    return;
+  }
+  const float c = std::cos(heading_), s = std::sin(heading_);
+  frame.R.at[0][0] = c;
+  frame.R.at[0][1] = s;
+  frame.R.at[0][2] = 0.f;
+  frame.R.at[1][0] = -s;
+  frame.R.at[1][1] = c;
+  frame.R.at[1][2] = 0.f;
+  frame.R.at[2][0] = 0.f;
+  frame.R.at[2][1] = 0.f;
+  frame.R.at[2][2] = 1.f;
+  frame.t.z = z_;
+}
+
 void shift::gui::Camera::set_follow_looking(const ksl_vec3f_t& eye,
                                             const ksl_vec3f_t& look_at) {
   // the camera's axes (right, up, backward) wanted in the world, and those
